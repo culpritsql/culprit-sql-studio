@@ -5,7 +5,8 @@ use crate::{
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::{
-    ClickHouseObservation, ClickHousePopulation, ClickHouseQueryFamily, DefinitionPayload, PayloadUnavailable,
+    ClickHouseExecution, ClickHouseObservation, ClickHousePopulation, ClickHouseQueryFamily, ClickHouseQueryResources,
+    ClickHouseRequestIdentity, DefinitionPayload, PayloadUnavailable,
 };
 use culprit_core::{Result, SnapshotOptions, Workload};
 use serde::Deserialize;
@@ -26,6 +27,47 @@ impl Window {
         vec![("since", parameter(self.start)), ("until", parameter(self.end)), ("row_limit", rows.to_string())]
     }
 }
+/// Unnamed ClickHouse tuples arrive in their declared SQL column order.
+#[derive(Deserialize)]
+struct Example {
+    query_id: String,
+    started_us: i64,
+    ended_us: i64,
+    elapsed_ms: u64,
+    read_rows: u64,
+    read_bytes: u64,
+    written_rows: u64,
+    written_bytes: u64,
+    memory_bytes: u64,
+    profile: std::collections::BTreeMap<String, u64>,
+    tables: Vec<String>,
+    endpoint: Option<String>,
+}
+impl Example {
+    fn execution(&self, owner: &Identity, family: &str) -> ClickHouseExecution {
+        ClickHouseExecution {
+            tables: self.tables.clone(),
+            endpoint: self.endpoint.clone(),
+            focus: ClickHouseRequestIdentity {
+                node: owner.node.clone(),
+                database: owner.database.clone(),
+                query_id: self.query_id.clone(),
+                started_us: self.started_us,
+                ended_us: self.ended_us,
+            },
+            family: family.into(),
+            outcome: "QueryFinish".into(),
+            exception_code: 0,
+            query_duration_ms: self.elapsed_ms,
+            read_rows: self.read_rows,
+            read_bytes: self.read_bytes,
+            written_rows: self.written_rows,
+            written_bytes: self.written_bytes,
+            memory_usage: self.memory_bytes,
+            profile: self.profile.clone(),
+        }
+    }
+}
 #[derive(Deserialize)]
 struct Family {
     node: String,
@@ -44,6 +86,12 @@ struct Family {
     population_executions: u64,
     population_elapsed_ms: u64,
     population_families: u64,
+    max_memory_bytes: u64,
+    cpu_samples: u64,
+    total_cpu_us: u64,
+    latency_samples: u64,
+    p95_ms: Option<f64>,
+    examples: Vec<Example>,
 }
 impl Family {
     fn population(&self) -> ClickHousePopulation {
@@ -58,6 +106,15 @@ impl Family {
             return Err(invalid_response());
         }
         Ok(ClickHouseQueryFamily {
+            resources: Some(Box::new(ClickHouseQueryResources {
+                bytes_read: self.bytes_read,
+                max_memory_bytes: self.max_memory_bytes,
+                cpu_samples: self.cpu_samples,
+                total_cpu_us: self.total_cpu_us,
+                latency_samples: self.latency_samples,
+                p95_ms: self.p95_ms,
+                examples: self.examples.iter().map(|e| e.execution(owner, &self.family)).collect(),
+            })),
             node: self.node.clone(),
             database: owner.database.clone(),
             family: self.family.clone(),
@@ -85,6 +142,7 @@ async fn families(
     text_bytes: usize,
 ) -> Result<Vec<Family>> {
     let mut params = window.parameters(limit);
+    params.extend([queries::profile_events(), client.endpoint_labels()]);
     params.push(("text_bytes", text_bytes.to_string()));
     let rows: Vec<Family> = client.rows(queries::WORKLOAD, params).await?;
     if rows.iter().any(|row| row.node != identity.node) {

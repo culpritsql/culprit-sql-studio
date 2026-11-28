@@ -49,7 +49,11 @@ impl ClickHouseQueryFamily {
             logical_reads: Some(self.rows_read as f64),
             first_seen: Some(self.first_seen.clone()),
             last_seen: Some(self.last_seen.clone()),
-            costs: Some(crate::signals::QueryCosts { failed: Some(self.failures as f64), ..Default::default() }),
+            costs: Some(crate::signals::QueryCosts {
+                clickhouse: self.resources.clone(),
+                failed: Some(self.failures as f64),
+                ..Default::default()
+            }),
             native_identity: None,
             native_plan_identity: None,
             requests: None,
@@ -57,7 +61,7 @@ impl ClickHouseQueryFamily {
             parameters: None,
             object_name: None,
             stddev_time_ms: None,
-            cpu_time_ms: None,
+            cpu_time_ms: self.resources.as_ref().and_then(|r| r.cpu_ms(self.executions)),
             physical_reads: None,
             temporary_work: None,
             plans: vec![],

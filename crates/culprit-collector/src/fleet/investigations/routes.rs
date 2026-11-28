@@ -61,6 +61,10 @@ impl RouteBinding {
                 && matches!(&scope.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
                     if member == resource);
         }
+        if scope.recorded_execution_selector().is_some() {
+            return matches!(self.source.observation, SourceObservation::Snapshot(_))
+                && DiagnosticScope::from_source(&self.source).is_ok_and(|current| current == *scope);
+        }
         if matches!(&scope.population, DiagnosticPopulation::Source { .. }) {
             return SourceReadExecutionScope::context_from_source(&self.source).is_ok_and(|context| {
                 if !context.has_qualified_local_owner()
@@ -83,7 +87,7 @@ impl RouteBinding {
     }
 
     pub fn observed_after(&self, at: &str) -> bool {
-        if self.shared_owner.is_some() {
+        if self.shared_owner.is_some() || RouteBindings::recorded_baseline(&self.source) {
             return self
                 .source
                 .observation
@@ -115,8 +119,15 @@ impl RouteBinding {
 impl RouteBindings {
     /// Activity keeps its native frame authority. Source-only questions additionally need a known acquisition
     /// role; retained logical history must qualify that acquisition independently of its historical population.
+    fn recorded_baseline(source: &CollectionDescription) -> bool {
+        matches!(source.observation, SourceObservation::Snapshot(_))
+            && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.recorded_execution_selector().is_some())
+    }
     pub fn accepts_source(source: &CollectionDescription) -> bool {
         let Ok(scope) = DiagnosticScope::from_source(source) else { return false };
+        if Self::recorded_baseline(source) {
+            return true;
+        }
         let local_scope = scope.native_epoch.is_some() && scope.partition.is_qualified();
         let context = SourceReadExecutionScope::context_from_source(source);
         let acquired_history = matches!(source.observation, SourceObservation::QueryHistory(_))

@@ -102,6 +102,7 @@ fn number(value: &Option<String>) -> Option<f64> {
 }
 fn session(row: &ActivityObservation) -> Session {
     Session {
+        resource_usage: None,
         progress_eligible: None,
         sql_context: (row.key.request.is_some() && matches!(&row.statement, DefinitionPayload::Available { .. }))
             .then_some(crate::SessionStatementContext::CurrentRequest),

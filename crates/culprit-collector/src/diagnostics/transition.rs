@@ -112,6 +112,10 @@ async fn update_analysis(
     };
     let matches_parent = match &event {
         Some(event) => event.matches_episode(episode) && event.intent.matches_parent_record(&input.source, &row.row),
+        None if let Some(DiagnosticFocus::RecordedExecution { focus }) = question => {
+            RecordedExecutionFocus::from_record(&input.source, &row.row, parent).as_ref() == Some(focus.as_ref())
+                && question.is_some_and(|question| episode.matches_focus(question))
+        }
         None if source_read => question.is_some_and(|question| {
             let DiagnosticFocus::SourceRead { focus } = question else {
                 return false;

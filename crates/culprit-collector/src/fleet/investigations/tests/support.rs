@@ -268,6 +268,9 @@ impl FleetBackend for Backend {
                     assert_eq!(intent.budget, request.budget);
                     super::page_writers::focused_frame(focus, &self.activity)
                 }
+                CollectionSelection::ClickHouseInvestigation { focus } => {
+                    super::recorded::answer(&self.activity, focus)
+                }
                 CollectionSelection::SourceRead { focus, execution } => {
                     let intent =
                         admission.investigation.as_ref().expect("source history retains its exact admitted question");

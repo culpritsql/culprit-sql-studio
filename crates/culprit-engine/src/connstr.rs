@@ -343,6 +343,9 @@ fn split_host_port(raw: &str, separator: char) -> Result<(String, Option<u16>)> 
 fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str) {
     let normalized = key.to_ascii_lowercase().replace([' ', '_', '-'], "");
     match normalized.as_str() {
+        "culpritendpoints" if spec.engine == Some(Engine::Clickhouse) => {
+            spec.options.insert("culprit_endpoints".into(), value.to_owned());
+        }
         "authentication" => {
             let v = value.to_ascii_lowercase();
             if v.contains("activedirectory") || v.contains("active directory") || v.contains("entra") {

@@ -581,3 +581,34 @@ mod placement;
 mod clients;
 
 mod artifacts;
+
+#[tokio::test]
+async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family() {
+    let (source, rows) = culprit_evidence::analytical::test_support::clickhouse_failure_with_family();
+    let fixture = Fixture::capture(source, rows).await;
+    let budget = EvidenceReadBudget::default();
+    let cancel = CollectionCancellation::default();
+    let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();
+    let request = WarehouseWindowQuery {
+        resource: resources.resources.into_iter().next().unwrap().selector,
+        window: PublishedResourceWindow { from: "2025-01-01T11:45:00Z".into(), until: "2025-01-01T12:02:00Z".into() },
+        as_of: "2030-01-01T00:00:00Z".into(),
+        view: WarehouseWindowView::CompatibleWorkload,
+        after: None,
+        page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+    };
+    let report = fixture.service.window(&request, budget, &cancel).await.unwrap();
+    let captures = report.telemetry.unwrap().clickhouse;
+    assert_eq!(captures.len(), 1);
+    let sample = captures[0]
+        .observations
+        .iter()
+        .find_map(|point| match point {
+            ClickHouseObservation::QueryFamily(family) => family.resources.as_ref()?.examples.first(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(sample.focus.query_id, "successful-insert");
+    assert_eq!(sample.endpoint.as_deref(), Some("checkout"));
+    assert_eq!(sample.profile.get("SelectedMarks"), Some(&2));
+}

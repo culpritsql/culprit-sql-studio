@@ -20,6 +20,9 @@ pub struct DiagnosticSharedOwner<'a> {
 impl DiagnosticExecutionBinding {
     pub(super) fn matches_focus(&self, scope: &RecipeCostScope, focus: &DiagnosticFocus) -> bool {
         match (self, scope) {
+            (Self::Database, RecipeCostScope::RecordedExecution(scope)) => {
+                matches!(focus, DiagnosticFocus::RecordedExecution { focus } if &focus.scope == scope)
+            }
             (Self::Database, RecipeCostScope::Activity(scope)) => {
                 let Some(participant) = focus.activity_participant() else {
                     return false;
@@ -86,6 +89,9 @@ impl DiagnosticInvestigationIntent {
             (DiagnosticFocus::SourceRead { focus }, DiagnosticExecutionBinding::NativeRead { execution }) => {
                 focus.matches_basis(source, row, execution)
             }
+            (DiagnosticFocus::RecordedExecution { focus }, DiagnosticExecutionBinding::Database) => {
+                RecordedExecutionFocus::from_record(source, row, &focus.parent).as_ref() == Some(focus.as_ref())
+            }
             _ => matches!(&row.record, TelemetryRecord::Activity(original)
                 if self.focus.matches_parent(source, original, self.focus.parent())),
         }
@@ -124,7 +130,9 @@ impl DiagnosticInvestigationIntent {
                 >= super::super::diagnostics::positive(&self.episode_revision)
             && episode.matches_focus(&self.focus)
             && match self.qualification.scope() {
-                RecipeCostScope::Activity(scope) => scope.key().ok() == episode.scope.key().ok(),
+                RecipeCostScope::Activity(scope) | RecipeCostScope::RecordedExecution(scope) => {
+                    scope.key().ok() == episode.scope.key().ok()
+                }
                 RecipeCostScope::SharedResource { .. } | RecipeCostScope::NativeRead(_) => true,
             }
     }

@@ -14,7 +14,7 @@ mod backup_history;
 pub use backup_history::{BackupHistoryCase, assert_backup_history_capture, backup_history_evidence};
 mod cdc;
 mod clickhouse;
-pub use clickhouse::{clickhouse_failure, clickhouse_failure_with_family};
+pub use clickhouse::{clickhouse_failure, clickhouse_failure_with_family, clickhouse_incident_capture};
 mod change_capture;
 pub use change_capture::multiple_errors as change_capture_multiple_errors;
 mod change_feed;
@@ -192,9 +192,9 @@ pub use relational_input_question::{
 };
 mod current_request_work;
 pub use current_request_work::{
-    MssqlWorkCase, assert_current_request_work_capture, current_request_work_evidence_cases,
-    mssql_current_work_evidence, mssql_current_work_evidence_cases, mssql_current_work_tamper_cases,
-    postgres_copy_evidence_cases,
+    MssqlWorkCase, assert_current_request_work_capture, clickhouse_current_request_work_evidence,
+    current_request_work_evidence_cases, mssql_current_work_evidence, mssql_current_work_evidence_cases,
+    mssql_current_work_tamper_cases, postgres_copy_evidence_cases,
 };
 mod settings_findings;
 mod statement_work;

@@ -1,7 +1,15 @@
 //! Source statements use ClickHouse typed parameters. Values never become SQL syntax.
+pub(crate) const NODE_MINUTES: &str = include_str!("sql/node_minutes.sql");
+pub(crate) const ACTIVITY_MINUTES: &str = include_str!("sql/activity_minutes.sql");
+pub(crate) const DISK_SPACE: &str = include_str!("sql/disk_space.sql");
+pub(crate) const PART_MINUTES: &str = include_str!("sql/part_minutes.sql");
 pub(crate) const IDENTITY: &str = include_str!("sql/identity.sql");
 pub(crate) const TIMELINE: &str = include_str!("sql/timeline.sql");
 pub(crate) const WORKLOAD: &str = include_str!("sql/workload.sql");
+pub(crate) const VIEW_EVENTS: &str = include_str!("sql/view_events.sql");
+pub(crate) const WORKER_EXECUTIONS: &str = include_str!("sql/worker_executions.sql");
+pub(crate) const QUERY_SAMPLES: &str = include_str!("sql/query_samples.sql");
+pub(crate) const DISTRIBUTED_REGRESSIONS: &str = include_str!("sql/distributed_regressions.sql");
 pub(crate) const LIVE: &str = include_str!("sql/live.sql");
 pub(crate) const FAILURES: &str = include_str!("sql/failures.sql");
 pub(crate) const ACTIVE_PARTS: &str = include_str!("sql/active_parts.sql");

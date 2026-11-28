@@ -2,7 +2,9 @@
 use super::*;
 use crate::Engine;
 
+mod clickhouse;
 mod mssql;
+pub use clickhouse::*;
 mod native;
 pub use mssql::*;
 mod postgres;
@@ -230,14 +232,6 @@ impl CurrentRequestWorkSnapshot {
                 .iter()
                 .all(|row| row.native.profile() == self.profile && row.matches_result(&self.context, &self.result))
     }
-}
-
-fn exact_counter(value: &str) -> bool {
-    valid_counter(value) && value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
-}
-
-fn positive_id(value: &str) -> bool {
-    exact_counter(value) && value != "0"
 }
 
 #[cfg(test)]

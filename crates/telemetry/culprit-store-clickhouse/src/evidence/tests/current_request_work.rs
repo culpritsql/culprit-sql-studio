@@ -356,3 +356,12 @@ async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery_and
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     }
 }
+
+#[tokio::test]
+async fn clickhouse_process_work_keeps_its_original_request_and_exact_counters() {
+    let (source, records) = test_support::clickhouse_current_request_work_evidence();
+    let fixture = Fixture::new(source.clone(), records.clone()).await;
+    fixture.replies(vec![fixture.rows.clone()]);
+    let capture = read(&fixture, false).await.unwrap();
+    test_support::assert_current_request_work_capture(&capture, &source, &records);
+}

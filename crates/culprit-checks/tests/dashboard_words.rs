@@ -866,6 +866,7 @@ Plans Info Plans: 1 plan has suggestions to review.
 
 fn session(id: &str, state: &str) -> Session {
     serde_json::from_value(json!({"id": id, "state": state})).unwrap_or_else(|_| Session {
+        resource_usage: None,
         progress_eligible: None,
         sql_context: None,
         activity_key: None,
@@ -1567,7 +1568,7 @@ Replication Good Replication: A SQLite file has no replicas: nothing can fall be
 Now Info Right now: Sessions weren't read for this dashboard.
   detail: The app reads them every few seconds; `culprit live` reads them once.
 Health Unavailable Health: ClickHouse operational coverage is incomplete.
-  detail: 0 of 6 operational sources completed on this node.
+  detail: 0 of 8 operational sources completed on this node.
 Deadlocks Unavailable Deadlocks: Deadlock history is unavailable.
   detail: ClickHouse can't do this (deadlocks)
 Connections Unavailable Connections: This scan has no connection counters.

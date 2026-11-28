@@ -64,10 +64,7 @@ impl Provider for ClickHouseProvider {
         profile: &SourceProfileAdmission,
     ) -> Result<Box<dyn TelemetrySource>> {
         if !profile.matches_request(request)
-            || profile.scope().is_some()
-            || !telemetry_recipes()
-                .iter()
-                .any(|recipe| recipe.purpose == RecipePurpose::Baseline && profile.matches_recipe(recipe))
+            || !telemetry_recipes().iter().any(|recipe| recipe.accepts(request) && profile.matches_recipe(recipe))
         {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -78,6 +75,24 @@ impl Provider for ClickHouseProvider {
     }
     fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         telemetry::source(self, request, None)
+    }
+    async fn telemetry_resources(&self, request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {
+        request.budget.validate()?;
+        if request.kind != SharedResourceKind::Node {
+            return Err(culprit_core::Error::new(
+                culprit_core::ErrorCode::Unsupported,
+                culprit_core::t!("collection.unsupported"),
+            ));
+        }
+        let client = self.client.with_budget(&request.budget, None)?;
+        let owner = identity::Identity::read(&client).await?;
+        let resources = vec![CollectionResource {
+            identity: owner.node_identity(),
+            observed_at: identity::instant(owner.clock()?),
+            collections: vec![TelemetryCollection::Snapshot(SnapshotDataset::Operational)],
+        }];
+        request.validate_result(&resources)?;
+        Ok(resources)
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(identity::Identity::read(&self.client).await?.server())

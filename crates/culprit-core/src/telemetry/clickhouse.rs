@@ -1,6 +1,16 @@
 //! Node-local ClickHouse system table records. Source queries omit raw SQL, users and free-form errors.
 use super::*;
+mod execution_context;
+pub use execution_context::*;
+mod async_failures;
+mod health;
+mod pressure;
+pub use async_failures::*;
+pub use pressure::*;
 mod incident;
+mod performance;
+pub use health::*;
+pub use performance::*;
 mod validation;
 mod workload;
 pub use workload::ClickHousePopulation;
@@ -27,6 +37,15 @@ pub const CLICKHOUSE_PROFILE_EVENTS: &[&str] = &[
 #[serde(rename_all = "kebab-case", tag = "kind", content = "observation")]
 #[ts(export)]
 pub enum ClickHouseObservation {
+    NodeMinute(ClickHouseNodeMinute),
+    NodePressure(ClickHouseNodePressure),
+    ActivityMinute(ClickHouseActivityMinute),
+    DiskSpace(ClickHouseDiskSpace),
+    PartsMinute(ClickHousePartsMinute),
+    QuerySample(ClickHouseQuerySample),
+    ViewEvent(ClickHouseViewEvent),
+    WorkerExecution(ClickHouseWorkerExecution),
+    DistributedRegression(ClickHouseDistributedRegression),
     Failure(ClickHouseFailure),
     Execution(ClickHouseExecution),
     PartEvent(ClickHousePartEvent),
@@ -136,6 +155,9 @@ pub struct ClickHouseReplicationTask {
     pub created_seconds: u64,
     pub attempted_seconds: u64,
     pub has_exception: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub postpone_reason: Option<ClickHousePostponement>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -153,14 +175,29 @@ pub struct ClickHouseAsyncInsert {
 }
 
 pub const CLICKHOUSE_PART_CONTEXT_US: i64 = 5 * 60 * 1_000_000;
-pub const CLICKHOUSE_OPERATIONAL_SOURCE: &str = "clickhouse-system-tables-v1";
+pub const CLICKHOUSE_NODE_SOURCE: &str = "clickhouse-node-health-v1";
+pub const CLICKHOUSE_OPERATIONAL_SOURCE: &str = "clickhouse-system-tables-v3";
+pub fn clickhouse_groups_query_families(source: &str) -> bool {
+    matches!(source, "clickhouse-system-tables-v2" | CLICKHOUSE_OPERATIONAL_SOURCE | CLICKHOUSE_NODE_SOURCE)
+}
+pub fn is_clickhouse_operational_source(source: &str) -> bool {
+    source == "clickhouse-system-tables-v1" || clickhouse_groups_query_families(source)
+}
 impl ClickHouseObservation {
     pub fn source_name(&self) -> &'static str {
         match self {
+            Self::NodePressure(_) | Self::NodeMinute(_) => "system.asynchronous_metric_log",
+            Self::ActivityMinute(_) => "system.metric_log",
+            Self::DiskSpace(_) => "system.disks",
+            Self::PartsMinute(_) => "system.part_log.minutes",
             Self::Execution(_) => "system.query_log.execution",
             Self::PartEvent(_) => "system.part_log",
             Self::QueryFamily(_) => "system.query_log.families",
             Self::Failure(_) => "system.query_log.exceptions",
+            Self::QuerySample(_) => "system.query_metric_log",
+            Self::ViewEvent(_) => "system.query_views_log",
+            Self::DistributedRegression(_) => "system.query_log.distributed-regressions",
+            Self::WorkerExecution(_) => "system.query_log.workers",
             Self::Parts(_) => "system.parts",
             Self::Merge(_) => "system.merges",
             Self::Mutation(_) => "system.mutations",
@@ -212,6 +249,13 @@ impl ClickHouseFailure {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct ClickHouseExecution {
+    /// At most 32 table names from this exact terminal query log record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<String>,
+    /// Exact application label selected in the source connection's explicit allowlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub endpoint: Option<String>,
     pub focus: ClickHouseRequestIdentity,
     pub family: String,
     pub outcome: String,
@@ -243,6 +287,9 @@ pub struct ClickHousePartEvent {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct ClickHouseQueryFamily {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resources: Option<Box<ClickHouseQueryResources>>,
     pub node: String,
     pub database: String,
     pub family: String,
@@ -295,4 +342,13 @@ pub struct ClickHouseDistributedQueue {
     pub data_files: u64,
     pub data_compressed_bytes: u64,
     pub last_error_seconds: u64,
+}
+
+impl TelemetryRecord {
+    pub fn clickhouse_observation(&self) -> Option<&ClickHouseObservation> {
+        match self {
+            Self::Operational(OperationalObservation { fact: OperationalFact::ClickHouse(point), .. }) => Some(point),
+            _ => None,
+        }
+    }
 }

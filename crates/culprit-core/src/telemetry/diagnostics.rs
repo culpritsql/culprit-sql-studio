@@ -460,6 +460,10 @@ impl DiagnosticSignal {
                 condition: condition @ DiagnosticOriginalCondition::MssqlQueryHistory { .. },
                 ..
             } => digest_value(&("diagnostic-original-history-population-v1", condition)),
+            Self::OriginalObservation {
+                condition: condition @ DiagnosticOriginalCondition::ClickHouse { subject: Some(_), .. },
+                ..
+            } => digest_value(&("diagnostic-clickhouse-subject-v1", condition)),
             _ => digest_value(&("diagnostic-signal-v1", self)),
         }
     }
@@ -483,8 +487,7 @@ impl DiagnosticSignal {
             Self::PageTaskWait { page, .. } => page.as_ref() == reference,
             Self::OriginalObservation { condition, native_key } => {
                 condition.accepts_identity(&reference.native_key)
-                    && (matches!(condition, DiagnosticOriginalCondition::MssqlQueryHistory { .. })
-                        || native_key == &reference.native_key)
+                    && (condition.groups_originals() || native_key == &reference.native_key)
             }
             _ => {
                 matches!(&reference.native_key, NativeRecordIdentity::Activity(key) if Some(key) == self.activity_key())
@@ -627,6 +630,13 @@ impl DiagnosticEpisode {
     }
     pub fn matches_focus(&self, focus: &DiagnosticFocus) -> bool {
         match focus {
+            DiagnosticFocus::RecordedExecution { focus } => {
+                self.is_valid()
+                    && focus.is_valid()
+                    && self.scope == focus.scope
+                    && self.first == focus.parent
+                    && self.signal.recorded_execution_selector() == Some(focus.selector())
+            }
             DiagnosticFocus::SourceRead { focus } => {
                 self.is_valid()
                     && self

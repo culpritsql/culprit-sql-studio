@@ -234,7 +234,7 @@ impl Runtime {
     }
 }
 
-async fn replay(path: &Path, capture: &CaptureIdentity, destination: &Path) -> Vec<ExportedRecord> {
+pub(super) async fn replay(path: &Path, capture: &CaptureIdentity, destination: &Path) -> Vec<ExportedRecord> {
     let replayed = Outbox::replay(path, &capture.observation_id, destination).await.unwrap();
     assert_eq!(replayed.capture, *capture);
     let manifest: CollectionManifest =

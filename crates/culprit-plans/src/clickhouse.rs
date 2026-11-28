@@ -76,8 +76,27 @@ fn node(value: &Value, depth: usize, count: &mut u32) -> Result<PlanNode> {
         act_time_ms: None,
         runtime: None,
         warnings: vec![],
-        props: Default::default(),
+        props: pruning_steps(value),
         facts: Default::default(),
         children,
     })
+}
+
+/// Each native index step has its own input and output population in the current estimated plan.
+fn pruning_steps(node: &Value) -> culprit_core::Properties {
+    let mut properties = culprit_core::Properties::new();
+    let Some(steps) = node.get("Indexes").and_then(Value::as_array) else { return properties };
+    for (ordinal, step) in steps.iter().enumerate() {
+        let Some(kind) = step.get("Type").and_then(Value::as_str) else { continue };
+        for (label, before, after) in
+            [("Parts", "Initial Parts", "Selected Parts"), ("Granules", "Initial Granules", "Selected Granules")]
+        {
+            if let (Some(initial), Some(selected)) = (step[before].as_u64(), step[after].as_u64())
+                && selected <= initial
+            {
+                properties.insert(format!("{} · {} · {}", ordinal + 1, kind, label), format!("{selected} / {initial}"));
+            }
+        }
+    }
+    properties
 }

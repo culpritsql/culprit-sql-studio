@@ -270,6 +270,14 @@ pub use wait_semantics::*;
 
 pub const MAX_CURSOR_BYTES: usize = 16 * 1024;
 
+fn exact_counter(value: &str) -> bool {
+    valid_counter(value) && value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
+}
+
+fn positive_id(value: &str) -> bool {
+    exact_counter(value) && value != "0"
+}
+
 fn valid_counter(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 20

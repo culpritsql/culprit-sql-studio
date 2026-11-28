@@ -161,6 +161,7 @@ fn session_of(
     });
     let sql = if facts.key.request.is_some() { &record.current_sql } else { &record.previous_sql };
     Session {
+        resource_usage: None,
         progress_eligible: None,
         sql_context: sql.text().map(|_| {
             if facts.key.request.is_some() {

@@ -96,6 +96,7 @@ async fn read_live(observed: &mut ReadSession, connector: &Connector, environmen
             notes.push(t!("provider.yugabyte.sessions.hidden"));
         }
         sessions.push(Session {
+            resource_usage: None,
             progress_eligible: None,
             sql_context: None,
             activity_key: None,

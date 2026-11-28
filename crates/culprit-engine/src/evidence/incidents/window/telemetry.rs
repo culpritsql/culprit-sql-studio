@@ -33,6 +33,29 @@ pub(super) fn project(
         let source = capture.source();
         let native_clock = WindowNativeClock::from_original(source);
 
+        if culprit_core::telemetry::is_clickhouse_operational_source(&source.source)
+            && let Some(header) = source.observation.snapshot()
+        {
+            let mut observations = Vec::new();
+            for record in capture.records() {
+                if let TelemetryRecord::Operational(row) = &record.row().record
+                    && let OperationalFact::ClickHouse(point) = &row.fact
+                {
+                    if !point.is_valid() || !point.fits_source(source) {
+                        return Err(invalid());
+                    }
+                    observations.push(point.as_ref().clone());
+                }
+            }
+            telemetry.clickhouse.push(culprit_core::WindowClickHouseCapture {
+                original: super::reference(capture)?,
+                observed_from: header.observed_from.clone(),
+                observed_until: header.observed_until.clone(),
+                sources: header.sources.clone(),
+                read_complete: capture.is_read_complete(),
+                observations,
+            });
+        }
         if capture.is_read_complete()
             && let Some(snap) = source.observation.snapshot()
             && matches!(

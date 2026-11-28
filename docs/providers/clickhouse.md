@@ -45,7 +45,12 @@ GRANT SELECT ON system.replicas TO culprit_reader;
 GRANT SELECT ON system.replication_queue TO culprit_reader;
 GRANT SELECT ON system.distribution_queue TO culprit_reader;
 GRANT SELECT ON system.asynchronous_insert_log TO culprit_reader;
+GRANT SELECT ON system.asynchronous_metric_log TO culprit_reader;
+GRANT SELECT ON system.metric_log TO culprit_reader;
+GRANT SELECT ON system.disks TO culprit_reader;
 GRANT SELECT ON system.part_log TO culprit_reader;
+GRANT SELECT ON system.query_views_log TO culprit_reader;
+GRANT SELECT ON system.query_metric_log TO culprit_reader;
 ```
 
 - **Settings profile constraints**: Because Culprit attaches a read-only flag and per-query resource bounds (`max_rows_to_read`, `max_bytes_to_read`, `max_memory_usage`, timeouts) to every HTTP query, a restrictive ClickHouse settings profile that marks those settings `CONST` / `READONLY` can reject requests before touching `system.*`. Configure bounded exceptions in the reader's profile where needed; see [ClickHouse settings constraints](https://clickhouse.com/docs/operations/settings/constraints-on-settings).
@@ -59,7 +64,7 @@ GRANT SELECT ON system.part_log TO culprit_reader;
 | Distributed queries | Counted once at the initiating node; `read_rows` counts ClickHouse rows read and elapsed duration can include remote shard work |
 | Timelines & comparison | Time-bucketed execution and latency series plus two-period comparisons across logged initial requests |
 | SQL sample redaction | Bounded SQL samples pass through Culprit's SQL literal redactor before export; oversized statements retain their exact counters with an explicit truncation note |
-| Execution plans | Runs `EXPLAIN PLAN json=1` in Studio, CLI and the read-only editor (and imports ClickHouse plan JSON in [explain.culpritsql.com](https://explain.culpritsql.com)) to visualize physical pipeline steps |
+| Execution plans | Runs `EXPLAIN PLAN json=1, indexes=1` in Studio, CLI and the read-only editor (and imports ClickHouse plan JSON in [explain.culpritsql.com](https://explain.culpritsql.com)) to visualize physical pipeline steps |
 | Unavailable plan metrics | ClickHouse `EXPLAIN PLAN` does not emit relational optimizer cost numbers, actual per-operator timings or retained historical plans |
 
 ## Live activity and waits
@@ -86,20 +91,45 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 | `system.replicas` & `system.replication_queue` | Read-only or expired Keeper/ZooKeeper replica sessions, queues delayed `>= 5` minutes, and tasks failing with retry exceptions |
 | `system.distribution_queue` | Blocked `Distributed` table send queues with pending on-disk batch files (exported with an opaque queue identity) |
 | `system.asynchronous_insert_log` | Parsing and flush errors (`FlushError`) for asynchronous inserts |
-| `system.query_log` & `system.part_log` | Targeted follow-up of one failed `query_id` plus concurrent part events on a named table during the 5 minutes preceding the failure (context, not causal blame) |
+| `system.query_views_log` | Failed materialized-view writes and successful writes taking at least one second, with the view, destination, and originating query ID |
+| `system.query_log` on each configured node | Secondary executions linked by database, coordinator query ID and exact start time. Distributed family regressions compare mean coordinator duration over two adjacent 15-minute windows with at least five successful executions in each, a doubling of duration, and at least one additional second |
+| `system.query_metric_log` | Recorded memory, peak memory, and sort and aggregation spill counts for the selected execution, where the server retained samples |
+| `system.query_log` & `system.part_log` | Targeted follow-up of one recorded `query_id` plus concurrent part events on a named table during the 5 minutes preceding the execution’s end |
 
 - **Per-request guardrails**: Native HTTP reads enforce an **8-second** statement timeout, **`2,000,000`** max rows read, **`128 MiB`** max bytes read / memory usage, and an **`8 MiB`** HTTP response ceiling. Unreadable tables and row caps appear explicitly in source coverage, single-node scans never claim cluster-wide health, and unconfirmed HTTP session shutdowns fence subsequent background collection.
 
+### Investigating query cost and node health
+
+In **Queries**, choose **Rank by** to find families by total elapsed time, CPU, bytes read, largest recorded execution memory, or p95 duration among successful executions. Each metric contributes candidates within the configured family cap. The denominator for elapsed time and executions covers all qualifying logged families. CPU totals require recorded CPU counters on every execution in that family. The p95 is a t-digest estimate and its successful sample count is shown beside it.
+
+In a connected workspace, the **Plan** tab requests the current estimated plan for a readable SELECT sample. It describes the access path with the current schema, settings and reader permissions. The **History** tab shows retained plan variants when a provider supplies them. ClickHouse query-log families have no retained execution plan in these captures.
+
+Open a family and inspect its slowest or largest successful execution. Each example retains its exact node, query ID, start and end times, memory, row and byte counts, and allowlisted profile events. Studio opens this evidence directly from the report. **Copy collector selection** requests a fresh exact-ID lookup while the log is available. The archive window’s native workload view can open the captured examples after the source log expires. Overlapping family captures keep their own window and population.
+
+To attach an application endpoint to individual executions, add `culprit_endpoints=checkout,search` to the source connection URL and have the application set ClickHouse’s `log_comment` to the matching label. Each connection accepts up to 32 exact labels. Other comments are discarded at the database, and shared report exports omit endpoint labels.
+
+**Live** shows current request memory and cumulative bytes read and written. **Health** charts the observed node’s CPU, resident memory, available memory, replica queue and running queries in completed UTC minutes. The chart readout includes concurrent merge, mutation and replica fetch maxima. Disk free space is sampled at the acquisition instant for each local disk. These measurements are shared across databases on that node. Missing logs, permissions or metric names limit their respective series. Select a metric tile or use the history selector to change the chart. Expand **Collection details** for coverage, original records and any permission or row-limit issues. Repeated operational faults are grouped by node, database, condition and query family or table. For parts-limit failures, completed table minutes show new parts, inserted rows and merge inputs alongside the error.
+
+The macOS demo uses a local ClickHouse 26.8 server. [Top queries](../screenshots/clickhouse-top-queries.png) · [Execution details](../screenshots/clickhouse-query-details.png) · [Estimated plan](../screenshots/clickhouse-plan.png) · [Node health](../screenshots/clickhouse-health.png) · [Live sessions](../screenshots/clickhouse-live.png)
+
 ### Background telemetry and focused investigations
 
-`culprit collect` captures a 15-minute `system.query_log` window (including CPU/I/O profile counters, selected marks/parts and spill counters on failed queries) alongside current MergeTree, mutation, replication and queue state:
+`culprit collect` captures a 15-minute `system.query_log` window (including resource-ranked families, successful execution examples and failed requests) alongside current MergeTree, mutation, replication and queue state:
 
 ```sh
 culprit collect outbox init ./outbox
 culprit collect once analytics --collection operational --outbox ./outbox
 ```
 
-To capture a targeted follow-up for a specific failed query (`system.query_log` + 5-minute `system.part_log` window), expand the failure under **Health → ClickHouse operations** in Studio and click **Copy collector selection**, then pass that selector file to `culprit collect once analytics --selection focus.json --outbox ./outbox`:
+A fleet target scheduled for operational collection can automatically investigate a recorded query failure or distributed family regression. The collector reports this follow-up as `clickhouse.recorded-execution`. It uses the original database incarnation, node, query ID and microsecond timestamps to look up the run. The capture links back to that incident. It includes the terminal query record, up to five minutes of retained execution samples and, when one table can be identified, recent part events. An expired execution retains its original incident and an explicit outcome. Missing optional logs have independent coverage.
+
+A fleet target with an **Activity** schedule can also investigate a query while it is running. After the long-running threshold (60 seconds by default), `clickhouse.current-request-work` reads `system.processes` again for that user and query ID. The original and follow-up samples retain elapsed time, rows and bytes read and written, and available memory and CPU counters. Culprit checks the database, server and overlap with the originally observed execution before attaching the second sample. A missing row means the reader could no longer see that request. Other users’ queries require native visibility on the connected node.
+
+For shared node incidents, run `culprit collect resources analytics --kind node --json` and use the returned identity as the resource of one shared fleet target. Schedule its `operational` collection once per node. The collector evaluates the five most recent completed UTC minutes from the current server lifetime. A CPU warning requires average utilization of at least 90% of cgroup quota in each minute. A memory warning requires at most 5% average cgroup headroom in each minute. A replicated-merge backlog must grow every minute, by at least eight tasks overall, and reach at least sixteen. The archive retains the measured values. A restart, missing metric or missing minute prevents the corresponding warning. Studio shows the same warnings in node health.
+
+Replication and materialized-view incidents use facts already captured by the baseline. For replica delay, the oldest repeatedly postponed task on the same replica can supply the native reason category. A buffered async-insert flush and query failures with an unambiguous native match share one finding. The archive retains each original record. To inspect a distributed execution, select the published member databases in Archives. Each member reports its own matching worker requests and coverage.
+
+For an on-demand lookup in Studio, expand the execution or failure and use **Copy collector selection**, then run `culprit collect once analytics --selection focus.json --outbox ./outbox` with the saved selection. For example,
 
 ```json
 {
@@ -119,6 +149,8 @@ To capture a targeted follow-up for a specific failed query (`system.query_log` 
 Sealed ClickHouse captures publish to either **Azure Data Explorer (ADX)** or a **ClickHouse** telemetry warehouse using independent source, recovery and warehouse credentials. See [collector configuration](../collector.md) and the [Helm chart](../../deploy/helm/culprit-collector/README.md).
 
 ## Verification
+
+To measure SQL collection overhead, run `python3 dev/benchmark-clickhouse-source.py --baseline REVISION` with the Git revision you want to compare. It alternates both query sets on the same disposable node and synthetic query log, enforces the provider's query limits, and checks independent ranking winners. The reported latency sums serial server execution times. Network, outbox and warehouse delivery have separate costs.
 
 `dev/smoke-clickhouse-source.py` boots a disposable ClickHouse container and verifies query-family aggregation, `TOO_MANY_PARTS` insert refusals, failed mutations, malformed asynchronous inserts and memory/group-by limit exceptions (`--provider-test` also exercises the HTTP provider, archive recipe, focused lookup, read-only editor and plan parser; pass `--image` to test specific ClickHouse versions).
 

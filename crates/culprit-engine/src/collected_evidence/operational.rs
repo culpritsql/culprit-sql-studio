@@ -88,7 +88,7 @@ pub(crate) fn analyze_operational_original(
 
 fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
     let read = original.operational_read()?;
-    if read.description.source == CLICKHOUSE_OPERATIONAL_SOURCE {
+    if is_clickhouse_operational_source(&read.description.source) {
         let header = read.description.observation.snapshot().ok_or_else(invalid)?;
         for coverage in &header.sources {
             if snapshot.source_outcome(&coverage.source).is_none() {

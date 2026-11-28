@@ -6,7 +6,7 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
     let (source, record) = test_support::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
-        Some(DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit })
+        Some(DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit, .. })
     ));
     let recovery =
         test_support::Recovery::capture("clickhouse:ops", catalog.digest(), source, vec![record.clone()], 90000);
@@ -25,4 +25,14 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
         panic!("expected retained ClickHouse observation")
     };
     assert_eq!(*actual, expected);
+}
+
+#[test]
+fn version_one_clickhouse_originals_keep_their_exact_request_condition() {
+    let (mut source, record) = test_support::clickhouse_failure();
+    source.source = "clickhouse-system-tables-v1".into();
+    assert!(matches!(
+        DiagnosticOriginalCondition::from_record(&source, &record),
+        Some(DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit, subject: None })
+    ));
 }

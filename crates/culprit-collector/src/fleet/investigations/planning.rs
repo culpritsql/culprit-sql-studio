@@ -147,33 +147,9 @@ async fn bounded(
             }
             let episode = &checkpoint.episodes[offset];
             scanned += 1;
-            if episode.has_owed_question()
-                && matches!(
-                    episode.signal,
-                    DiagnosticSignal::PageWait { .. }
-                        | DiagnosticSignal::PageTaskWait { .. }
-                        | DiagnosticSignal::LockWait { .. }
-                        | DiagnosticSignal::RequestMemory { .. }
-                        | DiagnosticSignal::ClientResultOutput { .. }
-                        | DiagnosticSignal::CompilationAdmission { .. }
-                        | DiagnosticSignal::LogRateGovernance { .. }
-                        | DiagnosticSignal::TransactionMetadataWait { .. }
-                        | DiagnosticSignal::WorkerStarvation { .. }
-                        | DiagnosticSignal::OriginalObservation {
-                            condition: DiagnosticOriginalCondition::MssqlWorkerQueue,
-                            ..
-                        }
-                        | DiagnosticSignal::OriginalObservation {
-                            condition: DiagnosticOriginalCondition::MssqlQueryHistory { .. },
-                            ..
-                        }
-                        | DiagnosticSignal::OriginalObservation {
-                            condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
-                            ..
-                        }
-                        | DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }
-                )
-            {
+            let available = possible_questions(episode);
+            if episode.has_owed_question() && !available.is_empty() {
+                let selectors = available.iter().map(|question| question.selector()).collect::<Vec<_>>();
                 let mut selected_resources = BTreeSet::new();
                 'targets: for (target_index, target) in targets.iter().enumerate().skip(resume_target) {
                     if cancellation.is_cancelled() || questions == MAX_QUESTIONS_PER_PASS {
@@ -190,14 +166,12 @@ async fn bounded(
                     if !selected_resources.insert(binding.source.target.telemetry_id()?) {
                         continue;
                     }
-                    let available = possible_questions(episode);
-                    let selectors = available.iter().map(|question| question.selector()).collect::<Vec<_>>();
                     let question_offset = if target_index == resume_target {
                         resume_question.as_ref().map_or(0, |cursor| cursor.offset(episode, &selectors))
                     } else {
                         0
                     };
-                    for question in available.into_iter().skip(question_offset) {
+                    for question in available.iter().copied().skip(question_offset) {
                         if cancellation.is_cancelled() || questions == MAX_QUESTIONS_PER_PASS {
                             return Ok(prepared);
                         }
@@ -309,6 +283,9 @@ fn possible_questions(episode: &DiagnosticEpisode) -> Vec<EpisodeQuestion<'_>> {
 }
 
 fn primary_questions(episode: &DiagnosticEpisode) -> [Option<RecipeSelector>; MAX_PRIMARY_STAGES_PER_EPISODE] {
+    if let Some(selector) = episode.signal.recorded_execution_selector() {
+        return [Some(selector), None];
+    }
     match &episode.signal {
         DiagnosticSignal::LockWait { .. } => [Some(RecipeSelector::FocusedBlocking), None],
         DiagnosticSignal::PageTaskWait { .. } => [Some(RecipeSelector::FocusedPageTaskHolders), None],

@@ -3,12 +3,14 @@ use crate::{component_version, queries, telemetry};
 use culprit_core::{Result, telemetry::*};
 use std::sync::OnceLock;
 
-pub(crate) fn baseline_policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
+pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
     static TEMPLATES: OnceLock<String> = OnceLock::new();
     let hash = TEMPLATES.get_or_init(|| {
         let templates = [
             include_str!("../../../../Cargo.lock"),
             include_str!("safety.rs"),
+            include_str!("lib.rs"),
+            include_str!("../../../culprit-core/src/telemetry/clickhouse/execution_context.rs"),
             include_str!("client.rs"),
             include_str!("telemetry.rs"),
             include_str!("identity.rs"),
@@ -16,7 +18,23 @@ pub(crate) fn baseline_policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety 
             include_str!("queries.rs"),
             &culprit_core::telemetry::CLICKHOUSE_PROFILE_EVENTS.join(","),
             include_str!("workload.rs"),
+            include_str!("telemetry/followup.rs"),
+            include_str!("telemetry/activity.rs"),
+            include_str!("telemetry/node.rs"),
+            include_str!("../../../culprit-core/src/telemetry/clickhouse/pressure.rs"),
+            include_str!("telemetry/activity/witness.rs"),
+            include_str!("sql/current_work.sql"),
+            queries::QUERY_SAMPLES,
+            queries::EXECUTION,
+            queries::PART_HISTORY,
             queries::IDENTITY,
+            queries::NODE_MINUTES,
+            queries::ACTIVITY_MINUTES,
+            queries::DISK_SPACE,
+            queries::PART_MINUTES,
+            queries::VIEW_EVENTS,
+            queries::WORKER_EXECUTIONS,
+            queries::DISTRIBUTED_REGRESSIONS,
             queries::FAILURES,
             queries::ACTIVE_PARTS,
             queries::MERGES,
@@ -30,8 +48,8 @@ pub(crate) fn baseline_policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety 
         digest(templates.join("\0").as_bytes())
     });
     BuiltinRecipeSafety {
-        id: "clickhouse.bounded-system-tables".into(),
-        version: 1,
+        id: format!("{}.bounded-system-tables", recipe.id),
+        version: 2,
         recipe_id: recipe.id.clone(),
         recipe_version: recipe.version,
         purpose: recipe.purpose,
@@ -48,5 +66,8 @@ pub fn verify_builtin_safety(policy: &BuiltinRecipeSafety) -> Result<bool> {
     }))
 }
 pub fn telemetry_profile_selectors() -> Vec<RecipeSelector> {
-    vec![RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational))]
+    vec![
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
+        RecipeSelector::Collection(TelemetryCollection::Activity),
+    ]
 }

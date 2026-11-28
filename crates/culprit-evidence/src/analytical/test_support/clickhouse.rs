@@ -50,6 +50,35 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
     let (mut source, failure) = clickhouse_failure();
     let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
     let family = ClickHouseObservation::QueryFamily(ClickHouseQueryFamily {
+        resources: Some(Box::new(ClickHouseQueryResources {
+            bytes_read: 0,
+            max_memory_bytes: 65536,
+            total_cpu_us: 12000,
+            cpu_samples: 3,
+            latency_samples: 2,
+            p95_ms: Some(50.),
+            examples: vec![ClickHouseExecution {
+                tables: vec!["sales.orders".into()],
+                endpoint: Some("checkout".into()),
+                focus: ClickHouseRequestIdentity {
+                    node: "node-a".into(),
+                    database: "sales".into(),
+                    query_id: "successful-insert".into(),
+                    started_us: 1735732780000000,
+                    ended_us: 1735732780050000,
+                },
+                family: "941122".into(),
+                outcome: "QueryFinish".into(),
+                exception_code: 0,
+                query_duration_ms: 50,
+                read_rows: 0,
+                read_bytes: 0,
+                written_rows: 1,
+                written_bytes: 8,
+                memory_usage: 8192,
+                profile: [("SelectedMarks".into(), 2)].into(),
+            }],
+        })),
         node: "node-a".into(),
         database: "sales".into(),
         family: "941122".into(),
@@ -76,4 +105,31 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
         fact: OperationalFact::ClickHouse(Box::new(family)),
     });
     (source, vec![failure, record])
+}
+
+/// A terminal query and a view incident with independent lifecycles in one archived baseline.
+pub fn clickhouse_incident_capture() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, mut records) = clickhouse_failure_with_family();
+    let sibling = ClickHouseObservation::ViewEvent(ClickHouseViewEvent {
+        node: "node-a".into(),
+        database: "sales".into(),
+        view_name: "sales.rollup".into(),
+        view_target: "sales.daily".into(),
+        initial_query_id: "view-insert".into(),
+        ended_us: 1735732802000000,
+        view_duration_ms: 2,
+        outcome: "ExceptionWhileProcessing".into(),
+        exception_code: 6,
+        read_rows: 1,
+        written_rows: 0,
+    });
+    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    header.records += 1;
+    header.sources.push(StateSourceCoverage::collected(sibling.source_name().into(), 1));
+    records.push(TelemetryRecord::Operational(OperationalObservation {
+        source: sibling.source_name().into(),
+        key: sibling.identity().key().unwrap(),
+        fact: OperationalFact::ClickHouse(Box::new(sibling)),
+    }));
+    (source, records)
 }

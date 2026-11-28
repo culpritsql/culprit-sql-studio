@@ -165,7 +165,6 @@ impl Files {
             || current.checkpoint != input.checkpoint
             || current.original_history != input.original_history
             || current.historical_episodes != input.historical_episodes
-            || update.historical_episodes != input.historical_episodes
             || encode_investigation(current.investigation.as_ref())?
                 != encode_investigation(input.investigation.as_ref())?
         {
@@ -180,6 +179,15 @@ impl Files {
                 |row| row.get(0),
             )
             .map_err(storage)?;
+        // A later investigation advances one episode from an acknowledged baseline. Closed siblings from that
+        // same baseline still authenticate its input, but only the episodes being revised belong to this commit.
+        let expected_history = input
+            .historical_episodes
+            .iter()
+            .filter(|prior| !acknowledged || update.revisions.iter().any(|revision| revision.episode.id == prior.id));
+        if !update.historical_episodes.iter().eq(expected_history) {
+            return Err(DeliveryProblem::Conflict.error());
+        }
         if acknowledged
             && (update.revisions.is_empty()
                 || update.revisions.iter().any(|revision| revision.previous_revision.is_none()))

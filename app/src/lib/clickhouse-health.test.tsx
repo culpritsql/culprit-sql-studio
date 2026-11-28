@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ClickHouseHealth } from "../components/ClickHouseHealth";
+import { ClickHouseHealth, SourceRecords } from "../components/ClickHouseHealth";
 import type { Snapshot } from "../gen/Snapshot";
 import { fromRust } from "../test/fixtures";
 import capture from "../../../fixtures/clickhouse-demo.json";
 
-test("Health exposes the failed insert, native fields and coverage independently for each ClickHouse source", () => {
+test("Health flags incomplete coverage while folded and the source drilldown preserves escaped native evidence", () => {
   const snapshot = fromRust<Snapshot>(structuredClone(capture));
   const failure = snapshot.operations.clickhouse?.find(row => row.kind === "failure");
   expect(failure).toBeDefined();
@@ -16,10 +16,23 @@ test("Health exposes the failed insert, native fields and coverage independently
   source.state = "unavailable";
   source.reason = { text: "permission denied by source" };
   const html = renderToStaticMarkup(<ClickHouseHealth snapshot={snapshot} />);
-  expect(html).toContain("TOO_MANY_PARTS");
-  expect(html).toContain("system.replicas");
-  expect(html).toContain("permission denied by source");
-  expect(html).toContain("Copy collector selection");
-  expect(html).toContain("&lt;script&gt;native-query-id&lt;/script&gt;");
-  expect(html).not.toContain("<script>native-query-id");
+  expect(html).toContain("Collection details");
+  expect(html).toContain("1 source needs review");
+  expect(html).not.toContain("system.replicas");
+  const records = renderToStaticMarkup(<SourceRecords rows={[failure]} target={snapshot.identity ?? null} />);
+  expect(records).toContain("TOO_MANY_PARTS");
+  expect(records).toContain("Copy collector selection");
+  expect(records).toContain("&lt;script&gt;native-query-id&lt;/script&gt;");
+  expect(records).not.toContain("<script>native-query-id");
+});
+
+test("shared node pressure is visible with its scope and measured range even without chart rows", () => {
+  const snapshot = fromRust<Snapshot>(structuredClone(capture));
+  snapshot.operations.clickhouse = fromRust([{kind: "node-pressure", observation: {
+    node: "shared-a", database: "orders", first_minute: 1735690200, metric: "replicated-merge-queue",
+    values: [8, 10, 12, 14, 16],
+  }}]);
+  const html = renderToStaticMarkup(<ClickHouseHealth snapshot={snapshot} />);
+  expect(html).toContain("Shared node health · shared-a");
+  expect(html).toContain("from 8 to 16 over five minutes");
 });

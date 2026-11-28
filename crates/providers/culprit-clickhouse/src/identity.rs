@@ -11,6 +11,8 @@ pub(crate) struct Identity {
     pub node: String,
     pub database: String,
     database_uuid: String,
+    pub server_uuid: String,
+    pub uptime_s: u32,
     version: String,
     observed_at: String,
 }
@@ -35,6 +37,15 @@ impl Identity {
         id.incarnation =
             (self.database_uuid != "00000000-0000-0000-0000-000000000000").then(|| self.database_uuid.clone());
         id
+    }
+    pub fn node_identity(&self) -> culprit_core::telemetry::SharedResourceIdentity {
+        use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+        SharedResourceIdentity {
+            engine: Engine::Clickhouse,
+            kind: SharedResourceKind::Node,
+            namespace: NativeIdentity::new("clickhouse-server"),
+            native: NativeIdentity::new(&self.server_uuid).qualified("node", &self.node),
+        }
     }
     pub fn server(&self) -> ServerInfo {
         ServerInfo {

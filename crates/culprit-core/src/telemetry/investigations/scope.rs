@@ -6,6 +6,7 @@ use super::*;
 #[ts(export)]
 pub enum RecipeCostScope {
     Activity(DiagnosticScope),
+    RecordedExecution(DiagnosticScope),
     NativeRead(SourceReadExecutionScope),
     SharedResource { target: SharedResourceIdentity, partition: SourcePartition, source: String },
 }
@@ -19,6 +20,7 @@ impl From<DiagnosticScope> for RecipeCostScope {
 impl RecipeCostScope {
     pub fn is_valid(&self) -> bool {
         match self {
+            Self::RecordedExecution(scope) => scope.recorded_execution_selector().is_some(),
             Self::Activity(scope) => scope.is_valid() && scope.target.database().is_some(),
             Self::NativeRead(scope) => scope.is_valid(),
             Self::SharedResource { target, partition, source } => {
@@ -40,7 +42,7 @@ impl RecipeCostScope {
 
     pub fn target(&self) -> CollectionTarget {
         match self {
-            Self::Activity(scope) => scope.target.clone(),
+            Self::Activity(scope) | Self::RecordedExecution(scope) => scope.target.clone(),
             Self::NativeRead(scope) => scope.target(),
             Self::SharedResource { target, .. } => CollectionTarget::Shared(target.clone()),
         }
@@ -48,7 +50,7 @@ impl RecipeCostScope {
 
     pub fn subject(&self) -> CollectionSubject {
         match self {
-            Self::Activity(_) => CollectionSubject::Database,
+            Self::Activity(_) | Self::RecordedExecution(_) => CollectionSubject::Database,
             Self::NativeRead(scope) => scope.subject(),
             Self::SharedResource { target, .. } => CollectionSubject::Shared { resource: target.clone() },
         }
@@ -57,13 +59,13 @@ impl RecipeCostScope {
     pub fn as_activity(&self) -> Option<&DiagnosticScope> {
         match self {
             Self::Activity(scope) => Some(scope),
-            Self::SharedResource { .. } | Self::NativeRead(_) => None,
+            Self::SharedResource { .. } | Self::NativeRead(_) | Self::RecordedExecution(_) => None,
         }
     }
 
     pub fn partition(&self) -> &SourcePartition {
         match self {
-            Self::Activity(scope) => &scope.partition,
+            Self::Activity(scope) | Self::RecordedExecution(scope) => &scope.partition,
             Self::NativeRead(scope) => scope.partition(),
             Self::SharedResource { partition, .. } => partition,
         }
@@ -71,7 +73,7 @@ impl RecipeCostScope {
 
     pub fn source(&self) -> Option<&str> {
         match self {
-            Self::Activity(scope) => Some(&scope.source),
+            Self::Activity(scope) | Self::RecordedExecution(scope) => Some(&scope.source),
             Self::NativeRead(_) => None,
             Self::SharedResource { source, .. } => Some(source),
         }
@@ -79,7 +81,7 @@ impl RecipeCostScope {
 
     pub fn native_epoch(&self) -> Option<&str> {
         match self {
-            Self::Activity(scope) => scope.native_epoch.as_deref(),
+            Self::Activity(scope) | Self::RecordedExecution(scope) => scope.native_epoch.as_deref(),
             Self::NativeRead(scope) => scope.partition().native_epoch(),
             Self::SharedResource { partition: SourcePartition::InstanceLocal { epoch, .. }, .. } => epoch.as_deref(),
             Self::SharedResource { .. } => None,
@@ -92,7 +94,7 @@ impl RecipeCostScope {
             return false;
         }
         match self {
-            Self::Activity(expected) => {
+            Self::Activity(expected) | Self::RecordedExecution(expected) => {
                 DiagnosticScope::from_source(source).is_ok_and(|current| current.key().ok() == expected.key().ok())
             }
             Self::NativeRead(expected) => SourceReadExecutionScope::context_from_source(source)

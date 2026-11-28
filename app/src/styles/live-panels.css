@@ -766,3 +766,5 @@
     animation: none;
   }
 }
+
+.live-counter-detail { display: block; line-height: 1.45; font-size: var(--fs-meta); }

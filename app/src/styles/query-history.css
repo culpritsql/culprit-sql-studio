@@ -332,6 +332,16 @@ table.grid td.trendcell {
   white-space: nowrap;
 }
 
+.ch-query-sample {
+  display: block;
+  overflow: hidden;
+  margin-top: 3px;
+  color: var(--text-2);
+  font: var(--fs-meta)/1.4 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .qsum b {
   flex: none;
   font-family: var(--font);

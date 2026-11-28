@@ -29,6 +29,8 @@ pub enum ErrorDetail {
     ActualPlanExecutionPopulationUnverified,
     ActualPlanIdentityUnverified,
     ConnectionSecurity,
+    /// The workspace journal was already owned before a native read could start.
+    SourceAdmissionBusy,
     SessionActionChanged,
     CollectionStopped(crate::telemetry::CollectionStop),
     Outbox(crate::telemetry::OutboxProblem),

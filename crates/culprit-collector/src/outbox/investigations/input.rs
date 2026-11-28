@@ -500,6 +500,12 @@ impl Files {
                 };
                 self.verify_source_read_parent(focus, execution)?;
             }
+            DiagnosticFocus::RecordedExecution { focus } => {
+                let (source, row) = self.diagnostic_reference(&focus.parent)?;
+                if !intent.matches_parent_record(&source, &row) {
+                    return Err(integrity());
+                }
+            }
             _ => self.verify_focus_parent(intent.focus.activity_participant().ok_or_else(integrity)?)?,
         }
         if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution {

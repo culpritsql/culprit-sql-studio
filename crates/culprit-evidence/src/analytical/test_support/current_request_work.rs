@@ -187,6 +187,75 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
     (source, rows)
 }
 
+pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, mut original) = original(Case::Matched, "");
+    let db = culprit_core::DatabaseIdentity::server(
+        Engine::Clickhouse,
+        "db",
+        "fixture.invalid",
+        8123,
+        Some("node-a".into()),
+    );
+    source.target = db.into();
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
+    member.engine = Engine::Clickhouse;
+    member.kind = SharedResourceKind::Node;
+    source.source = "system.processes".into();
+    let SourceObservation::Activity(header) = &mut source.observation else { panic!() };
+    header.database_writable = None;
+    header.coverage.source = source.source.clone();
+    header.population = ActivityPopulation::InitialQueriesInCurrentDatabase;
+    header.scope = MeasurementScope::Node;
+    original.scope = ActivityScopeBasis::SessionDatabase;
+    original.key = clickhouse_running_actor("reader", "client-query", "75000000").unwrap();
+    original.statement_identity = clickhouse_running_statement(&original.key);
+    original.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let focus = focus_from_original(source.clone(), original);
+    let work = RequestResourceCounters {
+        elapsed_us: "30000000".into(),
+        read_bytes: "9007199254740993".into(),
+        read_rows: "32".into(),
+        written_rows: "0".into(),
+        written_bytes: "0".into(),
+        memory_bytes: Some("0".into()),
+        cpu_us: None,
+    };
+    let point = CurrentRequestWorkObservation {
+        actor: focus.original.key.clone(),
+        scope: focus.original.scope,
+        database: "db".into(),
+        statement_identity: focus.statement_identity.clone(),
+        statement: focus.original.statement.clone(),
+        observed_at: FROM.into(),
+        native: CurrentRequestWorkNative::ClickHouse {
+            work: Box::new(work),
+            interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
+        },
+    };
+    let rows = vec![TelemetryRecord::Operational(OperationalObservation {
+        source: source.source.clone(),
+        key: point.key().unwrap(),
+        fact: OperationalFact::CurrentRequestWork(Box::new(point)),
+    })];
+    source.observation = SourceObservation::CurrentRequestWork {
+        profile: CurrentRequestWorkProfile::ClickHouseProcess,
+        snapshot: StateSnapshotDescription {
+            dataset: SnapshotDataset::CurrentRequestWork,
+            observed_from: FROM.into(),
+            observed_until: UNTIL.into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(source.source.clone(), 1)],
+        },
+        result: Box::new(FocusedRequestResult {
+            focus: Some(Box::new(focus)),
+            database_writable: None,
+            binding: FocusedRequestBinding::Matched,
+            membership: FocusedRequestMembership::Observed,
+        }),
+    };
+    (source, rows)
+}
+
 fn focus_from_original(parent_source: CollectionDescription, original: ActivityObservation) -> ActivityRequestFocus {
     let recovery = Recovery::capture(
         "fixture:current-work-parent",
@@ -205,7 +274,7 @@ fn focus_from_original(parent_source: CollectionDescription, original: ActivityO
         parent: reference,
         target: parent_source.target.clone(),
         partition: parent_source.partition.clone(),
-        database_writable: Some(true),
+        database_writable: parent_source.observation.activity().unwrap().database_writable,
         source: parent_source.source.clone(),
         epoch: EPOCH.into(),
         original_observed_at: PARENT_AT.into(),
@@ -306,6 +375,7 @@ pub fn assert_current_request_work_capture(
         assert!(point.fits_source_scope(source));
         assert_eq!(&point.actor, result.expected_actor().unwrap());
         match &point.native {
+            CurrentRequestWorkNative::ClickHouse { work, .. } => assert!(work.is_valid()),
             CurrentRequestWorkNative::Mysql { work } => {
                 assert_eq!(work.rows_examined.as_deref(), Some("9007199254740993"));
                 assert_eq!(work.created_tmp_disk_tables.as_deref(), Some("0"));

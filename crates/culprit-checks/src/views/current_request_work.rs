@@ -3,6 +3,7 @@ use culprit_core::{
     CurrentRequestWorkEntry, CurrentRequestWorkReport, Error, Metric, Result, format, key, t, telemetry::*,
 };
 
+mod clickhouse;
 mod mssql;
 mod postgres;
 
@@ -79,6 +80,7 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
         _ => match snapshot.result.membership {
             FocusedRequestMembership::Unavailable => t!("view.current_request_work.summary.unavailable"),
             FocusedRequestMembership::NotObserved => match snapshot.profile {
+                CurrentRequestWorkProfile::ClickHouseProcess => t!("view.current_request_work.clickhouse.absent"),
                 CurrentRequestWorkProfile::MysqlStatementEvent => t!("view.current_request_work.summary.not_observed"),
                 CurrentRequestWorkProfile::PostgresCopy => t!("view.current_request_work.copy.summary.not_observed"),
                 CurrentRequestWorkProfile::MssqlRequest => t!("view.current_request_work.mssql.not_observed"),
@@ -97,6 +99,7 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
 
 fn entry(row: &CurrentRequestWorkObservation) -> Result<CurrentRequestWorkEntry> {
     let details = match &row.native {
+        CurrentRequestWorkNative::ClickHouse { work, .. } => clickhouse::details(work),
         CurrentRequestWorkNative::Mysql { work } => mysql_details(work),
         CurrentRequestWorkNative::PostgresCopy { progress } => postgres::details(progress),
         CurrentRequestWorkNative::Mssql { work } => mssql::details(work),
@@ -109,7 +112,12 @@ fn entry(row: &CurrentRequestWorkObservation) -> Result<CurrentRequestWorkEntry>
         scope: row.scope,
         statement_identity: row.statement_identity.clone(),
         statement: row.statement.clone(),
-        title: t!("view.current_request_work.entry.title", session = &row.actor.session.id),
+        title: match (&row.native, &row.actor.request) {
+            (CurrentRequestWorkNative::ClickHouse { .. }, Some(request)) => {
+                t!("view.current_request_work.clickhouse.query", request = &request.id)
+            }
+            _ => t!("view.current_request_work.entry.title", session = &row.actor.session.id),
+        },
         explanation: details.explanation,
         metrics: details.metrics,
         investigation: details.investigation,

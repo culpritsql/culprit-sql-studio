@@ -25,7 +25,7 @@ class Server:
         )
 
     def observe(self, source, **params):
-        defaults = dict(since=self.since, until=self.until, row_limit=32, text_bytes=128, profile_events="UserTimeMicroseconds,SelectedParts")
+        defaults = dict(endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128, profile_events="UserTimeMicroseconds,SelectedParts")
         sql = (SQL / f"{source}.sql").read_text()
         args = [f"--param_{key}={value}" for key, value in (defaults | params).items()]
         reply = self.run(sql + " FORMAT JSONEachRow", "--database=orders", *args, check=False)
@@ -62,24 +62,101 @@ def server(image, http):
         subprocess.run(["docker", "rm", "-fv", container], check=True, stdout=subprocess.DEVNULL)
 
 
-def verify_cli(cli, port, password):
+def verify_cli(cli, port, password, db):
     with tempfile.TemporaryDirectory(prefix="culprit-clickhouse-") as directory:
         workspace = Path(directory)
         env = os.environ | {"CULPRIT_HOME": str(workspace / "workspace"), "CULPRIT_SOURCE_PASSWORD": password}
 
-        def run(*args):
-            result = subprocess.run([cli, *args, "--json"], env=env,capture_output=True,text=True,timeout=50)
+        def run(*args, timeout=50):
+            result = subprocess.run([cli, *args, "--json"], env=env,capture_output=True,text=True,timeout=timeout)
             if result.returncode:
-                raise RuntimeError(f"Culprit {args[0]} failed: {result.stderr}")
+                raise RuntimeError(f"Culprit {args[0]} failed: {result.stderr or result.stdout[-1200:]}")
             return result.stdout
 
-        run("conn", "add", "source", "--url", f"clickhouse://source_reader@127.0.0.1:{port}/orders?sslmode=disable",
+        run("conn", "add", "source", "--url", f"clickhouse://source_reader@127.0.0.1:{port}/orders?sslmode=disable&culprit_endpoints=checkout",
             "--password-env", "CULPRIT_SOURCE_PASSWORD")
-        scan = run("scan","source")
+        scan = run("scan","source","--full")
+        work = json.loads(scan)["snapshot"]["workload"]
+        samples = [sample for query in work["queries"] for sample in query["costs"]["clickhouse"]["examples"]]
+        assert any(sample.get("endpoint") == "checkout" and "orders.events" in sample["tables"] for sample in samples)
         assert "clickhouse-health" in scan and "TOO_MANY_PARTS" in scan
         run("collect","outbox","init",str(workspace / "outbox"))
         capture = run("collect","once","source","--collection","operational","--outbox",str(workspace / "outbox"))
-        assert "clickhouse-system-tables-v1" in capture or "operational" in capture, capture[:300]
+        assert "clickhouse-system-tables-v3" in capture or "operational" in capture, capture[:300]
+        verify_fleet_pair(run, workspace, {"kind": "snapshot", "dataset": "operational"}, "clickhouse.recorded-execution")
+        verify_live_followup(db, password, run, workspace)
+        verify_node_capture(run, workspace)
+
+
+def verify_fleet_pair(run, workspace, collection, expected):
+    inventory = workspace / "fleet.json"
+    schedule = {"id": "baseline", "every_seconds": 3600, "jitter_seconds": 0, "collection": collection}
+    target = {"id": "orders", "connection": "source", "subject": {"kind": "database"}, "shard": "one",
+              "admission_group": "node", "schedules": [schedule]}
+    inventory.write_text(json.dumps({"targets": [target]}))
+    output = run("collect", "fleet", "--inventory", str(inventory), "--shard", "one",
+                 "--state", str(workspace / expected), "--outbox", str(workspace / "outbox"),
+                 "--max-work", "2", timeout=120)
+    events = [json.loads(line) for line in output.splitlines()]
+    assert [event["schedule"] for event in events] == ["baseline", expected], events
+    assert all(event["capture"] and not event["error_code"] for event in events), events
+    return workspace / "outbox" / "captures" / events[-1]["capture"]["observation_id"]
+
+
+@contextmanager
+def running_query(db, password, age_seconds):
+    query_id = "smoke-running"
+    client = subprocess.Popen(
+        ["docker", "exec", db.container, "clickhouse-client", "--user=source_reader", f"--password={password}",
+         "--database=orders", f"--query_id={query_id}", "--query",
+         "SELECT sleepEachRow(0.25) FROM numbers(600) SETTINGS max_block_size=1 FORMAT Null"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        for _ in range(age_seconds + 20):
+            if client.poll() is not None:
+                raise AssertionError(client.stderr.read())
+            if db.run(f"SELECT count() FROM system.processes WHERE query_id='{query_id}' AND elapsed >= {age_seconds}").stdout.strip() == "1":
+                break
+            time.sleep(1)
+        else:
+            raise AssertionError("the test query did not reach its observation age")
+        yield query_id
+    finally:
+        db.run(f"KILL QUERY WHERE query_id='{query_id}' SYNC", check=False)
+        client.communicate(timeout=15)
+
+
+def verify_live_followup(db, password, run, workspace):
+    selection = workspace / "focus.json"
+    with running_query(db, password, 31) as query_id:
+        activity = {"kind": "activity", "policy": {"running_after_ms": 1000, "blocked_after_ms": 1000}}
+        capture = verify_fleet_pair(run, workspace, activity, "clickhouse.current-request-work")
+        rows = [json.loads(line) for line in (capture / "operations.ndjson").read_text().splitlines()]
+        assert len(rows) == 1
+        point = rows[0]["record"]["data"]["fact"]["data"]
+        assert point["actor"]["request"]["id"] == query_id and int(point["native"]["work"]["read_rows"]) > 0
+        manifest = json.loads((capture / "manifest.json").read_text())
+        selection.write_text(json.dumps(manifest["request"]["selection"]))
+
+    def binding():
+        result = json.loads(run("collect", "once", "source", "--selection", str(selection), "--outbox", str(workspace / "outbox")))
+        return result["description"]["observation"]["data"]["result"]["binding"]
+
+    assert binding() == "participant-missing"
+    with running_query(db, password, 0):
+        assert binding() == "participant-changed"
+
+
+def verify_node_capture(run, workspace):
+    resources = json.loads(run("collect", "resources", "source", "--kind", "node"))
+    assert len(resources) == 1 and resources[0]["identity"]["kind"] == "node"
+    node_resource = workspace / "node.json"
+    node_resource.write_text(json.dumps(resources[0]["identity"]))
+    captured = json.loads(run("collect", "once", "source", "--collection", "operational", "--resource",
+                              str(node_resource), "--outbox", str(workspace / "outbox")))
+    assert captured["description"]["target"]["identity"] == resources[0]["identity"]
+
 
 def record_faults(db):
     limited = db.run("SELECT n, count() FROM orders.events GROUP BY n SETTINGS max_rows_to_group_by=1, group_by_overflow_mode='throw'", "--query_id=bounded-group", check=False)
@@ -96,6 +173,33 @@ def record_faults(db):
     raise AssertionError("the test mutation did not record a failed part")
 
 
+def verify_distributed_regression(db):
+    db.run("CREATE TABLE orders.distributed_events AS orders.events ENGINE=Distributed('default', 'orders', 'events')")
+    def batch(delay):
+        for _ in range(5):
+            db.run(f"SELECT sleep({delay}), max(n) FROM orders.distributed_events", "--database=orders", "--prefer_localhost_replica=0")
+    batch(0.01)
+    upper = db.run("SELECT toString(now64(6, 'UTC') + INTERVAL 15 MINUTE)").stdout.strip()
+    batch(1.2)
+    db.run("SYSTEM FLUSH LOGS")
+    rows = db.observe("distributed_regressions", until=upper, min_runs=5, factor=2, delta_ms=1000)
+    assert any(int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["example"][0] for row in rows), rows
+
+
+def record_investigation_inputs(db):
+    db.run("CREATE TABLE orders.view_input(v String) ENGINE=MergeTree ORDER BY tuple()")
+    db.run("CREATE MATERIALIZED VIEW orders.mv ENGINE=MergeTree ORDER BY n AS SELECT toUInt64(v) AS n FROM orders.view_input")
+    failed = db.run("INSERT INTO orders.view_input VALUES ('invalid')", "--query_id=view-failure", "--async_insert=0", "--log_query_views=1", check=False)
+    assert failed.returncode
+    db.run("CREATE MATERIALIZED VIEW orders.slow_mv ENGINE=MergeTree ORDER BY tuple() AS SELECT v, sleepEachRow(1.1) AS delay FROM orders.view_input")
+    db.run("INSERT INTO orders.view_input VALUES ('42')", "--query_id=view-slow", "--async_insert=0", "--log_query_views=1")
+    db.run("SELECT max(n) FROM remote('127.0.0.1', 'orders', 'events')", "--database=orders", "--prefer_localhost_replica=0", "--query_id=distributed-read")
+    metrics = db.run("SELECT count() FROM system.settings WHERE name='query_metric_log_interval'").stdout.strip() == "1"
+    if metrics:
+        db.run("SELECT sleep(0.8), sum(n) FROM orders.events", "--query_id=sample-memory", "--query_metric_log_interval=100")
+    return metrics
+
+
 def verify(image, provider_test, cli):
     with server(image, bool(provider_test or cli)) as db:
         db.run("CREATE DATABASE orders")
@@ -107,20 +211,39 @@ def verify(image, provider_test, cli):
         refused = db.run("INSERT INTO orders.events VALUES (7)", "--query_id=refused", check=False)
         assert "TOO_MANY_PARTS" in refused.stderr, refused.stderr
         for value in (1, 2):
-            db.run(f"SELECT sum(n) FROM orders.events WHERE n > {value}")
+            db.run(f"SELECT sum(n) FROM orders.events WHERE n > {value}", "--log_comment=checkout")
         db.run("SELECT countIf(toString(n) = 'fixture-private-value') FROM orders.events")
         db.run("/* culprit */ SELECT avg(n) FROM orders.events", "--query_id=probe-self")
         db.run("CREATE TABLE orders.async_events(n UInt64) ENGINE=MergeTree ORDER BY n")
         db.run("INSERT INTO orders.async_events SETTINGS async_insert=1,wait_for_async_insert=1 VALUES (2)")
         record_faults(db)
+        metrics = record_investigation_inputs(db)
         db.run("SYSTEM FLUSH LOGS")
         db.until = db.run("SELECT toString(now64(6, 'UTC'))").stdout.strip()
         assert db.observe("identity")[0]["database"] == "orders"
+        views = db.observe("view_events", slow_ms=1000)
+        assert any(row["view_name"] == "orders.mv" and row["initial_query_id"] == "view-failure" and int(row["exception_code"]) > 0 for row in views), views
+        assert any(row["view_name"] == "orders.slow_mv" and row["initial_query_id"] == "view-slow" and int(row["view_duration_ms"]) >= 1000 and row["outcome"] == "QueryFinish" for row in views), views
+        workers = db.observe("worker_executions")
+        initial = db.run("SELECT toUnixTimestamp64Micro(query_start_time_microseconds) FROM system.query_log WHERE is_initial_query AND type='QueryFinish' AND query_id='distributed-read'").stdout.strip()
+        assert any(row["initial_query_id"] == "distributed-read" and int(row["initial_started_us"]) == int(initial) for row in workers), workers
+        if metrics:
+            node = db.run("SELECT hostName()").stdout.strip()
+            samples = db.observe("query_samples", node=node, query_id="sample-memory")
+            assert samples and all(int(row["peak_memory_usage"]) >= int(row["memory_usage"]) for row in samples), samples
+            assert not db.observe("query_samples", node=node, query_id="unknown-request")
         parts = db.observe("active_parts")
         assert any(row["table"] == "events" and int(row["active_parts"]) == 3 for row in parts)
         queries = db.observe("workload")
         assert any(int(q["executions"]) == 2 and "SELECT sum(n)" in q["sample_sql"] for q in queries)
         assert all("/* culprit */" not in q["sample_sql"] for q in queries)
+        family = next(row for row in queries if "SELECT sum(n)" in row["sample_sql"])
+        assert int(family["latency_samples"]) == 2 and family["p95_ms"] is not None
+        assert family["examples"] and all(sample[-1] is None for sample in family["examples"])
+        labeled = next(row for row in db.observe("workload", endpoint_labels="checkout") if "SELECT sum(n)" in row["sample_sql"])
+        assert all(sample[-1] == "checkout" for sample in labeled["examples"])
+        for name in ["node_minutes", "activity_minutes", "part_minutes", "disk_space"]:
+            db.observe(name)
         failed = db.observe("failures")
         rejection = next(row for row in failed if row["query_id"] == "refused")
         assert rejection["exception_name"] == "TOO_MANY_PARTS"
@@ -148,10 +271,11 @@ def verify(image, provider_test, cli):
             port = subprocess.check_output(["docker", "port", db.container, "8123/tcp"], text=True).strip().rsplit(":", 1)[1]
             env = os.environ | {"CULPRIT_TEST_CLICKHOUSE_PORT": port, "CULPRIT_TEST_CLICKHOUSE_PASSWORD": password}
             if cli:
-                verify_cli(cli,port,password)
+                verify_cli(cli,port,password,db)
             if provider_test:
                 subprocess.run([provider_test, "--ignored", "--exact", "tests::disposable_http_source", "--nocapture"], env=env, check=True)
-        print(f"{image}: query families, rejected insert, failed mutation, async insert failure and result limit passed", flush=True)
+        verify_distributed_regression(db)
+        print(f"{image}: native workload, bounded follow-up, materialized view failure, worker chain and distributed regression passed", flush=True)
 
 
 if __name__ == "__main__":

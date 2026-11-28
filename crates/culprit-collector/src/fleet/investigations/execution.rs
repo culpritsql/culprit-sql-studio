@@ -123,8 +123,10 @@ impl Investigations {
         }
         let attempt = admitted.attempt()?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
         let result = if manifest.status == CollectionStatus::Complete
-            && matches!(ready.intent.focus, DiagnosticFocus::SourceRead { .. })
-        {
+            && matches!(
+                ready.intent.focus,
+                DiagnosticFocus::SourceRead { .. } | DiagnosticFocus::RecordedExecution { .. }
+            ) {
             let source = manifest.description.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
             if !super::queue::result_matches_intent(source, manifest.investigation.as_ref(), &ready.intent)? {
                 return Err(DeliveryProblem::Integrity.error());
@@ -314,8 +316,26 @@ async fn record_attempt(
     source_work: SourceWorkState,
     outcome: DiagnosticInvestigationOutcome,
 ) -> Result<()> {
+    let outcome = match outcome {
+        DiagnosticInvestigationOutcome::Stopped {
+            issue: DiagnosticAnalysisIssue::SourceUnavailable { stopped: Some(CollectionStop::RetentionGap), .. },
+        } if matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. }) => {
+            DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::NativeContextGone }
+        }
+        outcome => outcome,
+    };
     let (status, issue) = match &outcome {
+        DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::NativeContextGone }
+            if matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. }) =>
+        {
+            (DiagnosticAnalysisStatus::Unresolved, Some(DiagnosticAnalysisIssue::NativeContextGone))
+        }
         DiagnosticInvestigationOutcome::Stopped { issue } => (DiagnosticAnalysisStatus::Deferred, Some(issue.clone())),
+        DiagnosticInvestigationOutcome::Captured { .. }
+            if matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. }) =>
+        {
+            (DiagnosticAnalysisStatus::Analyzed, None)
+        }
         _ => (DiagnosticAnalysisStatus::Collecting, None),
     };
     let event = DiagnosticInvestigationEvent { intent: Box::new(intent.clone()), attempt, source_work, outcome };

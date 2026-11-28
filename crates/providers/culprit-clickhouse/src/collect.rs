@@ -36,6 +36,11 @@ pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &Sn
         }
         provider.require_settled()?;
     }
+    operations.clickhouse.extend(culprit_core::telemetry::ClickHouseNodePressure::latest(
+        &operations.clickhouse,
+        taken.timestamp(),
+        identity.uptime_s,
+    ));
     let target = identity.target(&provider.host, provider.port);
     if Identity::read(&client).await?.target(&provider.host, provider.port) != target {
         return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());

@@ -345,7 +345,7 @@ fn question_label(signal: &DiagnosticSignal) -> String {
     }
     let kind = match signal {
         DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::ClickHouse { incident },
+            condition: DiagnosticOriginalCondition::ClickHouse { incident, .. },
             ..
         } => return incident.followup(),
         DiagnosticSignal::WorkerStarvation { .. }

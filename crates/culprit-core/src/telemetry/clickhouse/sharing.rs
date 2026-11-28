@@ -9,12 +9,38 @@ impl ClickHouseObservation {
             }
         }
         let node = match self {
+            Self::NodePressure(row) => &mut row.node,
+            Self::NodeMinute(row) => &mut row.node,
+            Self::ActivityMinute(row) => &mut row.node,
+            Self::PartsMinute(row) => &mut row.node,
+            Self::DiskSpace(row) => {
+                mask(&mut row.disk, opaque);
+                &mut row.node
+            }
+            Self::DistributedRegression(row) => {
+                mask(&mut row.example.0, opaque);
+                &mut row.node
+            }
+            Self::QuerySample(row) => {
+                mask(&mut row.query_id, opaque);
+                &mut row.node
+            }
+            Self::ViewEvent(row) => {
+                mask(&mut row.initial_query_id, opaque);
+                &mut row.node
+            }
+            Self::WorkerExecution(row) => {
+                mask(&mut row.query_id, opaque);
+                mask(&mut row.initial_query_id, opaque);
+                &mut row.node
+            }
             Self::Failure(row) => {
                 mask(&mut row.query_id, opaque);
                 mask(&mut row.initial_query_id, opaque);
                 &mut row.node
             }
             Self::Execution(row) => {
+                row.endpoint = None;
                 mask(&mut row.focus.query_id, opaque);
                 &mut row.focus.node
             }
@@ -26,6 +52,9 @@ impl ClickHouseObservation {
             }
             Self::QueryFamily(row) => {
                 row.redact_statement();
+                if let Some(resources) = &mut row.resources {
+                    resources.redact_examples(opaque);
+                }
                 &mut row.node
             }
             Self::Parts(row) => {

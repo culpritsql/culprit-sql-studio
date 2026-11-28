@@ -63,6 +63,7 @@ fn storage_status_uses_file_identity_instead_of_ids_or_display_text() {
 
 fn session(id: &str, state: &str) -> Session {
     Session {
+        resource_usage: None,
         progress_eligible: None,
         sql_context: None,
         activity_key: None,

@@ -296,9 +296,23 @@ impl WindowSchemaCatalog {
     }
 }
 
+/// Each selected original stands on its own acquisition clock. Its family totals can overlap another original.
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(export)]
+pub struct WindowClickHouseCapture {
+    pub original: DiagnosticCaptureRef,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub read_complete: bool,
+    pub sources: Vec<crate::telemetry::StateSourceCoverage>,
+    pub observations: Vec<crate::telemetry::ClickHouseObservation>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]
 pub struct WindowTelemetry {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clickhouse: Vec<WindowClickHouseCapture>,
     pub resources: Vec<WindowResourceCapture>,
     pub wait_intervals: Vec<WindowWaitInterval>,
     pub activity: Vec<WindowActivityPoint>,
@@ -323,7 +337,8 @@ pub struct WindowTelemetry {
 
 impl WindowTelemetry {
     pub fn is_empty(&self) -> bool {
-        self.resources.is_empty()
+        self.clickhouse.is_empty()
+            && self.resources.is_empty()
             && self.wait_intervals.is_empty()
             && self.activity.is_empty()
             && self.deadlocks.is_empty()

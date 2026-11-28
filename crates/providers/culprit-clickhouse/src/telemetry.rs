@@ -1,5 +1,7 @@
 //! Freeze a bounded operational snapshot before publishing pages. The exporter receives native typed facts.
+mod activity;
 mod followup;
+mod node;
 use crate::{
     ClickHouseProvider,
     client::Client,
@@ -11,13 +13,16 @@ use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, message, telemetr
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 
 const HISTORY_MINUTES: u32 = 15;
+// Initial identity, post-read identity and the final source verification.
+const IDENTITY_READS: u32 = 3;
+
 const MAX_ROWS_PER_SOURCE: u32 = 128;
 const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(SnapshotDataset::Operational);
 
 pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
     let mut baseline = RecipeDescriptor {
         id: "clickhouse.operational".into(),
-        version: 1,
+        version: 3,
         purpose: RecipePurpose::Baseline,
         selector: RecipeSelector::Collection(COLLECTION),
         subjects: vec![RecipeSubject::Database],
@@ -27,14 +32,22 @@ pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
         },
         admission: RecipeAdmission::Unqualified,
     };
-    let followup = RecipeDescriptor {
-        id: "clickhouse.investigate-execution".into(),
+    let mut followup = RecipeDescriptor {
+        id: "clickhouse.recorded-execution".into(),
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::ClickHouseInvestigation,
+        budget: CollectionBudget {
+            max_queries: IDENTITY_READS + 3,
+            max_snapshot_rows: 1 + 2 * MAX_ROWS_PER_SOURCE,
+            ..baseline.budget.clone()
+        },
         ..baseline.clone()
     };
-    baseline.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::baseline_policy(&baseline)));
-    vec![baseline, followup]
+    baseline.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&baseline)));
+    followup.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&followup)));
+    let activity = activity::recipe(RecipePurpose::Baseline);
+    let current = activity::recipe(RecipePurpose::Investigation);
+    vec![baseline, followup, activity, current, node::recipe()]
 }
 
 pub(crate) fn source(
@@ -43,15 +56,13 @@ pub(crate) fn source(
     profile: Option<&SourceProfileAdmission>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
-    if !telemetry_recipes().iter().any(|r| r.selector.matches(request))
-        || !RecipeSubject::Database.accepts(&request.subject)
-    {
+    if !telemetry_recipes().iter().any(|r| r.accepts(request)) {
         return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));
     }
     // Identity at both ends of capture plus final recheck all count against the native query budget.
     let required = match &request.selection {
-        CollectionSelection::ClickHouseInvestigation { focus } => 4 + u32::from(focus.table.is_some()),
-        _ => Read::ALL.len() as u32 + 4,
+        CollectionSelection::ClickHouseInvestigation { focus } => followup::required_queries(focus),
+        _ => IDENTITY_READS + 1,
     };
     if request.budget.max_queries < required {
         return Err(CollectionStop::QueryLimit.error());
@@ -100,6 +111,9 @@ impl Captured {
         }
         Ok(())
     }
+    fn skipped(&mut self, source: &str, stop: CollectionStop) {
+        self.sources.push(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)));
+    }
     fn unavailable(&mut self, client: &Client, source: &str, error: Error) -> Result<()> {
         if client.shutdown() == SourceShutdown::Unconfirmed
             || !matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported)
@@ -112,11 +126,17 @@ impl Captured {
     }
 }
 impl Reader {
-    async fn baseline(&mut self, owner: &Identity, window: &Window, row_limit: u32) -> Result<Captured> {
+    async fn baseline(&mut self, owner: &Identity, window: &Window, budget: &CollectionBudget) -> Result<Captured> {
         let mut out = Captured::default();
+        let row_limit = budget.max_snapshot_rows;
+        let available_reads = Read::ALL.len().min((budget.max_queries - IDENTITY_READS - 1) as usize);
         for (index, &read) in Read::ALL.iter().enumerate() {
+            if index >= available_reads {
+                out.skipped(read.source().name, CollectionStop::QueryLimit);
+                continue;
+            }
             let remaining = row_limit.saturating_sub(out.records.len() as u32);
-            let limit = MAX_ROWS_PER_SOURCE.min(remaining / (Read::ALL.len() + 1 - index) as u32);
+            let limit = MAX_ROWS_PER_SOURCE.min(remaining / (available_reads + 1 - index) as u32);
             let source = read.source().name;
             self.queries += 1;
             match read.capture(&self.client, owner, window, limit).await {
@@ -144,13 +164,20 @@ impl ObservationReader for Reader {
             return Err(CollectionStop::SourceChanged.error());
         }
 
+        if let CollectionSubject::Shared { resource } = &request.subject {
+            return self.node_health(&owner, resource, &request.budget).await;
+        }
+        if matches!(&request.selection, CollectionSelection::Activity | CollectionSelection::CurrentRequestWork { .. })
+        {
+            return self.activity_capture(&owner, request).await;
+        }
         let started = owner.clock()?;
         let window = Window::ending(started, HISTORY_MINUTES)?;
         let Captured { records, sources } = match &request.selection {
             CollectionSelection::ClickHouseInvestigation { focus } => {
-                self.followup(focus, &target, request.budget.max_snapshot_rows).await?
+                self.followup(focus, &target, &request.budget).await?
             }
-            _ => self.baseline(&owner, &window, request.budget.max_snapshot_rows).await?,
+            _ => self.baseline(&owner, &window, &request.budget).await?,
         };
         let after = self.owner().await?;
         if after.target(&self.host, self.port) != target {
@@ -181,9 +208,15 @@ impl ObservationReader for Reader {
             records,
         })
     }
-    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
-        let owner = self.owner().await?.target(&self.host, self.port);
-        Ok(self.identity.as_ref() == Some(&owner))
+    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
+        let owner = self.owner().await?;
+        if self.identity.as_ref() != Some(&owner.target(&self.host, self.port)) {
+            return Ok(false);
+        }
+        match &description.partition {
+            SourcePartition::Target => Ok(true),
+            scoped => activity::verifies_partition(&owner, scoped),
+        }
     }
     fn query_count(&self) -> u32 {
         self.queries

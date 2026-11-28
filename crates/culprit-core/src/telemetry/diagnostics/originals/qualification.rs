@@ -117,8 +117,13 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
     let snapshot = source.observation.snapshot().ok_or(Issue::UnsupportedSource)?;
     let kind = match snapshot.dataset {
         SnapshotDataset::Operational
-            if source.target.engine() == crate::Engine::Clickhouse
-                && source.source == CLICKHOUSE_OPERATIONAL_SOURCE =>
+            if (matches!(source.observation, SourceObservation::Snapshot(_))
+                || (matches!(
+                    source.source.as_str(),
+                    "clickhouse-system-tables-v1" | "clickhouse-system-tables-v2"
+                ) && matches!(source.observation, SourceObservation::ClickHouseInvestigation { .. })))
+                && source.target.engine() == crate::Engine::Clickhouse
+                && is_clickhouse_operational_source(&source.source) =>
         {
             DiagnosticSourceKind::ClickHouseOperational
         }
@@ -144,8 +149,14 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         return Err(Issue::InvalidSource);
     }
     match (&source.target, kind) {
+        (CollectionTarget::Shared(owner), DiagnosticSourceKind::ClickHouseOperational)
+            if source.source == CLICKHOUSE_NODE_SOURCE
+                && owner.kind == SharedResourceKind::Node
+                && matches!(&source.partition, SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} if member==owner) =>
+            {}
         (CollectionTarget::Database(db), DiagnosticSourceKind::ClickHouseOperational)
-            if source.partition == SourcePartition::Target
+            if source.source != CLICKHOUSE_NODE_SOURCE
+                && source.partition == SourcePartition::Target
                 && db.incarnation.is_some()
                 && matches!(&db.location,crate::DatabaseLocation::Server {instance:Some(node),..} if valid_key(node)) =>
             {}

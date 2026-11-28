@@ -162,6 +162,7 @@ impl Journal {
         let owner = durable_fs::own_file(&root.join(LOCK_FILE)).map_err(|error| match error {
             durable_fs::OwnershipError::Contended => {
                 Error::new(ErrorCode::QueryFailed, culprit_core::t!("collection.admission.busy"))
+                    .with_detail(culprit_core::ErrorDetail::SourceAdmissionBusy)
             }
             _ => storage(),
         })?;

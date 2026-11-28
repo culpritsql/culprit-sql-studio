@@ -527,7 +527,7 @@ pub(super) fn original_observation(original: &dyn OriginalProjection, position: 
         SnapshotDataset::Cleanup => cleanup_observation(original, position),
         SnapshotDataset::MemoryFailures => memory_failure_observation(original, position),
         SnapshotDataset::NativeFailures => native_failure_observation(original, position),
-        SnapshotDataset::Operational if original.source().source == CLICKHOUSE_OPERATIONAL_SOURCE => {
+        SnapshotDataset::Operational if is_clickhouse_operational_source(&original.source().source) => {
             clickhouse::explain(original, position)
         }
         _ => Ok(Explanation::default()),

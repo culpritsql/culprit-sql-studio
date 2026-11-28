@@ -2,9 +2,10 @@
 import type { ActivityKey } from "./ActivityKey";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
 import type { SessionActionTarget } from "./SessionActionTarget";
+import type { SessionResourceUsage } from "./SessionResourceUsage";
 import type { SessionStatementContext } from "./SessionStatementContext";
 
-export type Session = { 
+export type Session = { resource_usage?: SessionResourceUsage, 
 /**
  * Presentation eligibility derived from this response's exact Activity row. None means that metadata was
  * not acquired. This neither authorizes native work nor binds a later progress point to this session.

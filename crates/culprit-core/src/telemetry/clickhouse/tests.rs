@@ -112,3 +112,122 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     source.observation = SourceObservation::Snapshot(window);
     assert!(!fits(event, &source));
 }
+
+#[test]
+fn recurring_faults_keep_distinct_requests_and_separate_unrelated_families() {
+    let first = failed_insert();
+    let mut second = first.clone();
+    second.query_id = "second-insert".into();
+    let first = ClickHouseObservation::Failure(first);
+    let second_point = ClickHouseObservation::Failure(second.clone());
+    assert_ne!(first.identity(), second_point.identity());
+    assert_eq!(first.incident_subject(), second_point.incident_subject());
+    second.family = "12".into();
+    assert_ne!(first.incident_subject(), ClickHouseObservation::Failure(second).incident_subject());
+}
+#[test]
+fn partial_cpu_coverage_does_not_report_a_family_total() {
+    let work = ClickHouseQueryResources { cpu_samples: 1, total_cpu_us: 2500, ..Default::default() };
+    assert_eq!(work.cpu_ms(2), None);
+    assert_eq!(work.cpu_ms(1), Some(2.5));
+}
+
+#[test]
+fn failed_flush_reconciles_client_and_buffer_records_only_with_a_unique_execution() {
+    let base = failed_insert();
+    let mut flush = base.clone();
+    flush.query_id = "flush-1".into();
+    flush.tables = vec![format!("{}.events", base.database)];
+    let make_attempt = |node: &str| {
+        ClickHouseObservation::AsyncInsert(ClickHouseAsyncInsert {
+            node: node.into(),
+            database: base.database.clone(),
+            table: "events".into(),
+            query_id: "client-1".into(),
+            flush_query_id: Some("flush-1".into()),
+            status: "FlushError".into(),
+            queued_us: base.started_us,
+            flushed_us: Some(base.ended_us),
+            bytes: 8,
+        })
+    };
+    let attempt = make_attempt(&base.node);
+    let foreign = make_attempt("other-node");
+    let mut client = flush.clone();
+    client.query_id = "client-1".into();
+    let flush = ClickHouseObservation::Failure(flush);
+    let client = ClickHouseObservation::Failure(client);
+    let links = ClickHouseInsertFailures::from_capture([&client, &flush, &attempt, &foreign].into_iter());
+    assert!(links.is_represented(&attempt));
+    assert!(links.is_represented(&client));
+    assert!(!links.is_represented(&flush));
+    assert!(!links.is_represented(&foreign));
+    let ambiguous = ClickHouseInsertFailures::from_capture([&flush, &flush, &attempt].into_iter());
+    assert!(!ambiguous.is_represented(&attempt));
+}
+
+#[test]
+fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grade_a_database() {
+    let observed = 1_735_690_200;
+    let first = observed - 300;
+    let sample = |i: i64| {
+        ClickHouseObservation::NodeMinute(ClickHouseNodeMinute {
+            node: "node-a".into(),
+            database: "db".into(),
+            minute: first + 60 * i,
+            quota_cpu_fraction: Some(0.91),
+            host_cpu_fraction: None,
+            resident_bytes: None,
+            cgroup_headroom_bytes: Some(4.),
+            host_available_bytes: None,
+            replica_queue: Some(500.),
+            queued_merges: Some(8. + i as f64 * 2.),
+            cgroup_memory_limit_bytes: Some(100.),
+        })
+    };
+    let rows: Vec<_> = (0..5).rev().map(sample).collect();
+    let warnings = ClickHouseNodePressure::latest(&rows, observed, 600);
+    assert_eq!(warnings.len(), 3);
+    assert!(ClickHouseNodePressure::latest(&rows[1..], observed, 600).is_empty());
+    assert!(ClickHouseNodePressure::latest(&rows, observed, 200).is_empty());
+    let mut interrupted = rows.clone();
+    let ClickHouseObservation::NodeMinute(row) = &mut interrupted[2] else { panic!() };
+    row.quota_cpu_fraction = None;
+    row.cgroup_memory_limit_bytes = None;
+    row.queued_merges = Some(1.);
+    assert!(ClickHouseNodePressure::latest(&interrupted, observed, 600).is_empty());
+    let node = SharedResourceIdentity {
+        engine: crate::Engine::Clickhouse,
+        kind: SharedResourceKind::Node,
+        namespace: NativeIdentity::new("clickhouse-server"),
+        native: NativeIdentity::new("e49222eb-6ca6-4d56-b2d7-450133305c8a").qualified("node", "node-a"),
+    };
+    let at = DateTime::<Utc>::from_timestamp(observed, 0).unwrap().to_rfc3339();
+    let mut source = CollectionDescription {
+        target: CollectionTarget::Shared(node.clone()),
+        partition: SourcePartition::InstanceLocal { member: Some(node), epoch: Some("boot".into()) },
+        source: CLICKHOUSE_NODE_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: at.clone(),
+            observed_until: at,
+            records: 3,
+            sources: vec![StateSourceCoverage::collected("system.asynchronous_metric_log".into(), 3)],
+        }),
+    };
+    for point in &warnings {
+        assert!(point.is_valid() && point.fits_source(&source));
+        let record = TelemetryRecord::Operational(OperationalObservation {
+            source: point.source_name().into(),
+            key: point.identity().key().unwrap(),
+            fact: OperationalFact::ClickHouse(Box::new(point.clone())),
+        });
+        assert!(
+            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse {incident,subject:Some(_)} ) if incident.is_shared_node())
+        );
+    }
+    assert_eq!(DiagnosticScope::from_source(&source).unwrap().measurement_scope, crate::MeasurementScope::Node);
+    source.partition = SourcePartition::Target;
+    assert!(warnings.iter().all(|point| !point.fits_source(&source)));
+}

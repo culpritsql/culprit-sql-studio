@@ -317,7 +317,14 @@ ClickHouse
   columns                   ClickHouse system table measurements · adds detail
   workload                  ClickHouse query log · ClickHouse query log
   system.query_log.timeline ClickHouse system table measurements · adds detail
+  system.asynchronous_metric_log ClickHouse system table measurements · adds detail
+  system.metric_log         ClickHouse system table measurements · adds detail
+  system.disks              ClickHouse system table measurements · adds detail
+  system.part_log.minutes   ClickHouse system table measurements · adds detail
   system.processes          Active initial queries on this node using the selected default database · Sessions and blocking
+  system.query_views_log    ClickHouse system table measurements · adds detail
+  system.query_log.workers  ClickHouse system table measurements · adds detail
+  system.query_log.distributed-regressions ClickHouse system table measurements · adds detail
   system.query_log.exceptions ClickHouse system table measurements · adds detail
   system.parts              ClickHouse system table measurements · adds detail
   system.merges             ClickHouse system table measurements · adds detail
@@ -326,6 +333,9 @@ ClickHouse
   system.replication_queue  ClickHouse system table measurements · adds detail
   system.distribution_queue ClickHouse system table measurements · adds detail
   system.asynchronous_insert_log ClickHouse system table measurements · adds detail
+  system.query_log.execution ClickHouse system table measurements · adds detail
+  system.query_metric_log   ClickHouse system table measurements · adds detail
+  system.part_log           ClickHouse system table measurements · adds detail
 $ culprit --format text deadlocks --file -
 The source returned 1 recorded deadlock graph.
 The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.

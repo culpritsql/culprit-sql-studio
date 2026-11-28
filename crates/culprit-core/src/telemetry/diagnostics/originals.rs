@@ -68,6 +68,9 @@ impl DiagnosticPopulation {
 pub enum DiagnosticOriginalCondition {
     ClickHouse {
         incident: ClickHouseIncident,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        subject: Option<String>,
     },
     MssqlOutOfMemory,
     /// Positive native worker wait/work queue only; no actor or selected-database ownership is invented.
@@ -131,9 +134,9 @@ impl DiagnosticOriginalCondition {
                     && cohort.is_valid()
                     && cohort.qualifiers.get("execution_type") == Some(&execution_type.to_string())
             }
+            Self::ClickHouse { subject, .. } => subject.as_deref().is_none_or(valid_digest),
             Self::MssqlOutOfMemory
             | Self::MssqlWorkerQueue
-            | Self::ClickHouse { .. }
             | Self::MysqlError
             | Self::PostgresFailure
             | Self::MssqlExtendedEvent
@@ -165,6 +168,9 @@ impl DiagnosticOriginalCondition {
             _ => false,
         }
     }
+    pub(super) fn groups_originals(&self) -> bool {
+        matches!(self, Self::MssqlQueryHistory { .. } | Self::ClickHouse { subject: Some(_), .. })
+    }
     pub(super) fn has_current_lifecycle(&self) -> bool {
         matches!(self, Self::MssqlCleanupBoundary { .. })
     }
@@ -181,7 +187,14 @@ impl DiagnosticOriginalCondition {
                 {
                     return None;
                 }
-                Self::ClickHouse { incident: point.incident()? }
+                Self::ClickHouse {
+                    incident: point.incident()?,
+                    subject: if clickhouse_groups_query_families(&source.source) {
+                        Some(point.incident_subject()?)
+                    } else {
+                        None
+                    },
+                }
             }
             (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
                 if worker_starvation::positive_worker_queue(row) =>
@@ -312,6 +325,7 @@ pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
         source: source.source.clone(),
         population: DiagnosticPopulation::Source { source: kind, range: source.observation.range()?.canonical()? },
         measurement_scope: match (&source.target, kind) {
+            (_, DiagnosticSourceKind::ClickHouseOperational) => source.target.measurement_scope(),
             (CollectionTarget::Database(_), DiagnosticSourceKind::NativeFailures | DiagnosticSourceKind::Deadlocks) => {
                 crate::MeasurementScope::Database
             }
@@ -374,11 +388,24 @@ impl DiagnosticEpisode {
         matches!(&self.scope.population, DiagnosticPopulation::Source { source, .. } if *source == condition.source_kind())
             && match (&self.scope.target, &self.scope.partition, condition.source_kind()) {
                 (
+                    CollectionTarget::Shared(node),
+                    SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
+                    DiagnosticSourceKind::ClickHouseOperational,
+                ) => {
+                    node == member
+                        && node.engine == crate::Engine::Clickhouse
+                        && node.kind == SharedResourceKind::Node
+                        && self.scope.source == CLICKHOUSE_NODE_SOURCE
+                        && self.scope.measurement_scope == crate::MeasurementScope::Node
+                        && matches!(condition, DiagnosticOriginalCondition::ClickHouse {incident,..} if incident.is_shared_node())
+                }
+                (
                     CollectionTarget::Database(db),
                     SourcePartition::Target,
                     DiagnosticSourceKind::ClickHouseOperational,
                 ) => {
                     db.engine == crate::Engine::Clickhouse
+                        && matches!(condition, DiagnosticOriginalCondition::ClickHouse {incident,..} if !incident.is_shared_node())
                         && db.incarnation.is_some()
                         && self.scope.measurement_scope == crate::MeasurementScope::Database
                 }
@@ -427,8 +454,7 @@ impl DiagnosticEpisode {
             return false;
         };
         condition.accepts_identity(&row.native_identity())
-            && (matches!(condition, DiagnosticOriginalCondition::MssqlQueryHistory { .. })
-                || native_key == &row.native_identity())
+            && (condition.groups_originals() || native_key == &row.native_identity())
             && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.key().ok() == self.scope.key().ok())
             && DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition)
     }

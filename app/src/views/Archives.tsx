@@ -1,3 +1,4 @@
+import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { Archive, Database, FolderOpen, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { nativeTextPreview } from "../components/NativeObservationFields";
@@ -33,6 +34,7 @@ import { ArchiveArtifacts } from "./archives/ArchiveArtifacts";
 import { ArchiveConnectionForm } from "./archives/ArchiveConnectionForm";
 import { ArchiveFleet } from "./archives/ArchiveFleet";
 import { ArchiveIncident } from "./archives/ArchiveIncident";
+import { ArchiveQueryWorkers } from "./archives/ArchiveQueryWorkers";
 import { ArchiveWindow } from "./archives/ArchiveWindow";
 import { ArchiveWindowCompare } from "./archives/ArchiveWindowCompare";
 import "./archives/archives.css";
@@ -261,6 +263,12 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
     }
   }
 
+  async function readVerifiedWindow(connection: WarehouseConnectionRef, request: WarehouseWindowQuery, signal: AbortSignal) {
+    const report = await (await load()).warehouseWindow(connection, request, signal);
+    if (!matchesWindowRequest(report, request)) throw new Error(t("ui.archives.changed"));
+    return report;
+  }
+
   async function readWindow(view: WarehouseWindowView = "published-answers", more = false) {
     if (!selected || !target) return;
     const connection = selected;
@@ -294,9 +302,8 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
     setBusy(true);
     setError(null);
     try {
-      const result = await (await load()).warehouseWindow(connection.reference, request, owner.signal);
+      const result = await readVerifiedWindow(connection.reference, request, owner.signal);
       if (!owner.signal.aborted && pending.current === owner && selection.current === connection.reference.revision) {
-        if (!matchesWindowRequest(result, request)) throw new Error(t("ui.archives.changed"));
         setWindowReport(result);
       }
     } catch (failure) {
@@ -686,6 +693,14 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
             {windowReport && (
               <>
                 <ArchiveWindow value={windowReport} onArtifacts={(selectionTarget) => void inspectArtifacts(selectionTarget)} />
+                <ArchiveQueryWorkers
+                  key={JSON.stringify([selected.reference.revision, windowReport.request])}
+                  report={windowReport}
+                  fleet={fleet?.rows ?? []}
+                  publications={page?.resources ?? []}
+                  read={(resource, signal) => readVerifiedWindow(selected.reference,
+                    { ...windowReport.request, resource, view: "compatible-workload", after: null }, signal)}
+                />
                 {windowReport.next && (
                   <button type="button" className="btn" disabled={busy} onClick={() => void readWindow("published-answers", true)}>
                     {t("ui.window.next")}

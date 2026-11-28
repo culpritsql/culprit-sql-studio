@@ -910,9 +910,21 @@ impl Snapshot {
     }
 }
 
+/// Measurements for this active request, as observed at the instant of the poll.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[ts(export)]
+pub struct SessionResourceUsage {
+    pub memory_bytes: u64,
+    pub read_bytes: u64,
+    pub written_bytes: u64,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct Session {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resource_usage: Option<SessionResourceUsage>,
     /// Presentation eligibility derived from this response's exact Activity row. None means that metadata was
     /// not acquired. This neither authorizes native work nor binds a later progress point to this session.
     #[serde(skip_serializing_if = "Option::is_none")]

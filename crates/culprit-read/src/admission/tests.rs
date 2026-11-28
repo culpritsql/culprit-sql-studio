@@ -29,7 +29,8 @@ async fn a_live_owner_prevents_replacement_and_operator_acknowledgement() {
     let root = directory.path().join("admission");
     let owner = SourceAdmission::acquire(root.clone()).await.unwrap();
     owner.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "production".into() }).await.unwrap();
-    assert!(SourceAdmission::acquire(root.clone()).await.is_err());
+    let busy = SourceAdmission::acquire(root.clone()).await.err().unwrap();
+    assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
     assert!(SourceAdmission::acknowledge(root.clone(), FIRST).await.is_err());
     owner.confirmed_quiet().await.unwrap();
     assert!(SourceAdmission::acquire(root.clone()).await.is_err());

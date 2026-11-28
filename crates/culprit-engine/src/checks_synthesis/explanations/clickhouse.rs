@@ -5,7 +5,7 @@ const MAX_CONTEXT_REFERENCES: usize = 6;
 
 pub(super) fn explain(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
     let record = &original.records().get(position).ok_or_else(invalid)?.row().record;
-    let Some(DiagnosticOriginalCondition::ClickHouse { incident }) =
+    let Some(DiagnosticOriginalCondition::ClickHouse { incident, .. }) =
         DiagnosticOriginalCondition::from_record(original.source(), record)
     else {
         return Err(invalid());
@@ -48,6 +48,9 @@ fn observation(record: &TelemetryRecord) -> Option<&ClickHouseObservation> {
 }
 
 fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation) -> Option<String> {
+    if let Some(summary) = point.resource_context(context) {
+        return Some(summary);
+    }
     if let (ClickHouseObservation::Failure(failure), ClickHouseObservation::QueryFamily(family)) = (point, context) {
         return (failure.family == family.family).then(|| {
             t!(
@@ -58,6 +61,33 @@ fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation)
                 until = &family.until
             )
         });
+    }
+    if let ClickHouseObservation::Failure(failure) = point {
+        match context {
+            ClickHouseObservation::ViewEvent(view)
+                if view.initial_query_id == failure.query_id
+                    && (failure.started_us..=failure.ended_us).contains(&view.ended_us) =>
+            {
+                return Some(context.summary());
+            }
+            ClickHouseObservation::WorkerExecution(worker) if worker.belongs_to(&failure.request()) => {
+                return Some(t!(
+                    "provider.clickhouse.worker_summary",
+                    node = &worker.node,
+                    request = &worker.query_id,
+                    duration = culprit_core::format::duration(worker.query_duration_ms as f64)
+                ));
+            }
+            ClickHouseObservation::AsyncInsert(row)
+                if row.status == "FlushError"
+                    && (row.query_id == failure.query_id || row.flush_query_id.as_ref() == Some(&failure.query_id))
+                    && row.queued_us <= failure.ended_us
+                    && row.flushed_us.is_some_and(|at| at >= failure.started_us) =>
+            {
+                return Some(t!("provider.clickhouse.flush_context", request = &row.query_id, table = &row.table));
+            }
+            _ => {}
+        }
     }
     let context_id = context.identity();
     let table = context_id.qualifiers.get("table")?;
@@ -70,6 +100,13 @@ fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation)
     }
     // Co-occurrence on a table does not identify the query or actor responsible for a failure.
     let record = match context {
+        ClickHouseObservation::ReplicationTask(task)
+            if matches!(point, ClickHouseObservation::Replica(replica) if replica.replica_name == task.replica_name)
+                && task.num_postponed >= 2 =>
+        {
+            task.postponement_summary()
+        }
+        ClickHouseObservation::PartsMinute(row) if point.preceding_parts(row) => row.summary(),
         ClickHouseObservation::Parts(row) => t!(
             "provider.clickhouse.context_parts",
             partition = &row.partition_id,

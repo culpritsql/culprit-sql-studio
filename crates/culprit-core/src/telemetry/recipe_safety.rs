@@ -49,9 +49,11 @@ impl BuiltinRecipeSafety {
         self.is_valid()
             && self.purpose == RecipePurpose::Investigation
             && scope.is_valid()
-            && scope.native_epoch().is_some()
-            && scope.partition().is_qualified()
             && match scope {
+                RecipeCostScope::RecordedExecution(original) => {
+                    original.recorded_execution_selector() == Some(self.selector)
+                }
+                _ if scope.native_epoch().is_none() || !scope.partition().is_qualified() => false,
                 RecipeCostScope::Activity(_) => !matches!(self.selector, RecipeSelector::Collection(_)),
                 RecipeCostScope::SharedResource { .. } => matches!(
                     self.selector,
@@ -100,7 +102,12 @@ impl RecipeExecutionAdmission {
         original: &DiagnosticScope,
         caller: &CollectionBudget,
     ) -> Result<Self> {
-        Self::for_scope(recipe, RecipeCostScope::Activity(original.clone()), caller)
+        let scope = if original.recorded_execution_selector() == Some(recipe.selector) {
+            RecipeCostScope::RecordedExecution(original.clone())
+        } else {
+            RecipeCostScope::Activity(original.clone())
+        };
+        Self::for_scope(recipe, scope, caller)
     }
     pub fn for_source_read(
         recipe: &RecipeDescriptor,

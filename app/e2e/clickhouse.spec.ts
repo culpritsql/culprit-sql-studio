@@ -1,26 +1,31 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import captured from "../../fixtures/clickhouse-demo.json" with { type: "json" };
 import type { Snapshot } from "../src/gen/Snapshot";
 import { fromRust } from "../src/test/fixtures";
 import { openConnection, waitForReport } from "./demo";
 
-test("a ClickHouse failure opens its native evidence and copies a selection for that exact execution", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+async function showSnapshot(page: Page, snapshot: Snapshot, view: "dashboard" | "queries" = "dashboard") {
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
-  await page.evaluate(async ({ path, snapshot }) => {
+  await page.evaluate(async ({ path, snapshot, view }) => {
     const store = await import(path) as typeof import("../src/lib/store");
     const state = store.getState().report;
     if (state.status !== "ready") throw new Error("expected saved report");
-    store.setState({ report: { ...state, report: { ...state.report, snapshot } } });
-  }, { path: "/src/lib/store.ts", snapshot: fromRust<Snapshot>(captured) });
+    store.setState({view, report: { ...state, report: { ...state.report, snapshot } }, query: snapshot.workload?.queries[0]?.id ?? null });
+  }, { path: "/src/lib/store.ts", snapshot, view });
+}
+
+test("a ClickHouse failure opens its native evidence and copies a selection for that exact execution", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await showSnapshot(page, fromRust<Snapshot>(captured));
 
   await page.locator('[data-tile="health"]').click();
   const card = page.locator(".operational-card").filter({ has: page.getByRole("heading", { name: "ClickHouse operations" }) });
+  await card.locator("summary").filter({ hasText: "Collection details" }).click();
   await card.locator("summary").filter({ hasText: "system.query_log.exceptions" }).click();
   const original = captured.operations.clickhouse.find(row => row.kind === "failure" && row.observation.exception_name === "TOO_MANY_PARTS");
   if (!original) throw new Error("missing failed insert");
-  const summary = card.getByText(`TOO_MANY_PARTS · ${original.observation.query_id}`, { exact: true });
+  const summary = card.getByTitle(`TOO_MANY_PARTS · ${original.observation.query_id}`, { exact: true });
   await summary.click();
   const failed = summary.locator("..");
   await failed.getByRole("combobox").selectOption("events");
@@ -30,4 +35,76 @@ test("a ClickHouse failure opens its native evidence and copies a selection for 
   expect(selection.focus.request.started_us).toBe(original.observation.started_us);
   expect(selection.focus.target.incarnation).toBe(captured.identity.incarnation);
   expect(selection.focus.table).toBe("events");
+});
+
+test("resource ranking opens a successful execution from the saved scan", async ({ page }) => {
+  const snapshot = structuredClone(captured);
+  const query = snapshot.workload.queries[0]!;
+  const resources = {
+    bytes_read: 8000000, max_memory_bytes: 36612254, cpu_samples: query.executions, total_cpu_us: 26336,
+    latency_samples: 1, p95_ms: 26, examples: [{focus:{node:"node-a",database:"orders",query_id:"successful-example",started_us:1735732800000000,ended_us:1735732800026000},
+      family:query.id, outcome:"QueryFinish",exception_code:0,query_duration_ms:26,read_rows:1000000,read_bytes:8000000,
+      written_rows:0,written_bytes:0,memory_usage:36612254,profile:{SelectedMarks:25}}],
+  };
+  Object.assign(query, { costs: { ...query.costs, clickhouse: resources } });
+  await showSnapshot(page, fromRust<Snapshot>(snapshot), "queries");
+  await page.getByRole("combobox",{name:"Rank by"}).selectOption("memory");
+  await page.getByText(/^Inspect execution ·/).click();
+  await expect(page.getByText("successful-example",{exact:true})).toBeVisible();
+  await expect(page.getByText("SelectedMarks",{exact:true})).toBeVisible();
+});
+
+test("Health changes units between node CPU and memory on the same minute timeline", async ({page}, info) => {
+  const snapshot = fromRust<Snapshot>(captured);
+  const rows = Array.from({length:4}, (_,i) => ({kind:"node-minute",observation:{
+    node:"on-call-node", database:"orders", minute:1735732800 + i*60,
+    quota_cpu_fraction:0.25 + i*0.15,host_cpu_fraction:null,resident_bytes:8000000 + i*2000000,
+    cgroup_headroom_bytes:null,host_available_bytes:null,replica_queue:0,
+  }}));
+  snapshot.operations.clickhouse = fromRust([...rows]);
+  await showSnapshot(page,snapshot);
+  await page.locator('[data-tile="health"]').click();
+  await expect(page.getByRole("heading",{name:"Shared node health · on-call-node"})).toBeVisible();
+  const measure = page.getByRole("combobox",{name:"Measure"});
+  await expect(measure).toHaveValue("quota_cpu_fraction");
+  await page.getByRole("button", {name: /Server resident memory/}).click();
+  await expect(measure).toHaveValue("resident_bytes");
+  await expect(page.getByText("Peak 13.4 MB")).toBeVisible();
+  await expect(page.getByLabel("Server resident memory",{exact:true}).last()).toBeVisible();
+  await page.screenshot({animations:"disabled", path:info.outputPath("clickhouse-health.png")});
+});
+
+test("browsing query plans waits for the previous lookup and shows the final selection", async ({ page }) => {
+  await showSnapshot(page, fromRust<Snapshot>(captured), "queries");
+  await page.evaluate(async path => {
+    const { api } = await import(path) as typeof import("../src/lib/api");
+    const client = await api();
+    let active = false;
+    const calls: string[] = [];
+    client.queryPlan = async (_name, id) => {
+      if (active) throw new Error("overlapping plan reads");
+      calls.push(id);
+      active = true;
+      if (calls.length === 1) await new Promise<void>(resolve => {
+        window.addEventListener("release-first-plan", () => resolve(), { once: true });
+      });
+      active = false;
+      throw { code: "permission_denied", message: id, hint: null };
+    };
+    Object.assign(window, { planReadCalls: calls });
+  }, "/src/lib/api.ts");
+  const calls = () => page.evaluate(() => (window as unknown as { planReadCalls: string[] }).planReadCalls);
+  await page.getByRole("tab", { name: /^Plan/ }).click();
+  await expect.poll(async () => (await calls()).length).toBe(1);
+  const rows = page.locator("tr.row");
+  await rows.nth(1).click();
+  await rows.nth(2).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("release-first-plan")));
+  await expect.poll(async () => (await calls()).length).toBe(2);
+  const last = (await calls())[1]!;
+  await expect(page.locator(".query-detail .notice")).toContainText(last);
+  await expect(page.locator(".query-detail .crumbs")).toContainText(last);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(async () => (await calls()).length).toBe(3);
+  expect((await calls())[2]).toBe(last);
 });

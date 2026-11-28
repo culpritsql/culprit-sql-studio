@@ -44,6 +44,8 @@ impl DiagnosticOriginalEvidence {
             };
             task.request.as_ref()
         }))?;
+        let inserts =
+            ClickHouseInsertFailures::from_capture(rows.iter().filter_map(|row| row.record.clickhouse_observation()));
         let mut references = BTreeSet::new();
         let mut conditions = BTreeMap::new();
         let mut groups = BTreeMap::<String, OriginalGroup>::new();
@@ -52,6 +54,11 @@ impl DiagnosticOriginalEvidence {
             let key = row.reference.key()?;
             if !references.insert(key.clone()) {
                 return Err(invalid());
+            }
+            if source.source == CLICKHOUSE_OPERATIONAL_SOURCE
+                && row.record.clickhouse_observation().is_some_and(|point| inserts.is_represented(point))
+            {
+                continue;
             }
             let Some(condition) = DiagnosticOriginalCondition::from_record(source, row.record) else {
                 continue;

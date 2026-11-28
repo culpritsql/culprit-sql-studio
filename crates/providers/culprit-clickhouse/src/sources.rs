@@ -18,6 +18,9 @@ pub const WORKLOAD: Source = Source {
 };
 pub const LIVE: Source =
     Source { name: "system.processes", reads: key!("provider.clickhouse.live"), delivers: &[Capability::Sessions] };
+pub const VIEW_EVENTS: Source = source("system.query_views_log");
+pub const WORKER_EXECUTIONS: Source = source("system.query_log.workers");
+pub const DISTRIBUTED_REGRESSIONS: Source = source("system.query_log.distributed-regressions");
 pub const FAILURES: Source = source("system.query_log.exceptions");
 pub const PARTS: Source = source("system.parts");
 pub const MERGES: Source = source("system.merges");
@@ -25,13 +28,27 @@ pub const MUTATIONS: Source = source("system.mutations");
 pub const REPLICAS: Source = source("system.replicas");
 pub const REPLICATION_QUEUE: Source = source("system.replication_queue");
 pub const DISTRIBUTION_QUEUE: Source = source("system.distribution_queue");
+pub const EXECUTION: Source = source("system.query_log.execution");
+pub const QUERY_METRICS: Source = source("system.query_metric_log");
+pub const PART_HISTORY: Source = source("system.part_log");
 pub const ASYNC_INSERTS: Source = source("system.asynchronous_insert_log");
+pub const NODE_MINUTES: Source = source("system.asynchronous_metric_log");
+pub const ACTIVITY_MINUTES: Source = source("system.metric_log");
+pub const DISK_SPACE: Source = source("system.disks");
+pub const PART_MINUTES: Source = source("system.part_log.minutes");
 pub const ALL: &[Source] = &[
     TABLES,
     COLUMNS,
     WORKLOAD,
     TIMELINE,
+    NODE_MINUTES,
+    ACTIVITY_MINUTES,
+    DISK_SPACE,
+    PART_MINUTES,
     LIVE,
+    VIEW_EVENTS,
+    WORKER_EXECUTIONS,
+    DISTRIBUTED_REGRESSIONS,
     FAILURES,
     PARTS,
     MERGES,
@@ -40,4 +57,7 @@ pub const ALL: &[Source] = &[
     REPLICATION_QUEUE,
     DISTRIBUTION_QUEUE,
     ASYNC_INSERTS,
+    EXECUTION,
+    QUERY_METRICS,
+    PART_HISTORY,
 ];

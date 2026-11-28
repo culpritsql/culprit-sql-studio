@@ -463,6 +463,7 @@ mod tests {
 
     fn session(id: &str, state: &str, blocked_by: Option<&str>) -> Session {
         Session {
+            resource_usage: None,
             progress_eligible: None,
             sql_context: None,
             activity_key: None,

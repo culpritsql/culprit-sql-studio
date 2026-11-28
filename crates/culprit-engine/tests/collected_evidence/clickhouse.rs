@@ -3,7 +3,18 @@ use culprit_evidence::analytical::{evidence::EvidenceFamily, test_support::click
 
 #[tokio::test]
 async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row() {
-    let (source, records) = clickhouse_failure_with_family();
+    let (mut source, mut records) = clickhouse_failure_with_family();
+    let mut repeated = records[0].clone();
+    let TelemetryRecord::Operational(observation) = &mut repeated else { panic!() };
+    let OperationalFact::ClickHouse(point) = &mut observation.fact else { panic!() };
+    let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!() };
+    failure.query_id = "failed-insert-again".into();
+    failure.ended_us += 1000;
+    observation.key = point.identity().key().unwrap();
+    records.push(repeated);
+    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    header.records += 1;
+    header.sources[0].records += 1;
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     verify_incident_journal(&capture);
@@ -20,7 +31,8 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         .iter()
         .find(|row| row.finding.check == "clickhouse-health")
         .expect("retained ClickHouse failure");
-    assert_eq!(retained.inputs.len(), 1);
+    assert_eq!(retained.inputs.len(), 2);
+    assert!(retained.finding.summary.contains("2 observations"));
     assert!(retained.finding.summary.contains("TOO_MANY_PARTS"));
     assert!(retained.finding.summary.contains("failed-insert"));
     assert!(retained.finding.fix.is_some());
@@ -49,10 +61,11 @@ fn verify_incident_journal(capture: &culprit_evidence::analytical::evidence::Evi
     assert!(matches!(
         episode.signal,
         DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit },
+            condition: DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit, .. },
             ..
         }
     ));
     assert!(references.contains(&episode.first));
     assert_eq!(episode.first, episode.latest);
+    assert!(matches!(&episode.report, Some(DiagnosticReport::OriginalObservation{peers,..}) if peers.len()==1));
 }

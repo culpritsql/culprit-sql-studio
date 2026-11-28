@@ -30,6 +30,25 @@ pub(super) fn qualify_questions(
         return Ok(());
     };
     if diagnostic_original_source_kind(&input.source).is_some() {
+        if let Some(recipes) = &assignment.recipes {
+            for episode in &mut update.checkpoint.episodes {
+                if episode.first.capture_ref() != input.parent || episode.analysis != DiagnosticAnalysisStatus::Pending
+                {
+                    continue;
+                }
+                if let Some(selector) = episode.signal.recorded_execution_selector()
+                    && episode.scope.recorded_execution_selector() == Some(selector)
+                    && let Some(recipe) = recipes.iter().find(|recipe| {
+                        recipe.purpose == RecipePurpose::Investigation
+                            && recipe.selector == selector
+                            && recipe.subjects.iter().any(|value| value.accepts(&assignment.subject))
+                    })
+                {
+                    episode.analysis = DiagnosticAnalysisStatus::Deferred;
+                    episode.issue = Some(declared_issue(Some(recipe)));
+                }
+            }
+        }
         return source_read::qualify(input, assignment, update);
     }
     if matches!(

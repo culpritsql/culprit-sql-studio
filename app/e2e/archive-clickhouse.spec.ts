@@ -1,0 +1,138 @@
+import { expect, test } from "@playwright/test";
+import english from "../../locales/en.json" with { type: "json" };
+import { assertNoNativeArchiveWork, installArchiveApi, openArchives, selectArchive } from "./archives";
+
+test("an archived coordinator opens recorded memory and searches only its selected worker member", async ({
+  page,
+}) => {
+  await installArchiveApi(page);
+  await page.evaluate(async () => {
+    const path = "/src/lib/api.ts";
+    const client = await ((await import(path)) as typeof import("../src/lib/api")).api();
+    const resources = client.warehouseResources;
+    client.warehouseResources = async (...args) => {
+      const page = await resources(...args);
+      const coordinator = page.resources[0]!;
+      coordinator.engine = "clickhouse";
+      coordinator.connection_alias = "coordinator";
+      page.resources.push({
+        ...coordinator,
+        connection_alias: "worker-node",
+        source_name: "member log",
+        position: { ...coordinator.position, resource_id: "worker" },
+        selector: { ...coordinator.selector, database: "1".repeat(64) },
+      });
+      return page;
+    };
+    const read = client.warehouseWindow;
+    client.warehouseWindow = async (...args) => {
+      const report = await read(...args);
+      const isWorker = args[1].resource.database === "1".repeat(64);
+      const focus = {
+        database: "orders-alpha",
+        node: "node-a",
+        query_id: "coordinator-query",
+        started_us: 100n,
+        ended_us: 900n,
+      };
+      const source = {
+        source: "system.query_log.workers",
+        state: "collected" as const,
+        records: 1,
+        complete_scope: true,
+        error_code: null,
+        stopped: null,
+      };
+      const observations: import("../src/gen/ClickHouseObservation").ClickHouseObservation[] = isWorker
+        ? [
+            {
+              kind: "worker-execution",
+              observation: {
+                ...focus,
+                node: "node-b",
+                query_id: "worker-42",
+                initial_query_id: focus.query_id,
+                initial_started_us: focus.started_us,
+                query_duration_ms: 1n,
+                read_rows: 2n,
+                read_bytes: 800n,
+                memory_usage: 500n,
+                exception_code: 0,
+              },
+            },
+          ]
+        : [
+            {
+              kind: "execution",
+              observation: {
+                focus,
+                tables: [],
+                family: "12",
+                outcome: "QueryFinish",
+                exception_code: 0,
+                query_duration_ms: 1n,
+                read_rows: 10n,
+                read_bytes: 100n,
+                written_rows: 0n,
+                written_bytes: 0n,
+                memory_usage: 500n,
+                profile: {},
+              },
+            },
+            {
+              kind: "query-sample",
+              observation: {
+                node: focus.node,
+                database: focus.database,
+                query_id: focus.query_id,
+                sampled_us: 200n,
+                memory_usage: 20n,
+                peak_memory_usage: 40n,
+                sort_spills: 0n,
+                aggregation_spills: 0n,
+              },
+            },
+          ];
+      report.next = null;
+      report.discovery_complete = true;
+      report.telemetry = {
+        resources: [],
+        activity: [],
+        deadlocks: [],
+        wait_intervals: [],
+        replication: [],
+        clickhouse: [
+          {
+            original: report.published[0]!.context.capture,
+            observed_from: report.request.window.from,
+            observed_until: report.request.window.until,
+            read_complete: true,
+            sources: [source],
+            observations,
+          },
+        ],
+      };
+      return report;
+    };
+  });
+  await openArchives(page);
+  await selectArchive(page);
+  await page
+    .locator(".archives")
+    .getByRole("button", { name: /^orders-alpha · sessions/ })
+    .click();
+  const archive = page.locator(".archives");
+  await archive.getByLabel(english["ui.window.from"], { exact: true }).fill("2026-11-22T09:00");
+  await archive.getByLabel(english["ui.window.until"], { exact: true }).fill("2026-11-22T11:00");
+  await archive.getByRole("button", { name: english["ui.window.workload"], exact: true }).click();
+  await archive.locator(".operational-card summary").filter({ hasText: "2026-11-22T09:00" }).click();
+  await expect(archive.getByRole("heading", { name: english["ui.clickhouse.execution_history"] })).toBeVisible();
+  await expect(archive.getByRole("columnheader", { name: english["ui.clickhouse.sample_memory"] })).toBeVisible();
+  await archive.getByText(english["ui.clickhouse.distributed"], { exact: true }).click();
+  const search = archive.getByRole("button", { name: english["ui.clickhouse.find_workers"] });
+  await expect(search).toBeDisabled();
+  await archive.getByLabel("worker-node", { exact: true }).check();
+  await search.click();
+  await expect(archive.getByText("worker-42", { exact: true })).toBeVisible();
+  await assertNoNativeArchiveWork(page);
+});

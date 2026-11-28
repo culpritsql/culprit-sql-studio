@@ -1,4 +1,4 @@
-use crate::client::{Client, invalid_response};
+use crate::client::{Client, QueryOutput, invalid_response};
 use culprit_core::{Engine, Error, ErrorCode, ExplainMode, Plan, Result, ResultSet, limits, message, sql};
 use serde::Deserialize;
 use serde_json::Value;
@@ -20,13 +20,16 @@ struct ResultTable {
     meta: Vec<Column>,
     data: Vec<Vec<Value>>,
 }
+async fn result_table(client: &Client, statement: &str, output: QueryOutput) -> Result<ResultTable> {
+    let body = client.dispatch(format!("/* culprit */ {statement}\nFORMAT JSONCompact"), vec![], output).await?;
+    serde_json::from_slice(&body).map_err(|_| invalid_response())
+}
+
 pub async fn run(client: &Client, statement: &str, requested: usize) -> Result<ResultSet> {
     let started = Instant::now();
     let statement = read(statement)?;
     let limit = requested.clamp(1, limits::MAX_RESULT_ROWS);
-    let body =
-        client.dispatch(format!("/* culprit */ {statement}\nFORMAT JSONCompact"), vec![], Some(limit + 1)).await?;
-    let table: ResultTable = serde_json::from_slice(&body).map_err(|_| invalid_response())?;
+    let table = result_table(client, statement, QueryOutput::Display { rows: limit + 1 }).await?;
     let mut budget = limits::ResultBudget::new(limit);
     let mut rows = Vec::new();
     for row in table.data {
@@ -49,8 +52,22 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
         return Err(Error::new(ErrorCode::Unsupported, message!("core.engines.clickhouse.plan_format")));
     }
     let statement = read(statement)?;
-    let result = run(client, &format!("EXPLAIN PLAN json=1 {statement}"), 1).await?;
-    let raw = result.rows.first().and_then(|r| r.first()).and_then(Value::as_str).ok_or_else(invalid_response)?;
+    // ClickHouse applies the HTTP limit setting to the explained SELECT and can insert a synthetic Limit step.
+    // The plan fits in one JSON cell. Transport and source budgets still bound this read.
+    #[derive(Deserialize)]
+    struct ServerVersion {
+        version: String,
+    }
+    let versions = client.rows::<ServerVersion>("/* culprit */ SELECT version() AS version", vec![]).await?;
+    let [owner] = versions.as_slice() else { return Err(invalid_response()) };
+    let output = if culprit_core::version_at_least(&owner.version, [25, 9, 0]) {
+        QueryOutput::PruningPlan
+    } else {
+        QueryOutput::Native
+    };
+    let result = result_table(client, &format!("EXPLAIN PLAN json=1, indexes=1 {statement}"), output).await?;
+    let [row] = result.data.as_slice() else { return Err(invalid_response()) };
+    let [Value::String(raw)] = row.as_slice() else { return Err(invalid_response()) };
     let mut plan = culprit_plans::clickhouse::parse(raw)?;
     plan.statement = Some(statement.into());
     Ok(plan)

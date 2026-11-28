@@ -1,11 +1,12 @@
 use super::*;
-use crate::{client::invalid_response, identity::parameter, queries};
+use crate::{client::invalid_response, identity::parameter, queries, sources};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 struct Execution {
+    endpoint: Option<String>,
     node: String,
     query_id: String,
     started_us: i64,
@@ -25,12 +26,16 @@ struct Execution {
 fn timestamp(us: i64) -> Result<DateTime<Utc>> {
     DateTime::from_timestamp_micros(us).ok_or_else(invalid_response)
 }
+pub(super) fn required_queries(focus: &ClickHouseInvestigation) -> u32 {
+    IDENTITY_READS + 1 + u32::from(focus.table.is_some())
+}
+
 impl Reader {
     pub(super) async fn followup(
         &mut self,
         focus: &ClickHouseInvestigation,
         target: &DatabaseIdentity,
-        limit: u32,
+        budget: &CollectionBudget,
     ) -> Result<Captured> {
         if target != &focus.target {
             return Err(CollectionStop::SourceChanged.error());
@@ -43,6 +48,7 @@ impl Reader {
                 queries::EXECUTION,
                 vec![
                     queries::profile_events(),
+                    self.client.endpoint_labels(),
                     ("node", request.node.clone()),
                     ("query_id", request.query_id.clone()),
                     ("started", parameter(timestamp(request.started_us)?)),
@@ -60,12 +66,13 @@ impl Reader {
             || row.query_id != request.query_id
             || row.started_us != request.started_us
             || row.ended_us != request.ended_us
-            || row.exception_code == 0
         {
             return Err(CollectionStop::SourceChanged.error());
         }
         let mut out = Captured::default();
         let point = ClickHouseExecution {
+            tables: row.tables.clone(),
+            endpoint: row.endpoint,
             focus: request.clone(),
             family: row.family,
             outcome: row.outcome,
@@ -78,33 +85,94 @@ impl Reader {
             memory_usage: row.memory_usage,
             profile: row.profile,
         };
-        out.add("system.query_log.execution", vec![ClickHouseObservation::Execution(point)], true)?;
+        out.add(sources::EXECUTION.name, vec![ClickHouseObservation::Execution(point)], true)?;
+        let end = timestamp(request.ended_us)?;
+        let earliest_context = end - TimeDelta::microseconds(CLICKHOUSE_PART_CONTEXT_US);
+        let start = timestamp(request.started_us)?;
+        let limit = budget.max_snapshot_rows;
+        if budget.max_queries > required_queries(focus) {
+            let rows = limit.saturating_sub(1) / (1 + u32::from(focus.table.is_some()));
+            self.read_samples(&mut out, request, start, end, rows.min(MAX_ROWS_PER_SOURCE)).await?;
+        } else {
+            out.skipped(sources::QUERY_METRICS.name, CollectionStop::QueryLimit);
+        }
         if let Some(table) = &focus.table {
             if !row.tables.contains(&format!("{}.{}", target.database, table)) {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            let end = timestamp(request.ended_us)?;
-            let window = Window {
-                start: end - TimeDelta::microseconds(CLICKHOUSE_PART_CONTEXT_US),
-                end: end + TimeDelta::microseconds(1),
-            };
-            let available = limit.saturating_sub(1).min(MAX_ROWS_PER_SOURCE);
+            let window = Window { start: earliest_context, end: end + TimeDelta::microseconds(1) };
+            let available = limit.saturating_sub(out.records.len() as u32).min(MAX_ROWS_PER_SOURCE);
             let mut params = window.parameters(available + 1);
             params.extend([("node", request.node.clone()), ("table", table.clone())]);
-            self.queries += 1;
-            match self.client.rows::<ClickHousePartEvent>(queries::PART_HISTORY, params).await {
-                Ok(mut rows) => {
-                    let complete = rows.len() <= available as usize;
-                    rows.truncate(available as usize);
-                    out.add(
-                        "system.part_log",
-                        rows.into_iter().map(ClickHouseObservation::PartEvent).collect(),
-                        complete,
-                    )?;
-                }
-                Err(error) => out.unavailable(&self.client, "system.part_log", error)?,
-            }
+            self.read_context(
+                &mut out,
+                ContextRead {
+                    source: sources::PART_HISTORY.name,
+                    sql: queries::PART_HISTORY,
+                    params,
+                    rows: available,
+                    full_window: true,
+                },
+                ClickHouseObservation::PartEvent,
+            )
+            .await?;
         }
         Ok(out)
+    }
+}
+
+struct ContextRead {
+    source: &'static str,
+    sql: &'static str,
+    params: crate::client::Parameters,
+    rows: u32,
+    full_window: bool,
+}
+
+impl Reader {
+    async fn read_samples(
+        &mut self,
+        out: &mut Captured,
+        request: &ClickHouseRequestIdentity,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        rows: u32,
+    ) -> Result<()> {
+        let window = Window { start: start.max(end - TimeDelta::microseconds(CLICKHOUSE_PART_CONTEXT_US)), end };
+        let mut params = window.parameters(rows + 1);
+        params.extend([("node", request.node.clone()), ("query_id", request.query_id.clone())]);
+        self.read_context(
+            out,
+            ContextRead {
+                source: sources::QUERY_METRICS.name,
+                sql: queries::QUERY_SAMPLES,
+                params,
+                rows,
+                full_window: window.start == start,
+            },
+            ClickHouseObservation::QuerySample,
+        )
+        .await
+    }
+
+    async fn read_context<T: serde::de::DeserializeOwned>(
+        &mut self,
+        out: &mut Captured,
+        read: ContextRead,
+        point: fn(T) -> ClickHouseObservation,
+    ) -> Result<()> {
+        if read.rows == 0 {
+            out.skipped(read.source, CollectionStop::RowLimit);
+            return Ok(());
+        }
+        self.queries += 1;
+        match self.client.rows::<T>(read.sql, read.params).await {
+            Ok(mut rows) => {
+                let complete = rows.len() <= read.rows as usize && read.full_window;
+                rows.truncate(read.rows as usize);
+                out.add(read.source, rows.into_iter().map(point).collect(), complete)
+            }
+            Err(error) => out.unavailable(&self.client, read.source, error),
+        }
     }
 }

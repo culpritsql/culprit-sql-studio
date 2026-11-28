@@ -361,6 +361,7 @@ pub(crate) fn project(record: &ActivityRecord) -> Session {
         _ => None,
     };
     Session {
+        resource_usage: None,
         progress_eligible: None,
         sql_context: None,
         activity_key: None,

@@ -58,6 +58,7 @@ async fn disposable_http_source() {
     }
     for incident in [
         ClickHouseIncident::PartsLimit,
+        ClickHouseIncident::MaterializedViewFailure,
         ClickHouseIncident::QueryLimit,
         ClickHouseIncident::MutationFailure,
         ClickHouseIncident::AsyncInsertFailure,
@@ -79,11 +80,15 @@ async fn disposable_http_source() {
     assert!(result.truncated);
     assert!(provider.run("DROP TABLE orders.events", 1).await.is_err());
     verify_interrupted_read(&provider).await;
-    assert_eq!(
-        provider.explain("SELECT n FROM events", ExplainMode::Estimated).await.unwrap().engine,
-        Engine::Clickhouse
-    );
-    provider.live().await.unwrap();
+    let statement = "SELECT n FROM events ORDER BY n DESC";
+    let unlimited = provider.explain(statement, ExplainMode::Estimated).await.unwrap();
+    assert_eq!(unlimited.engine, Engine::Clickhouse);
+    assert!(!unlimited.nodes().iter().any(|node| node.op == "Limit"));
+    let pruning = provider.explain("SELECT sum(n) FROM events WHERE n < 2", ExplainMode::Estimated).await.unwrap();
+    assert!(pruning.nodes().iter().any(|node| node.props.keys().any(|key| key.ends_with("Granules"))));
+    let limited = provider.explain(&format!("{statement} LIMIT 1"), ExplainMode::Estimated).await.unwrap();
+    assert!(limited.nodes().iter().any(|node| node.op == "Limit"));
+    assert!(provider.live().await.unwrap().sessions.iter().all(|s| !s.id.starts_with("culprit-")));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
@@ -127,7 +132,10 @@ async fn disposable_http_source() {
                     {
                         assert!(matches!(
                             DiagnosticOriginalCondition::from_record(&description, &record),
-                            Some(DiagnosticOriginalCondition::ClickHouse { incident: ClickHouseIncident::PartsLimit })
+                            Some(DiagnosticOriginalCondition::ClickHouse {
+                                incident: ClickHouseIncident::PartsLimit,
+                                ..
+                            })
                         ));
                     }
                     if matches!(record,TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::ClickHouse(ref fact),..}) if matches!(fact.as_ref(),ClickHouseObservation::Failure(_)))
@@ -152,6 +160,29 @@ async fn disposable_http_source() {
     assert!(provider.telemetry_source_for_safety(&request, &admission).is_err());
     assert!(retired.describe().await.is_err());
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
+    let successful = snapshot.queries().iter().find(|q| q.text.contains("SELECT sum(n)")).unwrap();
+    let resources = successful.costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+    assert_eq!(resources.latency_samples, 2);
+    let sample = &resources.examples[0];
+    let selection = CollectionSelection::ClickHouseInvestigation {
+        focus: Box::new(ClickHouseInvestigation {
+            target: snapshot.identity.clone().unwrap(),
+            request: sample.focus.clone(),
+            table: None,
+        }),
+    };
+    let mut reader = provider.telemetry_source(&CollectionRequest { selection, ..request.clone() }).unwrap();
+    reader.describe().await.unwrap();
+    let CollectionRead::Page { records, .. } =
+        reader.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!()
+    };
+    assert!(
+        matches!(records.as_slice(),[TelemetryRecord::Operational(row)] if matches!(&row.fact,OperationalFact::ClickHouse(point) if matches!(point.as_ref(), ClickHouseObservation::Execution(e) if e == sample)))
+    );
+    reader.finish().await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let failure = snapshot
         .operations
         .clickhouse
@@ -170,7 +201,19 @@ async fn disposable_http_source() {
         selection: CollectionSelection::ClickHouseInvestigation { focus: Box::new(focus) },
         ..request
     };
-    let mut focused = provider.telemetry_source(&request).unwrap();
+    let recipe = telemetry_recipes().remove(1);
+    let request = CollectionRequest { budget: request.budget.intersection(&recipe.budget), ..request };
+    let admission_scope = RecipeCostScope::RecordedExecution(DiagnosticScope::from_source(&description).unwrap());
+    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
+    let profile = SourceProfileAdmission::for_builtin(
+        digest(b"native-followup"),
+        *policy,
+        Some(admission_scope),
+        request.budget.clone(),
+        || true,
+    )
+    .unwrap();
+    let mut focused = provider.telemetry_source_for_safety(&request, &profile).unwrap();
     let detail = focused.describe().await.unwrap();
     assert!(detail.matches_request(&request));
     let CollectionRead::Page { records, .. } =
@@ -181,6 +224,26 @@ async fn disposable_http_source() {
     assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::ClickHouse(o) if matches!(o.as_ref(),ClickHouseObservation::Execution(_))))));
     assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::ClickHouse(o) if matches!(o.as_ref(),ClickHouseObservation::PartEvent(_))))));
     assert!(focused.finish().await.is_ok());
+    assert_eq!(focused.close().await, SourceShutdown::Quiescent);
+
+    // A caller with the previous five-query ceiling still gets its original execution and table history.
+    let mut request = request;
+    request.budget.max_queries = 5;
+    let mut focused = provider.telemetry_source(&request).unwrap();
+    let description = focused.describe().await.unwrap();
+    let sources = &description.observation.snapshot().unwrap().sources;
+    assert!(
+        sources
+            .iter()
+            .any(|row| row.source == "system.query_metric_log" && row.stopped == Some(CollectionStop::QueryLimit))
+    );
+    assert!(sources.iter().any(|row| row.source == "system.part_log" && row.records > 0));
+    assert!(matches!(
+        focused.read_page(TelemetryStream::OperationalSamples, None).await.unwrap(),
+        CollectionRead::Page { .. }
+    ));
+    assert_eq!(focused.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(focused.query_count(), 5);
     assert_eq!(focused.close().await, SourceShutdown::Quiescent);
 }
 

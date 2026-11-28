@@ -30,7 +30,7 @@ fn counters(row: &Rec, prefix: &str) -> Result<ActivityCounters> {
         logical_reads: optional_counter(row, &format!("{prefix}_logical_reads"))?,
         physical_reads: optional_counter(row, &format!("{prefix}_physical_reads"))?,
         writes: optional_counter(row, &format!("{prefix}_writes"))?,
-        page_server_reads: None,
+        ..Default::default()
     })
 }
 pub(super) fn record(row: &Rec) -> Result<Option<ActivityRecord>> {

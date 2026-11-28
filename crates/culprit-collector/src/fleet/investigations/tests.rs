@@ -3,6 +3,7 @@ mod compiler_admission;
 mod current_request_work;
 pub(in crate::fleet::investigations) mod page_tasks;
 pub(in crate::fleet::investigations) mod page_writers;
+mod recorded;
 mod request_memory;
 mod runtime;
 mod shared;

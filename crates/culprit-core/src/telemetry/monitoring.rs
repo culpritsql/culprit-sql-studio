@@ -226,6 +226,17 @@ impl SourceProfileAdmission {
                     && scope.accepts_question(focus.question)
                     && scope.matches_target(&focus.target)
             }
+            (
+                CollectionSelection::ClickHouseInvestigation { focus },
+                RecipePurpose::Investigation,
+                Some(RecipeCostScope::RecordedExecution(scope)),
+            ) => {
+                focus.is_valid()
+                    && scope.target.database() == Some(&focus.target)
+                    && scope.recorded_execution_selector() == Some(RecipeSelector::ClickHouseInvestigation)
+            }
+            (_, _, Some(RecipeCostScope::RecordedExecution(_)))
+            | (CollectionSelection::ClickHouseInvestigation { .. }, _, _) => false,
             (CollectionSelection::SourceRead { .. }, _, _)
             | (_, RecipePurpose::Investigation, Some(RecipeCostScope::NativeRead(_))) => false,
             _ => true,
@@ -242,9 +253,10 @@ impl SourceProfileAdmission {
                 RecipeCostScope::SharedResource { target, partition, .. } => {
                     context.target == CollectionTarget::Shared(target.clone()) && context.partition == *partition
                 }
-                RecipeCostScope::Activity(_) => false,
+                RecipeCostScope::Activity(_) | RecipeCostScope::RecordedExecution(_) => false,
             },
             SourceProfileApproval::Builtin { scope, .. } => match scope.as_deref() {
+                Some(RecipeCostScope::RecordedExecution(_)) => false,
                 Some(RecipeCostScope::Activity(scope)) => {
                     context.has_qualified_local_owner()
                         && context.database_writable.is_some()

@@ -8,6 +8,8 @@ mod current_request_work;
 mod page_tasks;
 pub use page_tasks::ActivityRequestSelector;
 mod plan;
+mod recorded;
+pub use recorded::*;
 mod question;
 mod request_memory;
 pub use compiler_admission::{ActivityCompilationAdmissionFocusResult, CompilationAdmissionMembership};

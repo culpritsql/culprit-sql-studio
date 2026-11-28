@@ -9,6 +9,11 @@ import { ChangesSummary } from "../../components/WhatChanged";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { count, duration } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import type { WindowClickHouseCapture } from "../../gen/WindowClickHouseCapture";
+import { useState } from "react";
+import { ClickHouseExecutionHistory } from "../../components/ClickHouseExecutionHistory";
+import { ClickHouseTimeline } from "../../components/ClickHouseTimeline";
+import { SourceRecords } from "../../components/ClickHouseHealth";
 import { ArchiveIncident } from "./ArchiveIncident";
 const text = (value: string) => nativeTextPreview(value, 2000);
 /** A reader of canonical window results. It never assembles a current Snapshot or authorizes stored fixes. */
@@ -35,8 +40,21 @@ export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowRe
       <h4>{t("ui.window.native_sections")}</h4><p className="muted">{t("ui.window.native_scope")}</p>
       {value.workload.analysis.sections.map((section) => <NativeSection key={section.analysis_id} section={section} />)}
     </>}
+    {value.telemetry?.clickhouse?.map(capture => <ClickHouseCapture key={capture.original.capture.observation_id} capture={capture} />)}
     {value.next && <p role="status">{t("window.reader.more")}</p>}
   </section>;
+}
+function ClickHouseCapture({capture}: {capture: WindowClickHouseCapture}) {
+  const [open, setOpen] = useState(false);
+  return <details className="operational-card" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{t("ui.clickhouse.archive", {from:capture.observed_from,until:capture.observed_until})}</summary>
+    {open && <>
+      {(!capture.read_complete || capture.sources.some(source => !source.complete_scope)) && <p className="muted">{t("ui.clickhouse.partial")}</p>}
+      <ClickHouseTimeline rows={capture.observations} />
+      <ClickHouseExecutionHistory capture={capture} />
+      <SourceRecords rows={capture.observations} target={null} />
+    </>}
+  </details>;
 }
 function Finding({ row, onArtifacts }: { row: WindowPublishedFinding; onArtifacts?: InspectArtifacts }) {
   const original = row.finding, finding = original.finding;

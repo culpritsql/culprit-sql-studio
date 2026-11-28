@@ -386,6 +386,7 @@ impl Provider for MysqlProvider {
                 let active = state == "active";
                 let wait = if active { r.text("state").filter(|s| !s.is_empty()) } else { None };
                 Session {
+                    resource_usage: None,
                     progress_eligible: None,
                     sql_context: None,
                     activity_key: None,

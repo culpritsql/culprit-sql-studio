@@ -1,5 +1,7 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
 use super::*;
+mod request_resources;
+pub use request_resources::RequestResourceCounters;
 use std::collections::{BTreeMap, BTreeSet};
 mod context;
 mod session_context;
@@ -106,6 +108,9 @@ impl ActivityWaitOwner {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[ts(export)]
 pub struct ActivityCounters {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resources: Option<Box<RequestResourceCounters>>,
     pub cpu_ms: Option<String>,
     pub logical_reads: Option<String>,
     pub physical_reads: Option<String>,
@@ -117,38 +122,45 @@ pub struct ActivityCounters {
 }
 impl ActivityCounters {
     fn is_valid(&self) -> bool {
-        [&self.cpu_ms, &self.logical_reads, &self.physical_reads, &self.writes]
-            .into_iter()
-            .all(|value| value.as_deref().is_none_or(counter))
+        self.resources.as_ref().is_none_or(|work| work.is_valid())
+            && [&self.cpu_ms, &self.logical_reads, &self.physical_reads, &self.writes]
+                .into_iter()
+                .all(|value| value.as_deref().is_none_or(counter))
             && self
                 .page_server_reads
                 .as_deref()
                 .is_none_or(|value| PageServerReadStatistics::native_count(value).is_some())
     }
     pub fn progress(&self, before: &Self) -> ActivityProgress {
-        let pairs = [
+        let native = self
+            .resources
+            .as_deref()
+            .zip(before.resources.as_deref())
+            .into_iter()
+            .flat_map(|(now, previous)| now.cumulative_pairs(previous));
+        let common = [
             (&self.cpu_ms, &before.cpu_ms),
             (&self.logical_reads, &before.logical_reads),
             (&self.physical_reads, &before.physical_reads),
             (&self.writes, &before.writes),
             (&self.page_server_reads, &before.page_server_reads),
-        ];
-        let comparable: Vec<_> = pairs
-            .into_iter()
-            .filter_map(|(now, before)| {
-                Some((now.as_deref()?.parse::<u64>().ok()?, before.as_deref()?.parse::<u64>().ok()?))
-            })
-            .collect();
-        if comparable.iter().any(|(now, before)| now < before) {
-            return ActivityProgress::Unknown;
+        ]
+        .into_iter()
+        .filter_map(|(now, earlier)| now.as_deref().zip(earlier.as_deref()));
+        let mut progress = ActivityProgress::Unknown;
+        for (now, earlier) in common.chain(native) {
+            match now.parse::<u64>().ok().zip(earlier.parse::<u64>().ok()) {
+                Some((now, earlier)) if now > earlier => progress = ActivityProgress::ChangedCounters,
+                Some((now, earlier)) if now == earlier => {
+                    if progress == ActivityProgress::Unknown {
+                        progress = ActivityProgress::NoObservedCounterChange;
+                    }
+                }
+                Some(_) => return ActivityProgress::Unknown,
+                None => continue,
+            }
         }
-        if comparable.is_empty() {
-            ActivityProgress::Unknown
-        } else if comparable.iter().any(|(now, before)| now != before) {
-            ActivityProgress::ChangedCounters
-        } else {
-            ActivityProgress::NoObservedCounterChange
-        }
+        progress
     }
 }
 
@@ -499,6 +511,7 @@ pub enum ActivityDetailStatus {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum ActivityPopulation {
+    InitialQueriesInCurrentDatabase,
     ClientBackends,
     ActiveRequestsOpenTransactionsAndBlockers,
     UserSessionsCurrentRequestsAndBlockers,

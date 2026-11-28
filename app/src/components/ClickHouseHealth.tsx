@@ -1,13 +1,25 @@
 import { useState } from "react";
+import { ChevronRight, Database } from "lucide-react";
+import type { SourceOutcome } from "../gen/SourceOutcome";
 import type { ClickHouseObservation } from "../gen/ClickHouseObservation";
 import type { Snapshot } from "../gen/Snapshot";
-import type { ClickHouseFailure } from "../gen/ClickHouseFailure";
+import { ClickHouseQueryWork, CollectorSelection, ExecutionDetails } from "./ClickHouseExecutions";
+import { ClickHouseTimeline } from "./ClickHouseTimeline";
+import "./clickhouse-health.css";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
-import { copyAndTell } from "../lib/clipboard";
-import { count } from "../lib/format";
+import { count, when } from "../lib/format";
 import { t } from "../lib/i18n";
 
 const sources = {
+  "node-pressure": "system.asynchronous_metric_log",
+  "node-minute": "system.asynchronous_metric_log",
+  "activity-minute": "system.metric_log",
+  "parts-minute": "system.part_log.minutes",
+  "disk-space": "system.disks",
+  "view-event": "system.query_views_log",
+  "distributed-regression": "system.query_log.distributed-regressions",
+  "worker-execution": "system.query_log.workers",
+  "query-sample": "system.query_metric_log",
   failure: "system.query_log.exceptions",
   execution: "system.query_log.execution",
   "part-event": "system.part_log",
@@ -25,9 +37,15 @@ const pageSize = 10;
 
 function recordLabel(point: ClickHouseObservation): string {
   switch (point.kind) {
+    case "node-minute": case "activity-minute": return `${point.observation.node} · ${when(new Date(Number(point.observation.minute) * 1000).toISOString()).short}`;
+    case "node-pressure": return point.observation.node;
+    case "disk-space": return point.observation.disk;
     case "failure": return `${point.observation.exception_name} · ${point.observation.query_id}`;
+    case "worker-execution": case "query-sample": return point.observation.query_id;
+    case "distributed-regression": return point.observation.family;
+    case "view-event": return point.observation.view_name;
     case "execution": return point.observation.focus.query_id;
-    case "query-family": return point.observation.family;
+    case "query-family": return point.observation.sample.state === "available" ? point.observation.sample.text : point.observation.family;
     default: return `${point.observation.database}.${point.observation.table}`;
   }
 }
@@ -41,40 +59,21 @@ function fieldValue(value: unknown): string {
   return value == null ? "—" : String(value);
 }
 
-function ExecutionFollowup({ failure, target }: { failure: ClickHouseFailure; target: DatabaseIdentity | null }) {
-  const [table, setTable] = useState("");
-  if (!target?.incarnation || target.location.kind !== "server" || target.location.instance !== failure.node
-    || target.database !== failure.database || !Number.isSafeInteger(Number(failure.started_us))
-    || !Number.isSafeInteger(Number(failure.ended_us))) return null;
-  const prefix = target.database + ".";
-  const tables = failure.tables.filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length));
-  const selection = { kind: "click-house-investigation", focus: { target, table: table || null, request: {
-    node: failure.node, database: failure.database, query_id: failure.query_id,
-    started_us: Number(failure.started_us), ended_us: Number(failure.ended_us),
-  } } };
-  return <div className="actions">
-    {tables.length > 0 && <label>{t("provider.clickhouse.part_context")} <select value={table} onChange={event => setTable(event.target.value)}>
-      <option value="">{t("provider.clickhouse.execution_only")}</option>
-      {tables.map(name => <option key={name} value={name}>{name}</option>)}
-    </select></label>}
-    <button type="button" className="btn ghost" onClick={() => void copyAndTell(JSON.stringify(selection, null, 2), t("provider.clickhouse.copied"))}>
-      {t("provider.clickhouse.copy_selection")}
-    </button>
-  </div>;
-}
-
-function SourceRecords({ rows, target }: { rows: ClickHouseObservation[]; target: DatabaseIdentity | null }) {
-  const [page, setPage] = useState(0);
+export function SourceRecords({ rows, target }: { rows: ClickHouseObservation[]; target: DatabaseIdentity | null }) {
+  const [requestedPage, setPage] = useState(0);
+  const page = Math.min(requestedPage, Math.max(0, Math.ceil(rows.length / pageSize) - 1));
   return <>
     {rows.slice(page * pageSize, (page + 1) * pageSize).map((point, index) =>
       <details key={page * pageSize + index}>
-        <summary>{recordLabel(point)}</summary>
-        <dl className="obs-fields">
+        <summary title={recordLabel(point)}><span className="ch-record-label">{recordLabel(point)}</span></summary>
+        {point.kind === "query-family" && point.observation.sample.state === "available" && <pre>{point.observation.sample.text}</pre>}
+        {point.kind === "query-family" && point.observation.resources ? <ClickHouseQueryWork resources={point.observation.resources} executions={Number(point.observation.executions)} target={target} /> :
+        point.kind === "execution" ? <ExecutionDetails execution={point.observation} target={target} /> : <dl className="obs-fields">
           {Object.entries(point.observation).map(([name, value]) => <div key={name}>
             <dt><code>{name}</code></dt><dd style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{fieldValue(value)}</dd>
           </div>)}
-        </dl>
-        {point.kind === "failure" && <ExecutionFollowup failure={point.observation} target={target} />}
+        </dl>}
+        {point.kind === "failure" && <CollectorSelection request={point.observation} tables={point.observation.tables} target={target} />}
       </details>)}
     {rows.length > pageSize && <div className="actions">
       <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>{t("ui.common.previous")}</button>
@@ -83,19 +82,36 @@ function SourceRecords({ rows, target }: { rows: ClickHouseObservation[]; target
   </>;
 }
 
+function SourceCoverage({ outcomes, rows, target }: {
+  outcomes: SourceOutcome[]; rows: ClickHouseObservation[]; target: DatabaseIdentity | null;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!outcomes.length) return null;
+  const incomplete = outcomes.filter(outcome => outcome.state === "partial" || outcome.state === "unavailable");
+  return <details className="ch-coverage" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary><Database size={16} aria-hidden /><strong>{t("ui.clickhouse.collection_details")}</strong>
+      <span className={incomplete.length ? "ch-incomplete" : "ch-source-count"}>
+        {incomplete.length ? t("ui.clickhouse.incomplete_count", { n: incomplete.length }) : t("ui.clickhouse.sources_count", { n: outcomes.length })}
+      </span><ChevronRight className="ch-disclosure" size={15} aria-hidden />
+    </summary>
+    {open && <div className="ch-source-list"><p className="muted">{t("provider.clickhouse.health_scope")}</p>{outcomes.map(outcome => {
+      const group = rows.filter(row => sources[row.kind] === outcome.source);
+      return <details key={outcome.source} className="ch-source">
+        <summary><code>{outcome.source}</code><span>{t(`ui.replication.source.${outcome.state.replaceAll("-", "_")}`)} · {count(group.length)}</span></summary>
+        {outcome.reason && <p className="muted">{outcome.reason.text}</p>}
+        <SourceRecords rows={group} target={target} />
+      </details>;
+    })}</div>}
+  </details>;
+}
+
 export function ClickHouseHealth({ snapshot }: { snapshot: Snapshot }) {
   const rows = snapshot.operations.clickhouse ?? [];
   const outcomes = (snapshot.sources ?? []).filter(outcome => Object.values(sources).some(name => name === outcome.source));
-  return <section className="operational-card">
+  return <section className="operational-card ch-health">
     <h3>{t("provider.clickhouse.health_title")}</h3>
-    <p className="muted">{t("provider.clickhouse.health_scope")}</p>
-    {outcomes.map(outcome => {
-      const group = rows.filter(row => sources[row.kind] === outcome.source);
-      return <details key={outcome.source}>
-        <summary><code>{outcome.source}</code> · {t(`ui.replication.source.${outcome.state.replaceAll("-", "_")}`)} · {count(group.length)}</summary>
-        {outcome.reason && <p className="muted">{outcome.reason.text}</p>}
-        <SourceRecords rows={group} target={snapshot.identity ?? null} />
-      </details>;
-    })}
+    <ClickHouseTimeline rows={rows} />
+    {rows.length === 0 && <p className="muted">{t("ui.clickhouse.empty_capture")}</p>}
+    <SourceCoverage outcomes={outcomes} rows={rows} target={snapshot.identity ?? null} />
   </section>;
 }

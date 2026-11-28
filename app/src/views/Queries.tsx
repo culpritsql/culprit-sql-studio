@@ -7,6 +7,7 @@ import { QueryTrend, Sparkline } from "../components/Trends";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { PlanForcingStatus } from "../components/PlanForcingStatus";
 import { QueryCostsPanel } from "../components/BeyondTime";
+import { ClickHouseQueryWork } from "../components/ClickHouseExecutions";
 import { DocdbWork } from "../components/DocdbWork";
 import { Sql } from "../components/Sql";
 import type { Plan } from "../gen/Plan";
@@ -14,10 +15,11 @@ import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
-import { count, duration, oneLine, percent, when } from "../lib/format";
+import { bytes, count, duration, oneLine, percent, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
-import { t } from "../lib/i18n";
+import { key, t } from "../lib/i18n";
 import { addPlan, compare } from "../lib/plans";
+import { queryPlanReads } from "../lib/query-plan-reads";
 import { querySummary } from "../lib/query-summary";
 import { workloadSource, figures, honest, workloadKind, windowPhrase, type Figures } from "../lib/rates";
 import { setState, toast, useStore } from "../lib/store";
@@ -30,9 +32,15 @@ import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
 const PAGE_SIZE = 100;
 type QueryEntry = { query: QueryStat; figures: Figures; search: string };
 
-type SortKey = "share" | "runs" | "avg" | "max" | "rows" | "reads" | "cpu";
+type SortKey = "share" | "runs" | "avg" | "max" | "rows" | "reads" | "cpu" | "bytes_read" | "memory" | "p95";
 
 type ColumnKey = "runs" | "avg" | "max" | "rows" | "reads";
+
+const readLabels = {
+  pages: key("ui.queries.metric.pages_read"),
+  rows_examined: key("ui.queries.metric.rows_examined"),
+  rows_read: key("ui.queries.metric.rows_read"),
+};
 
 /** `optional` columns step aside on narrow panes (container queries) before the table would scroll sideways. */
 const COLUMNS: { key: ColumnKey; optional?: boolean }[] = [
@@ -63,11 +71,14 @@ function columnLabel(key: ColumnKey, storageEntries: boolean): string {
 function QueryCell({ q }: { q: QueryStat }) {
   const s = querySummary(q.text, q.object_name, q.resolved_write_target);
   return (
-    <span className="qsum" title={oneLine(q.text)}>
-      <b>{s.verb}</b>
-      {s.target && <span className="qsum-table">{s.target}</span>}
-      {s.predicate ? <span className="qsum-pred">{s.predicate}</span> : !s.target && <span className="qsum-pred">{oneLine(q.text)}</span>}
-    </span>
+    <>
+      <span className="qsum" title={oneLine(q.text)}>
+        <b>{s.verb}</b>
+        {s.target && <span className="qsum-table">{s.target}</span>}
+        {s.predicate ? <span className="qsum-pred">{s.predicate}</span> : !s.target && <span className="qsum-pred">{oneLine(q.text)}</span>}
+      </span>
+      {q.costs?.clickhouse && s.target && <small className="ch-query-sample" title={oneLine(q.text)}>{oneLine(q.text)}</small>}
+    </>
   );
 }
 
@@ -88,8 +99,11 @@ function value(entry: QueryEntry, key: SortKey): number {
       return q.executions > 0 ? (q.rows ?? 0) / q.executions : 0;
     case "reads":
       return readsPerRun(q) ?? 0;
+    case "memory": return Number(q.costs?.clickhouse?.max_memory_bytes ?? -1);
+    case "bytes_read": return Number(q.costs?.clickhouse?.bytes_read ?? -1);
+    case "p95": return q.costs?.clickhouse?.p95_ms ?? -1;
     case "cpu":
-      return q.cpu_time_ms ?? 0;
+      return q.cpu_time_ms ?? -1;
   }
 }
 
@@ -145,6 +159,7 @@ export function Queries({ report }: { report: Report }) {
   // Per-day only over windows long enough to mean it; measured totals otherwise. A burst, or fewer runs than days, is
   // its count, with when it ran (`figures`).
   const rates = honest(workload);
+  const resourceSort = sort === "cpu" || sort === "bytes_read" || sort === "memory" || sort === "p95" ? sort : null;
 
   return (
     <div className="split">
@@ -154,6 +169,10 @@ export function Queries({ report }: { report: Report }) {
             <Search size={13} />
             <input ref={searchRef} value={filter} placeholder={t("ui.queries.filter")} onChange={(e) => setFilter(e.target.value)} />
           </label>
+          {workload.queries.some(q => q.costs?.clickhouse) && <label>{t("ui.clickhouse.rank")} <select value={sort} onChange={e => setSort(e.target.value as SortKey)}>
+            {(["share", "cpu", "bytes_read", "memory", "p95", "runs", "avg", "max", "rows", "reads"] as const).map(key =>
+              <option key={key} value={key}>{["cpu","bytes_read","memory","p95"].includes(key) ? t(`ui.clickhouse.${key}`) : t(`ui.queries.col.${key}`)}</option>)}
+          </select></label>}
           <span className="spacer" />
           <span className="muted">
             {t("ui.queries.shown", { n: workload.query_count, shown: String(rows.length), total: count(workload.query_count), source: workloadSource(workload) })}
@@ -170,6 +189,7 @@ export function Queries({ report }: { report: Report }) {
                 <th className="col-trend" title={t("ui.queries.col.trend_title")}>
                   {t("ui.queries.col.trend")}
                 </th>
+                {resourceSort && <th className="r">{t(`ui.clickhouse.${resourceSort}`)}</th>}
                 {COLUMNS.map((c) => (
                   <th
                     key={c.key}
@@ -203,6 +223,8 @@ export function Queries({ report }: { report: Report }) {
                     <td className="trendcell col-trend">
                       <Sparkline query={q} timeline={workload.timeline} alert={regressed.has(q.id)} />
                     </td>
+                    {resourceSort && <td className="r">{resourceSort === "cpu" ? duration(q.cpu_time_ms) : resourceSort === "p95" ? duration(q.costs?.clickhouse?.p95_ms) :
+                      bytes(q.costs?.clickhouse ? Number(resourceSort === "memory" ? q.costs.clickhouse.max_memory_bytes : q.costs.clickhouse.bytes_read) : null)}</td>}
                     <td className="r">
                       {f.said != null ? (
                         <span className={rates.perDay ? "muted" : undefined} title={f.said}>
@@ -329,7 +351,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
                 <Metric value={duration(stated.mean)} label={t("ui.queries.metric.average")} />
                 <Metric value={duration(query.max_time_ms)} label={t("ui.queries.metric.slowest")} />
                 {query.rows != null && <Metric value={count(query.rows / Math.max(1, query.executions))} label={t("ui.queries.metric.rows")} />}
-                {query.logical_reads != null && <Metric value={count(query.logical_reads / Math.max(1, query.executions))} label={statementMetrics(report.snapshot.server.engine).reads === "rows_examined" ? t("ui.queries.metric.rows_examined") : t("ui.queries.metric.pages_read")} />}
+                {query.logical_reads != null && <Metric value={count(query.logical_reads / Math.max(1, query.executions))} label={t(readLabels[statementMetrics(report.snapshot.server.engine).reads])} />}
               </div>
               {stated.over && (
                 <p className="muted">
@@ -367,6 +389,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
               <p className="muted">{query.requests.sample_truncated ? t("ui.queries.requests.note_partial") : t("ui.queries.requests.note")}</p>
             </section>}
             <QueryCostsPanel report={report} query={query} />
+            {query.costs?.clickhouse && <ClickHouseQueryWork resources={query.costs.clickhouse} executions={query.executions} target={report.snapshot.identity} />}
             <DocdbWork metrics={query.costs?.docdb} basis="workload" runs={query.executions} />
             {related.length > 0 && (
               <section>
@@ -467,7 +490,10 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
   const [look, setLook] = useState<PlanLook>(rememberedLook);
   const [source, setSource] = useState<PlanSource>("plan");
   const connection = report.snapshot.connection;
-  const selection = JSON.stringify([connection, report.snapshot.id, query.id, planId]);
+  const [attempt, retry] = useState(0);
+  const queryId = query.id;
+  const reportId = report.snapshot.id;
+  const selection = JSON.stringify([connection, reportId, queryId, planId, attempt]);
   const capturedPlan = planId != null && query.plan_history?.captured_plan_id === planId && query.plan_history.captured_plan
     ? query.plan_history.captured_plan
     : query.plan && (planId === capturedId || (planId === null && (variants.length === 0 || cachedHistory))) ? query.plan : null;
@@ -481,16 +507,13 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
       setPlan({ status: "ready", plan: capturedPlan });
       return;
     }
-    let cancelled = false;
+    const owner = new AbortController();
     setPlan({ status: "loading" });
-    api()
-      .then((client) => client.queryPlan(connection, query.id, planId, report.snapshot.id))
-      .then((plan) => !cancelled && setPlan({ status: "ready", plan }))
-      .catch((e) => !cancelled && setPlan({ status: "error", error: errorMessage(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [planId, query, capturedId, connection, variants.length, report.snapshot.id, selection, capturedPlan]);
+    queryPlanReads.read(async () => (await api()).queryPlan(connection, queryId, planId, reportId), owner.signal)
+      .then((plan) => { if (!owner.signal.aborted) setPlan({ status: "ready", plan }); })
+      .catch((error) => { if (!owner.signal.aborted) setPlan({ status: "error", error: errorMessage(error) }); });
+    return () => owner.abort();
+  }, [connection, queryId, planId, reportId, selection, capturedPlan]);
 
   const chooseLook = (next: PlanLook) => {
     setLook(next);
@@ -594,8 +617,9 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
       {source === "plan" && state.status === "error" && (
         <div className="notice">
           <div>
-            <b>{t("ui.queries.no_plan")}</b> {state.error.message}
+            <b>{state.error.code === "not_found" ? t("ui.queries.no_plan") : t("ui.queries.plan_read_failed")}</b> {state.error.message}
             {state.error.hint && <div className="muted">{state.error.hint}</div>}
+            <button type="button" className="btn" onClick={() => retry(n => n + 1)}>{t("ui.common.try_again")}</button>
           </div>
         </div>
       )}

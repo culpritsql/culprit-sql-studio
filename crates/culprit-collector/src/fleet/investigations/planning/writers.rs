@@ -22,12 +22,17 @@ impl EvidencePlanner<'_> {
         if question.selector() == RecipeSelector::PageWaitTasks {
             return self.page_tasks(outbox, target, episode).await;
         }
-        let reference = &episode.latest;
+        let recorded = episode.signal.recorded_execution_selector() == Some(question.selector());
+        let reference = if recorded { &episode.first } else { &episode.latest };
         let Some((source, row)) =
             resolve_optional_evidence(outbox, &target.connection, reference, self.recovery, self.cancellation).await?
         else {
             return Ok(None);
         };
+        if recorded {
+            return Ok(RecordedExecutionFocus::from_record(&source, &row, reference)
+                .map(|focus| Box::new(DiagnosticFocus::RecordedExecution { focus: Box::new(focus) })));
+        }
         let TelemetryRecord::Activity(original) = &row.record else {
             return Err(DeliveryProblem::Integrity.error());
         };

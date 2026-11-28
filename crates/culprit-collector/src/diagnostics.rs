@@ -558,6 +558,15 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
+        SourceObservation::ClickHouseInvestigation { .. } => {
+            let intent = input.investigation_intent()?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            if !intent.matches_result_source(&input.source) {
+                return Err(DeliveryProblem::Integrity.error());
+            }
+            let mut checkpoint = input.checkpoint.clone().ok_or_else(|| DeliveryProblem::Conflict.error())?;
+            checkpoint.input = input.parent.clone();
+            (Vec::new(), checkpoint)
+        }
         _ if diagnostic_original_source_kind(&input.source).is_some() => {
             let rows = input
                 .rows

@@ -787,6 +787,9 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         }
         for q in &mut w.queries {
             // Shared query labels and metrics are not authority for a current native lookup.
+            if let Some(resources) = q.costs.as_mut().and_then(|c| c.clickhouse.as_mut()) {
+                resources.redact_examples(opaque);
+            }
             q.native_identity = None;
             q.native_plan_identity = None;
             q.text = redact_sql(&q.text, engine);

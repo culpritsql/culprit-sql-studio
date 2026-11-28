@@ -719,8 +719,9 @@ async fn authenticate_investigation_intent(
         }
         _ => None,
     };
+    let recorded = matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. });
     let source_read = matches!(intent.focus, DiagnosticFocus::SourceRead { .. });
-    if writer.is_none() && holder.is_none() && shared.is_none() && population.is_none() && !source_read {
+    if writer.is_none() && holder.is_none() && shared.is_none() && population.is_none() && !source_read && !recorded {
         return Ok(());
     }
     let key = intent.key()?;
@@ -729,6 +730,12 @@ async fn authenticate_investigation_intent(
     }
     if authenticated.len() >= MAX_DIAGNOSTIC_EPISODES {
         return Err(DeliveryProblem::Capacity.error());
+    }
+    if recorded {
+        let original = load_diagnostic_evidence(store, intent.focus.parent()).await?;
+        if !intent.matches_parent_record(original.source(), original.record()) {
+            return Err(invalid());
+        }
     }
     if source_read {
         source_reads::authenticate(store, intent).await?;

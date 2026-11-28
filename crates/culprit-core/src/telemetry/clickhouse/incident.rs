@@ -5,6 +5,9 @@ use super::*;
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum ClickHouseIncident {
+    SustainedCpu,
+    LowMemoryHeadroom,
+    GrowingMergeQueue,
     MemoryLimit,
     PartsLimit,
     ConcurrencyLimit,
@@ -23,10 +26,15 @@ pub enum ClickHouseIncident {
     DistributedSendBlocked,
     ReplicaDelay,
     AsyncInsertFailure,
+    MaterializedViewFailure,
+    SlowMaterializedView,
+    DistributedQueryRegression,
 }
 pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
     "system.query_log.exceptions",
     "system.mutations",
+    "system.query_views_log",
+    "system.query_log.distributed-regressions",
     "system.replicas",
     "system.replication_queue",
     "system.distribution_queue",
@@ -34,8 +42,94 @@ pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
 ];
 const REPLICA_DELAY_SECONDS: u64 = 300;
 impl ClickHouseObservation {
+    pub(crate) fn execution_lookup(&self, target: &crate::DatabaseIdentity) -> Option<ClickHouseInvestigation> {
+        let (request, table) = match self {
+            Self::Failure(failure) => {
+                let table = match failure.tables.as_slice() {
+                    [table] if failure.total_tables == 1 => {
+                        table.strip_prefix(&format!("{}.", target.database)).map(str::to_owned)
+                    }
+                    _ => None,
+                };
+                (failure.request(), table)
+            }
+            Self::DistributedRegression(regression) => (regression.request(), None),
+            _ => return None,
+        };
+        let lookup = ClickHouseInvestigation { target: target.clone(), request, table };
+        lookup.is_valid().then_some(lookup)
+    }
+
+    /// Recurring faults share a subject while the original execution or queue entry keeps its own identity.
+    pub fn incident_subject(&self) -> Option<String> {
+        let incident = self.incident()?;
+        let identity = self.identity();
+        if let Self::NodePressure(row) = self {
+            return NativeIdentity::new("clickhouse-node-condition-v1")
+                .qualified("node", &row.node)
+                .qualified("metric", row.metric.key())
+                .key()
+                .ok();
+        }
+        let mut group = NativeIdentity::new("clickhouse-incident-subject-v1")
+            .qualified("node", identity.qualifiers.get("node")?)
+            .qualified("database", identity.qualifiers.get("database")?)
+            .qualified("condition", serde_json::to_string(&incident).ok()?);
+        match self {
+            Self::DistributedRegression(row) => group = group.qualified("family", &row.family),
+            Self::Failure(row) => {
+                group = group.qualified("family", &row.family).qualified("exception", &row.exception_name);
+            }
+            _ => group = group.qualified("table", identity.qualifiers.get("table")?),
+        }
+        group.key().ok()
+    }
+    /// A completed minute preceding the native failure is context only. A later merge cannot explain an earlier error.
+    pub fn preceding_parts(&self, minute: &ClickHousePartsMinute) -> bool {
+        let Self::Failure(failure) = self else { return false };
+        let end = failure.ended_us / 1_000_000;
+        failure.node == minute.node
+            && failure.database == minute.database
+            && failure.tables.contains(&format!("{}.{}", minute.database, minute.table))
+            && (end - CLICKHOUSE_PART_CONTEXT_US / 1_000_000..=end - 60).contains(&minute.minute)
+    }
+    /// Compare only the last complete shared node minute with the time of this specific memory error.
+    pub fn resource_context(&self, context: &Self) -> Option<String> {
+        let Self::Failure(failure) = self else { return None };
+        let last_complete_minute = failure.ended_us.div_euclid(60_000_000) * 60 - 60;
+        if let Self::ActivityMinute(row) = context
+            && matches!(self.incident(), Some(ClickHouseIncident::MemoryLimit | ClickHouseIncident::Timeout))
+            && row.node == failure.node
+            && row.database == failure.database
+            && row.minute == last_complete_minute
+        {
+            return Some(crate::t!(
+                "provider.clickhouse.activity_context",
+                running = crate::format::count(row.running_queries as f64),
+                merges = crate::format::count(row.merges as f64),
+                mutations = crate::format::count(row.mutations as f64)
+            ));
+        }
+        let Self::NodeMinute(row) = context else { return None };
+        if self.incident() != Some(ClickHouseIncident::MemoryLimit)
+            || row.node != failure.node
+            || row.database != failure.database
+            || last_complete_minute != row.minute
+        {
+            return None;
+        }
+        Some(crate::t!(
+            "provider.clickhouse.memory_context",
+            memory = crate::format::bytes(failure.memory_usage as f64),
+            resident = crate::format::bytes(row.resident_bytes?),
+            headroom = crate::format::bytes(row.cgroup_headroom_bytes?)
+        ))
+    }
     /// Render the recorded entity and native clock/counters for both live and archived findings.
     pub fn summary(&self) -> String {
+        if let Self::NodePressure(row) = self {
+            return row.summary();
+        }
         if let Self::Failure(row) = self {
             return crate::t!(
                 "provider.clickhouse.query_summary",
@@ -45,6 +139,44 @@ impl ClickHouseObservation {
                 request = &row.query_id,
                 duration = crate::format::duration(row.query_duration_ms as f64),
                 rows = crate::format::count(row.read_rows as f64)
+            );
+        }
+        if let Self::DistributedRegression(row) = self {
+            return crate::t!(
+                "provider.clickhouse.regression_summary",
+                family = &row.family,
+                earlier = crate::format::duration(row.earlier_ms as f64 / row.earlier_runs as f64),
+                recent = crate::format::duration(row.recent_ms as f64 / row.recent_runs as f64),
+                runs = crate::format::count(row.recent_runs as f64)
+            );
+        }
+        if let Self::ViewEvent(row) = self {
+            if row.exception_code == 0 {
+                return crate::t!(
+                    "provider.clickhouse.view_duration",
+                    view = &row.view_name,
+                    duration = crate::format::duration(row.view_duration_ms as f64),
+                    request = &row.initial_query_id,
+                    destination = &row.view_target
+                );
+            }
+            return crate::t!(
+                "provider.clickhouse.view_summary",
+                view = &row.view_name,
+                destination = &row.view_target,
+                duration = crate::format::duration(row.view_duration_ms as f64),
+                request = &row.initial_query_id,
+                code = row.exception_code
+            );
+        }
+        if let Self::Replica(row) = self {
+            return crate::t!(
+                "provider.clickhouse.replica_summary",
+                node = &row.node,
+                table = format!("{}.{}", row.database, row.table),
+                replica = &row.replica_name,
+                tasks = crate::format::count(row.queue_size as f64),
+                lag = crate::format::duration(row.absolute_delay as f64 * 1000.)
             );
         }
         let identity = self.identity();
@@ -68,6 +200,12 @@ impl ClickHouseObservation {
             return None;
         }
         Some(match self {
+            Self::NodePressure(row) => match row.metric {
+                ClickHousePressureMetric::QuotaCpu => SustainedCpu,
+                ClickHousePressureMetric::MemoryHeadroom => LowMemoryHeadroom,
+                ClickHousePressureMetric::ReplicatedMergeQueue => GrowingMergeQueue,
+            },
+            Self::DistributedRegression(_) => DistributedQueryRegression,
             Self::Failure(row) => match row.exception_name.as_str() {
                 "TOO_MANY_ROWS" | "TOO_MANY_BYTES" | "QUOTA_EXCEEDED" | "TOO_SLOW" => QueryLimit,
                 "NO_ACTIVE_REPLICAS" | "TOO_FEW_LIVE_REPLICAS" | "ALL_REPLICAS_ARE_STALE" => ReplicaUnavailable,
@@ -82,6 +220,13 @@ impl ClickHouseObservation {
                 "QUERY_WAS_CANCELLED" | "QUERY_WAS_CANCELLED_BY_CLIENT" => return None,
                 _ => RejectedQuery,
             },
+            Self::ViewEvent(row) => {
+                if row.exception_code > 0 {
+                    MaterializedViewFailure
+                } else {
+                    SlowMaterializedView
+                }
+            }
             Self::Mutation(row) if row.last_failure_seconds > 0 && !row.latest_failed_part.is_empty() => {
                 MutationFailure
             }
@@ -98,8 +243,32 @@ impl ClickHouseObservation {
     }
 }
 impl ClickHouseIncident {
+    pub fn is_shared_node(self) -> bool {
+        matches!(self, Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue)
+    }
+    pub fn has_execution_lookup(self) -> bool {
+        matches!(
+            self,
+            Self::DistributedQueryRegression
+                | Self::MemoryLimit
+                | Self::Timeout
+                | Self::PartsLimit
+                | Self::DiskSpace
+                | Self::QueryLimit
+                | Self::ConcurrencyLimit
+                | Self::ReplicaUnavailable
+                | Self::NetworkFailure
+                | Self::ReadOnlyWrite
+                | Self::Keeper
+                | Self::RejectedQuery
+        )
+    }
     pub fn title(self) -> String {
         match self {
+            Self::SustainedCpu => crate::t!("provider.clickhouse.pressure.cpu.title"),
+            Self::LowMemoryHeadroom => crate::t!("provider.clickhouse.pressure.memory.title"),
+            Self::GrowingMergeQueue => crate::t!("provider.clickhouse.pressure.merges.title"),
+            Self::DistributedQueryRegression => crate::t!("provider.clickhouse.incident.regression.title"),
             Self::MemoryLimit => crate::t!("provider.clickhouse.incident.memorylimit.title"),
             Self::PartsLimit => crate::t!("provider.clickhouse.incident.partslimit.title"),
             Self::ConcurrencyLimit => crate::t!("provider.clickhouse.incident.concurrencylimit.title"),
@@ -117,11 +286,17 @@ impl ClickHouseIncident {
             Self::ReplicationRetry => crate::t!("provider.clickhouse.incident.replicationretry.title"),
             Self::DistributedSendBlocked => crate::t!("provider.clickhouse.incident.distributed.title"),
             Self::ReplicaDelay => crate::t!("provider.clickhouse.incident.lag.title"),
+            Self::MaterializedViewFailure => crate::t!("provider.clickhouse.incident.view_failure.title"),
+            Self::SlowMaterializedView => crate::t!("provider.clickhouse.incident.view_slow.title"),
             Self::AsyncInsertFailure => crate::t!("provider.clickhouse.incident.asyncinsertfailure.title"),
         }
     }
     pub fn followup(self) -> String {
         match self {
+            Self::SustainedCpu => crate::t!("provider.clickhouse.pressure.cpu.followup"),
+            Self::LowMemoryHeadroom => crate::t!("provider.clickhouse.pressure.memory.followup"),
+            Self::GrowingMergeQueue => crate::t!("provider.clickhouse.pressure.merges.followup"),
+            Self::DistributedQueryRegression => crate::t!("provider.clickhouse.incident.regression.followup"),
             Self::MemoryLimit => crate::t!("provider.clickhouse.incident.memorylimit.followup"),
             Self::PartsLimit => crate::t!("provider.clickhouse.incident.partslimit.followup"),
             Self::ConcurrencyLimit => crate::t!("provider.clickhouse.incident.concurrencylimit.followup"),
@@ -139,6 +314,8 @@ impl ClickHouseIncident {
             Self::ReplicationRetry => crate::t!("provider.clickhouse.incident.replicationretry.followup"),
             Self::DistributedSendBlocked => crate::t!("provider.clickhouse.incident.distributed.followup"),
             Self::ReplicaDelay => crate::t!("provider.clickhouse.incident.lag.followup"),
+            Self::MaterializedViewFailure => crate::t!("provider.clickhouse.incident.view_failure.followup"),
+            Self::SlowMaterializedView => crate::t!("provider.clickhouse.incident.view_slow.followup"),
             Self::AsyncInsertFailure => crate::t!("provider.clickhouse.incident.asyncinsertfailure.followup"),
         }
     }

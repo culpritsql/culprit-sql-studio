@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Compare two baseline SQL catalogs under the provider's limits on the same disposable ClickHouse node."""
+import argparse
+import json
+from pathlib import Path
+import runpy
+import subprocess
+
+smoke = runpy.run_path(str(Path(__file__).with_name("smoke-clickhouse-source.py")))
+SQL = smoke["SQL"]
+COMMON = ["failures", "active_parts", "merges", "mutations", "replicas", "replication_queue", "distribution_queue", "async_inserts", "workload"]
+HEALTH = ["node_minutes", "activity_minutes", "disk_space", "part_minutes"]
+EVENTS = "UserTimeMicroseconds,SystemTimeMicroseconds,OSCPUWaitMicroseconds,OSIOWaitMicroseconds,SelectedParts,SelectedMarks,ExternalAggregationWritePart,ExternalSortWritePart,DiskReadElapsedMicroseconds,NetworkReceiveElapsedMicroseconds"
+
+
+def populate(db, count, families):
+    db.run("CREATE DATABASE orders")
+    db.run("CREATE TABLE orders.events(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.run("INSERT INTO orders.events VALUES (1)")
+    db.run("SYSTEM FLUSH LOGS")
+    db.run("CREATE DATABASE bench")
+    db.run("CREATE TABLE bench.query_log AS system.query_log ENGINE=MergeTree ORDER BY (event_date, event_time)")
+    db.run(f"""INSERT INTO bench.query_log (event_date,event_time,event_time_microseconds,query_start_time_microseconds,
+        type,query,normalized_query_hash,databases,is_initial_query,query_id,query_duration_ms,read_rows,read_bytes,
+        result_rows,memory_usage,tables,ProfileEvents)
+        SELECT today(), now()-10, now64(6)-10, now64(6)-11, 'QueryFinish', concat('SELECT count() FROM events WHERE n=',toString(number)),
+        number%{families}, ['orders'], 1, toString(number), number%250, number%4000, number%40000,
+        1, (number%512)*1024, ['orders.events'], map('UserTimeMicroseconds',number%80000,'SystemTimeMicroseconds',number%4000,'SelectedMarks',number%32)
+        FROM numbers({count})""")
+
+
+def catalog(ref):
+    def read(name):
+        path = SQL / f"{name}.sql"
+        if not ref:
+            return path.read_text()
+        return subprocess.check_output(["git", "show", f"{ref}:crates/providers/culprit-clickhouse/src/sql/{name}.sql"], text=True)
+    return [(name, read(name).replace("system.query_log", "bench.query_log")) for name in COMMON + ([] if ref else HEALTH)]
+
+
+def verify_rankings(db, sql, params):
+    # Each winner is outside the other four metrics' top five. Aggregate elapsed is dominated by many short runs.
+    db.run("CREATE TABLE bench.ranking AS bench.query_log ENGINE=MergeTree ORDER BY (event_date,event_time)")
+    db.run("""INSERT INTO bench.ranking (event_date,event_time,event_time_microseconds,query_start_time_microseconds,
+      type,query,normalized_query_hash,databases,is_initial_query,query_id,query_duration_ms,read_bytes,memory_usage,ProfileEvents)
+      SELECT today(),now()-10,now64(6)-10,now64(6)-11,'QueryFinish','SELECT 1',family,['orders'],1,toString(number),
+        multiIf(family=10,200,family=11,1000,5), if(family=12,1000000,1), if(family=13,1000000,1),
+        map('UserTimeMicroseconds',if(family=14,1000000,1))
+      FROM (SELECT number, if(number<20,10,number-9) AS family FROM numbers(34))""")
+    query = sql.replace("bench.query_log", "bench.ranking")
+    settings = [p for p in params if not p.startswith("--param_row_limit=")]
+    rows = db.run(query+" FORMAT JSONEachRow", *settings, "--param_row_limit=5").stdout.splitlines()
+    winners = {int(json.loads(row)["family"]) for row in rows}
+    if winners != {10,11,12,13,14}:
+        raise AssertionError(f"Independent family rankings returned {winners}")
+
+
+def benchmark(args):
+    catalogs = {"before": catalog(args.baseline), "after": catalog(None)}
+    with smoke["server"](args.image, False) as db:
+        populate(db, args.rows, args.families)
+        bounds = db.run("SELECT toString(now64(6)-INTERVAL 15 MINUTE), toString(now64(6))").stdout.strip().split("\t")
+        params = ["--database=orders","--readonly=1","--max_threads=1","--max_memory_usage=134217728",
+                  "--max_bytes_to_read=134217728","--max_rows_to_read=2000000","--max_execution_time=8",
+                  "--param_endpoint_labels=", "--param_row_limit=129","--param_text_bytes=4096",f"--param_profile_events={EVENTS}",
+                  f"--param_since={bounds[0]}", f"--param_until={bounds[1]}"]
+        verify_rankings(db,dict(catalogs["after"])["workload"],params)
+        for iteration in range(args.rounds + 1):
+            for label in (["before","after"] if iteration % 2 else ["after","before"]):
+                for name, sql in catalogs[label]:
+                    identity = f"chbench/{label}/{iteration}/{name}"
+                    result=db.run(sql+" FORMAT JSON", *params, "--query_id="+identity, check=False)
+                    if result.returncode:
+                        raise RuntimeError(identity + ": " + result.stderr)
+        db.run("SYSTEM FLUSH LOGS")
+        # Aggregate each whole pass first. Peak is the maximum of its serial statements.
+        query = """SELECT variant, count() AS passes, quantileExact(0.95)(elapsed) AS p95_elapsed_ms,
+          round(avg(cpu)/1000,2) AS mean_cpu_ms, round(avg(bytes)) AS mean_bytes_read, max(peak) AS max_memory_bytes
+          FROM (SELECT splitByChar('/',query_id)[2] AS variant, splitByChar('/',query_id)[3] AS pass,
+            sum(query_duration_ms) AS elapsed, sum(ProfileEvents['UserTimeMicroseconds']+ProfileEvents['SystemTimeMicroseconds']) AS cpu,
+            sum(read_bytes) AS bytes, max(memory_usage) AS peak FROM system.query_log
+            WHERE type='QueryFinish' AND startsWith(query_id,'chbench/') AND pass!='0' GROUP BY variant,pass)
+          GROUP BY variant ORDER BY variant FORMAT JSONEachRow"""
+        for row in db.run(query).stdout.splitlines():
+            print(json.dumps(json.loads(row)), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", required=True, help="Git revision of the original baseline")
+    parser.add_argument("--rows", type=int, default=50000)
+    parser.add_argument("--families", type=int, default=1000)
+    parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--image", default="clickhouse/clickhouse-server:26.8")
+    benchmark(parser.parse_args())

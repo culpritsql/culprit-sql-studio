@@ -308,14 +308,15 @@ impl DiagnosticSignal {
     /// Native follow-ups for these original signals interpret the episode's primary report.
     /// Other signals own only their explicit child questions, even while their aggregate status is pending.
     fn has_primary_question(&self) -> bool {
-        matches!(
-            self,
-            Self::LockWait { .. }
-                | Self::PageWait { .. }
-                | Self::PageTaskWait { .. }
-                | Self::RequestMemory { .. }
-                | Self::CompilationAdmission { .. }
-                | Self::Activity { condition: ActivityCondition::LongRunning, .. }
-        )
+        self.recorded_execution_selector().is_some()
+            || matches!(
+                self,
+                Self::LockWait { .. }
+                    | Self::PageWait { .. }
+                    | Self::PageTaskWait { .. }
+                    | Self::RequestMemory { .. }
+                    | Self::CompilationAdmission { .. }
+                    | Self::Activity { condition: ActivityCondition::LongRunning, .. }
+            )
     }
 }

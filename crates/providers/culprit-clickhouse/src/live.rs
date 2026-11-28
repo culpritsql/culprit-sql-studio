@@ -12,7 +12,11 @@ struct Process {
     user: String,
     current_database: String,
     elapsed: f64,
+    cpu_ms: Option<f64>,
     read_rows: u64,
+    read_bytes: u64,
+    written_bytes: u64,
+    memory_usage: u64,
     sql_text: String,
 }
 pub(crate) async fn read(client: &Client) -> Result<LiveState> {
@@ -39,6 +43,11 @@ pub(crate) async fn read(client: &Client) -> Result<LiveState> {
             elapsed_ms: Some(r.elapsed * 1000.0),
             reads: Some(r.read_rows as f64),
             state: "running".into(),
+            resource_usage: Some(culprit_core::SessionResourceUsage {
+                memory_bytes: r.memory_usage,
+                read_bytes: r.read_bytes,
+                written_bytes: r.written_bytes,
+            }),
             progress_eligible: Some(false),
             activity_key: None,
             action_target: None,
@@ -50,7 +59,7 @@ pub(crate) async fn read(client: &Client) -> Result<LiveState> {
             wait_resources: None,
             blocked_by: None,
             transaction_ms: None,
-            cpu_ms: None,
+            cpu_ms: r.cpu_ms,
             waiting_on_lock: None,
         })
         .collect();

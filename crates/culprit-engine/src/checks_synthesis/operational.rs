@@ -39,7 +39,7 @@ pub(super) fn findings(
 
 /// A representative belongs to a single recorded family and its own capture interval.
 fn clickhouse_query(original: &dyn OriginalProjection, finding: &Finding) -> Result<Option<DerivedQuery>> {
-    if original.source().source != CLICKHOUSE_OPERATIONAL_SOURCE {
+    if !is_clickhouse_operational_source(&original.source().source) {
         return Ok(None);
     }
     let [query] = finding.queries.as_slice() else {
@@ -72,8 +72,7 @@ fn references(original: &dyn OriginalProjection, finding: &Finding) -> Result<Ve
     for (position, row) in original.records().iter().enumerate() {
         let matches = match (&row.row().record, finding.check.as_str()) {
             (TelemetryRecord::Operational(obs), "clickhouse-health") => {
-                matches!(&obs.fact, OperationalFact::ClickHouse(point) if point.incident().is_some())
-                    && finding.id.strip_prefix("clickhouse-health:") == Some(obs.key.as_str())
+                matches!(&obs.fact, OperationalFact::ClickHouse(point) if point.incident_subject().as_deref().is_some_and(|key| finding.id.strip_prefix("clickhouse-health:") == Some(key)))
             }
             (TelemetryRecord::Operational(obs), "storage-capacity" | "log-reuse-blocked") => {
                 matches!(obs.fact, OperationalFact::Space(_))

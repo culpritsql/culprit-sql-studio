@@ -5,6 +5,9 @@ use super::*;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum DiagnosticFocus {
+    RecordedExecution {
+        focus: Box<RecordedExecutionFocus>,
+    },
     SourceRead {
         focus: Box<SourceReadFocus>,
     },
@@ -41,7 +44,7 @@ pub enum DiagnosticFocus {
 impl DiagnosticFocus {
     pub fn activity_participant(&self) -> Option<&ActivityRequestFocus> {
         match self {
-            Self::SourceRead { .. } => None,
+            Self::SourceRead { .. } | Self::RecordedExecution { .. } => None,
             Self::PageWait { focus } => Some(&focus.participant),
             Self::PageWaitWriters { focus } => Some(&focus.waiter.participant),
             Self::PageTaskHolders { focus } => Some(&focus.participant),
@@ -54,7 +57,7 @@ impl DiagnosticFocus {
     }
     pub fn activity_participant_mut(&mut self) -> Option<&mut ActivityRequestFocus> {
         match self {
-            Self::SourceRead { .. } => None,
+            Self::SourceRead { .. } | Self::RecordedExecution { .. } => None,
             Self::PageWait { focus } => Some(&mut focus.participant),
             Self::PageWaitWriters { focus } => Some(&mut focus.waiter.participant),
             Self::PageTaskHolders { focus } => Some(&mut focus.participant),
@@ -67,6 +70,7 @@ impl DiagnosticFocus {
     }
     pub fn parent(&self) -> &DiagnosticEvidenceRef {
         match self {
+            Self::RecordedExecution { focus } => &focus.parent,
             Self::SourceRead { focus } => &focus.basis,
             Self::PageWait { focus } => &focus.participant.parent,
             Self::PageWaitWriters { focus } => &focus.waiter.participant.parent,
@@ -80,6 +84,7 @@ impl DiagnosticFocus {
     }
     pub fn target(&self) -> &CollectionTarget {
         match self {
+            Self::RecordedExecution { focus } => &focus.scope.target,
             Self::SourceRead { focus } => &focus.target,
             Self::PageWait { focus } => &focus.participant.target,
             Self::PageWaitWriters { focus } => &focus.waiter.participant.target,
@@ -107,6 +112,7 @@ impl DiagnosticFocus {
     }
     pub fn selector(&self) -> RecipeSelector {
         match self {
+            Self::RecordedExecution { focus } => focus.selector(),
             Self::SourceRead { focus } => focus.question.selector(),
             Self::Blocking { .. } => RecipeSelector::FocusedBlocking,
             Self::PageWait { .. } => RecipeSelector::FocusedPageWait,
@@ -120,6 +126,7 @@ impl DiagnosticFocus {
     }
     pub fn is_valid(&self) -> bool {
         match self {
+            Self::RecordedExecution { focus } => focus.is_valid(),
             Self::SourceRead { focus } => focus.is_valid(),
             Self::Blocking { focus } => focus.is_blocking_focus(),
             Self::PageWait { focus } => focus.is_valid(),
@@ -203,6 +210,7 @@ impl DiagnosticFocus {
     /// Shapes an unadmitted database question. Authentication, cost qualification and native guards remain mandatory.
     pub fn activity_selection(&self) -> Option<CollectionSelection> {
         Some(match self {
+            Self::RecordedExecution { focus } => focus.selection(),
             Self::SourceRead { .. } => return None,
             Self::Blocking { focus } => CollectionSelection::FocusedBlocking { focus: focus.clone() },
             Self::PageWait { focus } => CollectionSelection::FocusedPageWait { focus: focus.clone() },

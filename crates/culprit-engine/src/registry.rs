@@ -189,6 +189,8 @@ mod tests {
     fn every_builtin_registration_uses_its_own_native_dispatch_catalog() {
         type Catalog = fn() -> Vec<culprit_core::telemetry::RecipeDescriptor>;
         let catalogs: &[(Engine, Catalog)] = &[
+            #[cfg(feature = "clickhouse")]
+            (Engine::Clickhouse, culprit_clickhouse::telemetry_recipes),
             #[cfg(feature = "mssql")]
             (Engine::Mssql, culprit_mssql::telemetry_recipes),
             #[cfg(feature = "postgres")]

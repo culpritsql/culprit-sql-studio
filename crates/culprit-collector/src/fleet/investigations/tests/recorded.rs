@@ -1,0 +1,162 @@
+use super::{
+    runtime::Runtime,
+    support::{Frame, Harness, seal},
+};
+use crate::{
+    diagnostics::{DiagnosticPolicies, drain_pending},
+    fleet::scheduler::Outcome,
+};
+use culprit_core::telemetry::*;
+use culprit_evidence::analytical::test_support::clickhouse_incident_capture;
+use culprit_read::cancellation::CollectionCancellation;
+
+async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
+    let (source, records) = clickhouse_incident_capture();
+    let original = Frame { source: source.clone(), records };
+    let mut harness = Harness::new(1).await;
+    harness.inventory.targets[0].schedules[0].collection =
+        ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+    let mut recipe = RecipeDescriptor {
+        id: "fixture.recorded-execution".into(),
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selector: RecipeSelector::ClickHouseInvestigation,
+        subjects: vec![RecipeSubject::Database],
+        budget: CollectionBudget::default(),
+        admission: RecipeAdmission::Unqualified,
+    };
+    let policy = BuiltinRecipeSafety {
+        id: "fixture.recorded-policy".into(),
+        version: 1,
+        recipe_id: recipe.id.clone(),
+        recipe_version: 1,
+        purpose: recipe.purpose,
+        selector: recipe.selector,
+        component: harness.backend.component.clone(),
+        templates_sha256: digest(b"exact-reader"),
+        budget: recipe.budget.clone(),
+    };
+    recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(policy));
+    harness.backend.recipe = recipe.clone();
+    harness.backend.activity = original.clone();
+    let parent = seal(&mut harness.outbox, original).await;
+    let policies = DiagnosticPolicies::from_inventory(&harness.inventory, "one")
+        .unwrap()
+        .with_recipes("saved-source", vec![recipe])
+        .unwrap();
+    drain_pending(&mut harness.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    harness.bindings.observe("target", &source, &harness.backend.revision).unwrap();
+    (Runtime::from_captured_fixture(harness).await, parent, policies)
+}
+
+#[tokio::test]
+async fn terminal_failure_schedules_one_authenticated_archive_capture() {
+    let (mut runtime, parent, policies) = original_incident().await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
+    assert_eq!(intent.focus.parent(), &parent);
+    let CollectionSelection::ClickHouseInvestigation { focus } = intent.selection().unwrap() else { panic!() };
+    assert_eq!(focus.table.as_deref(), Some("orders"));
+    assert_eq!(focus.request.query_id, "failed-insert");
+    let outcome = runtime.execute(&job).await.outcome;
+    let Outcome::FocusedComplete { result } = &outcome else { panic!("recorded lookup did not complete") };
+    let manifest = runtime.fixture.outbox.verify(&result.capture.observation_id).await.unwrap();
+    assert_eq!(manifest.investigation_intent().unwrap().unwrap(), intent);
+    runtime.finish(outcome).await;
+    runtime.reconcile().await;
+    assert!(!runtime.enroll().await);
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
+    let entries = runtime.fixture.outbox.status(100, None).await.unwrap().entries;
+    let mut captured = false;
+    for entry in entries {
+        if !matches!(entry.request.selection,CollectionSelection::Diagnostics { parent: ref origin,.. } if origin.capture == parent.capture)
+        {
+            continue;
+        }
+        let root = runtime.fixture._directory.path();
+        for row in
+            super::runtime::replay(&root.join("outbox"), &entry.capture, &root.join(&entry.capture.observation_id))
+                .await
+        {
+            if let TelemetryRecord::Operational(OperationalObservation {
+                fact: OperationalFact::DiagnosticRevision(revision),
+                ..
+            }) = row.record
+            {
+                captured |= revision.episode.analysis == DiagnosticAnalysisStatus::Analyzed
+                    && revision
+                        .investigation
+                        .as_ref()
+                        .is_some_and(|event| matches!(event.outcome, DiagnosticInvestigationOutcome::Captured { .. }));
+            }
+        }
+    }
+    assert!(captured, "archive replay retains the capture linked to the original failed execution");
+}
+
+#[tokio::test]
+async fn expired_execution_preserves_the_incident_without_repeating_the_lookup() {
+    let (mut runtime, parent, _) = original_incident().await;
+    runtime.fixture.backend.focus_failure = Some(CollectionStop::RetentionGap);
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    runtime.finish(result.outcome).await;
+    runtime.reconcile().await;
+    let input = runtime
+        .fixture
+        .outbox
+        .diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
+        .await
+        .unwrap();
+    let episode = input
+        .checkpoint
+        .iter()
+        .flat_map(|checkpoint| &checkpoint.episodes)
+        .chain(&input.historical_episodes)
+        .find(|episode| episode.first == parent)
+        .unwrap();
+    assert_eq!(episode.first, parent);
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert!(!runtime.enroll().await);
+}
+
+pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame {
+    let Some(ClickHouseObservation::Failure(failure)) = original.records[0].clickhouse_observation() else { panic!() };
+    let point = ClickHouseObservation::Execution(ClickHouseExecution {
+        tables: failure.tables.clone(),
+        endpoint: None,
+        focus: failure.request(),
+        family: failure.family.clone(),
+        outcome: failure.outcome.clone(),
+        exception_code: failure.exception_code,
+        query_duration_ms: failure.query_duration_ms,
+        read_rows: failure.read_rows,
+        read_bytes: failure.read_bytes,
+        written_rows: failure.written_rows,
+        written_bytes: failure.written_bytes,
+        memory_usage: failure.memory_usage,
+        profile: failure.profile.clone(),
+    });
+    let mut source = original.source.clone();
+    source.observation = SourceObservation::ClickHouseInvestigation {
+        focus: Box::new(focus.clone()),
+        snapshot: StateSnapshotDescription {
+            observed_from: "2025-01-01T12:02:00Z".into(),
+            observed_until: "2025-01-01T12:02:01Z".into(),
+            dataset: SnapshotDataset::Operational,
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(point.source_name().into(), 1)],
+        },
+    };
+    Frame {
+        source,
+        records: vec![TelemetryRecord::Operational(OperationalObservation {
+            key: point.identity().key().unwrap(),
+            source: point.source_name().into(),
+            fact: OperationalFact::ClickHouse(Box::new(point)),
+        })],
+    }
+}

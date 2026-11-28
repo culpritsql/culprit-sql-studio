@@ -2,6 +2,28 @@ use super::*;
 impl ClickHouseObservation {
     pub fn identity(&self) -> NativeIdentity {
         match self {
+            Self::NodePressure(row) => NativeIdentity::new("clickhouse-node-pressure-v1")
+                .qualified("node", &row.node)
+                .qualified("metric", row.metric.key())
+                .qualified("first_minute", row.first_minute.to_string()),
+            Self::NodeMinute(row) => NativeIdentity::new("clickhouse-node-minutes-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("minute", row.minute.to_string()),
+            Self::ActivityMinute(row) => NativeIdentity::new("clickhouse-activity-minutes-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("minute", row.minute.to_string()),
+            Self::DiskSpace(row) => NativeIdentity::new("clickhouse-disk-space-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("disk", &row.disk)
+                .qualified("at", row.observed_us.to_string()),
+            Self::PartsMinute(row) => NativeIdentity::new("clickhouse-part-minutes-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("table", &row.table)
+                .qualified("minute", row.minute.to_string()),
             Self::QueryFamily(row) => NativeIdentity::new("clickhouse-family-window-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -9,6 +31,28 @@ impl ClickHouseObservation {
                 .qualified("from", &row.from)
                 .qualified("until", &row.until),
             Self::Execution(row) => row.focus.identity(),
+            Self::DistributedRegression(row) => NativeIdentity::new("clickhouse-distributed-regression-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("family", &row.family)
+                .qualified("until", row.until_us.to_string()),
+            Self::ViewEvent(row) => NativeIdentity::new("clickhouse-view-event-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("table", &row.view_name)
+                .qualified("initial_query_id", &row.initial_query_id)
+                .qualified("ended_us", row.ended_us.to_string()),
+            Self::QuerySample(row) => NativeIdentity::new("clickhouse-query-sample-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("query_id", &row.query_id)
+                .qualified("sampled_us", row.sampled_us.to_string()),
+            Self::WorkerExecution(row) => NativeIdentity::new("clickhouse-worker-execution-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("query_id", &row.query_id)
+                .qualified("started_us", row.started_us.to_string())
+                .qualified("ended_us", row.ended_us.to_string()),
             Self::PartEvent(row) => NativeIdentity::new("clickhouse-part-event-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -70,8 +114,20 @@ impl ClickHouseObservation {
     pub fn is_valid(&self) -> bool {
         self.identity().is_valid()
             && match self {
+                Self::NodePressure(row) => row.is_valid(),
+                Self::NodeMinute(row) => closed_minute(row.minute) && row.is_valid(),
+                Self::ActivityMinute(row) => closed_minute(row.minute),
+                Self::PartsMinute(row) => {
+                    closed_minute(row.minute)
+                        && valid_key(&row.table)
+                        && row.new_parts.saturating_add(row.merged_parts) > 0
+                }
+                Self::DiskSpace(row) => {
+                    row.observed_us > 0 && row.total_bytes > 0 && row.available_bytes <= row.total_bytes
+                }
                 Self::QueryFamily(row) => {
                     row.sample.is_valid()
+                        && row.resources.as_ref().is_none_or(|r| r.fits(row))
                         && row.population.executions >= row.executions
                         && row.population.elapsed_ms >= row.elapsed_ms
                         && row.population.families > 0
@@ -85,12 +141,15 @@ impl ClickHouseObservation {
                         && ObservationBounds::new(&row.from, &row.until).is_some()
                 }
                 Self::PartEvent(row) => row.occurred_us > 0 && valid_key(&row.event),
-                Self::Execution(row) => {
-                    row.focus.is_valid()
-                        && row.family.parse::<u64>().is_ok()
-                        && row.exception_code > 0
-                        && matches!(row.outcome.as_str(), "ExceptionBeforeStart" | "ExceptionWhileProcessing")
-                        && valid_profile(&row.profile)
+                Self::DistributedRegression(row) => row.is_valid(),
+                Self::Execution(row) => row.is_valid(),
+                Self::ViewEvent(row) => row.is_valid(),
+                Self::QuerySample(row) => row.sampled_us > 0 && row.peak_memory_usage >= row.memory_usage,
+                Self::WorkerExecution(row) => {
+                    valid_key(&row.initial_query_id)
+                        && row.initial_started_us > 0
+                        && row.started_us > 0
+                        && row.ended_us >= row.started_us
                 }
                 Self::Failure(row) => {
                     valid_profile(&row.profile)
@@ -125,6 +184,28 @@ impl ClickHouseObservation {
 }
 impl ClickHouseObservation {
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
+        if source.source == CLICKHOUSE_NODE_SOURCE {
+            let CollectionTarget::Shared(owner) = &source.target else {
+                return false;
+            };
+            let SourceObservation::Snapshot(header) = &source.observation else {
+                return false;
+            };
+            if owner.engine != crate::Engine::Clickhouse
+                || owner.kind != SharedResourceKind::Node
+                || !matches!(&source.partition, SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} if member==owner)
+                || header.dataset != SnapshotDataset::Operational
+                || !self.is_valid()
+            {
+                return false;
+            }
+            let (node, valid_clock) = match self {
+                Self::NodePressure(row) => (&row.node, row.fits_capture(header)),
+                Self::NodeMinute(row) => (&row.node, minute_precedes_capture(row.minute, header)),
+                _ => return false,
+            };
+            return valid_clock && owner.native.qualifiers.get("node") == Some(node);
+        }
         let CollectionTarget::Database(target) = &source.target else {
             return false;
         };
@@ -133,7 +214,7 @@ impl ClickHouseObservation {
         };
         let id = self.identity();
         target.engine == crate::Engine::Clickhouse
-            && source.source == CLICKHOUSE_OPERATIONAL_SOURCE
+            && is_clickhouse_operational_source(&source.source)
             && source.partition == SourcePartition::Target
             && source.observation.snapshot().is_some_and(|s| s.dataset == SnapshotDataset::Operational)
             && id.qualifiers.get("node") == Some(node)
@@ -148,9 +229,35 @@ impl ClickHouseObservation {
                         && (focus.request.ended_us.saturating_sub(CLICKHOUSE_PART_CONTEXT_US)..=focus.request.ended_us)
                             .contains(&row.occurred_us)
                 }
-                (SourceObservation::Snapshot(_), Self::Execution(_) | Self::PartEvent(_)) => false,
+                (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::QuerySample(row)) => {
+                    &focus.target == target
+                        && row.query_id == focus.request.query_id
+                        && (focus.request.started_us..=focus.request.ended_us).contains(&row.sampled_us)
+                }
+                (SourceObservation::Snapshot(_), Self::Execution(_) | Self::PartEvent(_) | Self::QuerySample(_)) => {
+                    false
+                }
+                (SourceObservation::Snapshot(header), Self::DistributedRegression(row)) => {
+                    DateTime::parse_from_rfc3339(&header.observed_from)
+                        .is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
+                }
                 (SourceObservation::Snapshot(header), Self::QueryFamily(family)) => {
                     family.until == header.observed_from
+                }
+                (_, Self::NodePressure(_)) => false,
+                (SourceObservation::Snapshot(header), Self::NodeMinute(row)) => {
+                    minute_precedes_capture(row.minute, header)
+                }
+                (SourceObservation::Snapshot(header), Self::ActivityMinute(row)) => {
+                    minute_precedes_capture(row.minute, header)
+                }
+                (SourceObservation::Snapshot(header), Self::PartsMinute(row)) => {
+                    minute_precedes_capture(row.minute, header)
+                }
+                (SourceObservation::Snapshot(header), Self::DiskSpace(row)) => {
+                    ObservationBounds::new(&header.observed_from, &header.observed_until)
+                        .zip(DateTime::<Utc>::from_timestamp_micros(row.observed_us))
+                        .is_some_and(|(bounds, at)| bounds.contains(&at.to_rfc3339()))
                 }
                 (SourceObservation::Snapshot(_), _) => true,
                 _ => false,

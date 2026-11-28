@@ -39,12 +39,20 @@ fn request_id() -> Result<String> {
 }
 struct Endpoint {
     url: String,
+    endpoint_labels: String,
     user: String,
     password: String,
     database: String,
     agent: ureq::Agent,
     outstanding: AtomicBool,
     context: ProviderReadContext,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum QueryOutput {
+    Native,
+    Display { rows: usize },
+    PruningPlan,
 }
 
 pub(crate) type Parameters = Vec<(&'static str, String)>;
@@ -78,9 +86,17 @@ impl Client {
             .timeout_global(Some(limits::OBSERVE_TIMEOUT + Duration::from_secs(2)))
             .build()
             .into();
+        let endpoint_labels = spec.options.get("culprit_endpoints").cloned().unwrap_or_default();
+        if !endpoint_labels.is_empty()
+            && (endpoint_labels.split(',').count() > 32
+                || !endpoint_labels.split(',').all(culprit_core::telemetry::valid_clickhouse_endpoint))
+        {
+            return Err(Error::invalid(message!("provider.clickhouse.endpoint_labels")));
+        }
         context.complete_reader_coverage();
         Ok(Self {
             endpoint: Arc::new(Endpoint {
+                endpoint_labels,
                 url: format!("{scheme}://{host}:{port}/"),
                 user: user.into(),
                 password: password.into(),
@@ -96,6 +112,9 @@ impl Client {
         })
     }
 
+    pub(crate) fn endpoint_labels(&self) -> (&'static str, String) {
+        ("endpoint_labels", self.endpoint.endpoint_labels.clone())
+    }
     pub(crate) fn session(&self) -> Result<Self> {
         Ok(Self {
             session: Some(Arc::new(HttpSession { id: request_id()?, established: AtomicBool::new(false) })),
@@ -136,16 +155,11 @@ impl Client {
     }
 
     pub(crate) async fn rows<T: DeserializeOwned>(&self, sql: &'static str, params: Parameters) -> Result<Vec<T>> {
-        let body = self.dispatch(format!("{sql}\nFORMAT JSON"), params, None).await?;
+        let body = self.dispatch(format!("{sql}\nFORMAT JSON"), params, QueryOutput::Native).await?;
         let reply: Rows<T> = serde_json::from_slice(&body).map_err(|_| invalid_response())?;
         Ok(reply.data)
     }
-    pub(crate) async fn dispatch(
-        &self,
-        sql: String,
-        params: Parameters,
-        display_rows: Option<usize>,
-    ) -> Result<Vec<u8>> {
+    pub(crate) async fn dispatch(&self, sql: String, params: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
         self.check_admission()?;
         let id = request_id()?;
         let client = self.clone();
@@ -163,7 +177,7 @@ impl Client {
             let reader = client.endpoint.context.reader(Engine::Clickhouse);
             reader.setup_not_applicable();
             reader.checkpoint(1, None);
-            let (settled, reply) = client.request(&sql, params, &id, display_rows);
+            let (settled, reply) = client.request(&sql, params, &id, output);
             if settled {
                 client.endpoint.outstanding.store(false, Ordering::Release);
             }
@@ -206,7 +220,7 @@ pub(crate) fn invalid_response() -> Error {
 }
 
 impl Client {
-    fn request(&self, sql: &str, params: Parameters, id: &str, display_rows: Option<usize>) -> (bool, Result<Vec<u8>>) {
+    fn request(&self, sql: &str, params: Parameters, id: &str, output: QueryOutput) -> (bool, Result<Vec<u8>>) {
         let mut request = self
             .endpoint
             .agent
@@ -232,9 +246,13 @@ impl Client {
                 request = request.query("session_check", "1");
             }
         }
-        if let Some(rows) = display_rows {
-            request = request.query("limit", rows.to_string());
-        }
+        request = match output {
+            QueryOutput::Display { rows } => request.query("limit", rows.to_string()),
+            QueryOutput::PruningPlan => {
+                request.query("use_query_condition_cache", "0").query("use_skip_indexes_on_data_read", "0")
+            }
+            QueryOutput::Native => request,
+        };
         for (key, value) in params {
             request = request.query(format!("param_{key}"), value);
         }

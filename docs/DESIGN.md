@@ -52,6 +52,14 @@ Archive navigation preserves the last native workspace without displaying its sc
 unqualified command-palette actions. Leaving the view or changing the archive, time or language cancels its owned
 read; late results cannot replace a newer selection. Archive errors offer no live-database fallback.
 
+### ClickHouse node health and query plans
+
+Health shows the latest completed minute of node CPU, resident memory, running queries and replication backlog when recorded. Selecting a measurement opens its history with the native range and peak. Disk capacity keeps its own capture time. Source coverage and exact native rows are available under **Collection details**, with incomplete coverage visible while folded.
+
+The Queries plan tab follows the selected statement. A new selection waits for an active plan lookup to settle, skips intermediate selections, and can retry brief contention before admission. A failed lookup keeps its reason and retry action. ClickHouse plans are current estimates for eligible reads. Index pruning shows the part and granule counts supplied by the engine.
+
+For a recorded query incident, the fleet collector attaches an automatic focused capture to its original evidence. Archives can show individual memory samples and spill counters. Distributed worker searches use the members the investigator selects and show coverage for each member. The coordinator and workers keep their own clocks and measurements.
+
 ### Connections
 
 - Recent connections use cards with a clear identity, product/database and endpoint, then the saved report summary. Scan age and connection settings occupy a separate footer. The main card button opens the connection; settings do not trigger it. Cards use two columns when space permits and one on narrower panes. Environment colour remains explicit (production red, staging amber, development blue, local green).

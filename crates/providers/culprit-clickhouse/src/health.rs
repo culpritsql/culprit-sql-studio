@@ -10,6 +10,13 @@ use serde::de::DeserializeOwned;
 
 #[derive(Clone, Copy)]
 pub enum Read {
+    NodeMinute,
+    ActivityMinute,
+    DiskSpace,
+    PartsMinute,
+    ViewEvents,
+    Workers,
+    DistributedRegressions,
     Failures,
     Parts,
     Merges,
@@ -21,6 +28,10 @@ pub enum Read {
 }
 impl Read {
     pub const ALL: &[Self] = &[
+        Self::NodeMinute,
+        Self::ActivityMinute,
+        Self::DiskSpace,
+        Self::PartsMinute,
         Self::Failures,
         Self::Parts,
         Self::Merges,
@@ -29,9 +40,19 @@ impl Read {
         Self::Queue,
         Self::DistributionQueue,
         Self::AsyncInserts,
+        Self::ViewEvents,
+        Self::Workers,
+        Self::DistributedRegressions,
     ];
     pub fn source(self) -> &'static Source {
         match self {
+            Self::NodeMinute => &sources::NODE_MINUTES,
+            Self::ActivityMinute => &sources::ACTIVITY_MINUTES,
+            Self::DiskSpace => &sources::DISK_SPACE,
+            Self::PartsMinute => &sources::PART_MINUTES,
+            Self::ViewEvents => &sources::VIEW_EVENTS,
+            Self::Workers => &sources::WORKER_EXECUTIONS,
+            Self::DistributedRegressions => &sources::DISTRIBUTED_REGRESSIONS,
             Self::Failures => &sources::FAILURES,
             Self::Parts => &sources::PARTS,
             Self::Merges => &sources::MERGES,
@@ -53,6 +74,26 @@ impl Read {
             Ok(client.rows(query, params).await?.into_iter().map(wrap).collect())
         }
         let mut rows = match self {
+            Self::NodeMinute => collect(client, queries::NODE_MINUTES, params, Fact::NodeMinute).await?,
+            Self::ActivityMinute => collect(client, queries::ACTIVITY_MINUTES, params, Fact::ActivityMinute).await?,
+            Self::DiskSpace => collect(client, queries::DISK_SPACE, params, Fact::DiskSpace).await?,
+            Self::PartsMinute => collect(client, queries::PART_MINUTES, params, Fact::PartsMinute).await?,
+            Self::ViewEvents => {
+                params.push(("slow_ms", culprit_core::telemetry::CLICKHOUSE_SLOW_VIEW_MS.to_string()));
+                collect(client, queries::VIEW_EVENTS, params, Fact::ViewEvent).await?
+            }
+            Self::Workers => collect(client, queries::WORKER_EXECUTIONS, params, Fact::WorkerExecution).await?,
+            Self::DistributedRegressions => {
+                use culprit_core::telemetry::{
+                    CLICKHOUSE_REGRESSION_DELTA_MS, CLICKHOUSE_REGRESSION_FACTOR, CLICKHOUSE_REGRESSION_MIN_RUNS,
+                };
+                params.extend([
+                    ("min_runs", CLICKHOUSE_REGRESSION_MIN_RUNS.to_string()),
+                    ("factor", CLICKHOUSE_REGRESSION_FACTOR.to_string()),
+                    ("delta_ms", CLICKHOUSE_REGRESSION_DELTA_MS.to_string()),
+                ]);
+                collect(client, queries::DISTRIBUTED_REGRESSIONS, params, Fact::DistributedRegression).await?
+            }
             Self::Failures => {
                 params.push(queries::profile_events());
                 collect(client, queries::FAILURES, params, Fact::Failure).await?
