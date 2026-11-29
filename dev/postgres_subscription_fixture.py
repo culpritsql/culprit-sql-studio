@@ -4,6 +4,8 @@ import time
 
 
 def seed_subscription_failure(database):
+    database.sql(f"CREATE ROLE smoke_reader LOGIN PASSWORD '{database.limited_password}'")
+    database.sql("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_control_system() FROM PUBLIC")
     database.sql("CREATE DATABASE publisher", database="postgres")
     database.sql("CREATE TABLE replicated_orders (id integer PRIMARY KEY); "
                  "CREATE PUBLICATION orders_pub FOR TABLE replicated_orders", database="publisher")
