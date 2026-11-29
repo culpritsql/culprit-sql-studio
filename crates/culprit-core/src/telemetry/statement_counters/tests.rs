@@ -62,7 +62,11 @@ fn source_declared_error_and_warning_totals_preserve_large_zero_and_missing_valu
     assert!(point.is_valid());
     assert_eq!(
         point.outcomes().unwrap(),
-        crate::StatementOutcomeCounts { errors: Some("9007199254740993".into()), warnings: Some("0".into()) }
+        crate::StatementOutcomeCounts {
+            errors: Some("9007199254740993".into()),
+            warnings: Some("0".into()),
+            ..Default::default()
+        }
     );
     assert!(point.outcomes().unwrap().is_recorded());
     let missing = sample(None, Some(&u64::MAX.to_string()));

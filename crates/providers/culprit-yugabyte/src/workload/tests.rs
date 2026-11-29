@@ -305,3 +305,68 @@ async fn typed_terminal_stops_cannot_trigger_optional_reset_fallback_or_followup
         }
     }
 }
+
+#[tokio::test]
+async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads() {
+    use crate::{native::statements, statement_metrics::METRICS};
+
+    for storage in [false, true] {
+        for rpc in [false, true] {
+            let mut probe = probe();
+            probe.metrics = storage;
+            probe.rpc_metrics = rpc;
+            let values = METRICS.iter().map(|metric| (metric.column, Some("3"))).collect::<Vec<_>>();
+            let mut reader = reader(statement(&values));
+            let mut layout = columns();
+            layout.extend(values.iter().map(|(name, _)| row(&[("attname", Some(name))])));
+            reader.replies[1] = Ok(layout);
+            let snapshot = read(&mut reader, &probe, 5, &mut Coverage::default()).await.unwrap();
+            let costs = snapshot.queries[0].costs.as_ref().unwrap().docdb.as_ref().unwrap();
+            assert_eq!(reader.calls.len(), 4);
+            assert!(reader.calls[2].contains("sum(docdb_wait_time::float8) END AS docdb_wait_time"));
+            assert_eq!(costs.read_requests, rpc.then_some(3.0));
+            assert_eq!(costs.read_operations, rpc.then_some(3.0));
+            assert_eq!(costs.wait_ms, rpc.then_some(3.0));
+            assert_eq!(costs.catalog_ms, rpc.then_some(3.0));
+            assert_eq!(costs.seeks, storage.then_some(3.0));
+            assert_eq!(costs.read_ms, storage.then_some(3.0));
+            assert_eq!(costs.rows_scanned, Some(3.0));
+            assert_eq!(costs.conflict_retries, Some(3.0));
+            assert_eq!(costs.read_restarts, Some(3.0));
+
+            let instruments = Instruments { rpc, storage };
+            let layout = statements::Layout {
+                columns: values.iter().map(|(name, _)| (*name).to_owned()).collect(),
+                function: "public.pg_stat_statements".into(),
+                total: "total_exec_time",
+            };
+            let meta = crate::native::metadata::Metadata {
+                node: NODE.into(),
+                backend: 42,
+                database: culprit_core::DatabaseIdentity::server(Engine::Yugabyte, "shop", "localhost", 5433, None),
+                probe,
+            };
+            let sql = layout.query(&meta, false, 6, 1024);
+            for metric in METRICS {
+                assert_eq!(sql.contains(&format!("s.{}::text", metric.column)), metric.enabled(instruments));
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_or_invalid_measurements_do_not_turn_into_zero_or_hide_independent_retry_counts() {
+    let values = row(&[
+        ("total_retries", None),
+        ("conflict_retries", Some("0")),
+        ("read_restart_retries", Some("2")),
+        ("docdb_wait_time", Some("NaN")),
+        ("docdb_read_time", Some("-1")),
+    ]);
+    let costs = Instruments { rpc: true, storage: true }.measurements(&values);
+    assert_eq!(costs.retries, None);
+    assert_eq!(costs.conflict_retries, Some(0.0));
+    assert_eq!(costs.read_restarts, Some(2.0));
+    assert_eq!(costs.wait_ms, None);
+    assert_eq!(costs.read_ms, None);
+}

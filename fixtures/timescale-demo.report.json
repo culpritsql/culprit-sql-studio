@@ -498,6 +498,7 @@
         "logged-errors",
         "repeated-request",
         "heavy-query",
+        "internal-retries",
         "chatty-query",
         "plan-warnings",
         "plan-insights",

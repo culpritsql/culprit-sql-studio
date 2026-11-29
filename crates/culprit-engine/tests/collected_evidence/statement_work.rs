@@ -259,3 +259,60 @@ async fn missing_archived_node_rows_preserve_original_counts_and_never_report_a_
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
 }
+
+#[tokio::test]
+async fn archived_statement_retries_preserve_the_exact_node_population_and_separate_native_reasons() {
+    let (source, mut rows) = node_statement_work_evidence_cases().remove(0);
+    let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
+    let OperationalFact::StatementCounters(sample) = &mut observation.fact else { panic!() };
+    let query = sample.identity.clone();
+    let native_source = observation.source.clone();
+    for (key, count) in
+        [("ysql.total_retries", "1352"), ("ysql.conflict_retries", "1220"), ("ysql.read_restart_retries", "132")]
+    {
+        sample.totals.push(StatementCounter {
+            key: RuntimeMetricKey::Native(key.into()),
+            unit: RuntimeMetricUnit::Count,
+            total: MeasurementValue::Integer(count.into()),
+        });
+    }
+    let spec = culprit_core::Engine::Yugabyte.spec();
+    assert!(spec.statement_retries("foreign-statement-source", sample).is_none());
+    for engine in culprit_core::Engine::ALL.into_iter().filter(|engine| *engine != culprit_core::Engine::Yugabyte) {
+        assert!(engine.spec().statement_retries(&native_source, sample).is_none());
+    }
+    let mut foreign = sample.as_ref().clone();
+    foreign.identity.qualifiers.insert("node".into(), "fedcba9876543210fedcba9876543210".into());
+    assert!(spec.statement_retries(&native_source, &foreign).is_none());
+    let mut mixed = sample.as_ref().clone();
+    mixed.totals.retain(|c| !matches!(&c.key, RuntimeMetricKey::Native(k) if k == "ysql.total_retries"));
+    for counter in &mut mixed.totals {
+        if matches!(&counter.key, RuntimeMetricKey::Native(k) if k == "ysql.conflict_retries") {
+            counter.unit = RuntimeMetricUnit::Milliseconds;
+        }
+        if matches!(&counter.key, RuntimeMetricKey::Native(k) if k == "ysql.read_restart_retries") {
+            counter.total = MeasurementValue::Integer("9007199254740993".into());
+        }
+    }
+    let counts = spec.statement_retries(&native_source, &mixed).unwrap();
+    assert_eq!(
+        (counts.total, counts.conflicts, counts.read_restarts.as_deref()),
+        (None, None, Some("9007199254740993"))
+    );
+
+    let fixture = Fixture::new(source, rows).await;
+    let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+    let report = collected_resources::statement_work(&capture).unwrap().report;
+    let entry = report.entries.iter().find(|entry| entry.identity == query).unwrap();
+    assert_eq!(entry.reset, ResetMarker::Unknown);
+    let counts = entry.outcomes.retries.as_ref().unwrap();
+    assert_eq!(
+        (counts.total.as_deref(), counts.conflicts.as_deref(), counts.read_restarts.as_deref()),
+        (Some("1352"), Some("1220"), Some("132"))
+    );
+    assert_eq!(entry.outcome_metrics.len(), 3);
+    assert!(report.limitations.contains(&culprit_core::t!("view.statement_work.limit.retries")));
+    assert!(
+        report.entries.iter().filter(|entry| entry.identity != query).all(|entry| entry.outcomes.retries.is_none())
+    );
+}

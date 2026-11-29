@@ -116,6 +116,7 @@ impl StatementCounterSample {
         Ok(crate::StatementOutcomeCounts {
             errors: total(&RuntimeMetricKey::Errors)?,
             warnings: total(&RuntimeMetricKey::Warnings)?,
+            retries: None,
         })
     }
     pub fn key(&self) -> crate::Result<String> {

@@ -1,0 +1,112 @@
+//! Native statement instrumentation shared by grouped scans and node-local counter captures.
+use crate::read::Row;
+use culprit_core::signals::DocdbMetrics;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Instruments {
+    pub storage: bool,
+    pub rpc: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Instrument {
+    Statement,
+    Rpc,
+    Storage,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Metric {
+    pub column: &'static str,
+    pub milliseconds: bool,
+    instrument: Instrument,
+}
+
+impl Metric {
+    const fn count(column: &'static str, instrument: Instrument) -> Self {
+        Self { column, milliseconds: false, instrument }
+    }
+
+    const fn time(column: &'static str, instrument: Instrument) -> Self {
+        Self { column, milliseconds: true, instrument }
+    }
+
+    pub fn enabled(self, instruments: Instruments) -> bool {
+        match self.instrument {
+            Instrument::Statement => true,
+            Instrument::Rpc => instruments.rpc,
+            Instrument::Storage => instruments.storage,
+        }
+    }
+
+    fn value(self, row: &Row, instruments: Instruments) -> Option<f64> {
+        if !self.enabled(instruments) {
+            return None;
+        }
+        row.number(self.column).filter(|v| v.is_finite() && *v >= 0.0)
+    }
+}
+
+use Instrument::{Rpc, Statement, Storage};
+
+const READ_RPCS: Metric = Metric::count("docdb_read_rpcs", Rpc);
+const WRITE_RPCS: Metric = Metric::count("docdb_write_rpcs", Rpc);
+const READ_OPS: Metric = Metric::count("docdb_read_operations", Rpc);
+const WRITE_OPS: Metric = Metric::count("docdb_write_operations", Rpc);
+const WAIT: Metric = Metric::time("docdb_wait_time", Rpc);
+const CATALOG_WAIT: Metric = Metric::time("catalog_wait_time", Rpc);
+const SCANNED: Metric = Metric::count("docdb_rows_scanned", Statement);
+const RETURNED: Metric = Metric::count("docdb_rows_returned", Statement);
+const OBSOLETE: Metric = Metric::count("docdb_obsolete_rows_scanned", Storage);
+const SEEKS: Metric = Metric::count("docdb_seeks", Storage);
+const NEXTS: Metric = Metric::count("docdb_nexts", Storage);
+const PREVS: Metric = Metric::count("docdb_prevs", Storage);
+const READ_TIME: Metric = Metric::time("docdb_read_time", Storage);
+const WRITE_TIME: Metric = Metric::time("docdb_write_time", Storage);
+const RETRIES: Metric = Metric::count("total_retries", Statement);
+const CONFLICTS: Metric = Metric::count("conflict_retries", Statement);
+const RESTARTS: Metric = Metric::count("read_restart_retries", Statement);
+
+pub(crate) const METRICS: &[Metric] = &[
+    READ_RPCS,
+    WRITE_RPCS,
+    READ_OPS,
+    WRITE_OPS,
+    WAIT,
+    CATALOG_WAIT,
+    SCANNED,
+    RETURNED,
+    OBSOLETE,
+    SEEKS,
+    NEXTS,
+    PREVS,
+    READ_TIME,
+    WRITE_TIME,
+    RETRIES,
+    CONFLICTS,
+    RESTARTS,
+];
+
+impl Instruments {
+    pub fn measurements(self, row: &Row) -> DocdbMetrics {
+        DocdbMetrics {
+            read_requests: READ_RPCS.value(row, self),
+            write_requests: WRITE_RPCS.value(row, self),
+            read_operations: READ_OPS.value(row, self),
+            write_operations: WRITE_OPS.value(row, self),
+            wait_ms: WAIT.value(row, self),
+            catalog_ms: CATALOG_WAIT.value(row, self),
+            rows_scanned: SCANNED.value(row, self),
+            rows_returned: RETURNED.value(row, self),
+            obsolete_rows_scanned: OBSOLETE.value(row, self),
+            seeks: SEEKS.value(row, self),
+            nexts: NEXTS.value(row, self),
+            prevs: PREVS.value(row, self),
+            read_ms: READ_TIME.value(row, self),
+            write_ms: WRITE_TIME.value(row, self),
+            retries: RETRIES.value(row, self),
+            conflict_retries: CONFLICTS.value(row, self),
+            read_restarts: RESTARTS.value(row, self),
+        }
+    }
+}

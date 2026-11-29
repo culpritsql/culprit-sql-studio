@@ -37,6 +37,7 @@ pub enum QueryMeasure {
     Histograms,
     TemporaryWork,
     ParallelWorkers,
+    InternalRetries,
     Waits(WaitClass),
 }
 
@@ -479,6 +480,9 @@ fn query(measure: QueryMeasure, s: &Snapshot) -> CheckEvidence {
                 QueryMeasure::Histograms => s.histograms.is_some(),
                 QueryMeasure::ParallelWorkers => {
                     costs(|c| c.parallel_workers.as_ref().and_then(|w| w.counts()).is_some())
+                }
+                QueryMeasure::InternalRetries => {
+                    s.server.engine.spec().query_retries(q).is_some_and(|(_, retries)| retries.total.is_some())
                 }
                 QueryMeasure::TemporaryWork => q.temporary_work.as_ref().is_some_and(|work| work.has_measurements()),
                 QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),

@@ -1,12 +1,12 @@
 use crate::read::{NoticeRead, Row, query, query_bounded};
+use crate::statement_metrics::{Instruments, METRICS};
 use crate::{
     probe::{Probe, node_id},
     sources,
 };
 use culprit_core::{
     CounterScope, CounterSet, Coverage, ErrorDetail, QueryStat, Result, Spread, Workload, WorkloadKind,
-    signals::{DocdbMetrics, QueryCosts},
-    t,
+    signals::QueryCosts, t,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -157,35 +157,18 @@ async fn statement_rows(
         )
     };
     let role_filter = probe.statement_role.map(|role| format!(" AND userid={role}")).unwrap_or_default();
-    let extras = [
-        ("docdb_read_rpcs", "read_requests"),
-        ("docdb_write_rpcs", "write_requests"),
-        ("docdb_read_operations", "read_operations"),
-        ("docdb_write_operations", "write_operations"),
-        ("docdb_rows_scanned", "rows_scanned"),
-        ("docdb_rows_returned", "rows_returned"),
-        ("docdb_read_time", "read_ms"),
-        ("docdb_write_time", "write_ms"),
-        ("docdb_wait_time", "wait_ms"),
-        ("catalog_wait_time", "catalog_ms"),
-        ("total_retries", "retries"),
-        ("conflict_retries", "conflict_retries"),
-        ("read_restart_retries", "read_restarts"),
-        ("docdb_obsolete_rows_scanned", "obsolete_rows_scanned"),
-        ("docdb_seeks", "seeks"),
-        ("docdb_nexts", "nexts"),
-        ("docdb_prevs", "prevs"),
-    ]
-    .iter()
-    .map(|(key, alias)| {
-        if columns.contains(*key) {
-            format!("CASE WHEN count({key})=count(*) THEN sum({key}::float8) END AS {alias}")
-        } else {
-            format!("NULL::float8 AS {alias}")
-        }
-    })
-    .collect::<Vec<_>>()
-    .join(",");
+    let extras = METRICS
+        .iter()
+        .map(|metric| {
+            let column = metric.column;
+            if columns.contains(column) {
+                format!("CASE WHEN count({column})=count(*) THEN sum({column}::float8) END AS {column}")
+            } else {
+                format!("NULL::float8 AS {column}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     // Project only the fields used here. A whole-row JSON conversion also fetches latency histograms and every
     // unrelated column across the global FDW, before aggregating even a small top-query request.
     let sql = format!(
@@ -282,7 +265,7 @@ pub(crate) async fn read(
             culprit_core::message!("provider.yugabyte.coverage.role_scope", role = role.to_string()),
         );
     }
-    let (metrics, rpc_metrics) = metric_settings(session, probe, coverage).await;
+    let instruments = metric_settings(session, probe, coverage).await;
     let mut queries = Vec::new();
     for r in &rows {
         let Some(id) = r.text("id") else {
@@ -292,29 +275,7 @@ pub(crate) async fn read(
         };
         let (Some(calls), Some(ms)) = (r.number("calls").filter(|n| *n > 0.0), r.number("ms")) else { continue };
         let mean = ms / calls;
-        let metric = |key: &str| if metrics { r.number(key).filter(|n| *n >= 0.0) } else { None };
-        let costs = QueryCosts {
-            docdb: Some(DocdbMetrics {
-                read_requests: if rpc_metrics { r.number("read_requests").filter(|n| *n >= 0.0) } else { None },
-                write_requests: if rpc_metrics { r.number("write_requests").filter(|n| *n >= 0.0) } else { None },
-                read_operations: metric("read_operations"),
-                write_operations: metric("write_operations"),
-                rows_scanned: metric("rows_scanned"),
-                rows_returned: metric("rows_returned"),
-                read_ms: metric("read_ms"),
-                write_ms: metric("write_ms"),
-                wait_ms: metric("wait_ms"),
-                catalog_ms: metric("catalog_ms"),
-                retries: metric("retries"),
-                conflict_retries: metric("conflict_retries"),
-                read_restarts: metric("read_restarts"),
-                obsolete_rows_scanned: metric("obsolete_rows_scanned"),
-                seeks: metric("seeks"),
-                nexts: metric("nexts"),
-                prevs: metric("prevs"),
-            }),
-            ..Default::default()
-        };
+        let costs = QueryCosts { docdb: Some(instruments.measurements(r)), ..Default::default() };
         let value = json!({"id":id,"text":r.string("text"),"executions":calls,"total_time_ms":ms,"mean_time_ms":mean,"max_time_ms":r.number("max_ms"),
             "stddev_time_ms":r.number("moment").map(|m|(m/calls-mean*mean).max(0.0).sqrt()),"rows":r.number("rows"),"plans":[],"waits":[],
             "costs":costs,"spread":Spread{min_ms:r.number("min_ms"),..Default::default()}});
@@ -416,7 +377,7 @@ fn single_identity(row: &Row, probe: &Probe) -> Option<culprit_core::telemetry::
     culprit_core::Engine::Yugabyte.spec().statement_counter_member(&identity).map(|_| identity)
 }
 
-async fn metric_settings(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Coverage) -> (bool, bool) {
+async fn metric_settings(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Coverage) -> Instruments {
     if !probe.cluster {
         coverage.recorded_message(
             &sources::COSTS,
@@ -427,12 +388,12 @@ async fn metric_settings(session: &mut impl NoticeRead, probe: &Probe, coverage:
             },
             culprit_core::message!("provider.yugabyte.coverage.native_flags"),
         );
-        return (probe.metrics, probe.rpc_metrics);
+        return Instruments { storage: probe.metrics, rpc: probe.rpc_metrics };
     }
     let Some(relation) = crate::global::configured(session, "pg_settings").await.ok().flatten() else {
         coverage
             .partial(&sources::COSTS, culprit_core::message!("provider.yugabyte.coverage.costs_need_global_settings"));
-        return (false, false);
+        return Instruments::default();
     };
     let before = session.notices();
     let expected = crate::global::nodes_from(session).await;
@@ -454,10 +415,13 @@ async fn metric_settings(session: &mut impl NoticeRead, probe: &Probe, coverage:
     if !complete {
         coverage
             .partial(&sources::COSTS, culprit_core::message!("provider.yugabyte.coverage.costs_settings_incomplete"));
-        return (false, false);
+        return Instruments::default();
     }
-    let flags = (rows.iter().all(|r| r.flag("metrics")), rows.iter().all(|r| r.flag("rpc_metrics")));
-    if !flags.0 || !flags.1 {
+    let flags = Instruments {
+        storage: rows.iter().all(|r| r.flag("metrics")),
+        rpc: rows.iter().all(|r| r.flag("rpc_metrics")),
+    };
+    if !flags.storage || !flags.rpc {
         coverage.partial(&sources::COSTS, culprit_core::message!("provider.yugabyte.coverage.costs_partial"));
     }
     flags

@@ -155,6 +155,53 @@ impl EngineSpec for Yugabyte {
         }
         node_member(identity.qualifiers.get("node")?)
     }
+    fn statement_retries(
+        &self,
+        source: &str,
+        sample: &crate::telemetry::StatementCounterSample,
+    ) -> Option<crate::statement_work_report::StatementRetryCounts> {
+        use crate::telemetry::{RuntimeMetricKey, RuntimeMetricUnit};
+        if !sample.is_valid()
+            || source != "ysql-node-pg-stat-statements"
+            || sample.scope != crate::MeasurementScope::Node
+            || sample.member.as_ref()? != &self.statement_counter_member(&sample.identity)?
+        {
+            return None;
+        }
+        let count = |name: &str| {
+            let point = sample.totals.iter().find(|counter| {
+                matches!(&counter.key, RuntimeMetricKey::Native(native) if native == name)
+                    && counter.unit == RuntimeMetricUnit::Count
+            })?;
+            point.total.integer().map(|value| value.to_string())
+        };
+        crate::statement_work_report::StatementRetryCounts::recorded(
+            count("ysql.total_retries"),
+            count("ysql.conflict_retries"),
+            count("ysql.read_restart_retries"),
+        )
+    }
+    fn query_retries(
+        &self,
+        query: &crate::QueryStat,
+    ) -> Option<(crate::telemetry::SharedResourceIdentity, crate::statement_work_report::StatementRetryCounts)> {
+        let identity = query.native_identity.as_ref()?;
+        let member = self.statement_counter_member(identity)?;
+        if query.id != identity.query_id {
+            return None;
+        }
+        let costs = query.costs.as_ref()?.docdb.as_ref()?;
+        let count = |value: Option<f64>| {
+            let value = value?;
+            (value.fract() == 0.0 && (0.0..(1u64 << 53) as f64).contains(&value)).then(|| (value as u64).to_string())
+        };
+        let counts = crate::statement_work_report::StatementRetryCounts::recorded(
+            count(costs.retries),
+            count(costs.conflict_retries),
+            count(costs.read_restarts),
+        )?;
+        Some((member, counts))
+    }
     fn signal_scope(&self, _server: &ServerInfo, key: &str) -> crate::MeasurementScope {
         if key == "oldest-transaction" { crate::MeasurementScope::Database } else { crate::MeasurementScope::Server }
     }

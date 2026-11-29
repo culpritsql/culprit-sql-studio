@@ -89,31 +89,16 @@ fn metrics(layout: &Layout, meta: &Metadata) -> Vec<Metric> {
             integer: false,
         },
     ];
-    for (column, enabled, time) in [
-        ("docdb_read_rpcs", meta.probe.rpc_metrics, false),
-        ("docdb_write_rpcs", meta.probe.rpc_metrics, false),
-        ("docdb_read_operations", meta.probe.rpc_metrics, false),
-        ("docdb_write_operations", meta.probe.rpc_metrics, false),
-        ("docdb_wait_time", meta.probe.rpc_metrics, true),
-        ("catalog_wait_time", meta.probe.rpc_metrics, true),
-        ("docdb_rows_scanned", meta.probe.metrics, false),
-        ("docdb_rows_returned", meta.probe.metrics, false),
-        ("docdb_obsolete_rows_scanned", meta.probe.metrics, false),
-        ("docdb_seeks", meta.probe.metrics, false),
-        ("docdb_nexts", meta.probe.metrics, false),
-        ("docdb_prevs", meta.probe.metrics, false),
-        ("docdb_read_time", meta.probe.metrics, true),
-        ("docdb_write_time", meta.probe.metrics, true),
-        ("total_retries", true, false),
-        ("conflict_retries", true, false),
-        ("read_restart_retries", true, false),
-    ] {
-        if enabled && layout.columns.contains(column) {
+    let instruments =
+        crate::statement_metrics::Instruments { storage: meta.probe.metrics, rpc: meta.probe.rpc_metrics };
+    for metric in crate::statement_metrics::METRICS {
+        if metric.enabled(instruments) && layout.columns.contains(metric.column) {
+            let column = metric.column;
             metrics.push(Metric {
                 column,
                 key: RuntimeMetricKey::Native(format!("ysql.{column}")),
-                unit: if time { RuntimeMetricUnit::Milliseconds } else { RuntimeMetricUnit::Count },
-                integer: !time,
+                unit: if metric.milliseconds { RuntimeMetricUnit::Milliseconds } else { RuntimeMetricUnit::Count },
+                integer: !metric.milliseconds,
             });
         }
     }

@@ -14,6 +14,7 @@ use crate::support::*;
 
 mod chatty_query;
 mod heavy_query;
+mod internal_retries;
 mod logged_errors;
 mod parallel_worker_shortfall;
 mod parameter_sensitive;
@@ -45,6 +46,7 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
     &logged_errors::LoggedErrorsCheck,
     &repeated_request::RepeatedRequestCheck,
     &HeavyQueryCheck,
+    &internal_retries::InternalRetriesCheck,
     &ChattyQueryCheck,
     &PlanWarningsCheck,
     &PlanInsightsCheck,

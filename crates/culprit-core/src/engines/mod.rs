@@ -252,6 +252,21 @@ pub trait EngineSpec: Send + Sync {
     ) -> Option<crate::telemetry::SharedResourceIdentity> {
         None
     }
+    /// Additional native retry counts from a qualified statement row. Engines without this evidence leave it absent.
+    fn statement_retries(
+        &self,
+        _source: &str,
+        _sample: &crate::telemetry::StatementCounterSample,
+    ) -> Option<crate::statement_work_report::StatementRetryCounts> {
+        None
+    }
+    /// Retry accounting for a recorded query population with a native identity.
+    fn query_retries(
+        &self,
+        _query: &crate::QueryStat,
+    ) -> Option<(crate::telemetry::SharedResourceIdentity, crate::statement_work_report::StatementRetryCounts)> {
+        None
+    }
     fn constraint_validation(&self) -> ConstraintValidation;
     fn cleanup_evidence(&self) -> CleanupEvidence;
     /// How a live wait sample is collected. Required so a new engine cannot inherit another engine's description.

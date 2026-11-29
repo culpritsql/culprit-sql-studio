@@ -63,6 +63,12 @@
       "title": "Queries that dominate database time"
     },
     {
+      "check": "internal-retries",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Internal statement retries"
+    },
+    {
       "check": "chatty-query",
       "reason": null,
       "status": "assessed",
@@ -668,6 +674,7 @@
         "logged-errors",
         "repeated-request",
         "heavy-query",
+        "internal-retries",
         "chatty-query",
         "plan-warnings",
         "plan-insights",

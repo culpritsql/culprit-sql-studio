@@ -18,16 +18,11 @@ pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Resu
             .iter()
             .map(|work| temporary_work::evidence(work).map(temporary_work::explain).ok_or_else(invalid))
             .collect::<Result<Vec<_>>>()?;
-        let outcomes = sample.outcomes().map_err(|_| invalid())?;
-        let mut outcome_metrics = Vec::new();
-        for (label, value) in [
-            (key!("view.statement_work.outcome.errors"), &outcomes.errors),
-            (key!("view.statement_work.outcome.warnings"), &outcomes.warnings),
-        ] {
-            if let Some(value) = value {
-                outcome_metrics.push(Metric::said_text(label, format::digits(value.clone())));
-            }
-        }
+        let mut outcomes = sample.outcomes().map_err(|_| invalid())?;
+        outcomes.retries = snapshot
+            .context
+            .as_ref()
+            .and_then(|context| context.target.engine().spec().statement_retries(&observation.source, sample));
         entries.push(StatementWorkEntry {
             source: observation.source.clone(),
             observation_key: observation.key.clone(),
@@ -36,8 +31,8 @@ pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Resu
             observed_at: sample.observed_at.clone(),
             reset: sample.reset.clone(),
             work,
+            outcome_metrics: outcome_metrics(&outcomes),
             outcomes,
-            outcome_metrics,
         });
     }
     entries.sort_by(|left, right| left.observation_key.cmp(&right.observation_key));
@@ -55,8 +50,11 @@ pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Resu
     if entries.iter().any(|entry| entry.work.is_empty()) {
         limitations.push(t!("view.statement_work.limit.unmeasured"));
     }
-    if entries.iter().any(|entry| entry.outcomes.is_recorded()) {
+    if entries.iter().any(|entry| entry.outcomes.errors.is_some() || entry.outcomes.warnings.is_some()) {
         limitations.push(t!("view.statement_work.limit.outcomes"));
+    }
+    if entries.iter().any(|entry| entry.outcomes.retries.is_some()) {
+        limitations.push(t!("view.statement_work.limit.retries"));
     }
     let missing = !read_complete || snapshot.observations.len() != snapshot.coverage.records as usize;
     let state = if missing
@@ -90,6 +88,20 @@ pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Resu
         limitations,
         entries,
     })
+}
+
+fn outcome_metrics(outcomes: &culprit_core::StatementOutcomeCounts) -> Vec<Metric> {
+    let retries = outcomes.retries.as_ref();
+    [
+        (key!("view.statement_work.outcome.errors"), outcomes.errors.as_ref()),
+        (key!("view.statement_work.outcome.warnings"), outcomes.warnings.as_ref()),
+        (key!("view.statement_work.outcome.retries"), retries.and_then(|r| r.total.as_ref())),
+        (key!("view.statement_work.outcome.conflicts"), retries.and_then(|r| r.conflicts.as_ref())),
+        (key!("view.statement_work.outcome.read_restarts"), retries.and_then(|r| r.read_restarts.as_ref())),
+    ]
+    .into_iter()
+    .filter_map(|(label, value)| Some(Metric::said_text(label, format::digits(value?.clone()))))
+    .collect()
 }
 
 fn invalid() -> Error {

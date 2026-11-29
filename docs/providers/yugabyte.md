@@ -50,7 +50,7 @@ SELECT yb_create_global_view('public', 'pg_settings');
 | Capability | YugabyteDB source and behavior |
 |---|---|
 | Statement workload | Database-filtered `pg_stat_statements` aggregated by query identity (up to 8 MiB streamed without full latency-histogram expansion) |
-| DocDB native costs | Storage read/write RPCs, DocDB rows scanned, RocksDB/LSM traversal counters, retries and storage timings (when enabled across all contributing nodes) |
+| DocDB native costs | Statement retries and scanned/returned rows where reported. RPC instrumentation supplies request counts and YSQL storage wait time. DocDB instrumentation supplies RocksDB traversal counts and storage execution times. Each optional instrument is checked across the contributing nodes. Archived statement work distinguishes total retry attempts, conflict retries and read restarts for the original node, role and statement. |
 | Automatic & retained plans | Safe generic YSQL `EXPLAIN` estimates plus retained [Query Plan Management (`yb_pg_stat_plans`)](https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/query-tuning/query-plan-manage/) JSON trees, execution counts and first/last-use timestamps |
 | Measured `DIST` plans | Explicit `EXPLAIN (ANALYZE, DIST, VERBOSE, FORMAT JSON)` inside a rolled-back transaction, normalizing per-loop `DIST` RPC and storage metrics |
 | Virtual indexes (`hypopg`) | `culprit explain shop --sql '...' --with-index 'CREATE INDEX ON public.orders (customer_id ASC)'` on a direct YSQL backend; resets `hypopg` and closes the session afterward |

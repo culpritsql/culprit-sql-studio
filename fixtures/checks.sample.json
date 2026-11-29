@@ -184,6 +184,16 @@
   },
   {
     "category": "queries",
+    "description": "Finds statement populations with frequent database-internal retry attempts across recorded calls.",
+    "engines": [
+      "yugabyte"
+    ],
+    "id": "internal-retries",
+    "requires": [],
+    "title": "Internal statement retries"
+  },
+  {
+    "category": "queries",
     "description": "Tiny queries executed so often that the round trips cost more than the work, typically a loop in application code.",
     "engines": [
       "clickhouse",

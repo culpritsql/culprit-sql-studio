@@ -10,7 +10,7 @@ import { observationRows } from "../lib/observation-rows";
 import { NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
-const OUTCOMES = [key("view.statement_work.outcome.errors"), key("view.statement_work.outcome.warnings")];
+const STANDARD_OUTCOMES: readonly string[] = [key("view.statement_work.outcome.errors"), key("view.statement_work.outcome.warnings")];
 
 /** Counts and explanations come from Rust. Only the exact native point can supply its displayed context. */
 export function StatementWork({ evidence, report }: { evidence: StatementCounterSnapshot; report: StatementWorkReport }) {
@@ -53,7 +53,9 @@ function StatementPoint({ entry }: { entry: StatementWorkEntry }) {
       <NativeValue label={t("ui.memory_participants.observed_at_label")} value={entry.observed_at} />
       <NativeValue label={t("ui.statement_work.reset")} value={entry.reset.kind === "unknown"
         ? t("ui.statement_work.reset_unknown") : <code>{entry.reset.value}</code>} />
-      {OUTCOMES.map((key) => <NativeValue key={key} label={t(key)} value={entry.outcome_metrics.find((metric) => metric.key === key)?.text} />)}
+      {STANDARD_OUTCOMES.map((key) => <NativeValue key={key} label={t(key)} value={entry.outcome_metrics.find((metric) => metric.key === key)?.text} />)}
+      {entry.outcome_metrics.filter((metric) => !metric.key || !STANDARD_OUTCOMES.includes(metric.key))
+        .map((metric) => <NativeValue key={metric.key ?? metric.label} label={metric.label} value={findingMetric(metric)} />)}
     </dl>
     {entry.work.map((work, index) => <details key={index}>
       <summary>{work.title}</summary><p>{work.summary}</p>

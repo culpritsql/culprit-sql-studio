@@ -92,3 +92,27 @@ test("statement source failures and a changed native schema cannot turn into bor
   await expect(withheld).not.toContainText(english["ui.health.empty"]);
   await expect(withheld.getByText(english["view.statement_work.invalid"], { exact: true })).toBeVisible();
 });
+
+test("a node statement displays the retry reasons supplied by its offline report", async ({ page }) => {
+  await openConnection(page, "yugabyte-demo");
+  const row = statementPoint();
+  if (row.fact.kind !== "statement-counters") throw new Error("Statement fixture required");
+  row.source = "ysql-node-pg-stat-statements";
+  row.fact.data.scope = "node";
+  row.fact.data.identity = { query_id: "-42", qualifiers: { node: "0123456789abcdef0123456789abcdef", userid: "10", database_oid: "16384" } };
+  row.fact.data.totals = [{ key: { kind: "native", name: "ysql.conflict_retries" }, unit: { kind: "count" }, total: { kind: "integer", value: "1220" } }];
+  const evidence = statementEvidence([row]);
+  evidence.source = row.source;
+  evidence.coverage.source = row.source;
+  const report = statementReport([row]);
+  report.source = row.source;
+  report.entries[0]!.outcomes = { errors: null, warnings: null, retries: { conflicts: "1220", total: null, read_restarts: null } };
+  const label = english["view.statement_work.outcome.conflicts"];
+  report.entries[0]!.outcome_metrics = [{ key: "view.statement_work.outcome.conflicts", label, value: 0, unit: "text", text: "1220" }];
+  await inject(page, evidence, report);
+  await page.locator('[data-tile="health"]').click();
+  const region = page.getByRole("region", { name: report.title, exact: true });
+  await region.getByText(english["ui.statement_work.inspect"], { exact: true }).click();
+  await expect(region.getByText(label, { exact: true })).toBeVisible();
+  await expect(region.getByText("1220", { exact: true })).toBeVisible();
+});

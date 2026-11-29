@@ -1301,6 +1301,7 @@ mod tests {
         report.entries[0].outcomes = culprit_core::StatementOutcomeCounts {
             errors: Some("9007199254740993".into()),
             warnings: Some("0".into()),
+            ..Default::default()
         };
         report.entries[0].outcome_metrics = vec![
             culprit_core::Metric::said_text("view.statement_work.outcome.errors", "9007199254740993"),
