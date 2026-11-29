@@ -2,10 +2,13 @@
 use super::*;
 mod history;
 mod innodb;
+mod innodb_metric;
+mod innodb_purge;
 mod mysql;
 mod mysql_admission;
 pub use history::counter_history_predecessor;
 pub use innodb::{INNODB_METRICS_SOURCE, InnodbWait, InnodbWaitInterval, InnodbWaitReading};
+pub use innodb_purge::{INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT, InnodbPurgeBacklog, InnodbPurgeReading};
 pub use mysql::MysqlOperationalFrame;
 /// The original public frame name remains usable by embedders matching `CounterIncidentFrame::Innodb`.
 pub type InnodbWaitFrame = MysqlOperationalFrame;
@@ -62,6 +65,7 @@ pub enum CounterIncidentInterval<'a> {
     Postgres(&'a PostgresErrorInterval),
     Innodb(&'a InnodbWaitInterval),
     ConnectionRefusals(&'a MysqlConnectionRefusalInterval),
+    PurgeBacklog(&'a InnodbPurgeBacklog),
 }
 impl<'a> CounterIncidentInterval<'a> {
     pub fn before(self) -> &'a DiagnosticEvidenceRef {
@@ -69,6 +73,7 @@ impl<'a> CounterIncidentInterval<'a> {
             Self::Postgres(i) => &i.before.reference,
             Self::Innodb(i) => &i.before.reference,
             Self::ConnectionRefusals(i) => &i.before.reference,
+            Self::PurgeBacklog(i) => &i.before.reference,
         }
     }
     pub fn after(self) -> &'a DiagnosticEvidenceRef {
@@ -76,6 +81,7 @@ impl<'a> CounterIncidentInterval<'a> {
             Self::Postgres(i) => &i.after.reference,
             Self::Innodb(i) => &i.after.reference,
             Self::ConnectionRefusals(i) => &i.after.reference,
+            Self::PurgeBacklog(i) => &i.after.reference,
         }
     }
     pub(super) fn prerequisite_evidence(self) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> {
@@ -91,6 +97,7 @@ impl<'a> CounterIncidentInterval<'a> {
             Self::Postgres(i) => i.matches_after(source, row),
             Self::Innodb(i) => i.matches_after(source, row),
             Self::ConnectionRefusals(i) => i.matches_after(source, row),
+            Self::PurgeBacklog(i) => i.matches_after(source, row),
         }
     }
 }

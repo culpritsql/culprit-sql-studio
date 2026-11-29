@@ -88,7 +88,7 @@ fn native_projection_revisions_invalidate_only_changed_recipe_identities_without
         let expected = match recipe.id.as_str() {
             "mysql.activity" => 3,
             "mysql.current-request-work" | "mysql.deadlock-history" | "mysql.settings" => 2,
-            "mysql.operational" => 4,
+            "mysql.operational" => 5,
             _ => 1,
         };
         assert_eq!(recipe.version, expected, "{}", recipe.id);

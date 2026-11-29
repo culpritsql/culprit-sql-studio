@@ -4,6 +4,7 @@ use culprit_core::{ConnectionSpec, Engine, Provider};
 pub(in crate::telemetry) mod capture;
 mod connection_admission;
 mod innodb_waits;
+mod purge_backlog;
 mod replication;
 mod replication_movement;
 mod scheduled_events;

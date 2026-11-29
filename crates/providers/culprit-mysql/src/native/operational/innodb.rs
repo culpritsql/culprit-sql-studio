@@ -12,7 +12,8 @@ pub(super) fn query(flavor: Flavor, version: &str, limit: usize) -> String {
         "SELECT NAME AS name, COUNT AS value, TYPE AS native_type, CAST({enabled} AS CHAR) AS enabled,
             COUNT_RESET AS count_reset, DATE_FORMAT(TIME_ENABLED,'%Y-%m-%dT%H:%i:%sZ') AS enabled_at,
             DATE_FORMAT(TIME_RESET,'%Y-%m-%dT%H:%i:%sZ') AS reset_at,
-            DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at, {member} AS member
+            DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at, {member} AS member,
+            CASE WHEN NAME='{INNODB_HISTORY_LENGTH}' THEN @@GLOBAL.innodb_max_purge_lag END AS purge_limit
          FROM information_schema.INNODB_METRICS WHERE NAME IN
             ('lock_deadlocks','lock_timeouts','trx_rseg_history_len','log_waits','buffer_pool_wait_free') LIMIT {limit}"
     )
@@ -26,9 +27,21 @@ pub(super) fn observation(row: &Rec, flavor: Flavor) -> Result<OperationalObserv
     let counters = match enabled.as_str() {
         "0" => Vec::new(),
         "1" => {
-            let kind = if name == "trx_rseg_history_len" { CounterNature::Gauge } else { CounterNature::Cumulative };
+            let kind = if name == INNODB_HISTORY_LENGTH { CounterNature::Gauge } else { CounterNature::Cumulative };
             let mut counters = vec![metric(&name, integer(row, "value")?, kind)];
-            if InnodbWait::from_metric(&name).is_some() {
+            if name == INNODB_HISTORY_LENGTH {
+                retain_metric_window(row, flavor, &mut properties)?;
+                if let Some(limit) = row.unsigned("purge_limit")? {
+                    counters.push(NativeCounterSample::gauge(
+                        INNODB_PURGE_LIMIT,
+                        limit,
+                        CounterUnit::Count,
+                        MeasurementScope::Server,
+                        "global_variables",
+                        INNODB_PURGE_LIMIT,
+                    ));
+                }
+            } else if InnodbWait::from_metric(&name).is_some() {
                 properties.insert("product".into(), flavor.name().into());
                 retain_wait_window(row, flavor, &mut counters, &mut properties)?;
             }
@@ -43,12 +56,11 @@ fn metric(name: &str, value: u64, nature: CounterNature) -> NativeCounterSample 
     counter(name, value, CounterUnit::Count, nature, Kind::InnoDb.source(), MeasurementScope::Server)
 }
 
-fn retain_wait_window(
+fn retain_metric_window(
     row: &Rec,
     flavor: Flavor,
-    counters: &mut Vec<NativeCounterSample>,
     properties: &mut BTreeMap<String, String>,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let at = canonical_time(&text(row, "observed_at")?)?;
     properties.insert("counter_observed_at".into(), at.clone());
     if let Some(member) = row.native_text("member")? {
@@ -62,9 +74,19 @@ fn retain_wait_window(
     if let Some(start) = &reset {
         properties.insert("time_reset".into(), start.clone());
     }
+    Ok(reset.or(enabled).filter(|start| ObservationBounds::new(start, &at).is_some()))
+}
+
+fn retain_wait_window(
+    row: &Rec,
+    flavor: Flavor,
+    counters: &mut Vec<NativeCounterSample>,
+    properties: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    let start = retain_metric_window(row, flavor, properties)?;
     if let Some(count) = row.unsigned("count_reset")? {
         let mut sample = metric("count_reset", count, CounterNature::Cumulative);
-        if let Some(start) = reset.or(enabled).filter(|start| ObservationBounds::new(start, &at).is_some()) {
+        if let Some(start) = start {
             sample.reset = ResetMarker::At(start);
         }
         counters.push(sample);
@@ -84,6 +106,7 @@ mod tests {
             ("native_type", Value::from("status_counter")),
             ("value", Value::UInt(91)),
             ("count_reset", Value::UInt(3)),
+            ("purge_limit", Value::NULL),
             ("enabled_at", Value::from("2026-01-01T00:00:00Z")),
             ("reset_at", Value::from("2026-01-02T00:00:00Z")),
             ("observed_at", Value::from("2026-01-03T00:00:00Z")),
@@ -128,5 +151,15 @@ mod tests {
         let gauge = read(&row().with_fields(&[("name", Value::from("trx_rseg_history_len"))]), Flavor::Mysql);
         assert_eq!(gauge.counters.len(), 1);
         assert_eq!(gauge.counters[0].nature, CounterNature::Gauge);
+        assert!(gauge.properties.contains_key("counter_member"));
+        for limit in [0, 1, u64::MAX] {
+            let point = read(
+                &row()
+                    .with_fields(&[("name", Value::from(INNODB_HISTORY_LENGTH)), ("purge_limit", Value::UInt(limit))]),
+                Flavor::Mysql,
+            );
+            assert_eq!(point.counters[1].native_name, INNODB_PURGE_LIMIT);
+            assert_eq!(point.counters[1].value.integer(), Some(limit));
+        }
     }
 }

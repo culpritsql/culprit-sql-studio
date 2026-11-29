@@ -337,4 +337,5 @@ mod error_intervals;
 mod innodb;
 mod mysql_admission;
 mod pressure_providers;
+mod purge_backlog;
 mod sealed_history;

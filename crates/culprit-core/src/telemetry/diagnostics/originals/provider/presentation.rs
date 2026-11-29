@@ -17,6 +17,7 @@ impl ProviderIncident {
             Self::ReplicationPressure { trigger } => trigger.title(),
             Self::PostgresCleanupHorizon { pin } => pin.title(),
             Self::InnodbWaits { interval } => interval.title(),
+            Self::InnodbPurgeBacklog { crossing } => crossing.title(),
             Self::ConnectionRefusals { interval } => interval.title(),
             Self::PostgresReplicationErrors { interval } => interval.title(),
             Self::TserverMemoryLimit { node } => crate::t!("incident.native.tserver.limit", node = node),
@@ -51,6 +52,7 @@ impl ProviderIncident {
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.next"),
             Self::PostgresCleanupHorizon { pin } => pin.guidance(),
             Self::InnodbWaits { interval } => interval.wait.guidance(),
+            Self::InnodbPurgeBacklog { .. } => crate::t!("incident.innodb.purge.action"),
             Self::ConnectionRefusals { .. } => crate::t!("incident.mysql.connection_refusals.action"),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::Replication { problem } => problem.guidance(),
@@ -89,6 +91,7 @@ impl ProviderIncident {
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.verify"),
             Self::PostgresCleanupHorizon { .. } => crate::t!("incident.pg_cleanup.verify"),
             Self::InnodbWaits { interval } => interval.wait.verification(),
+            Self::InnodbPurgeBacklog { .. } => crate::t!("incident.innodb.purge.verify"),
             Self::ConnectionRefusals { .. } => crate::t!("incident.mysql.connection_refusals.verify"),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
