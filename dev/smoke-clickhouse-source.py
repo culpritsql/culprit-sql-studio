@@ -57,17 +57,17 @@ class Server:
 
 
 @contextmanager
-def server(image, http):
+def server(image, http, *, cpus="2", settings_xml=""):
     network = ["-p", "127.0.0.1::8123"] if http else ["--network", "none"]
     container = subprocess.check_output(
-        ["docker", "create", "-e", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1", *network, "--memory", "2g", "--cpus", "2", image], text=True,
+        ["docker", "create", "-e", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1", *network, "--memory", "2g", "--cpus", cpus, image], text=True,
     ).strip()
     try:
         # Older releases grant implicit system-table access unless this server policy is enabled.
         with tempfile.NamedTemporaryFile("w", suffix=".xml") as settings:
             settings.write("<clickhouse><access_control_improvements>"
                            "<select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>"
-                           "</access_control_improvements></clickhouse>")
+                           f"</access_control_improvements>{settings_xml}</clickhouse>")
             settings.flush()
             os.chmod(settings.name, 0o644)
             subprocess.run(["docker", "cp", settings.name, container + ":/etc/clickhouse-server/config.d/source-access.xml"], check=True)
