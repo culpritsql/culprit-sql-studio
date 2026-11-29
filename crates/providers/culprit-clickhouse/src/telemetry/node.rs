@@ -4,13 +4,13 @@ use super::*;
 pub(super) fn recipe() -> RecipeDescriptor {
     let mut recipe = RecipeDescriptor {
         id: "clickhouse.node-health".into(),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Baseline,
         selector: RecipeSelector::Collection(COLLECTION),
         subjects: vec![RecipeSubject::Shared(SharedResourceKind::Node)],
         budget: CollectionBudget {
-            max_queries: IDENTITY_READS + 1,
-            max_snapshot_rows: HISTORY_MINUTES + 3,
+            max_queries: IDENTITY_READS + 2,
+            max_snapshot_rows: HISTORY_MINUTES + 4,
             ..Default::default()
         },
         admission: RecipeAdmission::Unqualified,
@@ -45,6 +45,7 @@ impl Reader {
             }
             Err(error) => captured.unavailable(&self.client, source, error)?,
         }
+        self.read_worker_pool(&mut captured, before, budget).await?;
         let after = self.owner().await?;
         if after.node_identity() != *node || after.target(&self.host, self.port) != before.target(&self.host, self.port)
         {
@@ -71,5 +72,45 @@ impl Reader {
             },
             records: captured.records,
         })
+    }
+
+    async fn read_worker_pool(
+        &mut self,
+        captured: &mut Captured,
+        owner: &Identity,
+        budget: &CollectionBudget,
+    ) -> Result<()> {
+        let source = CLICKHOUSE_WORKER_POOL_SOURCE;
+        if budget.max_queries < IDENTITY_READS + 2 {
+            captured.skipped(source, CollectionStop::QueryLimit);
+            return Ok(());
+        }
+        if captured.records.len() >= budget.max_snapshot_rows as usize {
+            captured.skipped(source, CollectionStop::RowLimit);
+            return Ok(());
+        }
+        let clock = owner.clock()?;
+        let until_minute = clock.timestamp().div_euclid(60) * 60;
+        let since = until_minute - CLICKHOUSE_WORKER_POOL_MINUTES as i64 * 60;
+        if since < clock.timestamp() - i64::from(owner.uptime_s) + 1 {
+            captured.skipped(source, CollectionStop::SourceNotReady);
+            return Ok(());
+        }
+        self.queries += 1;
+        let params = vec![
+            ("node", owner.node.clone()),
+            ("server", owner.server_uuid.clone()),
+            ("until", crate::identity::parameter(clock)),
+            ("minutes", CLICKHOUSE_WORKER_POOL_MINUTES.to_string()),
+        ];
+        match self.client.rows(crate::queries::WORKER_POOL_WINDOW, params).await {
+            Ok(minutes) if minutes.is_empty() => captured.add(source, vec![], false),
+            Ok(minutes) => {
+                let point = ClickHouseWorkerPoolWindow { node: owner.node.clone(), until_minute, minutes };
+                let complete = point.complete();
+                captured.add(source, vec![ClickHouseObservation::WorkerPoolWindow(point)], complete)
+            }
+            Err(error) => captured.unavailable(&self.client, source, error),
+        }
     }
 }

@@ -242,7 +242,22 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             sources: vec![StateSourceCoverage::collected("system.asynchronous_metric_log".into(), 3)],
         }),
     };
-    for point in &warnings {
+    let pool = ClickHouseObservation::WorkerPoolWindow(ClickHouseWorkerPoolWindow {
+        node: "node-a".into(),
+        until_minute: first + 300,
+        minutes: (0..5)
+            .map(|i| ClickHouseWorkerPoolMinute {
+                minute: first + 60 * i,
+                wait_us: 60_000_000,
+                scheduled_jobs: 4800,
+                intervals: 59,
+            })
+            .collect(),
+    });
+    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    header.sources.push(StateSourceCoverage::collected(CLICKHOUSE_WORKER_POOL_SOURCE.into(), 1));
+    header.records += 1;
+    for point in warnings.iter().chain([&pool]) {
         assert!(point.is_valid() && point.fits_source(&source));
         let record = TelemetryRecord::Operational(OperationalObservation {
             source: point.source_name().into(),

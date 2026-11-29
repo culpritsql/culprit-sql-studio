@@ -2,6 +2,9 @@ use super::*;
 impl ClickHouseObservation {
     pub fn identity(&self) -> NativeIdentity {
         match self {
+            Self::WorkerPoolWindow(row) => NativeIdentity::new("clickhouse-worker-pool-window-v1")
+                .qualified("node", &row.node)
+                .qualified("until", row.until_minute.to_string()),
             Self::NodePressure(row) => NativeIdentity::new("clickhouse-node-pressure-v1")
                 .qualified("node", &row.node)
                 .qualified("metric", row.metric.key())
@@ -122,6 +125,7 @@ impl ClickHouseObservation {
         self.identity().is_valid()
             && match self {
                 Self::NodePressure(row) => row.is_valid(),
+                Self::WorkerPoolWindow(row) => row.is_valid(),
                 Self::NodeMinute(row) => closed_minute(row.minute) && row.is_valid(),
                 Self::ActivityMinute(row) => closed_minute(row.minute),
                 Self::PartsMinute(row) => {
@@ -214,6 +218,7 @@ impl ClickHouseObservation {
                 return false;
             }
             let (node, valid_clock) = match self {
+                Self::WorkerPoolWindow(row) => (&row.node, row.fits_capture(header)),
                 Self::NodePressure(row) => (&row.node, row.fits_capture(header)),
                 Self::NodeMinute(row) => (&row.node, minute_precedes_capture(row.minute, header)),
                 _ => return false,
@@ -274,7 +279,7 @@ impl ClickHouseObservation {
                 (SourceObservation::Snapshot(header), Self::QueryFamily(family)) => {
                     family.until == header.observed_from
                 }
-                (_, Self::NodePressure(_)) => false,
+                (_, Self::NodePressure(_) | Self::WorkerPoolWindow(_)) => false,
                 (SourceObservation::Snapshot(header), Self::NodeMinute(row)) => {
                     minute_precedes_capture(row.minute, header)
                 }

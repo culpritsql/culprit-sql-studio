@@ -4,7 +4,7 @@ import type { ClickHouseObservation } from "../gen/ClickHouseObservation";
 import type { ClickHouseNodeMinute } from "../gen/ClickHouseNodeMinute";
 import type { ClickHouseActivityMinute } from "../gen/ClickHouseActivityMinute";
 import type { ClickHouseDiskSpace } from "../gen/ClickHouseDiskSpace";
-import { bytes, count, percent, when } from "../lib/format";
+import { bytes, count, duration, percent, when } from "../lib/format";
 import { key, t } from "../lib/i18n";
 import { type Bucket, TimeChart, VH, rangeLabel } from "./TimeChart";
 
@@ -20,7 +20,7 @@ function pressureSummary(point: Extract<ClickHouseObservation, { kind: "node-pre
   }
 }
 
-type Minute = { node?: ClickHouseNodeMinute; activity?: ClickHouseActivityMinute };
+type Minute = { node?: ClickHouseNodeMinute; activity?: ClickHouseActivityMinute; globalQueueMs?: number };
 const measures = {
   quota_cpu_fraction: { label: key("ui.clickhouse.quota_cpu"), format: percent, icon: Cpu },
   host_cpu_fraction: { label: key("ui.clickhouse.host_cpu"), format: percent, icon: Cpu },
@@ -29,6 +29,7 @@ const measures = {
   host_available_bytes: { label: key("ui.clickhouse.available"), format: bytes, icon: MemoryStick },
   queued_merges: { label: key("ui.clickhouse.queued_merges"), format: count, icon: Layers },
   replica_queue: { label: key("ui.clickhouse.backlog"), format: count, icon: Layers },
+  globalQueueMs: { label: key("ui.clickhouse.worker_queue_time"), format: duration, icon: Activity },
   running_queries: { label: key("ui.clickhouse.running"), format: count, icon: Activity },
 } as const;
 type Measure = keyof typeof measures;
@@ -36,6 +37,7 @@ const keys = Object.keys(measures) as Measure[];
 const minuteMs = 60_000;
 
 function measured(row: Minute | undefined, metric: Measure): number | null {
+  if (metric === "globalQueueMs") return row?.globalQueueMs ?? null;
   if (metric === "running_queries") return row?.activity ? Number(row.activity.running_queries) : null;
   return row?.node?.[metric] ?? null;
 }
@@ -45,6 +47,14 @@ function nodeHistory(rows: ClickHouseObservation[]) {
   const disks: ClickHouseDiskSpace[] = [];
   let node: string | undefined;
   for (const row of rows) {
+    if (row.kind === "worker-pool-window") {
+      node = row.observation.node;
+      for (const sample of row.observation.minutes) {
+        const time = Number(sample.minute) * 1000;
+        minutes.set(time, { ...minutes.get(time), globalQueueMs: Number(sample.wait_us) / 1000 });
+      }
+      continue;
+    }
     if (row.kind === "node-pressure") node = row.observation.node;
     if (row.kind === "disk-space") {
       disks.push(row.observation);

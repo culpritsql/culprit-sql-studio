@@ -1,4 +1,5 @@
 {
+  "worker-pool-window": "system.metric_log.global-worker-queue",
   "node-pressure": "system.asynchronous_metric_log",
   "node-minute": "system.asynchronous_metric_log",
   "activity-minute": "system.metric_log",

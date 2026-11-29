@@ -8,6 +8,7 @@ pub enum ClickHouseIncident {
     SustainedCpu,
     LowMemoryHeadroom,
     GrowingMergeQueue,
+    GlobalWorkerQueueDelay,
     MemoryLimit,
     PartsLimit,
     ConcurrencyLimit,
@@ -79,6 +80,9 @@ impl ClickHouseObservation {
     pub fn incident_subject(&self) -> Option<String> {
         let incident = self.incident()?;
         let identity = self.identity();
+        if let Self::WorkerPoolWindow(row) = self {
+            return NativeIdentity::new("clickhouse-global-worker-queue-v1").qualified("node", &row.node).key().ok();
+        }
         if let Self::NodePressure(row) = self {
             return NativeIdentity::new("clickhouse-node-condition-v1")
                 .qualified("node", &row.node)
@@ -145,6 +149,9 @@ impl ClickHouseObservation {
     }
     /// Render the recorded entity and native clock/counters for both live and archived findings.
     pub fn summary(&self) -> String {
+        if let Self::WorkerPoolWindow(row) = self {
+            return row.summary();
+        }
         if let Self::NodePressure(row) = self {
             return row.summary();
         }
@@ -221,6 +228,7 @@ impl ClickHouseObservation {
             return None;
         }
         Some(match self {
+            Self::WorkerPoolWindow(row) if row.sustained() => GlobalWorkerQueueDelay,
             Self::NodePressure(row) => match row.metric {
                 ClickHousePressureMetric::QuotaCpu => SustainedCpu,
                 ClickHousePressureMetric::MemoryHeadroom => LowMemoryHeadroom,
@@ -272,7 +280,10 @@ impl ClickHouseIncident {
         })
     }
     pub fn is_shared_node(self) -> bool {
-        matches!(self, Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue)
+        matches!(
+            self,
+            Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue | Self::GlobalWorkerQueueDelay
+        )
     }
     pub fn has_execution_lookup(self) -> bool {
         matches!(
@@ -308,6 +319,7 @@ impl ClickHouseIncident {
         match self {
             Self::SustainedCpu => crate::t!("provider.clickhouse.pressure.cpu.title"),
             Self::LowMemoryHeadroom => crate::t!("provider.clickhouse.pressure.memory.title"),
+            Self::GlobalWorkerQueueDelay => crate::t!("provider.clickhouse.pressure.worker_queue.title"),
             Self::GrowingMergeQueue => crate::t!("provider.clickhouse.pressure.merges.title"),
             Self::DistributedQueryRegression => crate::t!("provider.clickhouse.incident.regression.title"),
             Self::ExternalSort => crate::t!("provider.clickhouse.execution_pressure.sort.title"),
@@ -349,6 +361,7 @@ impl ClickHouseIncident {
         match self {
             Self::SustainedCpu => crate::t!("provider.clickhouse.pressure.cpu.followup"),
             Self::LowMemoryHeadroom => crate::t!("provider.clickhouse.pressure.memory.followup"),
+            Self::GlobalWorkerQueueDelay => crate::t!("provider.clickhouse.pressure.worker_queue.followup"),
             Self::GrowingMergeQueue => crate::t!("provider.clickhouse.pressure.merges.followup"),
             Self::DistributedQueryRegression => crate::t!("provider.clickhouse.incident.regression.followup"),
             Self::ExternalSort => crate::t!("provider.clickhouse.execution_pressure.sort.followup"),

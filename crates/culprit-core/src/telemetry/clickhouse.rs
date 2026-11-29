@@ -7,8 +7,10 @@ pub use execution_context::*;
 mod async_failures;
 mod health;
 mod pressure;
+mod worker_pool;
 pub use async_failures::*;
 pub use pressure::*;
+pub use worker_pool::*;
 mod incident;
 mod performance;
 pub use health::*;
@@ -48,6 +50,7 @@ pub const CLICKHOUSE_PROFILE_EVENTS: &[&str] = &[
 pub enum ClickHouseObservation {
     NodeMinute(ClickHouseNodeMinute),
     NodePressure(ClickHouseNodePressure),
+    WorkerPoolWindow(ClickHouseWorkerPoolWindow),
     ActivityMinute(ClickHouseActivityMinute),
     DiskSpace(ClickHouseDiskSpace),
     PartsMinute(ClickHousePartsMinute),
@@ -219,6 +222,7 @@ macro_rules! observation_sources {
     };
 }
 observation_sources! {
+    WorkerPoolWindow => CLICKHOUSE_WORKER_POOL_SOURCE,
     NodePressure => "system.asynchronous_metric_log",
     NodeMinute => "system.asynchronous_metric_log",
     ActivityMinute => "system.metric_log",

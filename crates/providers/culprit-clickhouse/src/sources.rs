@@ -34,6 +34,7 @@ pub const QUERY_METRICS: Source = source("system.query_metric_log");
 pub const PART_RETENTION: Source = source(culprit_core::telemetry::CLICKHOUSE_PART_RETENTION_SOURCE);
 pub const PART_HISTORY: Source = source("system.part_log");
 pub const ASYNC_INSERTS: Source = source("system.asynchronous_insert_log");
+pub const WORKER_POOL_WINDOW: Source = source(culprit_core::telemetry::CLICKHOUSE_WORKER_POOL_SOURCE);
 pub const NODE_MINUTES: Source = source("system.asynchronous_metric_log");
 pub const ACTIVITY_MINUTES: Source = source("system.metric_log");
 pub const DISK_SPACE: Source = source("system.disks");
@@ -44,6 +45,7 @@ pub const ALL: &[Source] = &[
     WORKLOAD,
     TIMELINE,
     NODE_MINUTES,
+    WORKER_POOL_WINDOW,
     ACTIVITY_MINUTES,
     DISK_SPACE,
     PART_MINUTES,

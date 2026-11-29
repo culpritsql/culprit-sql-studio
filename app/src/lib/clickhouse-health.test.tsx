@@ -36,3 +36,17 @@ test("shared node pressure is visible with its scope and measured range even wit
   expect(html).toContain("Shared node health · shared-a");
   expect(html).toContain("from 8 to 16 over five minutes");
 });
+
+
+test("a shared worker pool capture exposes the measured job queue time without an execution", () => {
+  const snapshot = fromRust<Snapshot>(structuredClone(capture));
+  snapshot.operations.clickhouse = [{
+    kind: "worker-pool-window",
+    observation: { node: "pool-node", until_minute: 1735690500n, minutes: [
+      { minute: 1735690440n, intervals: 59n, wait_us: 85000000n, scheduled_jobs: 1200n },
+    ] },
+  }];
+  const html = renderToStaticMarkup(<ClickHouseHealth snapshot={snapshot} />);
+  expect(html).toContain("Shared node health · pool-node");
+  expect(html).toContain("Global job queue time per minute");
+});

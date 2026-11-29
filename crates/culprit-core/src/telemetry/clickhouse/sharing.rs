@@ -9,6 +9,7 @@ impl ClickHouseObservation {
             }
         }
         let node = match self {
+            Self::WorkerPoolWindow(row) => &mut row.node,
             Self::NodePressure(row) => &mut row.node,
             Self::NodeMinute(row) => &mut row.node,
             Self::ActivityMinute(row) => &mut row.node,

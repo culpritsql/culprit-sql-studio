@@ -37,10 +37,10 @@ fn cases(snapshot: &Snapshot) -> Vec<Case<'_>> {
     let inserts =
         culprit_core::telemetry::ClickHouseInsertFailures::from_capture(snapshot.operations.clickhouse.iter());
     for point in &snapshot.operations.clickhouse {
-        if matches!(point, ClickHouseObservation::NodePressure(_)) || inserts.is_represented(point) {
+        if inserts.is_represented(point) {
             continue;
         }
-        let Some(incident) = point.incident() else { continue };
+        let Some(incident) = point.incident().filter(|kind| !kind.is_shared_node()) else { continue };
         let Some(key) = point.incident_subject() else { continue };
         let group =
             cases.entry(key.clone()).or_insert(Case { point, incident, key, observations: 0, failed_elapsed_ms: 0 });

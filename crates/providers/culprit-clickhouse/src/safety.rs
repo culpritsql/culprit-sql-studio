@@ -30,6 +30,8 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             queries::PART_RETENTION,
             queries::IDENTITY,
             queries::NODE_MINUTES,
+            queries::WORKER_POOL_WINDOW,
+            include_str!("../../../culprit-core/src/telemetry/clickhouse/worker_pool.rs"),
             queries::ACTIVITY_MINUTES,
             queries::DISK_SPACE,
             queries::PART_MINUTES,

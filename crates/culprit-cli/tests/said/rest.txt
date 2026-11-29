@@ -320,6 +320,7 @@ ClickHouse
   workload                  ClickHouse query log · ClickHouse query log
   system.query_log.timeline ClickHouse system table measurements · adds detail
   system.asynchronous_metric_log ClickHouse system table measurements · adds detail
+  system.metric_log.global-worker-queue ClickHouse system table measurements · adds detail
   system.metric_log         ClickHouse system table measurements · adds detail
   system.disks              ClickHouse system table measurements · adds detail
   system.part_log.minutes   ClickHouse system table measurements · adds detail
