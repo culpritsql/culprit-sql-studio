@@ -6,6 +6,7 @@ import type { Engine } from "../gen/Engine";
 import type { Report } from "../gen/Report";
 import { QueryCostsPanel, TableSignalFacts } from "../components/BeyondTime";
 import { PlanCatalog } from "../components/PlanCatalog";
+import { WaitsVital } from "../components/Waits";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { engineLimitations, refusal } from "./engines";
 import { fromRust } from "../test/fixtures";
@@ -106,6 +107,21 @@ test("Run-time notes, plan formats, limitations and refusals read in English", (
   check(refusal("sqlite", "sign_in").hint === null, "SQLite's sign-in has no hint");
 });
 
+
+test("An unavailable wait sample uses the engine's own explanation on the dashboard", () => {
+  for (const [engine, explanation] of [
+    ["clickhouse", "ClickHouse reports query duration and work counters without an exclusive wait-time breakdown."],
+    ["sqlite", "SQLite has no server"],
+  ] as const) {
+    const report = fromRust<Report>(demo);
+    report.snapshot.server.engine = engine;
+    report.snapshot.server.product = engine;
+    report.snapshot.waits = [];
+    delete report.snapshot.operations.activity_history;
+    const html = renderToStaticMarkup(createElement(WaitsVital, { report, onOpen: () => {} }));
+    check(html.includes(`title="${explanation}`) && html.includes(`class="hint">${explanation}`), html);
+  }
+});
 
 test("Constraint labels follow native validation semantics on every engine", () => {
   for (const [engine, label] of [

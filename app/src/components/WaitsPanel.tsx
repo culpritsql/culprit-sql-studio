@@ -13,7 +13,7 @@ import { ActivityHistoryView } from "./ActivityHistory";
 import { HealthTab, SignalTile } from "./Health";
 import type { WaitsTab } from "./Waits";
 import type { Engine } from "../gen/Engine";
-import { can, isMariadb, serverName, waitSampling } from "../lib/engines";
+import { can, serverName, waitHistoryExplanation, waitSampling } from "../lib/engines";
 import { t, useLanguage } from "../lib/i18n";
 import { slot, withElements } from "../lib/message-parts";
 import { queryHistoryEmptyState } from "../lib/query-history";
@@ -167,22 +167,12 @@ function WaitsSkeleton() {
   );
 }
 
-/** Why a scan has no waits, in the engine's own terms. */
-const NO_WAIT_HISTORY: Record<Engine, () => string> = {
-  mssql: () => t("ui.waits_panel.no_history.mssql"),
-  postgres: () => t("ui.waits_panel.no_history.postgres"),
-  clickhouse: () => t("core.engines.clickhouse.waits"),
-  yugabyte: () => t("ui.waits_panel.no_history.yugabyte"),
-  mysql: () => t("ui.waits_panel.no_history.mysql"),
-  sqlite: () => t("ui.waits_panel.no_history.sqlite"),
-};
-
 function NoHistory({ report, engine, product, reason, onSample }: { report: Report; engine: Engine; product: string; reason?: string | null; onSample?: () => void }) {
   if (queryHistoryEmptyState(report)?.kind === "choose-group") return <QueryHistoryEmpty report={report} className="waits-empty" />;
   return (
     <div className="waits-empty">
       <h3>{t("ui.waits_panel.no_history_title")}</h3>
-      <p>{isMariadb(engine, product) ? t("ui.waits_panel.no_history.mariadb") : NO_WAIT_HISTORY[engine]()}</p>
+      <p>{waitHistoryExplanation(engine, product)}</p>
       {reason && <p className="muted">{reason}</p>}
       {onSample && (
         <button type="button" className="btn primary" onClick={onSample}>

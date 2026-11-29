@@ -4,7 +4,7 @@ import type { Report } from "../gen/Report";
 import type { Signal } from "../gen/Signal";
 import { percent } from "../lib/format";
 import { foldActivity, foldWaits, signalValue, waitColor } from "../lib/waits";
-import { can, serverName } from "../lib/engines";
+import { can, waitHistoryExplanation } from "../lib/engines";
 import { t, useLanguage } from "../lib/i18n";
 
 /** Which part of the waits panel to open. */
@@ -60,11 +60,13 @@ export function WaitsVital({ report, onOpen }: { report: Report; onOpen: OpenWai
   }
   const waits = foldWaits(report.snapshot.waits);
   if (waits.length === 0 && !can(report.snapshot.server.engine, "wait_sample")) {
+    const { engine, product } = report.snapshot.server;
+    const explanation = waitHistoryExplanation(engine, product);
     return (
-      <div className="vital waits-vital" title={t("ui.waits.no_server_title", { engine: serverName(report.snapshot.server.engine) })}>
+      <div className="vital waits-vital" title={explanation}>
         <div className="label">{t("ui.waits.where_time_goes")}</div>
         <div className="value muted">{t("ui.waits.not_recorded")}</div>
-        <div className="hint">{t("ui.waits.no_server")}</div>
+        <div className="hint">{explanation}</div>
       </div>
     );
   }
