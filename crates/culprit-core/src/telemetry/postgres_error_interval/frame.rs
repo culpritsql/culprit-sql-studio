@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct CounterOwner {
-    row: NativeIdentity,
+    row_key: String,
     member: String,
     subject: String,
     reset_at: String,
@@ -10,6 +10,18 @@ struct CounterOwner {
 }
 
 impl CounterOwner {
+    fn for_interval(interval: &PostgresErrorInterval) -> Option<Self> {
+        let NativeRecordIdentity::Operational { key, source } = &interval.after.reference.native_key else {
+            return None;
+        };
+        (source == interval.error.native_source()).then(|| Self {
+            row_key: key.clone(),
+            error: interval.error,
+            member: interval.member.clone(),
+            subject: interval.subject.clone(),
+            reset_at: interval.reset_at.clone(),
+        })
+    }
     fn matches_interval(&self, interval: &PostgresErrorInterval) -> bool {
         self.error == interval.error
             && self.member == interval.member
@@ -57,7 +69,7 @@ impl CounterOwner {
             BTreeMap::new()
         };
         let owner = Self {
-            row: set.identity.clone(),
+            row_key: observation.key.clone(),
             member: member.to_owned(),
             subject: subject.to_owned(),
             reset_at: reset_at.to_owned(),
@@ -172,8 +184,16 @@ impl PostgresErrorFrame {
             .collect())
     }
 
+    pub fn authenticates(&self, before: &Self, interval: &PostgresErrorInterval) -> Result<bool> {
+        let Some(owner) = CounterOwner::for_interval(interval) else { return Ok(false) };
+        Ok(interval.increase().is_some()
+            && postgres_error_predecessor(&self.source, [(0, &before.source)])? == Some(0)
+            && self.readings.get(&owner) == Some(&interval.after)
+            && before.readings.get(&owner) == Some(&interval.before))
+    }
+
     pub(in crate::telemetry) fn contains_after(&self, interval: &PostgresErrorInterval) -> bool {
-        self.readings.iter().any(|(owner, reading)| owner.matches_interval(interval) && reading == &interval.after)
+        CounterOwner::for_interval(interval).and_then(|key| self.readings.get(&key)) == Some(&interval.after)
     }
 }
 

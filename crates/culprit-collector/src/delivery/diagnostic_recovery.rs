@@ -563,7 +563,7 @@ async fn authenticate_report_participants(
             let frame = |key: &str| {
                 originals.get(key).and_then(DiagnosticOriginalEvidence::postgres_error_frame).ok_or_else(invalid)
             };
-            if !frame(&later)?.changes_since(frame(&earlier)?)?.contains(interval) {
+            if !frame(&later)?.authenticates(frame(&earlier)?, interval)? {
                 return Err(invalid());
             }
         }

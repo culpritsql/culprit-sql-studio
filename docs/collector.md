@@ -366,6 +366,12 @@ decoded row encodings respect the per-response ceiling, and proof objects have a
 Caller timeout ends the caller's wait; it does not acknowledge that a
 warehouse query has stopped.
 
+### PostgreSQL replication errors
+
+Two scheduled operational captures can establish new subscription apply errors, initial table synchronization errors, or standby recovery conflicts. The incident identifies the subscription or standby database, the native reason when available, and the exact count between the two source reads. PostgreSQL 18 subscription conflict counters can provide further detail about that interval, including an insert that encountered an existing unique key. Both original readings are retained with the incident.
+
+A comparison requires the same physical server, process start, database, role, and statistics reset. The subscription OID must also match for subscription errors. A restricted reader can still collect the totals when PostgreSQL withholds the server identity. An unchanged total provides no evidence that replication resumed. These investigations use the scheduled operational queries and can be read back from the archive.
+
 ### Investigate a committed capture
 
 `collect evidence` opens only the selected warehouse and recovery profiles. It neither opens a source database nor
