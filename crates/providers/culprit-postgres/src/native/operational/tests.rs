@@ -16,6 +16,7 @@ fn metadata(version: u32, extension_info: bool) -> Metadata {
         at: "2020-01-01T06:00:00Z".into(),
         block_bytes: 8192,
         full_visibility: true,
+        counter_member_access: true,
         standby: false,
         replay_pause_access: super::super::replication::ReplayPauseAccess { requested: false, state: false },
         statements: extension_info.then(|| StatementCatalog {
@@ -160,4 +161,72 @@ fn native_subscription_oids_keep_distinct_counter_owners_and_refuse_missing_or_c
     let mut missing = values(serde_json::json!("73"));
     missing.as_object_mut().unwrap().remove("subid");
     assert!(decode(&row("pg_stat_subscription_stats", missing), &meta, Selection::Database).is_err());
+}
+
+#[test]
+fn recovery_conflicts_use_the_database_reset_only_with_a_consistent_statistics_read() {
+    let sql = |version| {
+        selected_query(&metadata(version, false), 32, Selection::Database, super::super::memory::Access::Restricted)
+    };
+    let legacy = sql(140_000);
+    assert!(legacy.contains("pg_catalog.pg_stat_get_db_stat_reset_time(s.datid)"));
+    assert!(!legacy.contains("stats_fetch_consistency"));
+    let current = sql(180_000);
+    assert!(current.contains("CASE WHEN pg_catalog.current_setting('stats_fetch_consistency') IN ('cache','snapshot') THEN pg_catalog.pg_stat_get_db_stat_reset_time(s.datid) END"));
+    let meta = metadata(180_000, false);
+    for (epoch, reset) in [
+        (serde_json::Value::Null, ResetMarker::Unknown),
+        (serde_json::json!("2020-01-01T05:10:00Z"), ResetMarker::At(canonical_time("2020-01-01T05:10:00Z").unwrap())),
+    ] {
+        let values = serde_json::json!({"datid":"42","datname":"fixture","confl_lock":4,"stats_reset":epoch,
+            "in_recovery":true,"counter_observed_at":"2020-01-01T05:59:00Z"});
+        let TelemetryRecord::Operational(record) =
+            decode(&row("pg_stat_database_conflicts", values), &meta, Selection::Database).unwrap()
+        else {
+            panic!()
+        };
+        let OperationalFact::CounterSet(set) = record.fact else { panic!() };
+        assert_eq!(set.counters[0].reset, reset);
+        assert_eq!(set.properties["in_recovery"], "true");
+        assert_eq!(set.properties["counter_observed_at"], canonical_time("2020-01-01T05:59:00Z").unwrap());
+    }
+}
+
+#[test]
+fn subscription_conflict_reasons_remain_independent_of_total_apply_and_sync_errors() {
+    let meta = metadata(180_000, false);
+    let values = serde_json::json!({"subid":"73","subname":"orders","apply_error_count":2,"sync_error_count":0,
+        "confl_insert_exists":2,"confl_update_missing":1,"confl_unknown_future":9,
+        "stats_reset":"2020-01-01T05:10:00Z","in_recovery":false,"counter_observed_at":"2020-01-01T05:59:00Z"});
+    let TelemetryRecord::Operational(record) =
+        decode(&row("pg_stat_subscription_stats", values), &meta, Selection::Database).unwrap()
+    else {
+        panic!()
+    };
+    let OperationalFact::CounterSet(set) = record.fact else { panic!() };
+    assert_eq!(set.identity.qualifiers["subid"], "73");
+    assert_eq!(set.properties["subname"], "orders");
+    assert_eq!(set.properties["in_recovery"], "false");
+    let totals: BTreeMap<_, _> =
+        set.counters.iter().map(|counter| (counter.key.as_str(), counter.value.integer().unwrap())).collect();
+    assert_eq!(
+        totals,
+        BTreeMap::from([
+            ("apply_error_count", 2),
+            ("sync_error_count", 0),
+            ("confl_insert_exists", 2),
+            ("confl_update_missing", 1)
+        ])
+    );
+}
+
+#[test]
+fn inaccessible_control_metadata_is_omitted_from_the_statement_before_postgres_checks_function_grants() {
+    let mut meta = metadata(180_000, false);
+    meta.counter_member_access = false;
+    let sql = selected_query(&meta, 16, Selection::Database, super::super::memory::Access::Restricted);
+    assert!(!sql.contains("pg_control_system"));
+    assert!(sql.contains("SELECT NULL::jsonb AS member"));
+    assert!(sql.contains("pg_catalog.pg_stat_subscription_stats"));
+    assert!(sql.contains("pg_catalog.pg_stat_database_conflicts"));
 }

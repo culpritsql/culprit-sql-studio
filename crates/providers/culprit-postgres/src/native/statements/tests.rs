@@ -38,6 +38,7 @@ fn metadata(version: u32) -> Metadata {
         at: "2020-01-02T00:00:00Z".into(),
         block_bytes: 16384,
         full_visibility: true,
+        counter_member_access: true,
         standby: false,
         replay_pause_access: super::super::replication::ReplayPauseAccess { requested: false, state: false },
         statements: Some(StatementCatalog {

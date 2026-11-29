@@ -19,37 +19,40 @@ pub(crate) async fn read<R: QueryRead>(reader: &mut R, version: u32) -> Result<I
             culprit_core::t!("collection.unsupported"),
         ));
     }
-    let row = one(
-        reader,
-        &format!(
-            "SELECT pg_catalog.host(pg_catalog.inet_server_addr()) AS address,pg_catalog.inet_server_port()::text AS port,\
-         system_identifier::text AS system_identifier,{} AS observed_at FROM pg_catalog.pg_control_system()",
-            iso("pg_catalog.clock_timestamp()")
-        ),
+    let sql = format!(
+        "SELECT {FIELDS},{} AS observed_at FROM pg_catalog.pg_control_system()",
+        iso("pg_catalog.clock_timestamp()")
+    );
+    let row = one(reader, &sql).await?;
+    let identity = endpoint(&text(&row, "address")?, &text(&row, "port")?, &text(&row, "system_identifier")?)?;
+    Ok(Instance { identity, observed_at: canonical_time(&text(&row, "observed_at")?)? })
+}
+
+const FIELDS: &str = "pg_catalog.host(pg_catalog.inet_server_addr()) AS address, pg_catalog.inet_server_port()::text AS port, system_identifier::text AS system_identifier";
+
+/// Used only after the native metadata read confirmed both EXECUTE permission and a TCP endpoint.
+/// PostgreSQL checks permissions on a function in the FROM clause even under an unselected CASE branch.
+pub(super) fn endpoint_json_sql() -> String {
+    format!(
+        "SELECT pg_catalog.to_jsonb(member) AS member FROM (SELECT {FIELDS} FROM pg_catalog.pg_control_system()) member"
     )
-    .await?;
-    let address = text(&row, "address")?;
+}
+
+pub(super) fn endpoint(address: &str, port: &str, system: &str) -> Result<SharedResourceIdentity> {
     let address = address.parse::<std::net::IpAddr>().map_err(|_| invalid())?.to_string();
-    let port = integer(&row, "port")?;
-    if port == 0 || port > u64::from(u16::MAX) {
-        return Err(invalid());
-    }
-    // pg_control_system exposes the native bit pattern as signed bigint. It is an identifier, not a counter.
-    let system = text(&row, "system_identifier")?.parse::<i64>().map_err(|_| invalid())?;
-    if system == 0 {
-        return Err(invalid());
-    }
+    let port = port.parse::<u16>().ok().filter(|port| *port != 0).ok_or_else(invalid)?;
+    // The control file's signed bigint preserves the native identifier's bits.
+    let system = system.parse::<i64>().ok().filter(|id| *id != 0).ok_or_else(invalid)?;
     let identity = SharedResourceIdentity {
         engine: Engine::Postgres,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new(system.to_string()).qualified("kind", "postgres-system-identifier"),
         native: NativeIdentity::new(address).qualified("port", port.to_string()),
     };
-    let observed_at = canonical_time(&text(&row, "observed_at")?)?;
     if !identity.is_valid() {
         return Err(invalid());
     }
-    Ok(Instance { identity, observed_at })
+    Ok(identity)
 }
 
 #[cfg(test)]

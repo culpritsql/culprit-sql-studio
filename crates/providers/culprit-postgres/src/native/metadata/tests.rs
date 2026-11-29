@@ -26,6 +26,7 @@ fn row() -> Row {
             ("started_at", Some("2026-11-13T05:00:00Z")),
             ("observed_at", Some("2026-11-13T06:00:00Z")),
             ("full_visibility", Some("t")),
+            ("counter_member_access", Some("f")),
             ("pgss_schema", None),
             ("pgss_columns", None),
             ("pgss_info", Some("f")),

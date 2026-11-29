@@ -20,6 +20,7 @@ pub(crate) struct Metadata {
     pub at: String,
     pub block_bytes: u32,
     pub full_visibility: bool,
+    pub counter_member_access: bool,
     pub standby: bool,
     pub replay_pause_access: super::replication::ReplayPauseAccess,
     pub statements: Option<StatementCatalog>,
@@ -58,14 +59,28 @@ impl Metadata {
     }
 }
 pub(crate) async fn read<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
-    read_context(reader, host, port, true).await
+    read_context(reader, host, port, Catalogs::Statements).await
 }
 /// The same native database/process/permission context, without inspecting an unrelated extension catalog.
 pub(crate) async fn activity<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
-    read_context(reader, host, port, false).await
+    read_context(reader, host, port, Catalogs::Activity).await
 }
-async fn read_context<R: QueryRead>(reader: &mut R, host: &str, port: u16, statements: bool) -> Result<Metadata> {
-    let statement_catalog = if statements {
+pub(crate) async fn operational<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
+    read_context(reader, host, port, Catalogs::Operational).await
+}
+enum Catalogs {
+    Activity,
+    Statements,
+    Operational,
+}
+async fn read_context<R: QueryRead>(reader: &mut R, host: &str, port: u16, catalogs: Catalogs) -> Result<Metadata> {
+    let counter_member_access = match catalogs {
+        Catalogs::Operational => {
+            "COALESCE(pg_catalog.has_function_privilege(pg_catalog.to_regprocedure('pg_catalog.pg_control_system()'), 'EXECUTE'), false) AND pg_catalog.inet_server_addr() IS NOT NULL"
+        }
+        _ => "false",
+    };
+    let statement_catalog = if !matches!(catalogs, Catalogs::Activity) {
         r#"pg_catalog.current_setting('pg_stat_statements.max', true) AS pgss_max_entries,
       (SELECT e.extversion FROM pg_catalog.pg_extension e WHERE e.extname='pg_stat_statements') AS pgss_version,
       (SELECT n.nspname FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_stat_statements') AS pgss_schema,
@@ -83,6 +98,7 @@ async fn read_context<R: QueryRead>(reader: &mut R, host: &str, port: u16, state
     let sql = format!("SELECT pg_catalog.version() AS build, d.oid::text AS database_oid, d.datname AS database,
       pg_catalog.current_setting('server_version_num') AS version,
       pg_catalog.current_setting('block_size') AS block_bytes, pg_catalog.pg_is_in_recovery() AS standby, {} AS started_at, {} AS observed_at,
+      {counter_member_access} AS counter_member_access,
       (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user)
         OR pg_catalog.pg_has_role(current_user, 'pg_read_all_stats', 'USAGE') AS full_visibility,
       {statement_catalog},{}
@@ -113,6 +129,7 @@ async fn read_context<R: QueryRead>(reader: &mut R, host: &str, port: u16, state
         at: text(&row, "observed_at")?,
         block_bytes,
         full_visibility: flag(&row, "full_visibility")?,
+        counter_member_access: row.value("counter_member_access").is_some() && flag(&row, "counter_member_access")?,
         standby: flag(&row, "standby")?,
         replay_pause_access: super::replication::ReplayPauseAccess::from_row(&row)?,
         statements,
