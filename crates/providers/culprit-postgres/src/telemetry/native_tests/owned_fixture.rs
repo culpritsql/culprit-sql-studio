@@ -91,6 +91,16 @@ fn completed(output: &std::path::Path, manifest: CollectionManifest) -> Captured
 }
 
 impl Captured {
+    pub(super) fn original_evidence(&self) -> DiagnosticOriginalEvidence {
+        let references = (0..self.records.len()).map(|i| self.reference(i)).collect::<Vec<_>>();
+        let rows = references
+            .iter()
+            .zip(&self.records)
+            .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
+            .collect::<Vec<_>>();
+        DiagnosticOriginalEvidence::new(self.source(), &references[0].capture_ref(), &rows).unwrap()
+    }
+
     pub(super) fn census(&self) -> culprit_core::SessionCensusReport {
         let original = self
             .records

@@ -7,6 +7,7 @@ use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
 
 mod caller_context;
+mod cleanup;
 mod copy;
 mod jobs;
 mod maintenance_waits;

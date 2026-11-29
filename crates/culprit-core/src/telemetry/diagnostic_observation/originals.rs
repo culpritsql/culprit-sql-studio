@@ -50,6 +50,9 @@ impl DiagnosticOriginalEvidence {
         }))?;
         let inserts =
             ClickHouseInsertFailures::from_capture(rows.iter().filter_map(|row| row.record.clickhouse_observation()));
+        let cleanup = (kind == DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresCleanup))
+            .then(|| PostgresCleanupRoster::new(source, rows))
+            .flatten();
         let mut healthy_subjects = std::collections::HashSet::new();
         let mut references = BTreeSet::new();
         let mut conditions = BTreeMap::new();
@@ -70,9 +73,11 @@ impl DiagnosticOriginalEvidence {
             {
                 continue;
             }
-            let Some(condition) = DiagnosticOriginalCondition::from_qualified_record(kind, source, row.record) else {
-                continue;
+            let condition = match &cleanup {
+                Some(roster) => roster.condition(source, row.record),
+                None => DiagnosticOriginalCondition::from_qualified_record(kind, source, row.record),
             };
+            let Some(condition) = condition else { continue };
             if matches!(&condition, DiagnosticOriginalCondition::MssqlTemporarySpace { request, .. }
                 if refused.contains(&request.session))
             {

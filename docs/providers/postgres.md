@@ -75,6 +75,8 @@ culprit logs ./postgresql.csv --input-format csv
 
 `culprit logs` classifies SQLSTATE conditions (`40P01` deadlocks with reconstructed participant lock edges, `53200` OOM, `57014` query canceled, `25P04` idle-in-transaction timeout, lock/connection exhaustion), redacts SQL literals, omits free-form detail text, and caps single-pass reads at 1 MiB / 1,024 records by default.
 
+A scheduled cleanup capture can identify the backend, prepared transaction or replication slot holding the oldest data or catalog XID. The journal keeps tied holders and links each to its original observation. A session or prepared transaction must be at least 30 minutes old. A slot must protect an XID at least one million transactions behind. This attribution requires a complete primary capture with comparable native XID ages. The incident reuses the cleanup rows already collected.
+
 ## Schema and indexes
 
 Catalog and statistics readers inspect tables, partitions, columns, constraints, extended statistics, index definitions, `pg_stat_user_tables`, `pg_stat_user_indexes`, `pg_statio_user_*`, PostgreSQL 16+ `pg_stat_io`, and PostgreSQL 17+ `pg_stat_checkpointer`.

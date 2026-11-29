@@ -3,6 +3,9 @@ use super::*;
 use crate::{CleanupHolder, MeasurementScope, OpenTransaction, SourceState, TransactionActivity};
 use std::collections::BTreeSet;
 
+/// Transaction distance that warrants attention for a replication slot retaining VACUUM cleanup.
+pub const CLEANUP_SLOT_ATTENTION_XIDS: u64 = 1_000_000;
+
 pub const MAX_RETENTION_HOLDERS: usize = 4096;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -247,9 +250,29 @@ impl RetentionSnapshot {
         if !self.is_valid() {
             return Vec::new();
         }
-        let oldest = self.holders.iter().filter_map(|holder| holder.transactions_behind(kind)).max();
-        self.holders.iter().filter(|holder| oldest.is_some() && holder.transactions_behind(kind) == oldest).collect()
+        oldest_retention_holders(&self.holders, kind)
     }
+}
+
+/// Age is the engine's XID distance. Equal ages retain each observed holder of the same boundary.
+pub(super) fn oldest_retention_holders<'a>(
+    holders: impl IntoIterator<Item = &'a RetentionObservation>,
+    kind: CleanupHorizon,
+) -> Vec<&'a RetentionObservation> {
+    let mut oldest = None;
+    let mut result = Vec::new();
+    for holder in holders {
+        let Some(age) = holder.transactions_behind(kind) else { continue };
+        if oldest.is_some_and(|max| age < max) {
+            continue;
+        }
+        if oldest != Some(age) {
+            result.clear();
+            oldest = Some(age);
+        }
+        result.push(holder);
+    }
+    result
 }
 
 #[cfg(test)]

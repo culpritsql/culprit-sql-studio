@@ -8,6 +8,7 @@ impl ProviderIncident {
             Self::ArchiveFailure { at, wal } => crate::t!("incident.native.archive", at = at, wal = wal),
             Self::Replication { problem } => problem.title(),
             Self::ReplicationPressure { trigger } => trigger.title(),
+            Self::PostgresCleanupHorizon { pin } => pin.title(),
             Self::InnodbWaits { interval } => interval.title(),
             Self::PostgresReplicationErrors { interval } => interval.title(),
             Self::TserverMemoryLimit { node } => crate::t!("incident.native.tserver.limit", node = node),
@@ -40,6 +41,7 @@ impl ProviderIncident {
             }
             Self::ChecksumFailure { .. } => crate::t!("incident.native.checksum.next"),
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.next"),
+            Self::PostgresCleanupHorizon { pin } => pin.guidance(),
             Self::InnodbWaits { interval } => interval.wait.guidance(),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::Replication { problem } => problem.guidance(),
@@ -76,6 +78,7 @@ impl ProviderIncident {
             }
             Self::ChecksumFailure { .. } => crate::t!("incident.native.checksum.verify"),
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.verify"),
+            Self::PostgresCleanupHorizon { .. } => crate::t!("incident.pg_cleanup.verify"),
             Self::InnodbWaits { .. } => crate::t!("incident.innodb.wait.verify"),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {

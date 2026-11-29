@@ -30,8 +30,7 @@ pub(crate) fn held_cleanup(snapshot: &Snapshot) -> Vec<Finding> {
     culprit_core::Check::run(&HeldCleanupCheck, snapshot)
 }
 
-/// Transactions behind at which a replication slot's hold on VACUUM is worth a finding, and High.
-pub(super) const SLOT_BEHIND: f64 = 1_000_000.0;
+/// Transaction distance that raises a replication slot's cleanup finding to High.
 const SLOT_FAR_BEHIND: f64 = 100_000_000.0;
 
 /// What holds this database's cleanup back, long enough (or, on SQL Server, holding enough) to matter.
@@ -133,7 +132,7 @@ fn decide_holder<'s>(
     // How long it has been open is what tells a forgotten transaction from a busy one; a slot has no start time, so
     // it is how far behind it holds the horizon.
     let old = if slot {
-        behind >= SLOT_BEHIND
+        behind >= culprit_core::telemetry::CLEANUP_SLOT_ATTENTION_XIDS as f64
     } else {
         t.seconds >= culprit_core::telemetry::CLEANUP_ATTENTION_AGE_SECONDS as f64
     };

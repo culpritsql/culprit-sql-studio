@@ -538,6 +538,11 @@ impl DiagnosticEpisode {
             && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.key().ok() == self.scope.key().ok())
             && if let Some(interval) = condition.counter_interval() {
                 interval.matches_after(source, row)
+            } else if let DiagnosticOriginalCondition::Provider {
+                incident: ProviderIncident::PostgresCleanupHorizon { pin },
+            } = condition
+            {
+                pin.matches_record(source, row)
             } else {
                 match condition.replication_pressure() {
                     Some(trigger) => trigger.persists(source, row),

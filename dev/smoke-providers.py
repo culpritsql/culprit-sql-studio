@@ -89,7 +89,7 @@ MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
 OPTIONAL_NATIVE_MODULES = {
     "culprit-postgres": (
         "telemetry::native_tests::replication::", "jobs::", "maintenance_waits::", "metadata_queue::", "short_blocker::",
-        "transaction_metadata::native_tests::", "telemetry::native_tests::subscription::",
+        "transaction_metadata::native_tests::", "telemetry::native_tests::subscription::", "telemetry::native_tests::cleanup::",
     ),
     "culprit-mysql": (
         "telemetry::native_tests::replication::", "telemetry::native_tests::replication_movement::",
@@ -407,9 +407,9 @@ SELECT 1;"""
         if fixture.engine == "postgres":
             preload = "timescaledb,pg_stat_statements" if fixture.name == "timescale" else "pg_stat_statements"
             command = ["-c", f"shared_preload_libraries={preload}", "-c", "track_io_timing=on"]
-            if fixture.name == "postgres-subscription-errors":
+            if fixture.name in ("postgres-subscription-errors", "postgres-vacuum-horizon"):
                 command += ["-c", "wal_level=logical"]
-            if fixture.name in ("timescale", "postgres", "postgres-subscription-errors"):
+            if fixture.name in ("timescale", "postgres", "postgres-subscription-errors", "postgres-vacuum-horizon"):
                 command += ["-c", f"cluster_name=culprit_owned_{self.owner}"]
             return ({"POSTGRES_PASSWORD": self.password, "POSTGRES_DB": fixture.database}, command)
         if fixture.engine == "mysql":
@@ -1007,7 +1007,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", nargs="+", choices=[f.name for f in FIXTURES + REPLICATION_FIXTURES]
                         + list(POSTGRES_REPLICATION_IMAGES) + list(MYSQL_ACCEPTANCE_CASES) + list(MSSQL_DEDICATED_CASES)
-                        + ["postgres-subscription-errors", "postgres-readable-secondary", "postgres-output-consumer", "postgres-short-blocker", "postgres-activity-cost", "mariadb-galera", "mssql-agent", "mssql-hadr", "mssql-replication", "mysql-moving-replication", "mysql-group-replication", "yugabyte-cluster", "ssh", "all"])
+                        + ["postgres-vacuum-horizon", "postgres-subscription-errors", "postgres-readable-secondary", "postgres-output-consumer", "postgres-short-blocker", "postgres-activity-cost", "mariadb-galera", "mssql-agent", "mssql-hadr", "mssql-replication", "mysql-moving-replication", "mysql-group-replication", "yugabyte-cluster", "ssh", "all"])
     parser.add_argument("--test", nargs=2, action="append", metavar=("CRATE", "FILTER"),
                         help="run only this live test selection; repeat for multiple commands in the same fixture")
     args = parser.parse_args()
@@ -1075,6 +1075,18 @@ def main():
         standby = Database(Fixture("pg-recovery-standby", "postgres:18.6", "postgres", 5432, "culprit_replication", "postgres"))
         with PostgresReadableRecovery(primary, standby, OWNER_LABEL) as database:
             database.verify(args.test)
+        count += 1
+    if "postgres-vacuum-horizon" in args.fixtures:
+        fixture = replace(next(f for f in FIXTURES if f.name == "postgres"), name="postgres-vacuum-horizon")
+        with Database(fixture) as database:
+            # Advance real XIDs on an otherwise idle disposable node while the logical slot protects its catalog.
+            database.sql("""
+SELECT pg_create_logical_replication_slot('held_catalog', 'pgoutput');
+SET synchronous_commit = off;
+DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END LOOP; END $$;
+""", timeout=180)
+            for crate, selection in args.test or [("culprit-postgres", "native_vacuum_horizon")]:
+                run_tests(database.commands, crate, selection, database.test_environment())
         count += 1
     if "postgres-subscription-errors" in args.fixtures:
         fixture = replace(next(f for f in FIXTURES if f.name == "postgres"), name="postgres-subscription-errors")

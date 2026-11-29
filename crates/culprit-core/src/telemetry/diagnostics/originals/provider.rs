@@ -1,4 +1,5 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
+mod cleanup;
 mod postgres;
 mod recovery;
 mod replication;
@@ -6,6 +7,7 @@ mod sequences;
 mod ysql;
 use super::*;
 use crate::{Engine, MeasurementScope, TerminationReason};
+pub use cleanup::*;
 pub use replication::ReplicationIncident;
 
 mod source;
@@ -14,6 +16,9 @@ pub use source::ProviderIncidentSource;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum ProviderIncident {
+    PostgresCleanupHorizon {
+        pin: Box<PostgresCleanupPin>,
+    },
     InnodbWaits {
         interval: Box<InnodbWaitInterval>,
     },
@@ -72,6 +77,7 @@ pub enum ProviderIncident {
 impl ProviderIncident {
     pub(super) fn source(&self) -> ProviderIncidentSource {
         match self {
+            Self::PostgresCleanupHorizon { .. } => ProviderIncidentSource::PostgresCleanup,
             Self::InnodbWaits { .. } => ProviderIncidentSource::MysqlOperational,
             Self::SequenceBoundary { .. } => ProviderIncidentSource::PostgresSequences,
             Self::AutoIncrementBoundary { .. } => ProviderIncidentSource::MysqlAllocators,
@@ -95,6 +101,7 @@ impl ProviderIncident {
             Self::SequenceBoundary { sequence } => valid_key(sequence),
             Self::AutoIncrementBoundary { column } => valid_key(column),
             Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
+            Self::PostgresCleanupHorizon { pin } => pin.is_valid(),
             Self::InnodbWaits { interval } => interval.increase().is_some(),
             Self::PostgresReplicationErrors { interval } => interval.increase().is_some(),
             Self::ArchiveFailure { at, wal } => canonical_time(at).is_ok() && valid_key(wal),
@@ -135,6 +142,7 @@ impl ProviderIncident {
                 Self::SequenceBoundary { .. } => "pg_sequences",
                 Self::AutoIncrementBoundary { .. } => "information_schema.tables",
                 Self::ChecksumFailure { .. } => "pg_stat_database",
+                Self::PostgresCleanupHorizon { pin } => pin.native_source(),
                 Self::InnodbWaits { .. } => INNODB_METRICS_SOURCE,
                 Self::PostgresReplicationErrors { interval } => interval.error.native_source(),
                 Self::ArchiveFailure { .. } => "pg_stat_archiver",

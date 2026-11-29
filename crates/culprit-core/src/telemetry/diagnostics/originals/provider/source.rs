@@ -5,6 +5,7 @@ use super::*;
 pub enum ProviderIncidentSource {
     PostgresDatabase,
     PostgresSequences,
+    PostgresCleanup,
     MysqlAllocators,
     PostgresArchiver,
     PostgresSlots,
@@ -21,6 +22,11 @@ impl ProviderIncidentSource {
     pub(in crate::telemetry::diagnostics::originals) fn classify(source: &CollectionDescription) -> Option<Self> {
         let snapshot = source.observation.snapshot()?;
         let family = match &source.observation {
+            SourceObservation::Snapshot(_)
+                if snapshot.dataset == SnapshotDataset::Cleanup && source.source == "postgres-cleanup" =>
+            {
+                Self::PostgresCleanup
+            }
             SourceObservation::Snapshot(_) if snapshot.dataset == SnapshotDataset::Sequences => {
                 match source.source.as_str() {
                     "postgres-sequences" => Self::PostgresSequences,
@@ -80,6 +86,7 @@ impl ProviderIncidentSource {
         let shared_instance = |engine| matches!(target, CollectionTarget::Shared(resource) if Some(resource) == instance && resource.engine == engine);
         let database_target = |engine| database(engine) && *partition == SourcePartition::Target;
         match self {
+            Self::PostgresCleanup => source == "postgres-cleanup" && database_target(Engine::Postgres),
             Self::PostgresSequences => source == "postgres-sequences" && database_target(Engine::Postgres),
             Self::MysqlOperational => source == "mysql-global-status" && database_target(Engine::Mysql),
             Self::MysqlAllocators => source == "mysql-information_schema.tables" && database_target(Engine::Mysql),
@@ -101,9 +108,11 @@ impl ProviderIncidentSource {
     pub(in crate::telemetry::diagnostics::originals) fn measurement(self) -> MeasurementScope {
         match self {
             Self::YsqlOperational => MeasurementScope::Node,
-            Self::TimescaleJobs | Self::PostgresDatabase | Self::MysqlAllocators | Self::PostgresSequences => {
-                MeasurementScope::Database
-            }
+            Self::TimescaleJobs
+            | Self::PostgresCleanup
+            | Self::PostgresDatabase
+            | Self::MysqlAllocators
+            | Self::PostgresSequences => MeasurementScope::Database,
             Self::AvailabilityGroups => MeasurementScope::Database,
             Self::PostgresSlots | Self::MysqlChannels | Self::AgentJobs | Self::PostgresArchiver => {
                 MeasurementScope::Server

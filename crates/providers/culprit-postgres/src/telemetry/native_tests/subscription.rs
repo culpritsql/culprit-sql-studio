@@ -23,10 +23,10 @@ async fn native_subscription_error_intervals() {
     assert_eq!(count("confl_insert_exists"), count("apply_error_count"));
     assert_eq!(count("sync_error_count"), 0);
     let before_errors = count("apply_error_count");
-    let before = evidence(&captured);
+    let before = captured.original_evidence();
     retry_failure(&connection, FixtureFailure::Apply, before_errors).await;
     let later = captured.followup(&connection, request.clone(), &CollectionCancellation::default()).await;
-    let after = evidence(&later);
+    let after = later.original_evidence();
     let intervals =
         after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap()).unwrap();
     let [interval] = intervals.as_slice() else { panic!("expected the repeated native apply failure") };
@@ -52,7 +52,7 @@ async fn native_subscription_error_intervals() {
     let baseline = native_count(subscription(&later, "copy_sub"), "sync_error_count");
     retry_failure(&connection, FixtureFailure::InitialCopy, baseline).await;
     let copied = captured.followup(&connection, request.clone(), &CollectionCancellation::default()).await;
-    let copy_evidence = evidence(&copied);
+    let copy_evidence = copied.original_evidence();
     let changes =
         copy_evidence.postgres_error_frame().unwrap().changes_since(after.postgres_error_frame().unwrap()).unwrap();
     let [copy] = changes.as_slice() else { panic!("expected one initial-copy failure interval") };
@@ -72,7 +72,8 @@ async fn native_subscription_error_intervals() {
     assert_eq!(restricted_set.counters, subscription(&later, "orders_sub").counters);
     assert!(!restricted_set.properties.contains_key("counter_member"));
     assert!(
-        evidence(&restricted_capture)
+        restricted_capture
+            .original_evidence()
             .postgres_error_frame()
             .unwrap()
             .changes_since(after.postgres_error_frame().unwrap())
@@ -93,16 +94,6 @@ fn subscription<'a>(captured: &'a Captured, name: &str) -> &'a NativeCounterSet 
             .then_some(set)
         })
         .unwrap()
-}
-
-fn evidence(captured: &Captured) -> DiagnosticOriginalEvidence {
-    let references = (0..captured.records.len()).map(|i| captured.reference(i)).collect::<Vec<_>>();
-    let rows = references
-        .iter()
-        .zip(&captured.records)
-        .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
-        .collect::<Vec<_>>();
-    DiagnosticOriginalEvidence::new(captured.source(), &references[0].capture_ref(), &rows).unwrap()
 }
 
 // The fixture owns both the publication and this disabled subscription. Replaying its pending insert
