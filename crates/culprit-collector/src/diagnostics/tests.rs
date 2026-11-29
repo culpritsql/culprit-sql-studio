@@ -252,7 +252,7 @@ impl Harness {
         assert!(focus.matches_parent(&input.source, original, &row.reference));
         focus
     }
-    async fn revisions(&self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {
+    async fn derived_capture(&self, parent: &CaptureIdentity) -> CaptureIdentity {
         let status = self.outbox.status(50, None).await.unwrap();
         let captures = status
             .entries
@@ -263,9 +263,13 @@ impl Harness {
             })
             .collect::<Vec<_>>();
         assert_eq!(captures.len(), 1, "each input has exactly one durable derived capture");
+        captures[0].capture.clone()
+    }
+    async fn revisions(&self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {
+        let capture = self.derived_capture(parent).await;
         let replay_root = tempfile::tempdir_in(self.root.path()).unwrap();
         let directory = replay_root.path().join("capture");
-        let rows = replay(&self.path, &captures[0].capture, &directory).await;
+        let rows = replay(&self.path, &capture, &directory).await;
         rows.into_iter()
             .filter_map(|row| match row.record {
                 TelemetryRecord::Operational(OperationalObservation {

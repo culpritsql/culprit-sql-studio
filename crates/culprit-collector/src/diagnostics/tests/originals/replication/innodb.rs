@@ -1,6 +1,5 @@
 //! Scheduled InnoDB counters belong to an instance and to one native metric window.
 use super::*;
-use crate::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
 use culprit_core::ResetMarker;
 
 const ENABLED: &str = "2020-01-01T08:00:00Z";
@@ -54,12 +53,7 @@ fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&
 
 #[tokio::test]
 async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_replay() {
-    let dir = tempfile::tempdir().unwrap();
-    let contract = Contract::new("pipeline".into(), "shard".into(), "file:innodb".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&dir.path().join("recovery"), contract.clone()).unwrap();
-    let owner = store.acquire().await.unwrap();
-    let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-    harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    let mut history = sealed_history::SealedHistory::new().await;
     let mut prior = None;
     let base = 9_007_199_254_740_993;
     let frames = [
@@ -72,15 +66,12 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
         metrics(12, base + 15, "b", "2020-01-01T12:00:10Z", None),
     ];
     for (index, frame) in frames.into_iter().enumerate() {
-        let capture = harness.capture(frame).await;
-        super::super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &capture)
-            .await;
-        let input = harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
-        let analyzed = analyze(&input, &ActivityPolicy::default(), "2020-01-01T12:01:00Z").unwrap();
+        let capture = history.capture(frame).await;
+        let revisions = history.analyze_and_replay(&capture).await;
         if index == 1 {
-            assert_eq!(analyzed.revisions.len(), 3);
+            assert_eq!(revisions.len(), 3);
             let mut waits = std::collections::BTreeSet::new();
-            for revision in &analyzed.revisions {
+            for revision in &revisions {
                 let Some(CounterIncidentInterval::Innodb(interval)) = revision.episode.signal.counter_interval() else {
                     panic!("missing InnoDB interval")
                 };
@@ -99,18 +90,8 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
                 ])
             );
         } else {
-            assert!(analyzed.revisions.is_empty(), "unexpected interval at {index}");
+            assert!(revisions.is_empty(), "unexpected interval at {index}");
         }
-        assert_eq!(harness.work(1).await, 1);
-        let derived=harness.outbox.status(40,None).await.unwrap().entries.into_iter().find(|entry| {
-            matches!(&entry.request.selection, CollectionSelection::Diagnostics{parent,..} if parent.capture==capture)
-        }).unwrap().capture;
-        super::super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &derived)
-            .await;
-        let heads = store.diagnostic_heads(None, 10).await.unwrap();
-        let restored =
-            crate::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0]).await.unwrap();
-        assert_eq!(restored.checkpoint(), &harness.checkpoint().await);
         prior = Some(capture);
     }
 }

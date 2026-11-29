@@ -19,6 +19,9 @@ pub enum ProviderIncident {
     PostgresCleanupHorizon {
         pin: Box<PostgresCleanupPin>,
     },
+    ConnectionRefusals {
+        interval: Box<MysqlConnectionRefusalInterval>,
+    },
     InnodbWaits {
         interval: Box<InnodbWaitInterval>,
     },
@@ -79,6 +82,7 @@ impl ProviderIncident {
         match self {
             Self::PostgresReplicationErrors { interval } => Some(CounterIncidentInterval::Postgres(interval)),
             Self::InnodbWaits { interval } => Some(CounterIncidentInterval::Innodb(interval)),
+            Self::ConnectionRefusals { interval } => Some(CounterIncidentInterval::ConnectionRefusals(interval)),
             _ => None,
         }
     }
@@ -101,7 +105,7 @@ impl ProviderIncident {
     pub(super) fn source(&self) -> ProviderIncidentSource {
         match self {
             Self::PostgresCleanupHorizon { .. } => ProviderIncidentSource::PostgresCleanup,
-            Self::InnodbWaits { .. } => ProviderIncidentSource::MysqlOperational,
+            Self::InnodbWaits { .. } | Self::ConnectionRefusals { .. } => ProviderIncidentSource::MysqlOperational,
             Self::SequenceBoundary { .. } => ProviderIncidentSource::PostgresSequences,
             Self::AutoIncrementBoundary { .. } => ProviderIncidentSource::MysqlAllocators,
             Self::ChecksumFailure { .. } | Self::PostgresReplicationErrors { .. } => {
@@ -126,6 +130,7 @@ impl ProviderIncident {
             Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
             Self::PostgresCleanupHorizon { pin } => pin.is_valid(),
             Self::InnodbWaits { interval } => interval.increase().is_some(),
+            Self::ConnectionRefusals { interval } => interval.increase().is_some(),
             Self::PostgresReplicationErrors { interval } => interval.increase().is_some(),
             Self::ArchiveFailure { at, wal } => canonical_time(at).is_ok() && valid_key(wal),
             Self::Replication { problem } => problem.valid(),
@@ -167,6 +172,7 @@ impl ProviderIncident {
                 Self::ChecksumFailure { .. } => "pg_stat_database",
                 Self::PostgresCleanupHorizon { pin } => pin.native_source(),
                 Self::InnodbWaits { .. } => INNODB_METRICS_SOURCE,
+                Self::ConnectionRefusals { .. } => "global-status",
                 Self::PostgresReplicationErrors { interval } => interval.error.native_source(),
                 Self::ArchiveFailure { .. } => "pg_stat_archiver",
                 Self::Replication { .. } | Self::ReplicationPressure { .. } => return false,

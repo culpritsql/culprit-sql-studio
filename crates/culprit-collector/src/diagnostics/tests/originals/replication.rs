@@ -335,4 +335,6 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
 
 mod error_intervals;
 mod innodb;
+mod mysql_admission;
 mod pressure_providers;
+mod sealed_history;

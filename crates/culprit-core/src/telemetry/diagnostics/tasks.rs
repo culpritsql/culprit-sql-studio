@@ -26,9 +26,15 @@ impl DiagnosticSignal {
             Self::PageTaskWait { parent, page, .. } => (Some(parent.as_ref()), Some(page.as_ref())),
             _ => (None, None),
         };
-        parent.into_iter().chain(page).chain(self.counter_interval().map(|interval| interval.before())).chain(
-            self.replication_pressure().into_iter().flat_map(|trigger| trigger.points().map(|point| &point.reference)),
-        )
+        parent
+            .into_iter()
+            .chain(page)
+            .chain(self.counter_interval().into_iter().flat_map(|interval| interval.prerequisite_evidence()))
+            .chain(
+                self.replication_pressure()
+                    .into_iter()
+                    .flat_map(|trigger| trigger.points().map(|point| &point.reference)),
+            )
     }
 
     pub fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {

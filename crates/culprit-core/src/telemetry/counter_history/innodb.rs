@@ -198,12 +198,12 @@ fn read(source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> Opti
 }
 
 #[derive(Clone, Debug)]
-pub struct InnodbWaitFrame {
+pub(super) struct InnodbWaitReadings {
     source: CollectionDescription,
     readings: BTreeMap<CounterOwner, InnodbWaitReading>,
 }
 
-impl InnodbWaitFrame {
+impl InnodbWaitReadings {
     pub(super) fn from_verified(source: &CollectionDescription, rows: &[DiagnosticOriginalRow<'_>]) -> Result<Self> {
         let mut readings = BTreeMap::new();
         for (owner, point) in rows.iter().filter_map(|row| read(source, row)) {

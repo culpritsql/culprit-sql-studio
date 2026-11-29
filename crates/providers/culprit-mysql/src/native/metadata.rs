@@ -76,6 +76,10 @@ impl Metadata {
 pub(crate) async fn read<R: QueryRead>(reader: &mut R, connector: &Connector) -> Result<Metadata> {
     read_identity(reader, connector, IdentityPurpose::Snapshot).await
 }
+/// Operational status needs a stable member on both sides of the read. The status query supplies its own reset age.
+pub(crate) async fn operational<R: QueryRead>(reader: &mut R, connector: &Connector) -> Result<Metadata> {
+    read_identity(reader, connector, IdentityPurpose::Operational).await
+}
 pub(crate) async fn activity<R: QueryRead>(reader: &mut R, connector: &Connector) -> Result<Metadata> {
     read_identity(reader, connector, IdentityPurpose::Activity).await
 }
@@ -92,14 +96,15 @@ pub(crate) async fn replication<R: QueryRead>(
 #[derive(Clone, Copy)]
 enum IdentityPurpose {
     Snapshot,
+    Operational,
     Replication { held_start: Option<u64> },
     Activity,
     Settings,
 }
 impl IdentityPurpose {
-    fn captures_owner(self, connection: &ConnectionContext) -> bool {
+    fn needs_process_epoch(self, connection: &ConnectionContext) -> bool {
         match self {
-            Self::Snapshot => false,
+            Self::Snapshot | Self::Operational => false,
             Self::Replication { .. } => match connection.flavor {
                 Flavor::Mysql => true,
                 Flavor::Mariadb => super::local_context::has_mariadb_uid(&connection.version),
@@ -120,7 +125,7 @@ async fn read_identity<R: QueryRead>(
     // SHOW GLOBAL STATUS is available to a channel monitor without a Performance Schema table grant.
     // Read uptime once on the held transport. Its UTC bounds must give a single possible start second.
     let startup = match purpose {
-        _ if !purpose.captures_owner(&connection) => StartupClock::Unavailable,
+        _ if !purpose.needs_process_epoch(&connection) => StartupClock::Unavailable,
         IdentityPurpose::Replication { held_start: Some(start) } => StartupClock::Known(start),
         IdentityPurpose::Replication { held_start: None } => StartupClock::observe_uptime(reader).await?,
         _ => StartupClock::Known(process_started_second(reader, connection.flavor).await?),
@@ -141,7 +146,7 @@ async fn read_identity<R: QueryRead>(
         {member} AS native_member{clock_projection}"),
         vec![Value::from(grantee.clone()),Value::from(grantee.clone()),Value::from(connection.database_name.clone()),Value::from(grantee)]).await?;
     let started_second = startup.resolve(&connection, &visibility)?;
-    let member = if started_second.is_some() {
+    let member = if started_second.is_some() || matches!(purpose, IdentityPurpose::Operational) {
         visibility
             .native_text("native_member")?
             .map(|value| super::instance::resource(connection.flavor, &value))
@@ -203,7 +208,7 @@ pub(crate) fn grantee(login: &str) -> Result<String> {
 }
 
 fn member_projection(connection: &ConnectionContext, purpose: IdentityPurpose) -> &'static str {
-    if !purpose.captures_owner(connection) {
+    if !matches!(purpose, IdentityPurpose::Operational) && !purpose.needs_process_epoch(connection) {
         return "NULL";
     }
     super::instance::member_expression(connection.flavor, &connection.version)

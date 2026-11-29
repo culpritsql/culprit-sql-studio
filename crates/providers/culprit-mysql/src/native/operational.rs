@@ -58,12 +58,18 @@ impl Kind {
             ),
         }
     }
-    pub(crate) fn decode(self, row: &Rec, database: &str, flavor: Flavor) -> Result<TelemetryRecord> {
+    pub(crate) fn decode(
+        self,
+        row: &Rec,
+        database: &str,
+        flavor: Flavor,
+        member: Option<&SharedResourceIdentity>,
+    ) -> Result<TelemetryRecord> {
         let scope = if self.database_scoped() { MeasurementScope::Database } else { MeasurementScope::Server };
         let mut properties = BTreeMap::new();
         let mut counters = vec![];
         let id = match self {
-            Self::Status => return status_observation(row).map(TelemetryRecord::Operational),
+            Self::Status => return status_observation(row, member).map(TelemetryRecord::Operational),
             Self::InnoDb => return innodb::observation(row, flavor).map(TelemetryRecord::Operational),
             Self::Waits => {
                 let event = text(row, "event")?;
@@ -157,7 +163,7 @@ impl Kind {
     }
 }
 
-fn status_observation(row: &Rec) -> Result<OperationalObservation> {
+fn status_observation(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<OperationalObservation> {
     let name = text(row, "variable_name")?;
     let spec = STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(&name)).ok_or_else(invalid)?;
     let scope = MeasurementScope::Server;
@@ -166,7 +172,13 @@ fn status_observation(row: &Rec) -> Result<OperationalObservation> {
         .map(|value| counter(spec.name, value, spec.unit, spec.nature, Kind::Status.source(), scope))
         .into_iter()
         .collect();
-    observation(Kind::Status, NativeIdentity::new(name), scope, counters, BTreeMap::new())
+    let mut properties = BTreeMap::new();
+    if let Some(member) =
+        member.filter(|_| matches!(spec.name, "Connection_errors_max_connections" | "Uptime_since_flush_status"))
+    {
+        properties.insert("counter_member".into(), member.telemetry_id()?);
+    }
+    observation(Kind::Status, NativeIdentity::new(name), scope, counters, properties)
 }
 
 fn observation(
@@ -217,6 +229,7 @@ macro_rules! status {
 }
 const STATUS: &[Status] = &[
     status!("Uptime", Seconds, Gauge),
+    status!("Uptime_since_flush_status", Seconds, Gauge),
     status!("Connections", Count, Cumulative, Connection),
     status!("Aborted_connects", Count, Cumulative, Connection),
     status!("Aborted_clients", Count, Cumulative, Connection),

@@ -2,19 +2,25 @@
 use super::*;
 mod history;
 mod innodb;
+mod mysql;
+mod mysql_admission;
 pub use history::counter_history_predecessor;
-pub use innodb::{INNODB_METRICS_SOURCE, InnodbWait, InnodbWaitFrame, InnodbWaitInterval, InnodbWaitReading};
+pub use innodb::{INNODB_METRICS_SOURCE, InnodbWait, InnodbWaitInterval, InnodbWaitReading};
+pub use mysql::MysqlOperationalFrame;
+/// The original public frame name remains usable by embedders matching `CounterIncidentFrame::Innodb`.
+pub type InnodbWaitFrame = MysqlOperationalFrame;
+pub use mysql_admission::{MysqlConnectionRefusalInterval, MysqlStatusReading};
 
 #[derive(Clone, Copy)]
 enum CounterHistorySource {
     PostgresStatistics,
-    InnodbMetrics,
+    MysqlOperational,
 }
 impl CounterHistorySource {
     fn for_capture(source: &CollectionDescription) -> Option<Self> {
         match diagnostic_original_source_kind(source)? {
             DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresDatabase) => Some(Self::PostgresStatistics),
-            DiagnosticSourceKind::Provider(ProviderIncidentSource::MysqlOperational) => Some(Self::InnodbMetrics),
+            DiagnosticSourceKind::Provider(ProviderIncidentSource::MysqlOperational) => Some(Self::MysqlOperational),
             _ => None,
         }
     }
@@ -22,7 +28,7 @@ impl CounterHistorySource {
     fn namespace(self) -> &'static str {
         match self {
             Self::PostgresStatistics => "postgres-error-history-v1",
-            Self::InnodbMetrics => "native-counter-history-v1",
+            Self::MysqlOperational => "native-counter-history-v1",
         }
     }
 
@@ -35,8 +41,8 @@ impl CounterHistorySource {
             Self::PostgresStatistics => {
                 Ok(PostgresErrorFrame::from_verified(source, rows)?.map(CounterIncidentFrame::Postgres))
             }
-            Self::InnodbMetrics => {
-                Ok(Some(CounterIncidentFrame::Innodb(InnodbWaitFrame::from_verified(source, rows)?)))
+            Self::MysqlOperational => {
+                Ok(Some(CounterIncidentFrame::Innodb(MysqlOperationalFrame::read(source, rows)?)))
             }
         }
     }
@@ -55,24 +61,36 @@ pub fn counter_history_namespace(source: &CollectionDescription) -> Option<&'sta
 pub enum CounterIncidentInterval<'a> {
     Postgres(&'a PostgresErrorInterval),
     Innodb(&'a InnodbWaitInterval),
+    ConnectionRefusals(&'a MysqlConnectionRefusalInterval),
 }
 impl<'a> CounterIncidentInterval<'a> {
     pub fn before(self) -> &'a DiagnosticEvidenceRef {
         match self {
             Self::Postgres(i) => &i.before.reference,
             Self::Innodb(i) => &i.before.reference,
+            Self::ConnectionRefusals(i) => &i.before.reference,
         }
     }
     pub fn after(self) -> &'a DiagnosticEvidenceRef {
         match self {
             Self::Postgres(i) => &i.after.reference,
             Self::Innodb(i) => &i.after.reference,
+            Self::ConnectionRefusals(i) => &i.after.reference,
         }
     }
+    pub(super) fn prerequisite_evidence(self) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> {
+        let reset_clock = match self {
+            Self::ConnectionRefusals(i) => Some(&i.seconds_since_flush.reference),
+            _ => None,
+        };
+        std::iter::once(self.before()).chain(reset_clock)
+    }
+
     pub(super) fn matches_after(self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         match self {
             Self::Postgres(i) => i.matches_after(source, row),
             Self::Innodb(i) => i.matches_after(source, row),
+            Self::ConnectionRefusals(i) => i.matches_after(source, row),
         }
     }
 }
@@ -80,7 +98,7 @@ impl<'a> CounterIncidentInterval<'a> {
 #[derive(Clone, Debug)]
 pub enum CounterIncidentFrame {
     Postgres(PostgresErrorFrame),
-    Innodb(InnodbWaitFrame),
+    Innodb(MysqlOperationalFrame),
 }
 impl CounterIncidentFrame {
     pub(super) fn from_verified(
@@ -98,11 +116,7 @@ impl CounterIncidentFrame {
             (Self::Postgres(after), Self::Postgres(before)) => {
                 Ok(after.changes_since(before)?.into_iter().map(ProviderIncident::from).collect())
             }
-            (Self::Innodb(after), Self::Innodb(before)) => Ok(after
-                .changes_since(before)?
-                .into_iter()
-                .map(|i| ProviderIncident::InnodbWaits { interval: Box::new(i) })
-                .collect()),
+            (Self::Innodb(after), Self::Innodb(before)) => after.changes_since(before),
             _ => Ok(Vec::new()),
         }
     }
@@ -112,16 +126,14 @@ impl CounterIncidentFrame {
             (Self::Postgres(after), Self::Postgres(before), CounterIncidentInterval::Postgres(i)) => {
                 after.authenticates(before, i)
             }
-            (Self::Innodb(after), Self::Innodb(before), CounterIncidentInterval::Innodb(i)) => {
-                after.authenticates(before, i)
-            }
+            (Self::Innodb(after), Self::Innodb(before), interval) => after.authenticates(before, interval),
             _ => Ok(false),
         }
     }
     pub(super) fn contains_after(&self, interval: CounterIncidentInterval<'_>) -> bool {
         match (self, interval) {
             (Self::Postgres(frame), CounterIncidentInterval::Postgres(i)) => frame.contains_after(i),
-            (Self::Innodb(frame), CounterIncidentInterval::Innodb(i)) => frame.contains_after(i),
+            (Self::Innodb(frame), interval) => frame.contains_after(interval),
             _ => false,
         }
     }

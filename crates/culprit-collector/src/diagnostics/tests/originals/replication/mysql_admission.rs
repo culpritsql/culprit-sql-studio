@@ -1,0 +1,68 @@
+use super::*;
+
+fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
+    const SOURCE: &str = "global-status";
+    let samples = [
+        ("Connection_errors_max_connections", Some(count), CounterUnit::Count, CounterNature::Cumulative),
+        ("Uptime_since_flush_status", age, CounterUnit::Seconds, CounterNature::Gauge),
+    ];
+    let records: Vec<_> = samples
+        .into_iter()
+        .filter_map(|(name, value, unit, nature)| {
+            let scope = MeasurementScope::Server;
+            let mut sample = NativeCounterSample::gauge(name, value?, unit, scope, SOURCE, name);
+            sample.nature = nature;
+            let set = NativeCounterSet {
+                identity: NativeIdentity::new(name),
+                scope,
+                counters: vec![sample],
+                ratios: vec![],
+                ratio_gaps: vec![],
+                properties: [("counter_member".into(), digest(instance.as_bytes()))].into(),
+            };
+            Some(TelemetryRecord::Operational(OperationalObservation::from_counters(SOURCE, set).unwrap()))
+        })
+        .collect();
+    let mut header = source(Engine::Mysql, "mysql-global-status", SOURCE, second, records.len() as u32);
+    header.partition = SourcePartition::Target;
+    header.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        ..header.observation.snapshot().unwrap().clone()
+    });
+    Frame { source: header, records }
+}
+
+#[tokio::test]
+async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_an_intervening_status_reset() {
+    let mut history = sealed_history::SealedHistory::new().await;
+    let frames = [
+        status(0, 9, Some(100), "server-a"),
+        status(2, 11, Some(102), "server-a"),
+        status(4, 11, Some(104), "server-a"),
+        status(6, 15, Some(0), "server-a"),
+        status(8, 18, None, "server-a"),
+        status(10, 20, Some(100), "server-b"),
+        status(12, 21, Some(102), "server-c"),
+    ];
+    let mut previous = None;
+    for (i, frame) in frames.into_iter().enumerate() {
+        let capture = history.capture(frame).await;
+        let revisions = history.analyze_and_replay(&capture).await;
+        if i == 1 {
+            let [revision] = revisions.as_slice() else { panic!("expected one refusal interval") };
+            let Some(CounterIncidentInterval::ConnectionRefusals(interval)) =
+                revision.episode.signal.counter_interval()
+            else {
+                panic!("refusal evidence")
+            };
+            assert_eq!(interval.increase(), Some(2));
+            assert_eq!(Some(&interval.before.reference.capture), previous.as_ref());
+            assert_eq!(interval.after.reference.capture, capture);
+            assert!(revision.inputs.contains(&interval.seconds_since_flush.reference));
+            assert!(revision.inputs.contains(&interval.before.reference));
+        } else {
+            assert!(revisions.is_empty(), "unexpected incident at {i}");
+        }
+        previous = Some(capture);
+    }
+}

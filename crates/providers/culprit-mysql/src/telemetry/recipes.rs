@@ -148,7 +148,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration { version: 2, ..Registration::baseline("mysql.deadlock-history", Acquisition::Deadlocks) },
     Registration::baseline("mysql.statement-counters", Acquisition::Snapshot(Recipe::Statements)),
     Registration {
-        version: 3,
+        version: 4,
         ..Registration::baseline(
             "mysql.operational",
             Acquisition::Snapshot(Recipe::Operational(native::operational::Kind::Status)),

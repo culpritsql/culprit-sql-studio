@@ -22,7 +22,7 @@ async fn scan_and_retained_collection_share_one_exact_native_decoder_without_per
         .iter()
         .map(|row| {
             crate::native::operational::Kind::Status
-                .decode(row, "irrelevant-database", crate::connect::Flavor::Mysql)
+                .decode(row, "irrelevant-database", crate::connect::Flavor::Mysql, None)
                 .unwrap()
         })
         .collect::<Vec<_>>();

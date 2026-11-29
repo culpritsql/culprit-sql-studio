@@ -93,7 +93,9 @@ impl Recipe {
         match self {
             Self::Catalog(kind) => kind.decode(row, &meta.connection.database_name),
             Self::Replication => native::replication::decode(row),
-            Self::Operational(kind) => kind.decode(row, &meta.connection.database_name, meta.connection.flavor),
+            Self::Operational(kind) => {
+                kind.decode(row, &meta.connection.database_name, meta.connection.flavor, meta.member.as_ref())
+            }
             Self::Statements => {
                 let sample = native::statements::counters(
                     row,
@@ -216,6 +218,12 @@ impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
     async fn read_snapshot_metadata(&mut self) -> Result<Metadata> {
         if self.connector.profile().is_some() {
             metadata::settings(&mut self.io, &self.connector).await
+        } else if self
+            .declared
+            .iter()
+            .any(|recipe| matches!(recipe, Recipe::Operational(native::operational::Kind::Status)))
+        {
+            metadata::operational(&mut self.io, &self.connector).await
         } else if self.binds_replication_owner() && self.metadata.as_ref().is_none_or(|before| before.member.is_some())
         {
             metadata::replication(

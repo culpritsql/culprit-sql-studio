@@ -24,7 +24,7 @@ pub(crate) async fn read(reader: &mut impl QueryRead) -> Result<Vec<OperationalO
             {
                 return Err(invalid());
             }
-            status_observation(row)
+            status_observation(row, None)
         })
         .collect()
 }
