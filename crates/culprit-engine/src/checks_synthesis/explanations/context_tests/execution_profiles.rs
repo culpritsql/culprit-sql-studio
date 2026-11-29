@@ -211,7 +211,7 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
     let refs = originals.iter().map(|input| input as &dyn OriginalProjection).collect::<Vec<_>>();
     if let Ok(stages) = SourceReadStages::from_stages(stages) {
         episode.source_reads = stages;
-        assert!(for_episode(&refs, &episode).is_err());
+        assert!(IncidentExplanations::new(&refs).for_episode(&episode).is_err());
     }
 }
 
