@@ -8,6 +8,13 @@ impl ProviderIncident {
         }
     }
 
+    pub fn original_detail(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<String> {
+        let (Self::YsqlStorageWait { request }, TelemetryRecord::Operational(row)) = (self, record) else {
+            return None;
+        };
+        let evidence = YsqlStorageWaitEvidence::from_original(source, row)?;
+        (&evidence.request == request.as_ref()).then(|| evidence.explanation())
+    }
     pub fn title(&self) -> String {
         match self {
             Self::ThreadPoolGroupStalled { group } => {
@@ -25,6 +32,7 @@ impl ProviderIncident {
             Self::ConnectionRefusals { interval } => interval.title(),
             Self::ReplicationMemberChange { interval } => interval.title(),
             Self::PostgresReplicationErrors { interval } => interval.title(),
+            Self::YsqlStorageWait { request } => request.title(),
             Self::TserverMemoryLimit { node } => crate::t!("incident.native.tserver.limit", node = node),
             Self::YsqlTermination { node, reason, ended_at } => match reason {
                 TerminationReason::TempFileLimit => crate::t!("incident.native.ysql.temp", node = node, at = ended_at),
@@ -64,6 +72,7 @@ impl ProviderIncident {
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::Replication { problem } => problem.guidance(),
             Self::ReplicationPressure { trigger } => trigger.gauge.verification().render(),
+            Self::YsqlStorageWait { .. } => crate::t!("incident.ysql.storage.action"),
             Self::TserverMemoryLimit { .. } => crate::t!("incident.native.tserver.next"),
             Self::YsqlTermination { reason: TerminationReason::TempFileLimit, .. } => {
                 crate::t!("incident.native.ysql.temp.next")
@@ -108,6 +117,7 @@ impl ProviderIncident {
             }
             Self::GaleraNonPrimary | Self::GaleraDisconnected => crate::t!("incident.native.galera.verify"),
             Self::AgentJobFailed { .. } | Self::TimescaleJobFailed { .. } => crate::t!("incident.native.job.verify"),
+            Self::YsqlStorageWait { .. } => crate::t!("incident.ysql.storage.verify"),
             Self::TserverMemoryLimit { .. } => crate::t!("incident.native.tserver.verify"),
             Self::YsqlTermination { .. } => crate::t!("incident.native.ysql.verify"),
         }

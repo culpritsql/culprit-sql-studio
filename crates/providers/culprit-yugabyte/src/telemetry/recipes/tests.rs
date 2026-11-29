@@ -41,7 +41,7 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
         assert_eq!(
             descriptor.version,
             match registration.route {
-                Route::Activity | Route::MaintenanceProgress => 2,
+                Route::Activity | Route::MaintenanceProgress | Route::Operational => 2,
                 _ => 1,
             }
         );

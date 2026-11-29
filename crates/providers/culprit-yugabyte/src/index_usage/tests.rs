@@ -63,6 +63,7 @@ fn probe(global: bool) -> Probe {
         statement_info: false,
         metrics: false,
         rpc_metrics: false,
+        ash_request_ids: false,
         statement_role: None,
     }
 }

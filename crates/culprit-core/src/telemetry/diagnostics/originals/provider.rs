@@ -53,6 +53,9 @@ pub enum ProviderIncident {
     Replication {
         problem: ReplicationIncident,
     },
+    YsqlStorageWait {
+        request: Box<YsqlStorageRequest>,
+    },
     TserverMemoryLimit {
         node: String,
     },
@@ -129,7 +132,9 @@ impl ProviderIncident {
             Self::Replication { problem } => problem.source(),
             Self::ReplicationMemberChange { interval } => interval.source(),
             Self::ReplicationPressure { trigger } => trigger.gauge.incident_source(),
-            Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => ProviderIncidentSource::YsqlOperational,
+            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => {
+                ProviderIncidentSource::YsqlOperational
+            }
             Self::GaleraNonPrimary | Self::GaleraDisconnected => ProviderIncidentSource::GaleraComponent,
             Self::TimescaleJobFailed { .. } => ProviderIncidentSource::TimescaleJobs,
             Self::AgentJobFailed { .. } => ProviderIncidentSource::AgentJobs,
@@ -157,6 +162,7 @@ impl ProviderIncident {
                     && crate::engines::ysql_node_member(node).is_some()
                     && canonical_time(ended_at).is_ok()
             }
+            Self::YsqlStorageWait { request } => request.is_valid(),
             Self::TserverMemoryLimit { node } => crate::engines::ysql_node_member(node).is_some(),
             Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
             Self::TimescaleJobFailed { job, started_at, finished_at, sql_state, extension, native_run_id } => {
@@ -195,6 +201,7 @@ impl ProviderIncident {
                 Self::PostgresReplicationErrors { interval } => interval.error.native_source(),
                 Self::ArchiveFailure { .. } => "pg_stat_archiver",
                 Self::Replication { .. } | Self::ReplicationPressure { .. } => return false,
+                Self::YsqlStorageWait { .. } => YSQL_ASH_SOURCE,
                 Self::YsqlTermination { .. } => "yb_terminated_queries",
                 Self::TserverMemoryLimit { .. } => "yb_servers_metrics",
                 Self::GaleraNonPrimary | Self::GaleraDisconnected => MARIADB_GALERA_SOURCE,
@@ -261,6 +268,9 @@ impl ProviderIncident {
                 }
                 Self::AgentJobFailed { job: run.job_id.clone(), run: run.instance_id.clone() }
             }
+            (ProviderIncidentSource::YsqlOperational, _) if row.source == YSQL_ASH_SOURCE => Self::YsqlStorageWait {
+                request: Box::new(YsqlStorageWaitEvidence::from_original(header, row)?.request),
+            },
             (ProviderIncidentSource::YsqlOperational, OperationalFact::CounterSet(point))
                 if row.source == "yb_servers_metrics" && point.key().ok()? == row.key =>
             {

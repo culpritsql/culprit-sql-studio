@@ -35,6 +35,7 @@ impl Metadata {
             && self.probe.statement_info == other.probe.statement_info
             && self.probe.metrics == other.probe.metrics
             && self.probe.rpc_metrics == other.probe.rpc_metrics
+            && self.probe.ash_request_ids == other.probe.ash_request_ids
             && self.probe.global == other.probe.global
     }
 }

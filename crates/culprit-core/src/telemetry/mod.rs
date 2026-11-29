@@ -1492,6 +1492,9 @@ mod tests {
 #[cfg(test)]
 mod contracts_tests;
 
+mod ysql_storage_wait;
+pub use ysql_storage_wait::*;
+
 mod mariadb_thread_pool;
 pub use mariadb_thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup};
 mod group_replication;

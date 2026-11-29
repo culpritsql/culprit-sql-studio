@@ -12,6 +12,7 @@ fn row(fields: &[(&str, Option<&str>)]) -> Row {
 
 fn probe() -> Probe {
     Probe {
+        ash_request_ids: true,
         now: "2026-11-16T10:00:00Z".into(),
         started: Some(STARTED.into()),
         version: "2025.2.0.0".into(),

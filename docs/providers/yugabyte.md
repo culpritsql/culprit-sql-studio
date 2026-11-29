@@ -64,11 +64,13 @@ Retained `yb_pg_stat_plans` entries keep their own independent cache lifetime an
 |---|---|
 | Live sessions & locks | Current-database sessions paired with `yb_lock_status` contention evidence (capped at 1,000 sessions / 2,000 waits); session IDs are node-qualified (`<32-hex-node-uuid>/<pid>/<backend_start>`) |
 | Recorded activity (ASH) | Reads [native Active Session History](https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/active-session-history-monitor/) inverse-sampling weights, wait components, observation nodes and query IDs (up to 10,000 samples / 8 MiB) |
+| Sampled storage waits | The scheduled collector opens an incident when the same local YSQL request is sampled waiting for a table read or write at three distinct instants spanning at least five seconds. The investigation shows the sample times, statement ID and originating node. It identifies a transaction conflict when the TServer reports conflict resolution for that request at three matching instants spanning at least five seconds. |
 | Unexpected terminations | Reads [`yb_terminated_queries`](https://docs.yugabyte.com/stable/explore/observability/yb-pg-stat-get-queries/) for backend crashes (`SIGKILL` / `SIGSEGV`) and temp-file limit aborts (up to 1,000 rows, 10s deadline; SQL/PIDs omitted) |
 | Shared node resources | Calls `yb_servers_metrics()` (when granted `yb_db_admin`) for per-node CPU user/system fractions, host RAM and TServer root memory-tracker soft/hard limits |
 | Live command progress | Tracks [index backfill](https://docs.yugabyte.com/stable/explore/ysql-language-features/indexes-constraints/index-backfill/) rows, `ANALYZE` phases and active `IN PROGRESS` `COPY` counters after verifying current SQL and backend identity |
 
 - **ASH weight discipline**: ASH weights measure sampled active task presence—not elapsed query duration, exclusive wait share or host CPU %.
+- **Request attribution** uses the native root request and originating node identifiers when the local ASH source exposes both. The collector reads them in its existing bounded activity query. A gap between samples has unknown activity, and the identity of a conflicting transaction's owner requires separate lock evidence.
 - **Distributed deadlocks**: Live `yb_lock_status` shows active lock waits, whereas retrospective distributed deadlocks surface as `40P01` errors in application / `yb-tserver` logs rather than PostgreSQL's heap deadlock counter.
 
 ## Schema and indexes

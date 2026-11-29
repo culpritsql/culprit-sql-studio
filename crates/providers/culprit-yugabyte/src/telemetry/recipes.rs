@@ -88,7 +88,7 @@ const REGISTRATIONS: &[Registration] = &[
     },
     Registration {
         id: "yugabyte.operational",
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Baseline,
         route: Route::Operational,
     },

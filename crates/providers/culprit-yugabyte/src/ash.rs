@@ -8,6 +8,8 @@ use culprit_postgres::wire::NoticeRead;
 use culprit_postgres::wire::{BorrowedRead, ObservedSession};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod request_waits;
+
 const MAX_SAMPLES: usize = 10_000;
 
 pub(crate) async fn collect(
@@ -50,6 +52,30 @@ pub(crate) async fn read_from(
     options: &SnapshotOptions,
     limit: usize,
 ) -> Result<ActivityHistory> {
+    Ok(read_history(session, probe, options, limit, false).await?.history)
+}
+
+pub(crate) struct AshReading {
+    pub history: ActivityHistory,
+    pub storage_waits: Vec<culprit_core::telemetry::OperationalObservation>,
+}
+
+pub(crate) async fn read_local_requests(
+    session: &mut impl NoticeRead,
+    probe: &Probe,
+    options: &SnapshotOptions,
+    limit: usize,
+) -> Result<AshReading> {
+    read_history(session, probe, options, limit, true).await
+}
+
+async fn read_history(
+    session: &mut impl NoticeRead,
+    probe: &Probe,
+    options: &SnapshotOptions,
+    limit: usize,
+    include_requests: bool,
+) -> Result<AshReading> {
     let end = culprit_core::format::epoch_seconds(&probe.now)
         .ok_or_else(|| Error::invalid(culprit_core::message!("provider.yugabyte.error.invalid_ash_time")))?;
     let minutes = options.window_in_minutes().min(culprit_core::MAX_WINDOW_MINUTES);
@@ -69,10 +95,17 @@ pub(crate) async fn read_from(
     };
     let limit = limit.clamp(1, MAX_SAMPLES);
     // Constant bounds are important: global views otherwise ship each node's entire circular buffer before
-    // evaluating now(). Project no client addresses, request identifiers, process memory or wait-event aux text.
+    // evaluating now(). Only the local collector needs native request and origin IDs to correlate storage waits.
+    let collect_requests = include_requests && probe.ash_request_ids && !probe.global && probe.node.is_some();
+    let request_fields = if collect_requests {
+        ",root_request_id::text AS root_request,top_level_node_id::text AS origin_node"
+    } else {
+        ""
+    };
+    let mut request_waits = request_waits::RequestWaits::default();
     let sql = format!(
         "SELECT {} AS at,query_id::text AS query,wait_event_component AS component,
-        wait_event_type AS kind,wait_event AS event,sample_weight::float8 AS weight,{node} AS node
+        wait_event_type AS kind,wait_event AS event,sample_weight::float8 AS weight,{node} AS node{request_fields}
         FROM {relation} WHERE ysql_dbid={} AND sample_time >= to_timestamp({start})
         AND sample_time < to_timestamp({end}){role}
         ORDER BY sample_time DESC,query_id,wait_event_component,wait_event LIMIT {}",
@@ -122,6 +155,9 @@ pub(crate) async fn read_from(
                 None
             }
         };
+        if collect_requests && let (Some(node), Some(query)) = (node.as_deref(), query.as_deref()) {
+            request_waits.observe(node, query, &component, &event, &at, &row);
+        }
         first = Some(first.map_or_else(|| at.clone(), |a| a.min(at.clone())));
         last = Some(last.map_or_else(|| at.clone(), |a| a.max(at.clone())));
         let category = culprit_core::waits::category_key(crate::waits::category(&row.string("kind"), &event));
@@ -198,11 +234,14 @@ pub(crate) async fn read_from(
         limited = if probe.statement_role.is_some() { "yes" } else { "no" },
         role = probe.statement_role.map(|id| id.to_string()).unwrap_or_default()
     );
-    Ok(ActivityHistory {
+    let from = window.string("start");
+    let until = window.string("end");
+    let storage_waits = request_waits.observations(probe.node.as_deref().unwrap_or_default(), probe.oid, &from, &until);
+    let history = ActivityHistory {
         period: ActivityPeriod {
             source: culprit_core::LocalizedText::new(source_message),
-            requested_start: window.string("start"),
-            requested_end: window.string("end"),
+            requested_start: from,
+            requested_end: until,
             first_sample: first,
             last_sample: last,
             scope: if probe.global { CounterScope::Cluster } else { CounterScope::Node },
@@ -213,5 +252,6 @@ pub(crate) async fn read_from(
             notes: notes.into_iter().map(culprit_core::LocalizedText::new).collect(),
         },
         events: events.into_values().collect(),
-    })
+    };
+    Ok(AshReading { history, storage_waits })
 }

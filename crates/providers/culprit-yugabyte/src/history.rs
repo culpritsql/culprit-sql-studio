@@ -314,6 +314,7 @@ mod tests {
             statement_info: false,
             metrics: false,
             rpc_metrics: false,
+            ash_request_ids: false,
             statement_role: Some(16385),
         };
         let error = authorize(&probe).unwrap_err();

@@ -127,6 +127,10 @@ fn from_report(
                     &incident.next_step(episode.lifecycle),
                     &incident.verification(),
                 );
+                append_paragraph(
+                    &mut explanation.mechanism,
+                    incident.original_detail(original.source(), &original.records()[position].row().record),
+                );
                 jobs.annotate(original, position, &mut explanation)?;
                 return Ok(explanation);
             }

@@ -6,6 +6,7 @@ const NODE: &str = "0123456789abcdef0123456789abcdef";
 fn metadata() -> Metadata {
     Metadata {
         probe: Probe {
+            ash_request_ids: true,
             now: "2026-11-16T10:00:00Z".into(),
             started: Some("2026-11-15T00:00:00Z".into()),
             version: "2025.2.0.0".into(),

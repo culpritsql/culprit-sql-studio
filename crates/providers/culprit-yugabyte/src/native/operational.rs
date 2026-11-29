@@ -88,7 +88,10 @@ impl Kind {
                 }
             }
             Self::Activity => {
-                let history = crate::ash::read_from(io, &probe, &options, budget.max_snapshot_rows as usize).await?;
+                let reading =
+                    crate::ash::read_local_requests(io, &probe, &options, budget.max_snapshot_rows as usize).await?;
+                records.extend(reading.storage_waits.into_iter().map(TelemetryRecord::Operational));
+                let history = reading.history;
                 complete = !history.period.partial;
                 for event in history.events {
                     let id = serde_json::to_string(&(

@@ -58,6 +58,7 @@ pub(crate) struct Probe {
     pub statement_info: bool,
     pub metrics: bool,
     pub rpc_metrics: bool,
+    pub ash_request_ids: bool,
     pub statement_role: Option<u32>,
 }
 
@@ -115,6 +116,8 @@ pub(crate) async fn read_from(reader: &mut impl culprit_postgres::wire::QueryRea
         (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
           WHERE e.extname='pg_stat_statements') AS statement_schema,
         {STATEMENT_INFO} AS statement_info,
+        (SELECT count(*)=2 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass('pg_catalog.yb_active_session_history')
+            AND attname IN ('root_request_id','top_level_node_id') AND attnum>0 AND NOT attisdropped) AS ash_request_ids,
         to_regclass('pg_catalog.\"gv$pg_stat_statements\"') IS NOT NULL AS cluster_statements,
         current_setting('yb_enable_pg_stat_statements_docdb_metrics',true) AS metrics,
         current_setting('yb_enable_pg_stat_statements_rpc_stats',true) AS rpc_metrics,
@@ -153,6 +156,7 @@ pub(crate) async fn read_from(reader: &mut impl culprit_postgres::wire::QueryRea
         Err(error) => return Err(error),
     };
     Ok(Probe {
+        ash_request_ids: row.flag("ash_request_ids"),
         now: row.string("now"),
         started: row.text("started"),
         version,

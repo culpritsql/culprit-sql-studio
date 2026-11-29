@@ -709,3 +709,61 @@ fn tserver_limit_requires_the_same_node_clock_and_numeric_root_tracker_limit() {
 mod cleanup;
 
 mod thread_pool;
+
+#[test]
+fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conflict_evidence() {
+    let node = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let source = ysql_source(node, YSQL_ASH_SOURCE);
+    let request = YsqlStorageRequest {
+        node: node.into(),
+        database_oid: 16384,
+        query_id: "-42".into(),
+        request_id: "12345678-1111-2222-3333-444444444444".into(),
+        operation: YsqlStorageOperation::Write,
+    };
+    let evidence = YsqlStorageWaitEvidence {
+        request,
+        samples: ["2020-01-01T11:59:21Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
+        transaction_conflict: true,
+    };
+    let row = evidence.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
+    let rows = [TelemetryRecord::Operational(row.clone())];
+    let first = observe(&source, &rows, None, "ysql-storage");
+    let [episode] = &first.checkpoint.episodes[..] else { panic!("expected an incident for the request") };
+    let DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } =
+        &episode.signal
+    else {
+        panic!()
+    };
+    assert!(incident.original_detail(&source, &rows[0]).unwrap().contains("conflicting transaction"));
+    let evidence = YsqlStorageWaitEvidence { transaction_conflict: false, ..evidence };
+    let repeated =
+        [TelemetryRecord::Operational(evidence.observation("2020-01-01T11:55:01Z", "2020-01-01T12:00:01Z").unwrap())];
+    let second = observe(&source, &repeated, Some(&first.checkpoint), "ysql-storage-again");
+    assert_eq!(second.checkpoint.episodes.len(), 1);
+    assert_eq!(second.checkpoint.episodes[0].id, episode.id);
+    assert!(!incident.original_detail(&source, &repeated[0]).unwrap().contains("conflicting transaction"));
+    for change in ["wrong-node", "foreign-window", "coincident-label", "too-short", "duplicate"] {
+        let mut invalid = row.clone();
+        let OperationalFact::CounterSet(point) = &mut invalid.fact else { panic!() };
+        match change {
+            "wrong-node" => {
+                point.identity.qualifiers.insert("node".into(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
+            }
+            "foreign-window" => {
+                point.properties.insert("requested-end".into(), "2020-01-01T13:00:00Z".into());
+            }
+            "coincident-label" => {
+                point.properties.insert("coincident-tserver-event".into(), "other".into());
+            }
+            "too-short" => {
+                point.properties.insert("last-sample".into(), "2020-01-01T11:59:25Z".into());
+            }
+            _ => {
+                point.properties.insert("middle-sample".into(), point.properties["first-sample"].clone());
+            }
+        }
+        invalid.key = point.key().unwrap();
+        assert!(YsqlStorageWaitEvidence::from_original(&source, &invalid).is_none(), "{change}");
+    }
+}
