@@ -122,7 +122,11 @@ impl PostgresErrorInterval {
                 until = &self.after.observed_at
             ),
             PostgresReplicationError::Recovery { .. } => {
-                crate::t!("incident.pg_recovery.verify", from = &self.before.observed_at, until = &self.after.observed_at)
+                crate::t!(
+                    "incident.pg_recovery.verify",
+                    from = &self.before.observed_at,
+                    until = &self.after.observed_at
+                )
             }
         }
     }
