@@ -327,7 +327,8 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
         SnapshotDataset::Sequences,
     ] {
         let (description, records) = capture(&provider, dataset).await;
-        let SourceObservation::Snapshot(state) = description.observation else { panic!() };
+        let state = description.observation.snapshot().unwrap_or_else(|| panic!("expected a snapshot for {dataset:?}"));
+        assert_eq!(state.dataset, dataset);
         assert_eq!(state.records as usize, records.len(), "{dataset:?}");
         assert!(
             state.sources.iter().all(|source| source.complete_scope
