@@ -8,6 +8,7 @@ use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::RecoveryRecords;
 use std::collections::{BTreeMap, BTreeSet};
 mod originals;
+mod replication_pressure;
 mod source_reads;
 use culprit_evidence::delivery::{
     heads::{DiagnosticHead, capture_reference},
@@ -535,6 +536,9 @@ async fn authenticate_report_participants(
 ) -> Result<()> {
     let report = episode.report.as_ref().ok_or_else(invalid)?;
     if matches!(report, DiagnosticReport::OriginalObservation { .. }) {
+        if let Some(trigger) = episode.signal.replication_pressure() {
+            replication_pressure::authenticate_opening(store, manifest, trigger, originals).await?;
+        }
         let original = original_source_evidence(store, manifest, originals).await?;
         return original.matches_episode(episode).then_some(()).ok_or_else(invalid);
     }

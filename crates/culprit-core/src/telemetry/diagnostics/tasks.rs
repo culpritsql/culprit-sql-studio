@@ -26,7 +26,16 @@ impl DiagnosticSignal {
             Self::PageTaskWait { parent, page, .. } => (Some(parent.as_ref()), Some(page.as_ref())),
             _ => (None, None),
         };
-        parent.into_iter().chain(page)
+        parent.into_iter().chain(page).chain(
+            self.replication_pressure().into_iter().flat_map(|trigger| trigger.points().map(|point| &point.reference)),
+        )
+    }
+
+    pub fn replication_pressure(&self) -> Option<&ReplicationPressureTrigger> {
+        match self {
+            Self::OriginalObservation { condition, .. } => condition.replication_pressure(),
+            _ => None,
+        }
     }
 }
 

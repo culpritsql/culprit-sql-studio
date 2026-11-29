@@ -134,6 +134,9 @@ impl Files {
     }
 
     fn populate_original_history(&mut self, mut input: DiagnosticInput) -> Result<DiagnosticInput> {
+        if replication_trend_context(&input.source).is_some() {
+            input.replication_predecessors = self.replication_predecessors(&input.parent)?;
+        }
         input.historical_episodes =
             self.original_history_episodes(&input.source, &input.parent, &input.rows, input.original_history.as_ref())?;
         input.historical_episodes.retain(|episode| {
@@ -143,6 +146,40 @@ impl Files {
                 .is_some_and(|checkpoint| checkpoint.episodes.iter().any(|active| active.id == episode.id))
         });
         Ok(input)
+    }
+
+    fn replication_predecessors(&mut self, parent: &DiagnosticCaptureRef) -> Result<Vec<ReplicationPressureFrame>> {
+        let ids = {
+            let mut query = self.journal.conn.prepare(
+                "SELECT observation_id FROM diagnostic_pins WHERE owner=?1 AND observation_id<>?2 ORDER BY observation_id LIMIT ?3"
+            ).map_err(storage)?;
+            query
+                .query_map(
+                    params![
+                        format!("input:{}", parent.capture.observation_id),
+                        parent.capture.observation_id,
+                        REPLICATION_PRESSURE_CAPTURE_COUNT
+                    ],
+                    |row| row.get::<_, String>(0),
+                )
+                .map_err(storage)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(storage)?
+        };
+        if ids.len() >= REPLICATION_PRESSURE_CAPTURE_COUNT as usize {
+            return Err(integrity());
+        }
+        ids.iter()
+            .map(|id| {
+                let original = self.diagnostic_reference_rows(id)?;
+                let rows = original
+                    .rows
+                    .iter()
+                    .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
+                    .collect::<Vec<_>>();
+                ReplicationPressureFrame::from_rows(&original.source, &original.parent, &rows)?.ok_or_else(integrity)
+            })
+            .collect()
     }
 
     pub(super) fn diagnostic_input_base(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
@@ -225,6 +262,7 @@ impl Files {
         Ok(DiagnosticInput {
             original_history,
             historical_episodes: vec![],
+            replication_predecessors: vec![],
             parent: parent.clone(),
             source: source.clone(),
             investigation,

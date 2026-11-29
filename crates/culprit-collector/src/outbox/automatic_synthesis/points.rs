@@ -209,6 +209,27 @@ fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
     })))
 }
 
+/// Freeze predecessors before a later collection or retention pass can change the candidate roster.
+pub(in crate::outbox) fn pin_replication_history(
+    tx: &Transaction<'_>,
+    capture: &DiagnosticCaptureRef,
+    source: &CollectionDescription,
+    from: &str,
+    until: &str,
+) -> Result<()> {
+    let Some(context) = replication_trend_context(source) else { return Ok(()) };
+    let selection = replication::select(tx, source, capture, &context)?;
+    for hint in selection.hints {
+        tx.execute(
+            "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
+            rusqlite::params![format!("input:{}", capture.capture.observation_id), hint.capture.capture.observation_id],
+        )
+        .map_err(storage)?;
+    }
+    retain(tx, capture, source, from, until)?;
+    journal::enforce_metadata_bound(tx)
+}
+
 pub(super) struct PointSelection {
     pub hints: Vec<heads::Hint>,
     pub issues: Vec<SynthesisContextIssue>,

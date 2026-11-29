@@ -457,6 +457,16 @@ impl DiagnosticSignal {
         }
         match self {
             Self::OriginalObservation {
+                condition:
+                    DiagnosticOriginalCondition::Provider { incident: ProviderIncident::ReplicationPressure { trigger } },
+                ..
+            } => digest_value(&(
+                "diagnostic-replication-pressure-v1",
+                trigger.gauge,
+                &trigger.binding,
+                trigger.database_writable,
+            )),
+            Self::OriginalObservation {
                 condition: condition @ DiagnosticOriginalCondition::MssqlQueryHistory { .. },
                 ..
             } => digest_value(&("diagnostic-original-history-population-v1", condition)),

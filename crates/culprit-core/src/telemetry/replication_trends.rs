@@ -3,8 +3,10 @@ use super::*;
 mod channels;
 mod history;
 mod membership;
+mod pressure;
 mod readings;
 pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationHistory, ReplicationHistoryBoundary};
+pub use pressure::*;
 pub use readings::*;
 
 pub const MAX_REPLICATION_COMPARISON_MINUTES: i64 = 60;
@@ -33,7 +35,8 @@ pub fn replication_trend_context(source: &CollectionDescription) -> Option<Nativ
     }
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[ts(export)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReplicationGauge {
     RetainedWal,

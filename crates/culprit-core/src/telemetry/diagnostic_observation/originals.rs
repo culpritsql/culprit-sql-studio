@@ -6,7 +6,7 @@ pub struct DiagnosticOriginalRow<'a> {
     pub record: &'a TelemetryRecord,
 }
 impl DiagnosticOriginalRow<'_> {
-    fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
+    pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
         if self.reference.capture_ref() != *input {
             return Err(invalid());
         }
@@ -20,6 +20,7 @@ pub struct DiagnosticOriginalEvidence {
     source: CollectionDescription,
     cleared_boundary_source: Option<String>,
     healthy_subjects: std::collections::HashSet<NativeRecordIdentity>,
+    pressure: Option<ReplicationPressureFrame>,
     groups: BTreeMap<String, OriginalGroup>,
     conditions: BTreeMap<String, DiagnosticOriginalCondition>,
 }
@@ -92,10 +93,58 @@ impl DiagnosticOriginalEvidence {
                 .then(|| cleared_boundary_source(source, rows))
                 .flatten(),
             healthy_subjects,
+            pressure: ReplicationPressureFrame::from_verified(source, rows)?,
             groups,
             conditions,
         })
     }
+    pub fn with_replication_history(
+        mut self,
+        previous: Option<&DiagnosticCheckpoint>,
+        predecessors: &[ReplicationPressureFrame],
+    ) -> Result<Self> {
+        let Some(frame) = &self.pressure else { return Ok(self) };
+        let scope = DiagnosticScope::from_source(&self.source)?;
+        let mut owned = BTreeSet::new();
+        for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes) {
+            let Some(trigger) = episode.signal.replication_pressure() else { continue };
+            if episode.scope != scope || episode.lifecycle == DiagnosticLifecycle::Resolved {
+                continue;
+            }
+            let key = episode.signal.key()?;
+            owned.insert(key.clone());
+            if let Some(reference) = frame.persisting(trigger) {
+                self.groups
+                    .insert(key, OriginalGroup { signal: episode.signal.clone(), references: vec![reference.clone()] });
+            }
+        }
+        for trigger in frame.confirmed(predecessors)? {
+            let reference = trigger.confirmation.reference.clone();
+            let condition = DiagnosticOriginalCondition::Provider {
+                incident: ProviderIncident::ReplicationPressure { trigger: Box::new(trigger) },
+            };
+            let signal = DiagnosticSignal::OriginalObservation { condition, native_key: reference.native_key.clone() };
+            let key = signal.key()?;
+            if !owned.contains(&key) {
+                self.groups.insert(key, OriginalGroup { signal, references: vec![reference] });
+            }
+        }
+        Ok(self)
+    }
+
+    pub fn replication_frame(&self) -> Option<&ReplicationPressureFrame> {
+        self.pressure.as_ref()
+    }
+
+    pub fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool> {
+        if let Some(trigger) = episode.signal.replication_pressure() {
+            return Ok(trigger.confirmation.reference == episode.first
+                && self.groups.get(&episode.signal.key()?).is_some_and(|group| group.signal == episode.signal));
+        }
+        Ok(matches!(&episode.signal, DiagnosticSignal::OriginalObservation { condition, .. }
+            if self.condition(&episode.first)? == Some(condition)))
+    }
+
     pub fn group_keys(&self) -> Result<Vec<String>> {
         let scope = DiagnosticScope::from_source(&self.source)?;
         self.groups
@@ -108,12 +157,17 @@ impl DiagnosticOriginalEvidence {
         Ok(self.conditions.get(&reference.key()?))
     }
     pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(group) = episode.signal.key().ok().and_then(|key| self.groups.get(&key)) else {
-            return false;
-        };
         let Some(DiagnosticReport::OriginalObservation { observation, peers }) = &episode.report else {
             return false;
         };
+        if let Some(trigger) = episode.signal.replication_pressure() {
+            return episode.is_valid()
+                && peers.is_empty()
+                && observation == &episode.latest
+                && DiagnosticScope::from_source(&self.source).is_ok_and(|scope| scope == episode.scope)
+                && self.pressure.as_ref().and_then(|frame| frame.persisting(trigger)) == Some(observation);
+        }
+        let Some(group) = episode.signal.key().ok().and_then(|key| self.groups.get(&key)) else { return false };
         episode.is_valid()
             && DiagnosticScope::from_source(&self.source).is_ok_and(|scope| scope == episode.scope)
             && group.references.first() == Some(&episode.latest)
@@ -130,6 +184,12 @@ impl DiagnosticOriginalEvidence {
                     DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
                     NativeRecordIdentity::Operational { source, .. },
                 ) => self.cleared_boundary_source.as_ref() == Some(source),
+                (
+                    DiagnosticOriginalCondition::Provider {
+                        incident: ProviderIncident::ReplicationPressure { trigger },
+                    },
+                    _,
+                ) => self.pressure.as_ref().is_some_and(|frame| frame.recovery(trigger).is_some()),
                 (DiagnosticOriginalCondition::Provider { .. }, _) => self.healthy_subjects.contains(native_key),
                 _ => false,
             }
@@ -146,114 +206,134 @@ pub fn observe_diagnostic_original(
     historical: &[DiagnosticEpisode],
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
-    let evidence = DiagnosticOriginalEvidence::new(source, input, rows)?;
-    let scope = DiagnosticScope::from_source(source)?;
-    if !input.is_valid()
-        || source.captured_range()?.scope_id != input.source_scope_id
-        || previous.is_some_and(|checkpoint| {
-            !checkpoint.is_valid()
-                || checkpoint.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
-                || checkpoint.target != source.target
-        })
-    {
-        return Err(invalid());
-    }
-    let at = diagnostic_original_observed_until(source).ok_or_else(invalid)?;
-    let mut episodes = previous
-        .into_iter()
-        .flat_map(|checkpoint| &checkpoint.episodes)
-        .map(|episode| (episode.id.clone(), episode.clone()))
-        .collect::<BTreeMap<_, _>>();
-    let keys = evidence.group_keys()?.into_iter().collect::<BTreeSet<_>>();
-    for episode in historical {
-        let key = episode.original_group_key()?.ok_or_else(invalid)?;
-        if !episode.is_valid()
-            || episode.retained_in_checkpoint()
-            || !keys.contains(&key)
-            || episode.scope.target.telemetry_id()? != source.target.telemetry_id()?
-            || episodes.insert(episode.id.clone(), episode.clone()).is_some()
+    DiagnosticOriginalEvidence::new(source, input, rows)?.with_replication_history(previous, &[])?.observe(
+        input,
+        previous,
+        historical,
+        analyzed_at,
+    )
+}
+
+impl DiagnosticOriginalEvidence {
+    pub fn observe(
+        &self,
+        input: &DiagnosticCaptureRef,
+        previous: Option<&DiagnosticCheckpoint>,
+        historical: &[DiagnosticEpisode],
+        analyzed_at: &str,
+    ) -> Result<DiagnosticObservationUpdate> {
+        let evidence = self;
+        let source = &self.source;
+        let scope = DiagnosticScope::from_source(source)?;
+        if !input.is_valid()
+            || source.captured_range()?.scope_id != input.source_scope_id
+            || previous.is_some_and(|checkpoint| {
+                !checkpoint.is_valid()
+                    || checkpoint.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
+                    || checkpoint.target != source.target
+            })
         {
             return Err(invalid());
         }
-    }
-    let mut by_condition = BTreeMap::new();
-    for episode in episodes.values() {
-        if episode.lifecycle != DiagnosticLifecycle::Resolved
-            && episode.scope.key()? == scope.key()?
-            && by_condition.insert(episode.signal.key()?, episode.id.clone()).is_some()
-        {
-            return Err(invalid());
-        }
-    }
-    let mut revisions = Vec::new();
-    let mut observed = BTreeSet::new();
-    for (key, group) in &evidence.groups {
-        let reference = group.references.first().ok_or_else(invalid)?;
-        let before = by_condition.get(key).and_then(|id| episodes.get(id)).cloned();
-        let mut episode = match &before {
-            Some(before) => {
-                if ObservationBounds::new(&before.last_seen_at, at).is_none() {
-                    return Err(invalid());
-                }
-                let mut next = before.clone();
-                next.lifecycle = if next.signal.is_capture_point() {
-                    DiagnosticLifecycle::Uncertain
-                } else {
-                    DiagnosticLifecycle::Active
-                };
-                next.latest = reference.clone();
-                next.last_seen_at = at.to_owned();
-                next
+        let at = diagnostic_original_observed_until(source).ok_or_else(invalid)?;
+        let mut episodes = previous
+            .into_iter()
+            .flat_map(|checkpoint| &checkpoint.episodes)
+            .map(|episode| (episode.id.clone(), episode.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let keys = evidence.group_keys()?.into_iter().collect::<BTreeSet<_>>();
+        for episode in historical {
+            let key = episode.original_group_key()?.ok_or_else(invalid)?;
+            if !episode.is_valid()
+                || episode.retained_in_checkpoint()
+                || !keys.contains(&key)
+                || episode.scope.target.telemetry_id()? != source.target.telemetry_id()?
+                || episodes.insert(episode.id.clone(), episode.clone()).is_some()
+            {
+                return Err(invalid());
             }
-            None => DiagnosticEpisode::start(scope.clone(), group.signal.clone(), at.to_owned(), reference.clone())?,
+        }
+        let mut by_condition = BTreeMap::new();
+        for episode in episodes.values() {
+            if episode.lifecycle != DiagnosticLifecycle::Resolved
+                && episode.scope.key()? == scope.key()?
+                && by_condition.insert(episode.signal.key()?, episode.id.clone()).is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        let mut revisions = Vec::new();
+        let mut observed = BTreeSet::new();
+        for (key, group) in &evidence.groups {
+            let reference = group.references.first().ok_or_else(invalid)?;
+            let before = by_condition.get(key).and_then(|id| episodes.get(id)).cloned();
+            let mut episode = match &before {
+                Some(before) => {
+                    if ObservationBounds::new(&before.last_seen_at, at).is_none() {
+                        return Err(invalid());
+                    }
+                    let mut next = before.clone();
+                    next.lifecycle = if next.signal.is_capture_point() {
+                        DiagnosticLifecycle::Uncertain
+                    } else {
+                        DiagnosticLifecycle::Active
+                    };
+                    next.latest = reference.clone();
+                    next.last_seen_at = at.to_owned();
+                    next
+                }
+                None => {
+                    DiagnosticEpisode::start(scope.clone(), group.signal.clone(), at.to_owned(), reference.clone())?
+                }
+            };
+            observed.insert(episode.id.clone());
+            episode.report = Some(DiagnosticReport::OriginalObservation {
+                observation: reference.clone(),
+                peers: group.references[1..].to_vec(),
+            });
+            // Known original conditions do not establish a cause or authorize a new native question.
+            // New observations owe one local policy-planning pass. Existing terminal answers remain unchanged;
+            // a later capture or native fragment is not permission to ask the same question again.
+            if before.is_none() {
+                episode.analysis = DiagnosticAnalysisStatus::Pending;
+                episode.issue = None;
+            }
+            record_transition(&mut revisions, before.as_ref(), &mut episode, analyzed_at)?;
+            episodes.insert(episode.id.clone(), episode);
+        }
+        for episode in episodes.values_mut() {
+            if !matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
+                || episode.lifecycle == DiagnosticLifecycle::Resolved
+                || observed.contains(&episode.id)
+                || episode.scope.key()? != scope.key()?
+            {
+                continue;
+            }
+            let before = episode.clone();
+            if evidence.can_resolve(episode) {
+                episode.lifecycle = DiagnosticLifecycle::Resolved;
+                episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.clone() });
+                *episode = episode.recover_source_read_stages()?;
+            } else {
+                // Empty retained buffers, rollover, partial history and vanished task rows prove no recovery.
+                episode.lifecycle = DiagnosticLifecycle::Uncertain;
+            }
+            record_transition(&mut revisions, Some(&before), episode, analyzed_at)?;
+        }
+        let checkpoint = DiagnosticCheckpoint {
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            target: source.target.clone(),
+            input: input.clone(),
+            episodes: episodes.into_values().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
         };
-        observed.insert(episode.id.clone());
-        episode.report = Some(DiagnosticReport::OriginalObservation {
-            observation: reference.clone(),
-            peers: group.references[1..].to_vec(),
-        });
-        // Known original conditions do not establish a cause or authorize a new native question.
-        // New observations owe one local policy-planning pass. Existing terminal answers remain unchanged;
-        // a later capture or native fragment is not permission to ask the same question again.
-        if before.is_none() {
-            episode.analysis = DiagnosticAnalysisStatus::Pending;
-            episode.issue = None;
+        if checkpoint.episodes.len() > MAX_DIAGNOSTIC_EPISODES {
+            return Err(DeliveryProblem::Capacity.error());
         }
-        record_transition(&mut revisions, before.as_ref(), &mut episode, analyzed_at)?;
-        episodes.insert(episode.id.clone(), episode);
-    }
-    for episode in episodes.values_mut() {
-        if !matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
-            || episode.lifecycle == DiagnosticLifecycle::Resolved
-            || observed.contains(&episode.id)
-            || episode.scope.key()? != scope.key()?
-        {
-            continue;
+        if !checkpoint.is_valid() {
+            return Err(invalid());
         }
-        let before = episode.clone();
-        if evidence.can_resolve(episode) {
-            episode.lifecycle = DiagnosticLifecycle::Resolved;
-            episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.clone() });
-            *episode = episode.recover_source_read_stages()?;
-        } else {
-            // Empty retained buffers, rollover, partial history and vanished task rows prove no recovery.
-            episode.lifecycle = DiagnosticLifecycle::Uncertain;
-        }
-        record_transition(&mut revisions, Some(&before), episode, analyzed_at)?;
+        Ok(DiagnosticObservationUpdate { revisions, checkpoint, focuses: vec![] })
     }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: source.target.clone(),
-        input: input.clone(),
-        episodes: episodes.into_values().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
-    };
-    if checkpoint.episodes.len() > MAX_DIAGNOSTIC_EPISODES {
-        return Err(DeliveryProblem::Capacity.error());
-    }
-    if !checkpoint.is_valid() {
-        return Err(invalid());
-    }
-    Ok(DiagnosticObservationUpdate { revisions, checkpoint, focuses: vec![] })
 }
 
 /// Complete native negative of this one current boundary; zero bytes, another oldest transaction, missing bodies

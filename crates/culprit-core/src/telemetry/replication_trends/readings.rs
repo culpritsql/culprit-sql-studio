@@ -2,6 +2,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[derive(Clone, Debug)]
 pub struct ReplicationGaugeReading {
     pub row: usize,
     pub value: u64,
@@ -16,6 +17,7 @@ pub struct ReplicationGaugeKey {
     pub binding: NativeIdentity,
 }
 
+#[derive(Clone, Debug)]
 pub struct ReplicationReadings(BTreeMap<ReplicationGaugeKey, ReplicationGaugeReading>);
 
 impl ReplicationReadings {
@@ -41,6 +43,10 @@ impl ReplicationReadings {
             }
         }
         Ok(Self(readings))
+    }
+
+    pub fn for_subject(&self, gauge: ReplicationGauge, binding: &NativeIdentity) -> Option<&ReplicationGaugeReading> {
+        self.get(&ReplicationGaugeKey { gauge, binding_digest: binding.key().ok()?, binding: binding.clone() })
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&ReplicationGaugeKey, &ReplicationGaugeReading)> {

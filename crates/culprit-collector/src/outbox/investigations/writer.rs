@@ -235,7 +235,10 @@ impl Files {
             .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
             .collect::<Vec<_>>();
         let original_source = if diagnostic_original_source_kind(&current.source).is_some() {
-            Some(DiagnosticOriginalEvidence::new(&current.source, &current.parent, &original_rows)?)
+            Some(
+                DiagnosticOriginalEvidence::new(&current.source, &current.parent, &original_rows)?
+                    .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?,
+            )
         } else {
             None
         };
@@ -630,8 +633,8 @@ fn validate_new_episode(
     source_original: Option<&DiagnosticOriginalEvidence>,
 ) -> Result<()> {
     let row = input.rows.iter().find(|row| row.reference == episode.first).ok_or_else(integrity)?;
-    if let DiagnosticSignal::OriginalObservation { condition, .. } = &episode.signal
-        && (source_original.ok_or_else(integrity)?.condition(&episode.first)? != Some(condition)
+    if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
+        && (!source_original.ok_or_else(integrity)?.starts_episode(episode)?
             || !episode.original_observation_matches(&input.source, &row.row.record))
     {
         return Err(integrity());
