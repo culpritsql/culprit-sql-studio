@@ -25,13 +25,29 @@ pub(super) fn entry(row: &OperationalObservation, point: &TimescaleContinuousAgg
         metrics
             .push(Metric::said_text(culprit_core::key!("view.jobs.continuous_aggregates.granular"), boolean(granular)));
     }
+    if let Some(materialization) = &point.materialization {
+        metrics.push(Metric::said_text(
+            culprit_core::key!("view.jobs.continuous_aggregates.boundary"),
+            &materialization.boundary,
+        ));
+        if let Some(range) = &materialization.pending {
+            metrics.push(Metric::said_text(
+                culprit_core::key!("view.jobs.continuous_aggregates.pending"),
+                t!("view.jobs.continuous_aggregates.range", from = &range.from, through = &range.through),
+            ));
+        }
+    }
     JobEntry {
         source: row.source.clone(),
         observation_key: row.key.clone(),
         job_id: None,
         kind: JobEntryKind::ContinuousAggregate,
         title: t!("view.jobs.continuous_aggregates.title", name = relation(&point.view)),
-        explanation: t!("view.jobs.continuous_aggregates.explanation"),
+        explanation: match &point.materialization {
+            Some(state) if state.pending.is_some() => t!("view.jobs.continuous_aggregates.changed_range"),
+            Some(_) => t!("view.jobs.continuous_aggregates.recorded_boundary"),
+            None => t!("view.jobs.continuous_aggregates.explanation"),
+        },
         metrics,
         investigation: t!("view.jobs.continuous_aggregates.investigate"),
         verify: t!("view.jobs.continuous_aggregates.verify"),

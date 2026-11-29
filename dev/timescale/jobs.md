@@ -44,13 +44,13 @@ Reuse the supervisor's existing `CULPRIT_SMOKE_OWNER`, `CULPRIT_PREVIEW_PG_DATAB
 printed or retained in receipts. Test admission checks the exact native cluster marker before source acquisition.
 Fixture-oracle reads and setup work are separate from the source's measured query accounting. The checker case
 uses the existing native admission reader (setup plus one nonce/database read) and the existing fixture admin
-reader retained across capture (setup, job map and two counter reads: four dispatches). The latter keeps its
-one-second statement limit, eight-call cap and the existing 20-second fixture-case deadline; the production source
-still has its five-second total limit. The source receipt contains eight dispatches: one session setup and seven native acquisition calls,
-including one bounded read of the existing unpopulated continuous-aggregate catalog. The source's eight-call cap and 256-row state cap plus one lookahead remain
-unchanged. The aggregate read is capped at 64 rows plus one lookahead within the same total row/byte budget. It
-selects only public catalog names and settings; it never reads application rows or calls a refresh, watermark or
-size function. The catalog does not measure freshness or bind historical runs to current objects. Sequence registration and the five additional setup statements belong to the existing supervisor SQL
+reader retained across capture (setup, job map and two invocation counts). The fixture case has a 20-second deadline.
+The source has a one-second statement limit and a five-second deadline. A normal capture uses eight dispatches,
+including setup. It reads up to 256 job states and 64 aggregate configurations, with one lookahead per roster.
+When the installed catalogs and role qualify, that same aggregate query reads the stored materialization boundary
+and one indexed invalidation per selected view. A ninth dispatch is reserved for reading public configuration
+if the optional catalog disappears or its permissions change. A caller with an eight-query cap gets configuration alone.
+Sequence registration and the five additional setup statements belong to the existing supervisor SQL
 connection and are outside that source receipt. Passing conformance does not qualify server cost.
 
 The supervisor skips these optional jobs cases in a broad ordinary PostgreSQL selection. Run the installed

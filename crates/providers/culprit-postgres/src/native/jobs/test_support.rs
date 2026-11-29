@@ -155,6 +155,7 @@ pub(crate) fn replace(row: &Row, field: &str, value: Option<&str>) -> Row {
     // Row's public text boundary is deliberately used, without changing native decoder behavior.
     let fields = [
         "view_name",
+        "materialization_catalog",
         "extension_oid",
         "extension_version",
         "view_oid",

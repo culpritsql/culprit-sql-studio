@@ -45,7 +45,8 @@ async fn installed_public_job_views_retain_paused_states_actual_failures_and_exa
     assert_eq!(aggregate.owner, fixture.admin.user.as_deref().unwrap());
     assert!(!aggregate.compression_enabled);
     assert!(read.metadata.available(TimescaleJobViewKind::ContinuousAggregates));
-    // The existing fixture deliberately never refreshes this view. Settings must not imply materialized data.
+    // A view created WITH NO DATA has no finite materialization boundary.
+    assert!(aggregate.materialization.is_none());
     for id in fixture.jobs.values() {
         let point = state(read, id);
         assert!(!point.scheduled);
@@ -130,7 +131,7 @@ async fn configured_validation_function_is_recorded_without_invocation_during_co
         assert_eq!(point.unsigned_text("invocations").unwrap().as_deref(), Some("1"));
     }
     assert_eq!(captured.manifest.source_queries, 8, "one source setup plus seven bounded acquisition calls");
-    assert_eq!(request().budget.max_queries, 8);
+    assert_eq!(request().budget.max_queries, 9);
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     let snapshot = &captured.snapshot;
     assert_eq!(

@@ -162,7 +162,7 @@ const REGISTRATIONS: &[Registration] = &[
     },
     Registration {
         id: "postgres.timescale-jobs",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Investigation,
         subject: RecipeSubject::Database,
         route: Route::Jobs,

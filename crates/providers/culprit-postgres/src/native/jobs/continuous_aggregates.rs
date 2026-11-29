@@ -1,4 +1,4 @@
-//! Read only selected configuration from the qualified extension-owned public catalog.
+//! Read bounded aggregate configuration and qualified materialization metadata.
 use super::*;
 
 pub(super) async fn read<R: QueryRead>(
@@ -6,6 +6,7 @@ pub(super) async fn read<R: QueryRead>(
     catalog: &Discovery,
     limit: u32,
     output: &mut Vec<OperationalObservation>,
+    with_materialization: bool,
 ) -> Result<StateSourceCoverage> {
     let Some(view) = catalog.available(TimescaleJobViewKind::ContinuousAggregates) else {
         return Ok(
@@ -15,11 +16,24 @@ pub(super) async fn read<R: QueryRead>(
     if limit == 0 {
         return Ok(exhausted(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE));
     }
-    let mut rows = match reader.query(&sql(view, limit + 1), limit as usize + 1).await {
+    let config_sql = sql(view, limit + 1);
+    let max_rows = limit as usize + 1;
+    let query = if with_materialization {
+        let join = include_str!("continuous_aggregates/materialization.sql");
+        format!(
+            "SELECT cfg.*,frontier.watermark::text,frontier.lowest_modified_value::text,frontier.greatest_modified_value::text \
+             FROM ({config_sql}) cfg {join} ORDER BY cfg.view_schema,cfg.view_name"
+        )
+    } else {
+        config_sql.clone()
+    };
+    let result = match reader.query(&query, max_rows).await {
+        Err(error) if with_materialization && missing_catalog(&error) => reader.query(&config_sql, max_rows).await,
+        result => result,
+    };
+    let mut rows = match result {
         Ok(rows) => rows,
-        Err(error)
-            if error.detail.is_none() && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported) =>
-        {
+        Err(error) if missing_catalog(&error) => {
             return Ok(StateSourceCoverage::unavailable(
                 TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
                 error.code,
@@ -51,6 +65,23 @@ pub(super) async fn read<R: QueryRead>(
     Ok(coverage)
 }
 
+fn missing_catalog(error: &culprit_core::Error) -> bool {
+    error.detail.is_none() && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported)
+}
+
+fn materialization(row: &Row) -> Result<Option<TimescaleMaterialization>> {
+    let Some(watermark) = row.text("watermark") else { return Ok(None) };
+    let watermark: i64 = watermark.parse().map_err(|_| invalid())?;
+    let range = match (row.text("lowest_modified_value"), row.text("greatest_modified_value")) {
+        (Some(from), Some(through)) => {
+            Some((from.parse().map_err(|_| invalid())?, through.parse().map_err(|_| invalid())?))
+        }
+        (None, None) => None,
+        _ => return Err(invalid()),
+    };
+    TimescaleMaterialization::from_native_micros(watermark, range).map(Some)
+}
+
 fn sql(view: &discovery::View, limit: u32) -> String {
     let granular = if view.has("granular_refresh_enabled") { "c.granular_refresh_enabled::text" } else { "NULL::text" };
     format!(
@@ -70,6 +101,7 @@ fn relation(row: &Row, schema: &str, name: &str) -> Result<TimescaleRelationLabe
 fn decode(row: &Row, position: u32) -> Result<TimescaleContinuousAggregate> {
     let point = TimescaleContinuousAggregate {
         position,
+        materialization: materialization(row)?,
         observed_at: text(row, "observed_at")?,
         view: relation(row, "view_schema", "view_name")?,
         source_hypertable: relation(row, "hypertable_schema", "hypertable_name")?,

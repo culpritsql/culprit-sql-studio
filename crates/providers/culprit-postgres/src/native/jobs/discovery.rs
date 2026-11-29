@@ -69,12 +69,19 @@ struct Column {
     oid: u32,
 }
 
-pub(super) async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, anchor: &str) -> Result<Discovery> {
+pub(super) async fn read<R: QueryRead>(
+    reader: &mut R,
+    database_oid: &str,
+    anchor: &str,
+) -> Result<(Discovery, Option<String>)> {
     let anchor = canonical_time(anchor)?;
     // PostgreSQL's JSON conversion quotes oid values. Cast to bigint to preserve the numeric column-type contract.
+    let materialization_catalog = include_str!("continuous_aggregates/materialization_catalog.sql");
     let sql = format!(
         r#"WITH names(name) AS (VALUES ('jobs'),('job_stats'),('job_history'),('job_errors'),('continuous_aggregates'))
       SELECT names.name AS view_name,e.oid::text AS extension_oid,e.extversion AS extension_version,
+       CASE WHEN names.name='continuous_aggregates' AND c.oid IS NOT NULL
+         THEN ({materialization_catalog}) END AS materialization_catalog,
        c.oid::text AS view_oid,pg_catalog.has_table_privilege(c.oid,'SELECT') AS can_select,
        (SELECT pg_catalog.json_agg(pg_catalog.json_build_object('name',a.attname,'oid',a.atttypid::bigint) ORDER BY a.attnum)::text
         FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns,
@@ -97,6 +104,7 @@ pub(super) async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, ancho
         return Err(invalid());
     }
     let mut result: Option<Discovery> = None;
+    let mut materialization_catalog = None;
     for row in rows {
         let kind = match text(&row, "view_name")?.as_str() {
             "jobs" => TimescaleJobViewKind::Jobs,
@@ -133,6 +141,11 @@ pub(super) async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, ancho
         };
         let window = TimescaleJobRunWindow { from: text(&row, "window_from")?, until: anchor.clone() };
         let view = decode_view(&row, kind, extension.as_ref())?;
+        if kind == TimescaleJobViewKind::ContinuousAggregates
+            && view.capability.state == TimescaleJobViewState::Available
+        {
+            materialization_catalog = row.text("materialization_catalog");
+        }
         let entry = result.get_or_insert_with(|| Discovery {
             extension: extension.clone(),
             views: Vec::new(),
@@ -156,7 +169,7 @@ pub(super) async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, ancho
     if !result.metadata(None).is_valid() {
         return Err(invalid());
     }
-    Ok(result)
+    Ok((result, materialization_catalog))
 }
 fn decode_view(row: &Row, kind: TimescaleJobViewKind, extension: Option<&NativeIdentity>) -> Result<View> {
     let Some(id) = row.text("view_oid") else {

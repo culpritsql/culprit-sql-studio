@@ -1,4 +1,4 @@
-//! Current public-view configuration is not refresh coverage or a historical job/object binding.
+//! Current aggregate configuration and independently measured materialization state.
 use super::*;
 
 pub const MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS: u32 = 64;
@@ -16,6 +16,50 @@ impl TimescaleRelationLabel {
     }
 }
 
+/// Native exclusive materialization boundary on an untransformed timestamp-with-time-zone axis.
+/// A finite pending range has inclusive endpoints below this boundary.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct TimescaleMaterialization {
+    pub boundary: String,
+    pub pending: Option<TimescaleInvalidation>,
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct TimescaleInvalidation {
+    pub from: String,
+    pub through: String,
+}
+impl TimescaleMaterialization {
+    pub fn from_native_micros(watermark: i64, invalidation: Option<(i64, i64)>) -> Result<Self> {
+        let time = |micros| {
+            DateTime::from_timestamp_micros(micros)
+                .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+                .ok_or_else(invalid)
+        };
+        let pending = match invalidation {
+            Some((from, through)) if from > through => return Err(invalid()),
+            Some((from, through)) if through < watermark => {
+                Some(TimescaleInvalidation { from: time(from)?, through: time(through)? })
+            }
+            // An open-ended range can cover future buckets that have never been materialized.
+            _ => None,
+        };
+        Ok(Self { boundary: time(watermark)?, pending })
+    }
+    fn is_valid(&self) -> bool {
+        let Ok(boundary) = DateTime::parse_from_rfc3339(&self.boundary) else { return false };
+        self.pending.as_ref().is_none_or(|range| {
+            DateTime::parse_from_rfc3339(&range.from)
+                .ok()
+                .zip(DateTime::parse_from_rfc3339(&range.through).ok())
+                .is_some_and(|(from, through)| from <= through && through < boundary)
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -30,12 +74,16 @@ pub struct TimescaleContinuousAggregate {
     pub materialized_only: bool,
     pub compression_enabled: bool,
     pub granular_refresh_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub materialization: Option<TimescaleMaterialization>,
 }
 impl TimescaleContinuousAggregate {
     pub fn is_valid(&self) -> bool {
         self.position > 0
             && self.position <= MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS
             && canonical_time(&self.observed_at).is_ok()
+            && self.materialization.as_ref().is_none_or(TimescaleMaterialization::is_valid)
             && self.view.is_valid()
             && self.source_hypertable.is_valid()
             && self.materialization_hypertable.is_valid()

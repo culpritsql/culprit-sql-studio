@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 pub(super) struct PolicyCatalog<'a> {
     definitions: BTreeMap<(&'a str, &'a str), Option<Definition<'a>>>,
+    aggregates: BTreeMap<(&'a str, &'a str, &'a str), Option<Aggregate<'a>>>,
 }
 
 struct Definition<'a> {
@@ -11,9 +12,15 @@ struct Definition<'a> {
     position: usize,
 }
 
+struct Aggregate<'a> {
+    point: &'a TimescaleContinuousAggregate,
+    position: usize,
+}
+
 impl<'a> PolicyCatalog<'a> {
     pub(super) fn new(originals: &[&'a dyn OriginalProjection]) -> Self {
         let mut definitions = BTreeMap::new();
+        let mut aggregates = BTreeMap::new();
         for &original in originals {
             let SourceObservation::Jobs { snapshot, metadata } = &original.source().observation else { continue };
             if !original.is_read_complete()
@@ -25,11 +32,28 @@ impl<'a> PolicyCatalog<'a> {
             {
                 continue;
             }
+            let aggregates_complete = snapshot
+                .sources
+                .iter()
+                .any(|source| source.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE && source.complete_scope);
             for (position, row) in original.records().iter().enumerate() {
                 let TelemetryRecord::Operational(row) = &row.row().record else { continue };
-                let OperationalFact::TimescaleJobState(state) = &row.fact else { continue };
-                if metadata.accepts(snapshot, row) && state.key().is_ok_and(|key| row.key == key) {
-                    let key = (original.capture_manifest_sha256(), state.job_id.as_str());
+                if !metadata.accepts(snapshot, row) {
+                    continue;
+                }
+                let manifest = original.capture_manifest_sha256();
+                if let OperationalFact::TimescaleContinuousAggregate(point) = &row.fact {
+                    if aggregates_complete && point.key().is_ok_and(|key| row.key == key) {
+                        let key = (manifest, point.view.schema.as_str(), point.view.name.as_str());
+                        aggregates
+                            .entry(key)
+                            .and_modify(|value| *value = None)
+                            .or_insert(Some(Aggregate { point, position }));
+                    }
+                } else if let OperationalFact::TimescaleJobState(state) = &row.fact
+                    && state.key().is_ok_and(|key| row.key == key)
+                {
+                    let key = (manifest, state.job_id.as_str());
                     definitions
                         .entry(key)
                         .and_modify(|value| *value = None)
@@ -37,7 +61,7 @@ impl<'a> PolicyCatalog<'a> {
                 }
             }
         }
-        Self { definitions }
+        Self { definitions, aggregates }
     }
 
     pub(super) fn annotate_failed_run(
@@ -58,6 +82,13 @@ impl<'a> PolicyCatalog<'a> {
             self.definitions.get(&(original.capture_manifest_sha256(), run.job_id.as_str())).and_then(Option::as_ref);
         let current_advice = if let Some(definition) = current {
             definition.attach(original, answer)?;
+            if is_refresh(&definition.state.procedure)
+                && let Some(view) = &definition.state.hypertable
+                && let Some(Some(aggregate)) =
+                    self.aggregates.get(&(original.capture_manifest_sha256(), &view.schema, &view.name))
+            {
+                aggregate.attach_pending(original, answer)?;
+            }
             policy(&definition.state.procedure)
                 .map(|advice| t!("incident.timescale.policy.current_advice", advice = advice))
         } else {
@@ -66,6 +97,33 @@ impl<'a> PolicyCatalog<'a> {
         if let Some(advice) = historical_advice.or(current_advice) {
             answer.action = Some(advice);
         }
+        Ok(())
+    }
+}
+
+impl Aggregate<'_> {
+    fn attach_pending(&self, original: &dyn OriginalProjection, answer: &mut Explanation) -> Result<()> {
+        let Some(state) = &self.point.materialization else { return Ok(()) };
+        let Some(range) = &state.pending else { return Ok(()) };
+        append_paragraph(
+            &mut answer.mechanism,
+            Some(t!(
+                "incident.timescale.policy.pending_range",
+                schema = &self.point.view.schema,
+                view = &self.point.view.name,
+                observed = &self.point.observed_at,
+                from = &range.from,
+                through = &range.through,
+                boundary = &state.boundary
+            )),
+        );
+        let reference = original.reference(self.position)?;
+        answer.context_evidence.push(IncidentHistoryEvidence {
+            label: t!("view.jobs.continuous_aggregates.pending"),
+            capture: reference.capture_ref(),
+            reference: Some(reference),
+            availability: t!("incident.timescale.policy.range_evidence"),
+        });
         Ok(())
     }
 }
@@ -113,8 +171,16 @@ fn qualified(procedure: &TimescaleJobProcedure) -> String {
     format!("{}.{}", procedure.schema, procedure.name)
 }
 
+fn is_refresh(procedure: &TimescaleJobProcedure) -> bool {
+    extension_policy(procedure) && procedure.name == "policy_refresh_continuous_aggregate"
+}
+
+fn extension_policy(procedure: &TimescaleJobProcedure) -> bool {
+    matches!(procedure.schema.as_str(), "_timescaledb_functions" | "_timescaledb_internal")
+}
+
 fn policy(procedure: &TimescaleJobProcedure) -> Option<String> {
-    if !matches!(procedure.schema.as_str(), "_timescaledb_functions" | "_timescaledb_internal") {
+    if !extension_policy(procedure) {
         return None;
     }
     Some(match procedure.name.as_str() {

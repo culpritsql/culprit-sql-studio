@@ -24,6 +24,7 @@ fn continuous_aggregate_sharing_withholds_paths_and_owner_but_preserves_logical_
         owner: "JOBS-REDACTION-PRIVATE-owner".into(),
         materialized_only: false,
         compression_enabled: true,
+        materialization: None,
         granular_refresh_enabled: None,
     };
     native.observations.push(OperationalObservation {

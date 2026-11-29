@@ -67,8 +67,15 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
         }
         JobsCase::AggregateConfiguration => rows.push(aggregate()),
         JobsCase::AggregateNameMatchesCurrentJob => {
-            let aggregate = aggregate();
-            let OperationalFact::TimescaleContinuousAggregate(point) = &aggregate.fact else { unreachable!() };
+            let mut aggregate = aggregate();
+            let OperationalFact::TimescaleContinuousAggregate(point) = &mut aggregate.fact else { unreachable!() };
+            point.materialization = Some(TimescaleMaterialization {
+                boundary: "2026-11-15T10:00:00Z".into(),
+                pending: Some(TimescaleInvalidation {
+                    from: "2026-11-14T01:00:00Z".into(),
+                    through: "2026-11-14T01:59:59Z".into(),
+                }),
+            });
             let mut current_job = state(1);
             let OperationalFact::TimescaleJobState(job) = &mut current_job.fact else { unreachable!() };
             job.hypertable =
@@ -256,6 +263,7 @@ fn aggregate() -> OperationalObservation {
         owner: "native-aggregate-owner".into(),
         materialized_only: false,
         compression_enabled: true,
+        materialization: None,
         granular_refresh_enabled: None,
     };
     OperationalObservation {

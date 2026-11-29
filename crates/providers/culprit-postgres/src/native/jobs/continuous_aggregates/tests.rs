@@ -167,3 +167,76 @@ async fn extension_or_view_replacement_discards_provisional_configuration_and_ze
     io.replies[6] = Ok(changed);
     assert_eq!(CollectionStop::from_error(&captured(&mut io).await.unwrap_err()), CollectionStop::SourceChanged);
 }
+
+#[tokio::test]
+async fn a_qualified_materialization_read_preserves_the_finite_pending_range_but_drops_a_changed_catalog() {
+    let recorded = || {
+        Row::from_fields([
+            ("watermark".to_owned(), Some("1762000000000000".to_owned())),
+            ("lowest_modified_value".to_owned(), Some("1761900000000000".to_owned())),
+            ("greatest_modified_value".to_owned(), Some("1761903599999999".to_owned())),
+        ])
+    };
+    let native = recorded();
+    let config = aggregate(None);
+    let fields = [
+        "observed_at",
+        "hypertable_schema",
+        "hypertable_name",
+        "view_schema",
+        "view_name",
+        "view_owner",
+        "materialized_only",
+        "compression_enabled",
+        "materialization_hypertable_schema",
+        "materialization_hypertable_name",
+        "granular_refresh_enabled",
+        "watermark",
+        "lowest_modified_value",
+        "greatest_modified_value",
+    ];
+    let data = Row::from_fields(fields.iter().map(|key| (key.to_string(), config.text(key).or(native.text(key)))));
+    for stable in [true, false] {
+        let mut io = reader_with_aggregates(vec![data.clone()], false);
+        for index in [1, 6] {
+            let cat = io.replies[index].as_mut().unwrap();
+            cat[4] = replace(&cat[4], "materialization_catalog", (stable || index == 1).then_some("18001.1"));
+        }
+        let snapshot = captured(&mut io).await.unwrap();
+        let OperationalFact::TimescaleContinuousAggregate(point) = &snapshot.observations[2].fact else { panic!() };
+        assert_eq!(io.calls.len(), 7);
+        assert!(io.calls[4].contains("ORDER BY i.lowest_modified_value LIMIT 1"));
+        assert_eq!(point.materialization.is_some(), stable);
+        if stable {
+            let state = point.materialization.as_ref().unwrap();
+            let pending = state.pending.as_ref().unwrap();
+            assert!(pending.from < pending.through && pending.through < state.boundary);
+        }
+    }
+}
+
+#[test]
+fn an_open_invalidation_or_missing_watermark_does_not_claim_a_changed_historical_bucket() {
+    let open = row(&[
+        ("watermark", Some("1762000000000000")),
+        ("lowest_modified_value", Some("1761900000000000")),
+        ("greatest_modified_value", Some("9223372036854775807")),
+    ]);
+    assert!(materialization(&open).unwrap().unwrap().pending.is_none());
+    assert!(materialization(&aggregate(None)).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn losing_optional_catalog_access_retries_only_the_public_configuration() {
+    let mut io = reader_with_aggregates(vec![aggregate(None)], false);
+    let catalog = io.replies[1].as_mut().unwrap();
+    catalog[4] = replace(&catalog[4], "materialization_catalog", Some("18001.1"));
+    io.replies.insert(4, Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "catalog permission changed")));
+    let snapshot = captured(&mut io).await.unwrap();
+    assert!(io.calls[4].contains("continuous_aggs_watermark"));
+    assert!(!io.calls[5].contains("continuous_aggs_watermark"));
+    assert_eq!(io.calls.len(), 8);
+    let OperationalFact::TimescaleContinuousAggregate(aggregate) = &snapshot.observations[2].fact else { panic!() };
+    assert_eq!(aggregate.view.name, "hourly readings");
+    assert!(aggregate.materialization.is_none());
+}

@@ -83,8 +83,8 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
         assert_eq!(
             descriptor.version,
             match registration.route {
-                Route::Activity => 4,
-                Route::Jobs | Route::Snapshot(Recipe::Statements) => 3,
+                Route::Activity | Route::Jobs => 4,
+                Route::Snapshot(Recipe::Statements) => 3,
                 Route::Blocking => 5,
                 Route::MaintenanceProgress
                 | Route::TransactionMetadata
@@ -186,7 +186,7 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget, crate::native::jobs::bounded_budget(&maximum));
             assert_eq!(registration.descriptor().purpose, RecipePurpose::Investigation);
             assert_eq!(bounded.budget.max_snapshot_rows, MAX_TIMESCALE_JOB_OBSERVATIONS as u32);
-            assert_eq!(bounded.budget.max_queries, 8);
+            assert_eq!(bounded.budget.max_queries, 9);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::CurrentRequestWork) {

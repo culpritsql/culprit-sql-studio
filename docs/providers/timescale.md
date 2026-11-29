@@ -54,10 +54,14 @@ Opt into TimescaleDB background-job and continuous-aggregate diagnostics during 
 |---|---|
 | `timescaledb_information.jobs` & `job_stats` | Schedules, current state, total runs and exact failure counters (up to 256 job rows) |
 | `job_history` & `job_errors` | Recent retained outcomes and error codes when installed on the server version (up to 256 run rows) |
-| `continuous_aggregates` | View/source/materialization names plus `materialized_only`, compression and granular-refresh flags (up to 64 rows; [catalog reference](https://www.tigerdata.com/docs/reference/timescaledb/informational-views/continuous_aggregates)) |
+| `continuous_aggregates` | View/source/materialization names, query mode, compression and granular-refresh flags (up to 64 rows; [catalog reference](https://www.tigerdata.com/docs/reference/timescaledb/informational-views/continuous_aggregates)) |
 
 - **Strict read budget**: Capped at 512 total rows across all views inside a 1-second statement timeout and 5-second total deadline. Culprit probes column availability before querying and never reads view SQL definitions, watermark functions or user rows.
 - **Offline inspection**: View captured job health in Studio under **Health**, on the CLI via `--analysis jobs`, or through MCP's `waits` summary. Configuration flags describe current catalog settings—not refresh lag or worker ownership.
+
+When the role can read the extension’s materialization catalogs, Health also shows the stored boundary for views on an untransformed `timestamptz` time axis. For each selected view, a bounded index lookup can return one finite historical range that TimescaleDB marked for refresh. The boundary is exclusive. Its age alone cannot establish stale results. Integer clocks, custom partition functions, unbounded invalidations and missing permissions leave the corresponding evidence unavailable.
+
+A failed refresh policy links the range for its current, schema-qualified view when the same capture contains both original records. Studio and warehouse replay show the catalog observation time separately from the failed run.
 
 ## Schema and indexes
 

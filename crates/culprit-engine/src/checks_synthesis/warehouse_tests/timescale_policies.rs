@@ -20,6 +20,13 @@ async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> expla
         snapshot.records += 1;
         snapshot.sources.iter_mut().find(|source| source.source == TIMESCALE_JOBS_SOURCE).unwrap().records += 1;
     }
+    archived_explanation(source, records).await
+}
+
+async fn archived_explanation(
+    source: CollectionDescription,
+    records: Vec<TelemetryRecord>,
+) -> explanations::Explanation {
     let fixture =
         ReadOnlyFixture::capture_at(source, records, 300, "2026-11-15T12:00:00Z", "2026-11-15T12:00:02Z").await;
     let warehouse = Warehouse::open(fixture, false).await;
@@ -43,7 +50,7 @@ async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> expla
         let reference = evidence.reference.as_ref().unwrap();
         let (resolved, position) = incidents::resolve(originals, reference).unwrap().unwrap();
         assert!(matches!(&resolved.records()[position].row().record,
-            TelemetryRecord::Operational(row) if matches!(row.fact,OperationalFact::TimescaleJobState(_))));
+            TelemetryRecord::Operational(row) if matches!(row.fact,OperationalFact::TimescaleJobState(_) | OperationalFact::TimescaleContinuousAggregate(_))));
     }
     assert_eq!(warehouse.work(), work);
     result
@@ -70,5 +77,28 @@ async fn custom_names_and_partial_or_ambiguous_current_definitions_never_select_
         let explanation = policy_incident(case, schema, duplicate).await;
         assert!(!explanation.action.unwrap().contains("retention cutoff"));
         assert_eq!(explanation.context_evidence.len(), usize::from(current));
+    }
+}
+
+#[tokio::test]
+async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_receipt() {
+    for matches_target in [true, false] {
+        let (source, mut records) = jobs_evidence(JobsCase::AggregateNameMatchesCurrentJob);
+        for entry in &mut records {
+            let TelemetryRecord::Operational(row) = entry else { unreachable!() };
+            if let OperationalFact::TimescaleJobState(state) = &mut row.fact {
+                state.procedure = TimescaleJobProcedure {
+                    schema: "_timescaledb_functions".into(),
+                    name: "policy_refresh_continuous_aggregate".into(),
+                };
+                if !matches_target {
+                    state.hypertable.as_mut().unwrap().schema = "other".into();
+                }
+                row.key = state.key().unwrap();
+            }
+        }
+        let answer = archived_explanation(source, records).await;
+        assert_eq!(answer.context_evidence.len(), if matches_target { 2 } else { 1 });
+        assert_eq!(answer.mechanism.unwrap().contains("2026-11-14T01:59:59Z"), matches_target);
     }
 }

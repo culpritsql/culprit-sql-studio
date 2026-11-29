@@ -10,6 +10,7 @@ fn point() -> TimescaleContinuousAggregate {
         owner: "native-owner".into(),
         materialized_only: false,
         compression_enabled: true,
+        materialization: None,
         granular_refresh_enabled: None,
     }
 }

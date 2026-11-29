@@ -11,6 +11,7 @@ fn configured() -> TimescaleJobsSnapshot {
         owner: "current-aggregate-owner".into(),
         materialized_only: false,
         compression_enabled: true,
+        materialization: None,
         granular_refresh_enabled: None,
     };
     read.observations.push(OperationalObservation {

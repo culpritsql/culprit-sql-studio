@@ -15,7 +15,9 @@ use discovery::Discovery;
 
 pub(crate) const MAX_JOB_STATE_ROWS: u32 = 256;
 pub(crate) const MAX_JOB_RUN_ROWS: u32 = 256;
-const MAX_JOBS_QUERIES: u32 = 8;
+// Eight native statements suffice normally. Reserve the ninth for public configuration if
+// privileges on the optional materialization tables change after discovery.
+const MAX_JOBS_QUERIES: u32 = 9;
 const MAX_JOBS_PAGE_BYTES: u32 = 512 * 1024;
 const MAX_JOBS_BYTES: u32 = 4 * 1024 * 1024;
 const MAX_JOBS_PAGE_ROWS: u32 = 64;
@@ -44,7 +46,7 @@ pub(crate) async fn capture<R: NativeRead>(
 ) -> Result<TimescaleJobsSnapshot> {
     budget.validate()?;
     let before = metadata::activity(reader, host, port).await?;
-    let catalog = discovery::read(reader, &before.database_oid, &before.at).await?;
+    let (catalog, materialization_catalog) = discovery::read(reader, &before.database_oid, &before.at).await?;
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     let state_limit = budget.max_snapshot_rows.min(MAX_JOB_STATE_ROWS);
@@ -54,14 +56,31 @@ pub(crate) async fn capture<R: NativeRead>(
     sources.push(read_runs(reader, &catalog, remaining, &mut observations).await?);
     let remaining =
         budget.max_snapshot_rows.saturating_sub(observations.len() as u32).min(MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS);
-    sources.push(continuous_aggregates::read(reader, &catalog, remaining, &mut observations).await?);
+    sources.push(
+        continuous_aggregates::read(
+            reader,
+            &catalog,
+            remaining,
+            &mut observations,
+            materialization_catalog.is_some() && budget.max_queries >= MAX_JOBS_QUERIES,
+        )
+        .await?,
+    );
     let after = metadata::activity(reader, host, port).await?;
     if !before.same_activity_source(&after) || before.full_visibility != after.full_visibility {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let final_catalog = discovery::read(reader, &before.database_oid, &before.at).await?;
+    let (final_catalog, final_materialization_catalog) =
+        discovery::read(reader, &before.database_oid, &before.at).await?;
     if catalog != final_catalog {
         return Err(CollectionStop::SourceChanged.error());
+    }
+    if materialization_catalog != final_materialization_catalog {
+        for observation in &mut observations {
+            if let OperationalFact::TimescaleContinuousAggregate(point) = &mut observation.fact {
+                point.materialization = None;
+            }
+        }
     }
     let database_writable = Some(before.writable_role());
     let snapshot = TimescaleJobsSnapshot {
