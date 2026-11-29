@@ -14,7 +14,7 @@ mod journal;
 mod points;
 use context::{ContextPlan, decode_plan, encode_plan};
 pub(super) use journal::{SCHEMA, archived, before_remove, charged_bytes, committed, reserve_allowance};
-pub(super) use points::pin_replication_history;
+pub(super) use points::pin_diagnostic_history;
 
 impl Outbox {
     /// Install the host's pure analyzer before its first source reservation. The durable policy and pending

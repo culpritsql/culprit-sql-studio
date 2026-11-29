@@ -2,6 +2,7 @@
 use super::*;
 use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
+mod postgres_errors;
 mod replication;
 mod selection;
 
@@ -210,13 +211,16 @@ fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
 }
 
 /// Freeze predecessors before a later collection or retention pass can change the candidate roster.
-pub(in crate::outbox) fn pin_replication_history(
+pub(in crate::outbox) fn pin_diagnostic_history(
     tx: &Transaction<'_>,
     capture: &DiagnosticCaptureRef,
     source: &CollectionDescription,
     from: &str,
     until: &str,
 ) -> Result<()> {
+    if postgres_error_history_source(source) {
+        return postgres_errors::pin_and_retain(tx, capture, source, from, until);
+    }
     let Some(context) = replication_trend_context(source) else { return Ok(()) };
     let selection = replication::select(tx, source, capture, &context)?;
     for hint in selection.hints {

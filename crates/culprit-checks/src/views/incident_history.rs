@@ -179,6 +179,9 @@ fn evidence_links(
         link(t!("view.incident_history.evidence.first"), &episode.first, &availability),
         link(t!("view.incident_history.evidence.latest"), &episode.latest, &availability),
     ];
+    if let Some(interval) = episode.signal.postgres_error_interval() {
+        evidence.push(link(t!("incident.trend.evidence.baseline"), &interval.before.reference, &availability));
+    }
     if let Some(trigger) = episode.signal.replication_pressure() {
         evidence.push(link(t!("incident.trend.evidence.baseline"), &trigger.baseline.reference, &availability));
         evidence.push(link(t!("incident.trend.evidence.increase"), &trigger.increase.reference, &availability));

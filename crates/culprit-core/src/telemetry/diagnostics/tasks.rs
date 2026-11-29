@@ -26,9 +26,22 @@ impl DiagnosticSignal {
             Self::PageTaskWait { parent, page, .. } => (Some(parent.as_ref()), Some(page.as_ref())),
             _ => (None, None),
         };
-        parent.into_iter().chain(page).chain(
-            self.replication_pressure().into_iter().flat_map(|trigger| trigger.points().map(|point| &point.reference)),
-        )
+        parent
+            .into_iter()
+            .chain(page)
+            .chain(self.postgres_error_interval().map(|interval| &interval.before.reference))
+            .chain(
+                self.replication_pressure()
+                    .into_iter()
+                    .flat_map(|trigger| trigger.points().map(|point| &point.reference)),
+            )
+    }
+
+    pub fn postgres_error_interval(&self) -> Option<&PostgresErrorInterval> {
+        match self {
+            Self::OriginalObservation { condition, .. } => condition.postgres_error_interval(),
+            _ => None,
+        }
     }
 
     pub fn replication_pressure(&self) -> Option<&ReplicationPressureTrigger> {

@@ -1,0 +1,154 @@
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CounterOwner {
+    row: NativeIdentity,
+    member: String,
+    subject: String,
+    reset_at: String,
+    error: PostgresReplicationError,
+}
+
+impl CounterOwner {
+    fn matches_interval(&self, interval: &PostgresErrorInterval) -> bool {
+        self.error == interval.error
+            && self.member == interval.member
+            && self.reset_at == interval.reset_at
+            && self.subject == interval.subject
+    }
+
+    fn reading(
+        source: &CollectionDescription,
+        row: &DiagnosticOriginalRow<'_>,
+        error: PostgresReplicationError,
+    ) -> Option<(Self, PostgresErrorReading)> {
+        let TelemetryRecord::Operational(observation) = row.record else { return None };
+        let OperationalFact::CounterSet(set) = &observation.fact else { return None };
+        let header = source.observation.snapshot()?;
+        let native = error.native_source();
+        let database = source.target.database()?;
+        if observation.source != native
+            || set.identity.id != native
+            || set.scope != crate::MeasurementScope::Database
+            || observation.key != set.key().ok()?
+            || !positive_id(set.identity.qualifiers.get("dbid")?)
+            || !header.sources.iter().any(|coverage| {
+                coverage.source == native
+                    && coverage.complete_scope
+                    && coverage.state == crate::SourceState::Collected
+                    && coverage.stopped.is_none()
+                    && coverage.error_code.is_none()
+            })
+        {
+            return None;
+        }
+        let at = set.properties.get("counter_observed_at")?;
+        let boot = set.identity.qualifiers.get("postmaster_started_at")?;
+        let member = set.properties.get("counter_member")?;
+        if !ObservationBounds::new(&header.observed_from, &header.observed_until)?.contains(at)
+            || ObservationBounds::new(boot, at).is_none()
+            || !valid_digest(member)
+        {
+            return None;
+        }
+        let role = set.properties.get("in_recovery")?.as_str();
+        let subject = match error {
+            PostgresReplicationError::Recovery { .. }
+                if role == "true" && set.properties.get("datname")? == &database.database =>
+            {
+                &database.database
+            }
+            PostgresReplicationError::Apply | PostgresReplicationError::InitialSync
+                if role == "false" && positive_id(set.identity.qualifiers.get("subid")?) =>
+            {
+                set.properties.get("subname")?
+            }
+            _ => return None,
+        };
+        let counter = set.counters.iter().find(|sample| {
+            sample.key == error.native_counter()
+                && sample.native_name == sample.key
+                && sample.native_object == native
+                && sample.native_instance.is_none()
+                && sample.native_type.is_none()
+                && sample.scope == set.scope
+                && sample.unit == CounterUnit::Count
+                && sample.nature == CounterNature::Cumulative
+        })?;
+        let crate::ResetMarker::At(reset_at) = &counter.reset else { return None };
+        let MeasurementValue::Integer(value) = &counter.value else { return None };
+        let owner = Self {
+            row: set.identity.clone(),
+            member: member.clone(),
+            subject: subject.clone(),
+            reset_at: reset_at.clone(),
+            error,
+        };
+        Some((
+            owner,
+            PostgresErrorReading { reference: row.reference.clone(), observed_at: at.clone(), value: value.clone() },
+        ))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PostgresErrorFrame {
+    source: CollectionDescription,
+    readings: std::collections::BTreeMap<CounterOwner, PostgresErrorReading>,
+}
+
+impl PostgresErrorFrame {
+    pub(crate) fn from_verified(
+        source: &CollectionDescription,
+        rows: &[DiagnosticOriginalRow<'_>],
+    ) -> Result<Option<Self>> {
+        if !postgres_error_history_source(source) {
+            return Ok(None);
+        }
+        let mut readings = std::collections::BTreeMap::new();
+        for row in rows {
+            for error in PostgresReplicationError::counters() {
+                if let Some((owner, reading)) = CounterOwner::reading(source, row, error)
+                    && readings.insert(owner, reading).is_some()
+                {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
+            }
+        }
+        Ok(Some(Self { source: source.clone(), readings }))
+    }
+
+    pub fn changes_since(&self, before: &Self) -> Result<Vec<PostgresErrorInterval>> {
+        if postgres_error_predecessor(&self.source, [(0, &before.source)])? != Some(0) {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .readings
+            .iter()
+            .filter_map(|(owner, after)| {
+                let interval = PostgresErrorInterval {
+                    error: owner.error,
+                    member: owner.member.clone(),
+                    subject: owner.subject.clone(),
+                    reset_at: owner.reset_at.clone(),
+                    before: before.readings.get(owner)?.clone(),
+                    after: after.clone(),
+                };
+                interval.increase().map(|_| interval)
+            })
+            .collect())
+    }
+
+    pub(in crate::telemetry) fn contains_after(&self, interval: &PostgresErrorInterval) -> bool {
+        self.readings.iter().any(|(owner, reading)| owner.matches_interval(interval) && reading == &interval.after)
+    }
+}
+
+impl PostgresErrorInterval {
+    pub(in crate::telemetry) fn matches_after(&self, source: &CollectionDescription, record: &TelemetryRecord) -> bool {
+        let row = DiagnosticOriginalRow { reference: &self.after.reference, record };
+        postgres_error_history_source(source)
+            && CounterOwner::reading(source, &row, self.error)
+                .is_some_and(|(owner, reading)| owner.matches_interval(self) && reading == self.after)
+    }
+}

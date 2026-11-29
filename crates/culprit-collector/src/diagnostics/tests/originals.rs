@@ -5,20 +5,23 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_read::cancellation::CollectionCancellation;
 
-fn observe(
-    source: &CollectionDescription,
-    rows: &[TelemetryRecord],
-    previous: Option<&DiagnosticCheckpoint>,
-    id: &str,
-) -> DiagnosticObservationUpdate {
-    let capture = CaptureIdentity {
+fn original_capture(id: &str) -> CaptureIdentity {
+    CaptureIdentity {
         observation_id: id.into(),
         revision: Some(CaptureRevision {
             outbox_id: "original-source-observer".into(),
             owner_epoch: "1".into(),
             sequence: "1".into(),
         }),
-    };
+    }
+}
+fn observe(
+    source: &CollectionDescription,
+    rows: &[TelemetryRecord],
+    previous: Option<&DiagnosticCheckpoint>,
+    id: &str,
+) -> DiagnosticObservationUpdate {
+    let capture = original_capture(id);
     let manifest = digest(id.as_bytes());
     let exports =
         rows.iter().map(|record| ExportedRecord::new(source, &capture, record.clone()).unwrap()).collect::<Vec<_>>();

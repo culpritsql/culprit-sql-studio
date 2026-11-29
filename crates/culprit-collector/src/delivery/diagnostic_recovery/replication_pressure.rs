@@ -9,16 +9,7 @@ pub(super) async fn authenticate_opening(
 ) -> Result<()> {
     let mut ids = Vec::with_capacity(3);
     for point in trigger.points() {
-        let parent = point.reference.capture_ref();
-        let id = range_id_for(&manifest.contract, &parent.capture)?;
-        if !originals.contains_key(&id) {
-            let capture = store.load(&id).await?;
-            if capture_reference(&capture)? != parent {
-                return Err(invalid());
-            }
-            original_source_evidence(store, &capture, originals).await?;
-        }
-        ids.push(id);
+        ids.push(original_participant_id(store, manifest, &point.reference, originals).await?);
     }
     let frame = |index: usize| {
         originals.get(&ids[index]).and_then(DiagnosticOriginalEvidence::replication_frame).ok_or_else(invalid)

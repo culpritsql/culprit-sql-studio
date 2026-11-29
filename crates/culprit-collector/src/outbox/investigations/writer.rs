@@ -237,7 +237,8 @@ impl Files {
         let original_source = if diagnostic_original_source_kind(&current.source).is_some() {
             Some(
                 DiagnosticOriginalEvidence::new(&current.source, &current.parent, &original_rows)?
-                    .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?,
+                    .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
+                    .with_postgres_error_history(current.postgres_error_predecessor.as_ref())?,
             )
         } else {
             None

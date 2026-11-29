@@ -19,7 +19,7 @@ pub(in crate::outbox) fn prepare_commit(
         tx.execute("INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,acknowledged,restored_json,charged_bytes,lineage_json) VALUES(?1,?2,?3,?4,?5,0,NULL,?6,?7)",
             params![capture.identity.observation_id, DIAGNOSTIC_CONTROLLER_VERSION, parent_json, source_json, capture.connection, super::super::journal::bytes_to_sql(charge)?, investigation]).map_err(storage)?;
         pin(tx, &format!("input:{}", capture.identity.observation_id), &capture.identity.observation_id)?;
-        super::super::automatic_synthesis::pin_replication_history(
+        super::super::automatic_synthesis::pin_diagnostic_history(
             tx,
             &parent,
             source,

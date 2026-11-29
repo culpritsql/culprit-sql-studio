@@ -14,6 +14,9 @@ pub use source::ProviderIncidentSource;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum ProviderIncident {
+    PostgresReplicationErrors {
+        interval: Box<PostgresErrorInterval>,
+    },
     ReplicationPressure {
         trigger: Box<ReplicationPressureTrigger>,
     },
@@ -68,7 +71,9 @@ impl ProviderIncident {
         match self {
             Self::SequenceBoundary { .. } => ProviderIncidentSource::PostgresSequences,
             Self::AutoIncrementBoundary { .. } => ProviderIncidentSource::MysqlAllocators,
-            Self::ChecksumFailure { .. } => ProviderIncidentSource::PostgresDatabase,
+            Self::ChecksumFailure { .. } | Self::PostgresReplicationErrors { .. } => {
+                ProviderIncidentSource::PostgresDatabase
+            }
             Self::ArchiveFailure { .. } => ProviderIncidentSource::PostgresArchiver,
             Self::Replication { problem } => problem.source(),
             Self::ReplicationPressure { trigger } => trigger.gauge.incident_source(),
@@ -86,6 +91,7 @@ impl ProviderIncident {
             Self::SequenceBoundary { sequence } => valid_key(sequence),
             Self::AutoIncrementBoundary { column } => valid_key(column),
             Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
+            Self::PostgresReplicationErrors { interval } => interval.increase().is_some(),
             Self::ArchiveFailure { at, wal } => canonical_time(at).is_ok() && valid_key(wal),
             Self::Replication { problem } => problem.valid(),
             Self::ReplicationPressure { trigger } => trigger.is_valid(),
@@ -124,6 +130,7 @@ impl ProviderIncident {
                 Self::SequenceBoundary { .. } => "pg_sequences",
                 Self::AutoIncrementBoundary { .. } => "information_schema.tables",
                 Self::ChecksumFailure { .. } => "pg_stat_database",
+                Self::PostgresReplicationErrors { interval } => interval.error.native_source(),
                 Self::ArchiveFailure { .. } => "pg_stat_archiver",
                 Self::Replication { .. } | Self::ReplicationPressure { .. } => return false,
                 Self::YsqlTermination { .. } => "yb_terminated_queries",

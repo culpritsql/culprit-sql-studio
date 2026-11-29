@@ -110,6 +110,12 @@ pub enum DiagnosticOriginalCondition {
     },
 }
 impl DiagnosticOriginalCondition {
+    pub fn postgres_error_interval(&self) -> Option<&PostgresErrorInterval> {
+        match self {
+            Self::Provider { incident: ProviderIncident::PostgresReplicationErrors { interval } } => Some(interval),
+            _ => None,
+        }
+    }
     pub fn replication_pressure(&self) -> Option<&ReplicationPressureTrigger> {
         match self {
             Self::Provider { incident: ProviderIncident::ReplicationPressure { trigger } } => Some(trigger),
@@ -425,7 +431,9 @@ impl DiagnosticEpisode {
             return Err(invalid());
         }
         match &self.signal {
-            DiagnosticSignal::OriginalObservation { .. } if self.signal.is_capture_point() => {
+            DiagnosticSignal::OriginalObservation { condition, .. }
+                if self.signal.is_capture_point() && condition.postgres_error_interval().is_none() =>
+            {
                 self.scope.original_group_key(&self.signal).map(Some)
             }
             _ => Ok(None),
@@ -435,6 +443,11 @@ impl DiagnosticEpisode {
         let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal else {
             return true;
         };
+        if let Some(interval) = condition.postgres_error_interval()
+            && (self.first != interval.after.reference || self.latest != self.first || self.peak.is_some())
+        {
+            return false;
+        }
         if let Some(trigger) = condition.replication_pressure()
             && (self.first != trigger.confirmation.reference || self.peak.is_some())
         {
@@ -512,9 +525,13 @@ impl DiagnosticEpisode {
         condition.accepts_identity(&row.native_identity())
             && (condition.groups_originals() || native_key == &row.native_identity())
             && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.key().ok() == self.scope.key().ok())
-            && match condition.replication_pressure() {
-                Some(trigger) => trigger.persists(source, row),
-                None => DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition),
+            && if let Some(interval) = condition.postgres_error_interval() {
+                interval.matches_after(source, row)
+            } else {
+                match condition.replication_pressure() {
+                    Some(trigger) => trigger.persists(source, row),
+                    None => DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition),
+                }
             }
     }
 }

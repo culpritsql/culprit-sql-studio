@@ -53,6 +53,15 @@ pub(super) struct DiagnosticReferenceRows {
     pub(super) rows: Vec<DiagnosticInputRow>,
 }
 
+impl DiagnosticReferenceRows {
+    fn original_rows(&self) -> Vec<DiagnosticOriginalRow<'_>> {
+        self.rows
+            .iter()
+            .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 std::thread_local! { static REFERENCE_BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
@@ -145,7 +154,11 @@ impl Files {
         Ok(input)
     }
 
-    fn replication_predecessors(&mut self, parent: &DiagnosticCaptureRef) -> Result<Vec<ReplicationPressureFrame>> {
+    fn pinned_predecessors(
+        &mut self,
+        parent: &DiagnosticCaptureRef,
+        max_count: u32,
+    ) -> Result<Vec<DiagnosticReferenceRows>> {
         let ids = {
             let mut query = self.journal.conn.prepare(
                 "SELECT observation_id FROM diagnostic_pins WHERE owner=?1 AND observation_id<>?2 ORDER BY observation_id LIMIT ?3"
@@ -155,7 +168,7 @@ impl Files {
                     params![
                         format!("input:{}", parent.capture.observation_id),
                         parent.capture.observation_id,
-                        REPLICATION_PRESSURE_CAPTURE_COUNT
+                        max_count + 1
                     ],
                     |row| row.get::<_, String>(0),
                 )
@@ -163,22 +176,33 @@ impl Files {
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(storage)?
         };
-        if ids.len() >= REPLICATION_PRESSURE_CAPTURE_COUNT as usize {
+        if ids.len() > max_count as usize {
             return Err(integrity());
         }
-        ids.iter()
-            .map(|id| {
-                let original = self.diagnostic_reference_rows(id)?;
-                let rows = original
-                    .rows
-                    .iter()
-                    .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-                    .collect::<Vec<_>>();
-                ReplicationPressureFrame::from_rows(&original.source, &original.parent, &rows)?.ok_or_else(integrity)
+        ids.iter().map(|id| self.diagnostic_reference_rows(id)).collect()
+    }
+
+    fn replication_predecessors(&mut self, parent: &DiagnosticCaptureRef) -> Result<Vec<ReplicationPressureFrame>> {
+        self.pinned_predecessors(parent, REPLICATION_PRESSURE_CAPTURE_COUNT - 1)?
+            .into_iter()
+            .map(|original| {
+                ReplicationPressureFrame::from_rows(&original.source, &original.parent, &original.original_rows())?
+                    .ok_or_else(integrity)
             })
             .collect()
     }
 
+    fn postgres_error_predecessor(&mut self, parent: &DiagnosticCaptureRef) -> Result<Option<PostgresErrorFrame>> {
+        self.pinned_predecessors(parent, 1)?
+            .into_iter()
+            .next()
+            .map(|original| {
+                let evidence =
+                    DiagnosticOriginalEvidence::new(&original.source, &original.parent, &original.original_rows())?;
+                evidence.postgres_error_frame().cloned().ok_or_else(integrity)
+            })
+            .transpose()
+    }
     pub(super) fn diagnostic_input_base(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
         self.diagnostic_input_base_with_rows(id, controller_version, None)
     }
@@ -259,6 +283,11 @@ impl Files {
         Ok(DiagnosticInput {
             original_history,
             historical_episodes: vec![],
+            postgres_error_predecessor: if postgres_error_history_source(&source) {
+                self.postgres_error_predecessor(&parent)?
+            } else {
+                None
+            },
             replication_predecessors: if replication_trend_context(&source).is_some() {
                 self.replication_predecessors(&parent)?
             } else {

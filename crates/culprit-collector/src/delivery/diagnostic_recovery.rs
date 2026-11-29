@@ -528,6 +528,24 @@ async fn original_source_evidence<'a>(
     originals.get(&manifest.range_id).ok_or_else(invalid)
 }
 
+async fn original_participant_id(
+    store: &dyn RecoveryRead,
+    manifest: &RangeManifest,
+    reference: &DiagnosticEvidenceRef,
+    originals: &mut BTreeMap<String, DiagnosticOriginalEvidence>,
+) -> Result<String> {
+    let parent = reference.capture_ref();
+    let id = range_id_for(&manifest.contract, &parent.capture)?;
+    if !originals.contains_key(&id) {
+        let captured = store.load(&id).await?;
+        if capture_reference(&captured)? != parent {
+            return Err(invalid());
+        }
+        original_source_evidence(store, &captured, originals).await?;
+    }
+    Ok(id)
+}
+
 async fn authenticate_report_participants(
     store: &dyn RecoveryRead,
     manifest: &RangeManifest,
@@ -538,6 +556,16 @@ async fn authenticate_report_participants(
     if matches!(report, DiagnosticReport::OriginalObservation { .. }) {
         if let Some(trigger) = episode.signal.replication_pressure() {
             replication_pressure::authenticate_opening(store, manifest, trigger, originals).await?;
+        }
+        if let Some(interval) = episode.signal.postgres_error_interval() {
+            let earlier = original_participant_id(store, manifest, &interval.before.reference, originals).await?;
+            let later = original_participant_id(store, manifest, &interval.after.reference, originals).await?;
+            let frame = |key: &str| {
+                originals.get(key).and_then(DiagnosticOriginalEvidence::postgres_error_frame).ok_or_else(invalid)
+            };
+            if !frame(&later)?.changes_since(frame(&earlier)?)?.contains(interval) {
+                return Err(invalid());
+            }
         }
         let original = original_source_evidence(store, manifest, originals).await?;
         return original.matches_episode(episode).then_some(()).ok_or_else(invalid);
