@@ -40,19 +40,7 @@ impl DiagnosticOriginalEvidence {
         if source.observation.snapshot().is_some_and(|snapshot| rows.len() != snapshot.records as usize) {
             return Err(invalid());
         }
-        let refused = ActivityEvidence::observed_session_generation_refusals(rows.iter().filter_map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(task), .. }) =
-                row.record
-            else {
-                return None;
-            };
-            task.request.as_ref()
-        }))?;
-        let inserts =
-            ClickHouseInsertFailures::from_capture(rows.iter().filter_map(|row| row.record.clickhouse_observation()));
-        let cleanup = (kind == DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresCleanup))
-            .then(|| PostgresCleanupRoster::new(source, rows))
-            .flatten();
+        let classifier = OriginalCaptureClassifier::new(kind, source, rows)?;
         let mut healthy_subjects = std::collections::HashSet::new();
         let mut references = BTreeSet::new();
         let mut conditions = BTreeMap::new();
@@ -68,21 +56,7 @@ impl DiagnosticOriginalEvidence {
             if !references.insert(key.clone()) {
                 return Err(invalid());
             }
-            if source.source == CLICKHOUSE_OPERATIONAL_SOURCE
-                && row.record.clickhouse_observation().is_some_and(|point| inserts.is_represented(point))
-            {
-                continue;
-            }
-            let condition = match &cleanup {
-                Some(roster) => roster.condition(source, row.record),
-                None => DiagnosticOriginalCondition::from_qualified_record(kind, source, row.record),
-            };
-            let Some(condition) = condition else { continue };
-            if matches!(&condition, DiagnosticOriginalCondition::MssqlTemporarySpace { request, .. }
-                if refused.contains(&request.session))
-            {
-                continue;
-            }
+            let Some(condition) = classifier.condition(row.record) else { continue };
             let signal = DiagnosticSignal::OriginalObservation {
                 condition: condition.clone(),
                 native_key: row.record.native_identity(),
@@ -148,14 +122,10 @@ impl DiagnosticOriginalEvidence {
         Ok(self)
     }
 
-    pub fn with_postgres_error_history(mut self, before: Option<&PostgresErrorFrame>) -> Result<Self> {
-        if let Some((current, before)) = self.postgres_error_frame().zip(before) {
-            self.add_counter_incidents(current.changes_since(before)?.into_iter().map(ProviderIncident::from))?;
-        }
-        Ok(self)
-    }
-
-    fn add_counter_incidents(&mut self, incidents: impl IntoIterator<Item = ProviderIncident>) -> Result<()> {
+    pub(in crate::telemetry) fn add_counter_incidents(
+        &mut self,
+        incidents: impl IntoIterator<Item = ProviderIncident>,
+    ) -> Result<()> {
         for incident in incidents {
             let condition = DiagnosticOriginalCondition::Provider { incident };
             let reference = condition.counter_interval().ok_or_else(invalid)?.after().clone();
@@ -163,12 +133,6 @@ impl DiagnosticOriginalEvidence {
             self.groups.insert(signal.key()?, OriginalGroup { signal, references: vec![reference] });
         }
         Ok(())
-    }
-    pub fn postgres_error_frame(&self) -> Option<&PostgresErrorFrame> {
-        match self.counter_history.as_ref()? {
-            CounterIncidentFrame::Postgres(frame) => Some(frame),
-            _ => None,
-        }
     }
     pub fn counter_frame(&self) -> Option<&CounterIncidentFrame> {
         self.counter_history.as_ref()

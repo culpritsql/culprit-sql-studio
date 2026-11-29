@@ -75,6 +75,29 @@ pub enum ProviderIncident {
 }
 
 impl ProviderIncident {
+    pub(super) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
+        match self {
+            Self::PostgresReplicationErrors { interval } => Some(CounterIncidentInterval::Postgres(interval)),
+            Self::InnodbWaits { interval } => Some(CounterIncidentInterval::Innodb(interval)),
+            _ => None,
+        }
+    }
+
+    /// Match the original row at readback. Deriving a condition that depends on a complete roster
+    /// or a predecessor still requires the authenticated capture or pair of captures.
+    pub(super) fn matches_point(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
+        if ProviderIncidentSource::classify(source) != Some(self.source()) {
+            return false;
+        }
+        if let Some(interval) = self.counter_interval() {
+            return interval.matches_after(source, row);
+        }
+        match self {
+            Self::PostgresCleanupHorizon { pin } => pin.matches_record(source, row),
+            Self::ReplicationPressure { trigger } => trigger.persists(source, row),
+            _ => Self::from_record(self.source(), source, row).as_ref() == Some(self),
+        }
+    }
     pub(super) fn source(&self) -> ProviderIncidentSource {
         match self {
             Self::PostgresCleanupHorizon { .. } => ProviderIncidentSource::PostgresCleanup,

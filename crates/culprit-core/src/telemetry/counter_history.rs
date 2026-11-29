@@ -5,13 +5,50 @@ mod innodb;
 pub use history::counter_history_predecessor;
 pub use innodb::{INNODB_METRICS_SOURCE, InnodbWait, InnodbWaitFrame, InnodbWaitInterval, InnodbWaitReading};
 
+#[derive(Clone, Copy)]
+enum CounterHistorySource {
+    PostgresStatistics,
+    InnodbMetrics,
+}
+impl CounterHistorySource {
+    fn for_capture(source: &CollectionDescription) -> Option<Self> {
+        match diagnostic_original_source_kind(source)? {
+            DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresDatabase) => Some(Self::PostgresStatistics),
+            DiagnosticSourceKind::Provider(ProviderIncidentSource::MysqlOperational) => Some(Self::InnodbMetrics),
+            _ => None,
+        }
+    }
+
+    fn namespace(self) -> &'static str {
+        match self {
+            Self::PostgresStatistics => "postgres-error-history-v1",
+            Self::InnodbMetrics => "native-counter-history-v1",
+        }
+    }
+
+    fn frame(
+        self,
+        source: &CollectionDescription,
+        rows: &[DiagnosticOriginalRow<'_>],
+    ) -> Result<Option<CounterIncidentFrame>> {
+        match self {
+            Self::PostgresStatistics => {
+                Ok(PostgresErrorFrame::from_verified(source, rows)?.map(CounterIncidentFrame::Postgres))
+            }
+            Self::InnodbMetrics => {
+                Ok(Some(CounterIncidentFrame::Innodb(InnodbWaitFrame::from_verified(source, rows)?)))
+            }
+        }
+    }
+}
+
 pub fn counter_history_source(source: &CollectionDescription) -> bool {
-    matches!(
-        diagnostic_original_source_kind(source),
-        Some(DiagnosticSourceKind::Provider(
-            ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::MysqlOperational
-        ))
-    )
+    CounterHistorySource::for_capture(source).is_some()
+}
+
+/// Stable namespace for persisted counter history, including heads from earlier collector versions.
+pub fn counter_history_namespace(source: &CollectionDescription) -> Option<&'static str> {
+    CounterHistorySource::for_capture(source).map(CounterHistorySource::namespace)
 }
 
 #[derive(Clone, Copy)]
@@ -50,14 +87,9 @@ impl CounterIncidentFrame {
         source: &CollectionDescription,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Option<Self>> {
-        match diagnostic_original_source_kind(source) {
-            Some(DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresDatabase)) => {
-                Ok(PostgresErrorFrame::from_verified(source, rows)?.map(Self::Postgres))
-            }
-            Some(DiagnosticSourceKind::Provider(ProviderIncidentSource::MysqlOperational)) => {
-                Ok(Some(Self::Innodb(InnodbWaitFrame::from_verified(source, rows)?)))
-            }
-            _ => Ok(None),
+        match CounterHistorySource::for_capture(source) {
+            Some(family) => family.frame(source, rows),
+            None => Ok(None),
         }
     }
 

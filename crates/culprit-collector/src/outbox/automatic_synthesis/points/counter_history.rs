@@ -8,8 +8,7 @@ pub(super) fn pin_and_retain(
     from: &str,
     until: &str,
 ) -> Result<()> {
-    let family =
-        if postgres_error_history_source(source) { "postgres-error-history-v1" } else { "native-counter-history-v1" };
+    let family = counter_history_namespace(source).ok_or_else(integrity)?;
     let scope = crate::synthesis::synthesis_metadata_key(&(family, &parent.source_scope_id))?;
     let candidates = heads::select(tx, &scope)?;
     for hint in &candidates {

@@ -227,10 +227,7 @@ fn evidence_links(
 }
 fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -> Vec<String> {
     let episode = &revision.episode;
-    let mut reasons = Vec::new();
-    if let Some(interval) = episode.signal.postgres_error_interval() {
-        reasons.extend(interval.conflict_details());
-    }
+    let mut reasons = episode.signal.recorded_details();
     if let Some(trigger) = episode.signal.replication_pressure() {
         reasons.push(t!("incident.trend.sustained"));
         if let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, point, .. }) = &episode.recovery

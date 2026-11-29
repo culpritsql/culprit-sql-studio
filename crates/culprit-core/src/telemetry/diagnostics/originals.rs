@@ -1,5 +1,7 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
 use super::*;
+mod classifier;
+pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 mod provider;
 pub use provider::*;
 mod qualification;
@@ -112,18 +114,7 @@ pub enum DiagnosticOriginalCondition {
 impl DiagnosticOriginalCondition {
     pub fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
         match self {
-            Self::Provider { incident: ProviderIncident::PostgresReplicationErrors { interval } } => {
-                Some(CounterIncidentInterval::Postgres(interval))
-            }
-            Self::Provider { incident: ProviderIncident::InnodbWaits { interval } } => {
-                Some(CounterIncidentInterval::Innodb(interval))
-            }
-            _ => None,
-        }
-    }
-    pub fn postgres_error_interval(&self) -> Option<&PostgresErrorInterval> {
-        match self {
-            Self::Provider { incident: ProviderIncident::PostgresReplicationErrors { interval } } => Some(interval),
+            Self::Provider { incident } => incident.counter_interval(),
             _ => None,
         }
     }
@@ -536,18 +527,9 @@ impl DiagnosticEpisode {
         condition.accepts_identity(&row.native_identity())
             && (condition.groups_originals() || native_key == &row.native_identity())
             && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.key().ok() == self.scope.key().ok())
-            && if let Some(interval) = condition.counter_interval() {
-                interval.matches_after(source, row)
-            } else if let DiagnosticOriginalCondition::Provider {
-                incident: ProviderIncident::PostgresCleanupHorizon { pin },
-            } = condition
-            {
-                pin.matches_record(source, row)
-            } else {
-                match condition.replication_pressure() {
-                    Some(trigger) => trigger.persists(source, row),
-                    None => DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition),
-                }
+            && match condition {
+                DiagnosticOriginalCondition::Provider { incident } => incident.matches_point(source, row),
+                _ => DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition),
             }
     }
 }

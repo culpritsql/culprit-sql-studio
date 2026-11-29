@@ -37,10 +37,12 @@ impl DiagnosticSignal {
             _ => None,
         }
     }
-    pub fn postgres_error_interval(&self) -> Option<&PostgresErrorInterval> {
+    pub fn recorded_details(&self) -> Vec<String> {
         match self {
-            Self::OriginalObservation { condition, .. } => condition.postgres_error_interval(),
-            _ => None,
+            Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
+                incident.recorded_details()
+            }
+            _ => Vec::new(),
         }
     }
 

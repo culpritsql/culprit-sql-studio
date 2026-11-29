@@ -1,5 +1,12 @@
 use super::*;
 impl ProviderIncident {
+    pub fn recorded_details(&self) -> Vec<String> {
+        match self {
+            Self::PostgresReplicationErrors { interval } => interval.conflict_details(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn title(&self) -> String {
         match self {
             Self::SequenceBoundary { sequence } => crate::t!("incident.native.sequence.boundary", name = sequence),
