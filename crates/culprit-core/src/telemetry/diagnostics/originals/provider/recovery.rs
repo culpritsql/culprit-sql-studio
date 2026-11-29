@@ -5,7 +5,8 @@ impl ProviderIncident {
     pub(in crate::telemetry) fn tracks_current_state(&self) -> bool {
         matches!(
             self,
-            Self::GaleraNonPrimary
+            Self::ReplicationPressure { .. }
+                | Self::GaleraNonPrimary
                 | Self::GaleraDisconnected
                 | Self::GroupMemberUnreachable { .. }
                 | Self::GroupMemberError { .. }

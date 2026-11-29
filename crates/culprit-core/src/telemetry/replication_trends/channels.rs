@@ -35,9 +35,7 @@ pub(super) fn sample(source: &CollectionDescription, row: &ReplicationObservatio
             if text("slot_name") != Some(slot) || data.identity.qualifiers.get("native_id")?.as_str() != slot {
                 return None;
             }
-            let binding = NativeIdentity::new(slot)
-                .qualified("type", text("slot_type")?)
-                .qualified("restart_lsn", text("restart_lsn")?);
+            let binding = slot_binding(point, slot)?;
             (ReplicationGauge::RetainedWal, binding, slot, gauge("kept", CounterUnit::Bytes, &["kept"])?)
         }
         ("postgres-replication", "pg_stat_replication")
@@ -88,4 +86,27 @@ pub(super) fn sample(source: &CollectionDescription, row: &ReplicationObservatio
         _ => return None,
     };
     Some(ReplicationGaugeSample::new(metric, &binding, subject, value))
+}
+
+/// The WAL restart position moves as a consumer catches up. A qualified live sender can identify that
+/// consumer through the movement. Without a sender generation, compare only the same retained position.
+fn slot_binding(point: &NativeReplicationSample, slot: &str) -> Option<NativeIdentity> {
+    let data = &point.measurements;
+    let property = |name: &str| data.properties.get(name).map(String::as_str);
+    let mut binding = NativeIdentity::new(slot).qualified("type", property("slot_type")?);
+    let retained = property("restart_lsn")?;
+    if let Some(session) = &point.session {
+        if property("active") != Some("true")
+            || property("active_pid") != Some(session.id.as_str())
+            || property("backend_start") != Some(session.generation.as_str())
+            || data.identity.qualifiers.get("backend_start") != Some(&session.generation)
+            || canonical_time(&session.generation).is_err()
+        {
+            return None;
+        }
+        binding = binding.qualified("pid", &session.id).qualified("backend_start", &session.generation);
+    } else {
+        binding = binding.qualified("restart_lsn", retained);
+    }
+    Some(binding)
 }

@@ -1,0 +1,130 @@
+use super::*;
+use culprit_evidence::analytical::test_support::{
+    GaleraCase, GroupReplicationCase, galera_evidence, group_replication_evidence,
+};
+
+fn timestamps(index: u32) -> (String, String) {
+    (format!("2020-01-01T12:00:{:02}Z", index * 2), format!("2020-01-01T12:00:{:02}Z", index * 2 + 1))
+}
+
+fn galera(index: u32, queue: u64) -> Frame {
+    let (mut source, mut records) = galera_evidence(GaleraCase::Queued);
+    let SourceObservation::Galera { snapshot, metadata } = &mut source.observation else { unreachable!() };
+    (snapshot.observed_from, snapshot.observed_until) = timestamps(index);
+    metadata.observed_at.clone_from(&snapshot.observed_from);
+    let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else { unreachable!() };
+    let OperationalFact::MariadbGalera(point) = &mut row.fact else { unreachable!() };
+    point.observed_from.clone_from(&snapshot.observed_from);
+    point.observed_until.clone_from(&snapshot.observed_until);
+    point.send_queue = Some(queue.to_string());
+    point.receive_queue = Some(queue.to_string());
+    Frame { source, records }
+}
+
+fn group(index: u32, queue: u64) -> Frame {
+    let (mut source, mut records) = group_replication_evidence(GroupReplicationCase::Queued);
+    let SourceObservation::GroupReplication { snapshot, metadata } = &mut source.observation else { unreachable!() };
+    (snapshot.observed_from, snapshot.observed_until) = timestamps(index);
+    metadata.observed_at.clone_from(&snapshot.observed_from);
+    for record in &mut records {
+        let TelemetryRecord::Operational(row) = record else { unreachable!() };
+        let OperationalFact::MysqlGroupReplication(point) = &mut row.fact else { unreachable!() };
+        match point.as_mut() {
+            MysqlGroupReplicationPoint::Member(member) => member.observed_at.clone_from(&metadata.observed_at),
+            MysqlGroupReplicationPoint::Statistics(stats) => {
+                stats.observed_at.clone_from(&metadata.observed_at);
+                stats.applier_queue = Some(queue.to_string());
+                stats.certification_queue = Some(queue.to_string());
+            }
+        }
+    }
+    Frame { source, records }
+}
+
+fn postgres(index: u32, retained: u64, slot: bool) -> Frame {
+    let (relation, native_id, counter) =
+        if slot { ("pg_replication_slots", "consumer", "kept") } else { ("pg_stat_replication", "74", "behind") };
+    let source = source(Engine::Postgres, "postgres-replication", relation, index * 2, 1);
+    let (at, _) = timestamps(index);
+    let generation = "2020-01-01T11:00:00Z";
+    let values = [
+        ("observed_at", at),
+        ("active", "true".into()),
+        ("active_pid", "74".into()),
+        ("backend_start", generation.into()),
+        ("state", "streaming".into()),
+        ("slot_type", "logical".into()),
+        ("slot_name", "consumer".into()),
+        ("kind", "slot".into()),
+        ("restart_lsn", format!("0/{:04X}", index * 17)),
+    ];
+    let data = NativeCounterSet {
+        identity: NativeIdentity::new(relation)
+            .qualified("native_id", native_id)
+            .qualified("backend_start", generation),
+        scope: MeasurementScope::Server,
+        counters: vec![NativeCounterSample::gauge(
+            counter,
+            retained,
+            CounterUnit::Bytes,
+            MeasurementScope::Server,
+            relation,
+            counter,
+        )],
+        properties: values.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    let mut sample = NativeReplicationSample::new(data).unwrap();
+    sample.session = Some(NativeActivityIdentity { id: "74".into(), generation: generation.into() });
+    if slot {
+        sample.slot_name = Some("consumer".into());
+    }
+    let record = TelemetryRecord::Replication(ReplicationObservation {
+        source: relation.into(),
+        fact: ReplicationFact::Native(Box::new(sample)),
+    });
+    Frame { source, records: vec![record] }
+}
+
+async fn verify_lifecycle(frame: impl Fn(u32, u64) -> Frame, threshold: u64, expected: &[ReplicationGauge]) {
+    let mut harness = Harness::new().await;
+    let mut ids = std::collections::BTreeSet::new();
+    for (index, value) in [1, threshold + 1, threshold + 2, threshold + 3, 0].into_iter().enumerate() {
+        harness.capture(frame(index as u32, value)).await;
+        assert_eq!(harness.work(1).await, 1);
+        let checkpoint = harness.checkpoint().await;
+        if (2..4).contains(&index) {
+            let actual: std::collections::BTreeSet<_> = checkpoint
+                .episodes
+                .iter()
+                .map(|episode| {
+                    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
+                    episode.signal.replication_pressure().unwrap().gauge
+                })
+                .collect();
+            assert_eq!(actual, expected.iter().copied().collect());
+            let current = checkpoint.episodes.iter().map(|episode| episode.id.clone()).collect();
+            if index == 2 {
+                ids = current
+            } else {
+                assert_eq!(ids, current);
+            }
+        } else {
+            assert!(checkpoint.episodes.is_empty(), "unexpected live pressure at {index}");
+        }
+    }
+    assert_eq!(harness.calls.counts(), [5; 4]);
+}
+
+#[tokio::test]
+async fn postgres_consumer_generation_qualifies_advancing_slot_and_sender_positions() {
+    verify_lifecycle(|i, n| postgres(i, n, true), 64 << 20, &[ReplicationGauge::RetainedWal]).await;
+    verify_lifecycle(|i, n| postgres(i, n, false), 64 << 20, &[ReplicationGauge::SenderReplayBytes]).await;
+}
+
+#[tokio::test]
+async fn shared_queue_pairs_have_independent_incidents_on_the_original_member() {
+    verify_lifecycle(group, 100, &[ReplicationGauge::ApplierQueue, ReplicationGauge::CertificationQueue]).await;
+    verify_lifecycle(galera, 100, &[ReplicationGauge::GaleraReceiveQueue, ReplicationGauge::GaleraSendQueue]).await;
+}

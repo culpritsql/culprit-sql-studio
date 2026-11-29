@@ -1,8 +1,6 @@
 //! Indexed, authenticated endpoints yield replayable replication changes. No source connection is involved.
 use super::*;
-use std::collections::BTreeMap;
 
-type Gauges = BTreeMap<(String, ReplicationGauge), (usize, ReplicationGaugeSample)>;
 pub(super) struct ReplicationComparison<'a> {
     before: &'a dyn OriginalProjection,
     after: &'a dyn OriginalProjection,
@@ -15,34 +13,14 @@ impl<'a> ReplicationComparison<'a> {
     pub fn select(originals: &[&'a dyn OriginalProjection]) -> Result<Option<Self>> {
         let after = *originals.first().ok_or_else(invalid)?;
         let Some(later) = replication_trend_context(after.source()) else { return Ok(None) };
-        let window_end = instant(&later.observed_from)?;
-        let mut previous = Vec::new();
-        for (index, &candidate) in originals.iter().enumerate().skip(1) {
-            if candidate.source().source != after.source().source
-                || candidate.source().target != after.source().target
-                || candidate.source().partition != after.source().partition
-            {
-                continue;
-            }
-            let Some(earlier) = replication_trend_context(candidate.source()) else { continue };
-            let end = instant(&earlier.observed_until)?;
-            if instant(&earlier.observed_from)? <= window_end && end >= window_end {
-                return Ok(None);
-            }
-            if end < window_end
-                && window_end.signed_duration_since(end)
-                    <= chrono::Duration::minutes(MAX_REPLICATION_COMPARISON_MINUTES)
-            {
-                previous.push((end, index, candidate, earlier));
-            }
-        }
-        previous.sort_by_key(|entry| entry.0);
-        let Some((time, index, before, earlier)) = previous.pop() else { return Ok(None) };
-        if previous.last().is_some_and(|entry| entry.0 == time)
-            || earlier.database_writable != later.database_writable
-            || !complete(before)
-            || !complete(after)
-        {
+        let history = ReplicationHistory::select(
+            after.source(),
+            originals.iter().enumerate().skip(1).map(|(index, original)| (index, original.source())),
+        )?;
+        let Some(&index) = history.preceding.first() else { return Ok(None) };
+        let before = originals[index];
+        let earlier = replication_trend_context(before.source()).ok_or_else(invalid)?;
+        if !complete(before) || !complete(after) {
             return Ok(None);
         }
         Ok(Some(Self { before, after, earlier, later, previous_index: u16::try_from(index).map_err(|_| capacity())? }))
@@ -63,25 +41,25 @@ impl<'a> ReplicationComparison<'a> {
         let before = gauges(self.before)?;
         let after = gauges(self.after)?;
         let mut output = Vec::new();
-        for (id, (index, sample)) in after {
-            let Some((previous_index, earlier)) = before.get(&id) else { continue };
-            if !sample.gauge.observed_growth(earlier.value, sample.value) {
+        for (key, sample) in after.iter() {
+            let Some(earlier) = before.get(key) else { continue };
+            if !key.gauge.observed_growth(earlier.value, sample.value) {
                 continue;
             }
             let subject =
-                if sample.subject.is_empty() { t!("incident.native.channel.default") } else { sample.subject };
-            let refs = vec![self.before.reference(*previous_index)?, self.after.reference(index)?];
-            let key =
-                digest(&serde_json::to_vec(&(refs[0].key()?, refs[1].key()?, sample.gauge)).map_err(|_| invalid())?);
+                if sample.subject.is_empty() { t!("incident.native.channel.default") } else { sample.subject.clone() };
+            let refs = vec![self.before.reference(earlier.row)?, self.after.reference(sample.row)?];
+            let event_key =
+                digest(&serde_json::to_vec(&(refs[0].key()?, refs[1].key()?, key.gauge)).map_err(|_| invalid())?);
             let mut event = ChangeEvent::new(
                 EventKind::Replication,
                 EventSource::Scans,
-                &key,
+                &event_key,
                 &canonical_time(&self.later.observed_until)?,
-                sample.gauge.change(&subject, earlier.value, sample.value),
+                key.gauge.change(&subject, earlier.value, sample.value),
             );
             event.after = Some(canonical_time(&self.earlier.observed_from)?);
-            event.detail = Some(LocalizedText::new(sample.gauge.verification()));
+            event.detail = Some(LocalizedText::new(key.gauge.verification()));
             let mut change = DerivedChange {
                 analysis_id: description.analysis_id.clone(),
                 display: description.display.clone(),
@@ -97,29 +75,9 @@ impl<'a> ReplicationComparison<'a> {
         Ok(output)
     }
 }
-fn instant(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(value).map_err(|_| invalid())
-}
 fn complete(original: &dyn OriginalProjection) -> bool {
-    original.is_read_complete()
-        && original.source().observation.snapshot().is_some_and(|snapshot| {
-            snapshot.sources.iter().all(|s| {
-                s.complete_scope
-                    && s.error_code.is_none()
-                    && s.stopped.is_none()
-                    && matches!(s.state, SourceState::Collected | SourceState::Empty)
-            })
-        })
+    original.is_read_complete() && replication_scope_complete(original.source())
 }
-fn gauges(original: &dyn OriginalProjection) -> Result<Gauges> {
-    let mut map = BTreeMap::new();
-    for (index, row) in original.records().iter().enumerate() {
-        for sample in ReplicationGaugeSample::from_record(original.source(), &row.row().record) {
-            let key = (sample.binding.key()?, sample.gauge);
-            if map.insert(key, (index, sample)).is_some() {
-                return Err(invalid());
-            }
-        }
-    }
-    Ok(map)
+fn gauges(original: &dyn OriginalProjection) -> Result<ReplicationReadings> {
+    ReplicationReadings::from_records(original.source(), original.records().iter().map(|row| &row.row().record))
 }

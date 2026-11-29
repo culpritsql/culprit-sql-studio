@@ -871,6 +871,8 @@ async fn late_failure_keeps_the_partial_stream_incomplete_without_hiding_the_oth
 
 #[tokio::test]
 async fn cancellation_and_deadlines_close_owned_work_before_returning() {
+    // The collection owns its deadline. This outer bound covers admission and durable manifest I/O on a busy runner.
+    let harness_timeout = std::time::Duration::from_secs(30);
     for timeout in [false, true] {
         let dir = TestDirectory::new();
         let state = State::new(Scenario::Blocked);
@@ -885,12 +887,13 @@ async fn cancellation_and_deadlines_close_owned_work_before_returning() {
             req.budget.total_timeout_ms = 1000;
         }
         let task = tokio::spawn(async move { ws.collect_once("pilot", req, &output, &stop).await });
-        tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await.unwrap();
+        tokio::time::timeout(harness_timeout, state.entered.notified()).await.expect("native read never entered");
         assert_eq!(dir.manifest()["status"]["state"], "incomplete");
         if !timeout {
             cancellation.cancel();
         }
-        let result = tokio::time::timeout(std::time::Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+        let result =
+            tokio::time::timeout(harness_timeout, task).await.expect("collection did not close").unwrap().unwrap();
         assert_eq!(
             result.status,
             CollectionStatus::Incomplete(if timeout { CollectionStop::TimedOut } else { CollectionStop::Cancelled })

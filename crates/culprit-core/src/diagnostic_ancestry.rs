@@ -75,6 +75,9 @@ impl DiagnosticRevision {
         }
         if let Some(proof) = &episode.recovery {
             walk.capture(DiagnosticAncestryRole::Recovery, proof.capture())?;
+            if let Some(reference) = proof.observation() {
+                walk.record(DiagnosticAncestryRole::Recovery, reference)?;
+            }
             if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
                 walk.record(DiagnosticAncestryRole::Recovery, parent)?;
             }

@@ -362,7 +362,7 @@ pub(super) fn valid_utc_instant(value: &str) -> bool {
     parse_utc_instant(value).is_ok()
 }
 
-fn parse_utc_instant(value: &str) -> Result<chrono::DateTime<chrono::Utc>> {
+pub(super) fn parse_utc_instant(value: &str) -> Result<chrono::DateTime<chrono::Utc>> {
     const MAX_INSTANT_BYTES: usize = 64;
     const NANOSECOND_DIGITS: usize = 9;
     // Chrono accepts excess fractional digits by truncating them. Never convert a finer native instant to zero,

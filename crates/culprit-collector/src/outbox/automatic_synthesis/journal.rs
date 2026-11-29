@@ -330,7 +330,7 @@ pub(in crate::outbox) fn charged_bytes(conn: &Connection) -> Result<u64> {
     let bytes: i64 = conn.query_row("SELECT (SELECT coalesce(sum(length(CAST(policy_key AS BLOB))+length(CAST(registration_json AS BLOB))+64),0) FROM synthesis_configuration)+(SELECT coalesce(sum(length(CAST(latest_json AS BLOB))+72),0) FROM synthesis_failure_watermark)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(primary_json AS BLOB))+length(CAST(coalesce(plan_json,'') AS BLOB))+128),0) FROM synthesis_jobs)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(result_json AS BLOB))+96),0) FROM synthesis_processed)+(SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+128),0) FROM synthesis_context_heads)",[],|row|row.get(0)).map_err(storage)?;
     capture_journal::bytes_from_sql(bytes)
 }
-fn enforce_metadata_bound(conn: &Connection) -> Result<()> {
+pub(super) fn enforce_metadata_bound(conn: &Connection) -> Result<()> {
     if charged_bytes(conn)? > MAX_SYNTHESIS_METADATA_BYTES {
         return Err(problem(OutboxProblem::Capacity));
     }

@@ -96,3 +96,64 @@ async fn scheduled_replication_growth_uses_the_indexed_earlier_capture_without_s
     }
     assert!(found);
 }
+
+#[test]
+fn replication_history_requires_consecutive_unambiguous_captures() {
+    use test_support::GaleraCase::Queued;
+    let (anchor, _) = galera_sample(Queued, 4, 240);
+    let (earliest, _) = galera_sample(Queued, 1, 0);
+    let (baseline, _) = galera_sample(Queued, 2, 7);
+    let (increase, _) = galera_sample(Queued, 3, 200);
+    let (future, _) = galera_sample(Queued, 5, 0);
+    let history = |candidates: &[&CollectionDescription]| {
+        ReplicationHistory::select(&anchor, candidates.iter().copied().enumerate()).unwrap()
+    };
+    let ordered = history(&[&future, &earliest, &increase, &baseline]);
+    assert_eq!(ordered.preceding, [2, 3]);
+    assert_eq!(ordered.boundary, None);
+
+    let (partial, _) = galera_sample(test_support::GaleraCase::Partial, 3, 200);
+    let interrupted = history(&[&baseline, &partial]);
+    assert!(interrupted.preceding.is_empty());
+    assert_eq!(interrupted.boundary, Some(ReplicationHistoryBoundary::UnqualifiedCapture));
+
+    let tied = history(&[&earliest, &increase, &increase]);
+    assert!(tied.preceding.is_empty());
+    assert_eq!(tied.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
+
+    let mut overlapping = baseline.clone();
+    let SourceObservation::Galera { snapshot, .. } = &mut overlapping.observation else { unreachable!() };
+    snapshot.observed_until = "2020-01-01T00:03:00.500Z".into();
+    assert!(history(&[&overlapping, &increase]).preceding.is_empty());
+
+    let mut crossing = anchor.clone();
+    let SourceObservation::Galera { snapshot, metadata } = &mut crossing.observation else { unreachable!() };
+    snapshot.observed_from = "2020-01-01T00:04:00.500Z".into();
+    snapshot.observed_until = "2020-01-01T00:04:02Z".into();
+    metadata.observed_at.clone_from(&snapshot.observed_from);
+    let interrupted = history(&[&increase, &crossing]);
+    assert!(interrupted.preceding.is_empty());
+    assert_eq!(interrupted.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
+}
+
+#[test]
+fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
+    use test_support::GaleraCase::Queued;
+    let readings = |minute, count| {
+        let (source, rows) = galera_sample(Queued, minute, count);
+        assert!(replication_scope_complete(&source));
+        ReplicationReadings::from_records(&source, &rows).unwrap()
+    };
+    let baseline = readings(1, 9);
+    let spike = readings(2, 110);
+    let plateau = readings(3, 109);
+    let smaller = readings(3, 108);
+    let confirmations = plateau.confirmed(&baseline, &spike).collect::<Vec<_>>();
+    assert_eq!(confirmations.len(), 1);
+    let cause = &confirmations[0];
+    assert_eq!(cause.key.gauge, ReplicationGauge::GaleraReceiveQueue);
+    assert_eq!((cause.baseline.value, cause.increase.value, cause.current.value), (9, 110, 109));
+    assert_eq!(cause.current.subject, cause.baseline.subject);
+    assert!(smaller.confirmed(&baseline, &spike).next().is_none());
+    assert!(spike.confirmed(&baseline, &smaller).next().is_none());
+}

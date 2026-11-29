@@ -268,13 +268,31 @@ pub enum DiagnosticAnalysisIssue {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum DiagnosticRecoveryProof {
-    CompleteScope { capture: DiagnosticCaptureRef },
-    FocusedParticipantGone { capture: DiagnosticCaptureRef, parent: Box<DiagnosticEvidenceRef> },
+    CompleteScope {
+        capture: DiagnosticCaptureRef,
+    },
+    ReplicationGaugeReturned {
+        capture: DiagnosticCaptureRef,
+        observed_at: String,
+        point: Box<ReplicationPressurePoint>,
+    },
+    FocusedParticipantGone {
+        capture: DiagnosticCaptureRef,
+        parent: Box<DiagnosticEvidenceRef>,
+    },
 }
 impl DiagnosticRecoveryProof {
     pub fn capture(&self) -> &DiagnosticCaptureRef {
         match self {
-            Self::CompleteScope { capture } | Self::FocusedParticipantGone { capture, .. } => capture,
+            Self::CompleteScope { capture }
+            | Self::ReplicationGaugeReturned { capture, .. }
+            | Self::FocusedParticipantGone { capture, .. } => capture,
+        }
+    }
+    pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
+        match self {
+            Self::ReplicationGaugeReturned { point, .. } => Some(&point.reference),
+            _ => None,
         }
     }
     pub fn matches_source(
@@ -294,8 +312,18 @@ impl DiagnosticRecoveryProof {
             return false;
         }
         match self {
-            Self::CompleteScope { .. } if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) => {
+            Self::ReplicationGaugeReturned { observed_at, point, .. } => {
+                let Some(trigger) = episode.signal.replication_pressure() else { return false };
                 episode.original_scope_can_resolve(source)
+                    && replication_scope_complete(source)
+                    && source.observation.snapshot().is_some_and(|header| {
+                        &header.observed_until == observed_at
+                            && ObservationBounds::new(&episode.last_seen_at, &header.observed_from).is_some()
+                    })
+                    && trigger.gauge.accepts_identity(&point.reference.native_key)
+            }
+            Self::CompleteScope { .. } if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) => {
+                episode.signal.replication_pressure().is_none() && episode.original_scope_can_resolve(source)
             }
             Self::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
@@ -354,6 +382,13 @@ impl DiagnosticRecoveryProof {
         self.capture().is_valid()
             && match self {
                 Self::CompleteScope { capture } => capture.source_scope_id == original.source_scope_id,
+                Self::ReplicationGaugeReturned { capture, observed_at, point } => {
+                    capture.source_scope_id == original.source_scope_id
+                        && canonical_time(observed_at).is_ok()
+                        && exact_counter(&point.value)
+                        && point.reference.is_valid()
+                        && point.reference.capture_ref() == *capture
+                }
                 Self::FocusedParticipantGone { parent, .. } => {
                     parent.is_valid()
                         && parent.source_scope_id == original.source_scope_id
@@ -456,6 +491,16 @@ impl DiagnosticSignal {
             return Err(invalid());
         }
         match self {
+            Self::OriginalObservation {
+                condition:
+                    DiagnosticOriginalCondition::Provider { incident: ProviderIncident::ReplicationPressure { trigger } },
+                ..
+            } => digest_value(&(
+                "diagnostic-replication-pressure-v1",
+                trigger.gauge,
+                &trigger.binding,
+                trigger.database_writable,
+            )),
             Self::OriginalObservation {
                 condition: condition @ DiagnosticOriginalCondition::MssqlQueryHistory { .. },
                 ..
@@ -576,6 +621,19 @@ impl DiagnosticEpisode {
             && match (&self.lifecycle, &self.recovery) {
                 (DiagnosticLifecycle::Resolved, Some(proof)) => {
                     proof.qualifies(&self.first)
+                        && match (self.signal.replication_pressure(), proof) {
+                            (Some(trigger), DiagnosticRecoveryProof::ReplicationGaugeReturned { point, .. }) => {
+                                trigger.gauge.accepts_identity(&point.reference.native_key)
+                                    && point
+                                        .value
+                                        .parse::<u64>()
+                                        .ok()
+                                        .zip(trigger.baseline.value.parse::<u64>().ok())
+                                        .is_some_and(|(now, baseline)| now <= baseline)
+                            }
+                            (Some(_), _) | (None, DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }) => false,
+                            _ => true,
+                        }
                         && self.scope.native_epoch.is_some()
                         && self.scope.partition.is_qualified()
                 }
@@ -1138,6 +1196,12 @@ impl DiagnosticRevision {
             && !self.inputs.is_empty()
             && self.inputs.len() <= MAX_DIAGNOSTIC_INPUTS
             && self.inputs.iter().all(|reference| reference.key().is_ok_and(|key| unique.insert(key)))
+            && self
+                .episode
+                .recovery
+                .as_ref()
+                .and_then(DiagnosticRecoveryProof::observation)
+                .is_none_or(|reference| self.inputs.contains(reference))
             && self.episode.signal.references().all(|reference| self.inputs.contains(reference))
             && self.episode.source_reads.iter().all(|stage| {
                 stage.focus.references().all(|reference| self.inputs.contains(reference))
