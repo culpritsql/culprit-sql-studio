@@ -35,7 +35,29 @@ pub fn parse(raw: &str) -> Result<Plan> {
         }
         (PlanKind::Estimated, node(&value[0]["Plan"], 0, &mut 0)?)
     };
-    Ok(Plan {
+    Ok(plan(raw, kind, root))
+}
+
+/// A terminal log row can carry an empty document or the server's plan-serialization error.
+/// Neither supplies a plan. Future document versions are left for a reader that knows their contract.
+pub fn parse_recorded(raw: &str) -> Result<Option<Plan>> {
+    if raw.len() > crate::MAX_PLAN_BYTES {
+        return Err(invalid());
+    }
+    let value: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+    let document = value.as_object().ok_or_else(invalid)?;
+    if document.is_empty() || document.len() == 1 && value["Error"].is_string() {
+        return Ok(None);
+    }
+    if recorded::version(&value).ok_or_else(invalid)? != 1 {
+        return Ok(None);
+    }
+    let (kind, root) = recorded::parse(&value)?;
+    Ok(Some(plan(raw, kind, root)))
+}
+
+fn plan(raw: &str, kind: PlanKind, root: PlanNode) -> Plan {
+    Plan {
         engine: Engine::Clickhouse,
         kind,
         statement: None,
@@ -48,7 +70,7 @@ pub fn parse(raw: &str) -> Result<Plan> {
         raw: Some(raw.into()),
         insights: None,
         view: None,
-    })
+    }
 }
 fn node(value: &Value, depth: usize, count: &mut u32) -> Result<PlanNode> {
     if depth >= culprit_core::MAX_PLAN_DEPTH || *count >= MAX_NODES {

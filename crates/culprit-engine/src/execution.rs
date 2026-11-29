@@ -320,6 +320,11 @@ impl Execution<'_> {
         query_id: &str,
         plan_id: Option<&str>,
     ) -> Plan {
+        if let Some(execution) = &plan.facts.recorded_execution {
+            let note = t!("engine.execution.retained.sample", start = &execution.start, end = &execution.end);
+            culprit_checks::present_retained_plan(&mut plan, &note);
+            return plan;
+        }
         if let Some(snapshot) = snapshot {
             if let Some(history) = snapshot
                 .queries()
@@ -402,6 +407,11 @@ impl Execution<'_> {
             if let Some(plan_id) = query.plan_id.as_ref().or_else(|| query.plans.first().map(|p| &p.id))
                 && query.plan_history_matches_workload()
                 && let Some(plan) = provider.stored_plan(query_id, plan_id).await?
+            {
+                return Ok(plan);
+            }
+            if let Some(target) = report.and_then(|report| report.snapshot.identity.as_ref())
+                && let Some(plan) = provider.sampled_execution_plan(target, query).await?
             {
                 return Ok(plan);
             }

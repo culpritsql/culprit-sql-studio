@@ -2,8 +2,12 @@
 use super::*;
 use std::collections::BTreeMap;
 
+pub(super) fn version(value: &Value) -> Option<u64> {
+    integer(&value["Version"])
+}
+
 pub(super) fn recognized(value: &Value) -> bool {
-    integer(&value["Version"]) == Some(1) && value["Root"].is_string() && value["Nodes"].is_array()
+    version(value) == Some(1) && value["Root"].is_string() && value["Nodes"].is_array()
 }
 
 pub(super) fn parse(value: &Value) -> Result<(PlanKind, PlanNode)> {

@@ -4303,6 +4303,7 @@
   "engine.execution.retained.actual_independent": "This retained execution has measured rows. Its execution group and relationship to the selected workload period are unverified.",
   "engine.execution.retained.independent": "This retained plan and its cache statistics cover periods independent of the selected statement statistics.",
   "engine.execution.retained.no_match": "No matching measurements for this plan were identified in the selected workload.",
+  "engine.execution.retained.sample": "The server recorded this plan for the request that ran from {start} to {end}. Its operator measurements describe that request. The query totals include the other executions in the selected period.",
   "engine.execution.retained.structural": "Structural observations remain useful for growth planning; current urgency and an index change require workload and catalog evidence.",
   "engine.execution.retained.unmeasured": "No measured operator counters or matching workload measurements are attached.",
   "engine.execution.unclosed_hint": "Check the quotes and comments: one starts and doesn't end.",
