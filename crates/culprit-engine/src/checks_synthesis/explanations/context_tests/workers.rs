@@ -203,7 +203,7 @@ async fn shared_worker_scope_and_actual_point_are_required_and_a_tampered_answer
     let accepted = match SourceReadStages::from_stages(stages) {
         Ok(stages) => {
             episode.source_reads = stages;
-            for_episode(&originals, &episode).is_ok()
+            IncidentExplanations::new(&originals).for_episode(&episode).is_ok()
         }
         Err(_) => false,
     };

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import captured from "../../fixtures/clickhouse-demo.json" with { type: "json" };
+import planSamples from "../../fixtures/plan-samples.json" with { type: "json" };
+import type { Plan } from "../src/gen/Plan";
 import type { Snapshot } from "../src/gen/Snapshot";
 import { fromRust } from "../src/test/fixtures";
 import { openConnection, waitForReport } from "./demo";
@@ -72,6 +74,30 @@ test("Health changes units between node CPU and memory on the same minute timeli
   await expect(page.getByText("Peak 13.4 MB")).toBeVisible();
   await expect(page.getByLabel("Server resident memory",{exact:true}).last()).toBeVisible();
   await page.screenshot({animations:"disabled", path:info.outputPath("clickhouse-health.png")});
+});
+
+test("query details label the plan returned for each selected family", async ({ page }) => {
+  const snapshot = fromRust<Snapshot>(captured);
+  await showSnapshot(page, snapshot, "queries");
+  const sample = fromRust<Plan>(planSamples.find(pair => pair.product === "clickhouse")!.plans[0]);
+  await page.evaluate(async ({ path, sample }) => {
+    const { api } = await import(path) as typeof import("../src/lib/api");
+    const client = await api();
+    const kinds = ["actual", "compiled", "estimated"] as const;
+    const replies = new Map<string, Plan>();
+    client.queryPlan = async (_name, id) => {
+      if (!replies.has(id)) replies.set(id, { ...sample, kind: kinds[replies.size]! });
+      return replies.get(id)!;
+    };
+  }, { path: "/src/lib/api.ts", sample });
+  await page.getByRole("tab", { name: /^Plan/ }).click();
+  const source = page.locator(".query-detail .plan-source");
+  await expect(source).toHaveText("Actual plan");
+  const rows = page.locator("tr.row");
+  await rows.nth(1).click();
+  await expect(source).toHaveText("Compiled plan");
+  await rows.nth(2).click();
+  await expect(source).toHaveText("Estimated plan");
 });
 
 test("browsing query plans waits for the previous lookup and shows the final selection", async ({ page }) => {

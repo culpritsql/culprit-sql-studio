@@ -64,6 +64,7 @@ pub(crate) fn environment_word(environment: Environment) -> String {
 /// "Estimated plan": a plan's kind as a label.
 pub(crate) fn plan_kind(kind: culprit_core::PlanKind) -> String {
     match kind {
+        culprit_core::PlanKind::Compiled => t!("common.plan_kind.compiled"),
         culprit_core::PlanKind::Estimated => t!("common.plan_kind.estimated"),
         culprit_core::PlanKind::Generic => t!("common.plan_kind.generic"),
         culprit_core::PlanKind::Actual => t!("common.plan_kind.actual"),

@@ -1,5 +1,6 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 mod clickhouse;
+mod timescale;
 use super::incidents::resolve;
 use super::*;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
@@ -66,15 +67,30 @@ fn append_paragraph(existing: &mut Option<String>, additional: Option<String>) {
 mod commit_pipeline;
 mod source_answers;
 
-pub(super) fn for_episode(originals: &[&dyn OriginalProjection], episode: &DiagnosticEpisode) -> Result<Explanation> {
-    let mut explanation = from_report(originals, episode)?;
-    source_answers::append(originals, episode, &mut explanation)?;
-    commit_pipeline::append(originals, episode, &mut explanation)?;
-    explanation.candidates = super::incidents::distinct(explanation.candidates)?;
-    Ok(explanation)
+pub(super) struct IncidentExplanations<'a> {
+    originals: &'a [&'a dyn OriginalProjection],
+    policies: timescale::PolicyCatalog<'a>,
 }
 
-fn from_report(originals: &[&dyn OriginalProjection], episode: &DiagnosticEpisode) -> Result<Explanation> {
+impl<'a> IncidentExplanations<'a> {
+    pub(super) fn new(originals: &'a [&'a dyn OriginalProjection]) -> Self {
+        Self { originals, policies: timescale::PolicyCatalog::new(originals) }
+    }
+
+    pub(super) fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
+        let mut explanation = from_report(self.originals, episode, &self.policies)?;
+        source_answers::append(self.originals, episode, &mut explanation)?;
+        commit_pipeline::append(self.originals, episode, &mut explanation)?;
+        explanation.candidates = super::incidents::distinct(explanation.candidates)?;
+        Ok(explanation)
+    }
+}
+
+fn from_report(
+    originals: &[&dyn OriginalProjection],
+    episode: &DiagnosticEpisode,
+    policies: &timescale::PolicyCatalog<'_>,
+) -> Result<Explanation> {
     let Some(report) = &episode.report else { return Ok(Explanation::default()) };
     let reference = match report {
         DiagnosticReport::OriginalObservation { observation, .. }
@@ -104,11 +120,15 @@ fn from_report(originals: &[&dyn OriginalProjection], episode: &DiagnosticEpisod
                 ..
             } = &episode.signal
             {
-                return Ok(Explanation::words(
+                let mut explanation = Explanation::words(
                     &incident.title(),
                     &incident.next_step(episode.lifecycle),
                     &incident.verification(),
-                ));
+                );
+                if matches!(incident, ProviderIncident::TimescaleJobFailed { .. }) {
+                    policies.annotate_failed_run(original, position, &mut explanation)?;
+                }
+                return Ok(explanation);
             }
             original_observation(original, position)
         }

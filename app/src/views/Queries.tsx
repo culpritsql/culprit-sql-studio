@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, GitCompareArrows, Search, SquareArrowOutUpRight, SquarePen } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { planKindLabel } from "../components/PlanView";
 import { LookToggle, PlanSurface, rememberLook, rememberedLook, type PlanLook } from "../components/PlanSurface";
 import { LastActualRun, PlanSourceToggle, type PlanSource } from "../components/ActualRun";
 import { evidencePresentation, measuresRuns, statementMetrics } from "../lib/engines";
@@ -553,6 +554,14 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
     }
   };
 
+  const selectedKind = state.status === "ready" ? state.plan.kind : capturedPlan?.kind;
+  const sourceLabel = selectedKind === "compiled" || selectedKind === "generic"
+    ? planKindLabel({ kind: selectedKind })
+    : selectedKind === "actual" ? t("ui.queries.actual_plan")
+    : evidencePresentation(report.snapshot.server.engine).retained_actual_plans
+      ? (report.snapshot.workload ? workloadSource(report.snapshot.workload) : t("ui.queries.tab.plan"))
+      : t("ui.queries.estimated_plan");
+
   return (
     <section>
       <h3 className="plan-bar">
@@ -561,7 +570,7 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
             {t("ui.queries.plans")} <span className="muted">{variants.length}</span>
           </>
         ) : (
-          <span className="muted plan-source">{query.plan?.kind === "actual" ? t("ui.queries.actual_plan") : evidencePresentation(report.snapshot.server.engine).retained_actual_plans ? (report.snapshot.workload ? workloadSource(report.snapshot.workload) : t("ui.queries.tab.plan")) : t("ui.queries.estimated_plan")}</span>
+          <span className="muted plan-source">{sourceLabel}</span>
         )}
         <span className="actions">
           {variants.length > 1 && (

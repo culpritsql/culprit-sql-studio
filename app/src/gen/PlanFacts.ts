@@ -2,6 +2,7 @@
 import type { DocdbMetrics } from "./DocdbMetrics";
 import type { ExecutionProtection } from "./ExecutionProtection";
 import type { MssqlCurrentTypeSchema } from "./MssqlCurrentTypeSchema";
+import type { Period } from "./Period";
 import type { PlanChangedColumn } from "./PlanChangedColumn";
 import type { PlanConversion } from "./PlanConversion";
 import type { PlanMemoryGrantFeedback } from "./PlanMemoryGrantFeedback";
@@ -11,6 +12,10 @@ import type { RetainedPlanProvenance } from "./RetainedPlanProvenance";
 import type { TriggerTiming } from "./TriggerTiming";
 
 export type PlanFacts = { 
+/**
+ * The single original request whose terminal record supplied this plan.
+ */
+recorded_execution?: Period, 
 /**
  * Bounded type metadata observed when this plan was read. It describes the current catalog at its own clock,
  * never the schema used at compilation, live input contents, parameter cardinality or a cause of the plan.

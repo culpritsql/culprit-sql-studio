@@ -277,6 +277,15 @@ pub trait Provider: Send + Sync {
         Ok(None)
     }
 
+    /// A plan linked to an exact execution sample in the report. A missing sample permits the normal plan lookup.
+    async fn sampled_execution_plan(
+        &self,
+        _target: &crate::DatabaseIdentity,
+        _query: &crate::QueryStat,
+    ) -> Result<Option<Plan>> {
+        Ok(None)
+    }
+
     /// A plan the engine kept for a query (Query Store keeps every plan a query used). `None` when the engine keeps no plans.
     async fn stored_plan(&self, _query_id: &str, _plan_id: &str) -> Result<Option<Plan>> {
         Ok(None)

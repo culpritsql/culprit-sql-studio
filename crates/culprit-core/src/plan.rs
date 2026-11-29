@@ -17,6 +17,8 @@ pub struct PlanSample {
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
 pub enum PlanKind {
+    /// The server recorded a physical plan for a request without proving that its steps executed.
+    Compiled,
     Estimated,
     Generic,
     Actual,

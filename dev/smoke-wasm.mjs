@@ -23,6 +23,7 @@ const cases = [
   ["mariadb-index.json", "mysql"],
   ["yugabyte-index.json", "yugabyte"],
   ["sqlite-index.txt", "sqlite"],
+  ["clickhouse-aggregate.json", "clickhouse"],
 ];
 const fixtures = await Promise.all(cases.map(async ([name, engine]) => {
   const text = await readFile(path.join(fixtureRoot, name), "utf8");
@@ -100,6 +101,11 @@ try {
       ensure(plan.raw !== null, `native original lost: ${fixture.name}`);
       return plan;
     });
+    const recordedStep = { NodeId: "0", NodeType: "ReadFromMergeTree", Children: [] };
+    const loggedPlan = (step) => parser.parsePlan(JSON.stringify({ Version: 1, Root: "0", Nodes: [step] }), "clickhouse");
+    ensure(loggedPlan(recordedStep).kind === "compiled", "unmeasured ClickHouse steps lost their provenance");
+    const measured = loggedPlan({ ...recordedStep, Statistics: { IO: { OutputRows: 0 }, Stages: [] } });
+    ensure(measured.kind === "actual" && measured.root.act_rows === 0, "measured zero rows lost in the browser");
     // These pin the public Core ceilings: changing them requires reviewing the packaged stack acceptance.
     const maxXmlDepth = 1024;
     const maxPlanDepth = 56;

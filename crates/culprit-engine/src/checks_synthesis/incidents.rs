@@ -22,6 +22,7 @@ pub(super) fn project(
     )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut output = Vec::with_capacity(history.entries.len());
+    let explanations = explanations::IncidentExplanations::new(originals);
     for mut entry in history.entries {
         for issue in &description.context_issues {
             let reason = issue.explanation();
@@ -40,7 +41,7 @@ pub(super) fn project(
         };
         let episode = &revision.episode;
         let mut affected_queries = affected(originals, episode)?;
-        let mut explanation = explanations::for_episode(originals, episode)?;
+        let mut explanation = explanations.for_episode(episode)?;
         affected_queries.extend(explanation.affected.iter().cloned());
         let mut affected_queries = distinct(affected_queries)?;
         let original_interval = match (&episode.signal, &episode.scope.population) {

@@ -22,6 +22,10 @@ pub use scan_completion::{MAX_PLAN_SCAN_THREADS, PlanScanCompletion, PlanScanThr
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 pub struct PlanFacts {
+    /// The single original request whose terminal record supplied this plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_execution: Option<crate::changes::Period>,
     /// Bounded type metadata observed when this plan was read. It describes the current catalog at its own clock,
     /// never the schema used at compilation, live input contents, parameter cardinality or a cause of the plan.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "current_type_schema")]
