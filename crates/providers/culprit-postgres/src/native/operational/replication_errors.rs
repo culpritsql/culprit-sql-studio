@@ -44,16 +44,6 @@ pub(super) fn retain_context(values: &Value, properties: &mut BTreeMap<String, S
 }
 
 pub(super) fn is_subscription_counter(name: &str) -> bool {
-    matches!(
-        name,
-        "apply_error_count"
-            | "sync_error_count"
-            | "confl_insert_exists"
-            | "confl_update_origin_differs"
-            | "confl_update_exists"
-            | "confl_update_missing"
-            | "confl_delete_origin_differs"
-            | "confl_delete_missing"
-            | "confl_multiple_unique_conflicts"
-    )
+    matches!(name, "apply_error_count" | "sync_error_count")
+        || PostgresSubscriptionConflict::from_native(name).is_some()
 }

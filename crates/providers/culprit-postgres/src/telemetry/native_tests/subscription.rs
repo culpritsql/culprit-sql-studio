@@ -40,6 +40,10 @@ async fn native_subscription_apply_failure() {
         subscription(&later).counters.iter().find(|c| c.key == "apply_error_count").unwrap().value.integer().unwrap();
     assert_eq!(interval.increase(), Some(total - before_errors));
     assert_eq!(
+        interval.subscription_conflict_changes().collect::<Vec<_>>(),
+        [(PostgresSubscriptionConflict::InsertExists, total - before_errors)]
+    );
+    assert_eq!(
         (&interval.before.reference.capture, &interval.after.reference.capture),
         (&captured.manifest.capture, &later.manifest.capture)
     );

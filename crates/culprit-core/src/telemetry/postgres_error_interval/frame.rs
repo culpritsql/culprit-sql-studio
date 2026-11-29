@@ -65,29 +65,53 @@ impl CounterOwner {
             }
             _ => return None,
         };
-        let counter = set.counters.iter().find(|sample| {
-            sample.key == error.native_counter()
-                && sample.native_name == sample.key
-                && sample.native_object == native
-                && sample.native_instance.is_none()
-                && sample.native_type.is_none()
-                && sample.scope == set.scope
-                && sample.unit == CounterUnit::Count
-                && sample.nature == CounterNature::Cumulative
-        })?;
-        let crate::ResetMarker::At(reset_at) = &counter.reset else { return None };
-        let MeasurementValue::Integer(value) = &counter.value else { return None };
+        let (reset_at, value) = native_count(set, error.native_counter())?;
+        let subscription_conflicts = if error == PostgresReplicationError::Apply {
+            PostgresSubscriptionConflict::ALL
+                .iter()
+                .filter_map(|&kind| {
+                    let (reset, count) = native_count(set, kind.native_name())?;
+                    (reset == reset_at).then(|| (kind, count.to_owned()))
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let owner = Self {
             row: set.identity.clone(),
             member: member.clone(),
             subject: subject.clone(),
-            reset_at: reset_at.clone(),
+            reset_at: reset_at.to_owned(),
             error,
         };
         Some((
             owner,
-            PostgresErrorReading { reference: row.reference.clone(), observed_at: at.clone(), value: value.clone() },
+            PostgresErrorReading {
+                reference: row.reference.clone(),
+                observed_at: at.clone(),
+                value: value.to_owned(),
+                subscription_conflicts,
+            },
         ))
+    }
+}
+
+fn native_count<'a>(set: &'a NativeCounterSet, name: &str) -> Option<(&'a str, &'a str)> {
+    let sample = set.counters.iter().find(|sample| {
+        sample.key == name
+            && sample.native_name == name
+            && sample.native_object == set.identity.id
+            && sample.native_instance.is_none()
+            && sample.native_type.is_none()
+            && sample.scope == set.scope
+            && sample.unit == CounterUnit::Count
+            && sample.nature == CounterNature::Cumulative
+    })?;
+    match (&sample.reset, &sample.value) {
+        (crate::ResetMarker::At(reset), MeasurementValue::Integer(value)) if exact_counter(value) => {
+            Some((reset, value))
+        }
+        _ => None,
     }
 }
 
