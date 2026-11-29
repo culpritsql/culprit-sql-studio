@@ -216,6 +216,7 @@ async fn functional_contract_and_canonical_sets() {
     }
     let catalog = SchemaCatalog::new().unwrap();
     query_helpers::run(&emulator, &catalog).await;
+    provider_incident_readback(&emulator, &catalog).await;
     shared_resource_scopes(&emulator, &catalog).await;
     let first = Scenario::new(Recovery::new("adx:test", catalog.digest()), emulator.clone()).await;
     first.dispatch(&emulator).await;
@@ -348,6 +349,32 @@ async fn functional_contract_and_canonical_sets() {
     }
     assert!(verify(&later.sink, &later.range, VerificationBudget::default()).await.is_err());
     assert_eq!(emulator.values(query.into(), scope(&first.range), columns).await, vec![vec![json!(12.5)]]);
+}
+
+async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
+    use culprit_evidence::analytical::{evidence::*, indexes::ProjectionIndexes, test_support as evidence};
+
+    let cases = [
+        evidence::clickhouse_archive_capture(),
+        evidence::galera_evidence(evidence::GaleraCase::NonPrimary),
+        evidence::galera_evidence(evidence::GaleraCase::Disconnected),
+        evidence::group_replication_evidence(evidence::GroupReplicationCase::MemberError),
+        evidence::group_replication_evidence(evidence::GroupReplicationCase::Unreachable),
+    ];
+    for (index, (source, records)) in cases.into_iter().enumerate() {
+        let recovery =
+            Recovery::capture("adx:test", catalog.digest(), source.clone(), records.clone(), 51_000 + index as u64);
+        let scenario = Scenario::new(recovery, emulator.clone()).await;
+        scenario.dispatch(emulator).await;
+        scenario.publish(emulator).await;
+        let reader =
+            crate::evidence::new(emulator.clone(), Arc::new(ProjectionIndexes::new(scenario.blobs.clone()))).unwrap();
+        let capture = reader
+            .read_capture(&scenario.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
+            .await
+            .unwrap();
+        evidence::assert_operational_capture(&capture, &source, &records);
+    }
 }
 
 async fn shared_resource_scopes(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
