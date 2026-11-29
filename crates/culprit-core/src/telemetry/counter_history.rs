@@ -63,11 +63,9 @@ impl CounterIncidentFrame {
 
     pub(super) fn changes_since(&self, before: &Self) -> Result<Vec<ProviderIncident>> {
         match (self, before) {
-            (Self::Postgres(after), Self::Postgres(before)) => Ok(after
-                .changes_since(before)?
-                .into_iter()
-                .map(|i| ProviderIncident::PostgresReplicationErrors { interval: Box::new(i) })
-                .collect()),
+            (Self::Postgres(after), Self::Postgres(before)) => {
+                Ok(after.changes_since(before)?.into_iter().map(ProviderIncident::from).collect())
+            }
             (Self::Innodb(after), Self::Innodb(before)) => Ok(after
                 .changes_since(before)?
                 .into_iter()
@@ -118,5 +116,11 @@ impl CounterEndpoint<'_> {
             return None;
         }
         self.value.parse::<u64>().ok()?.checked_sub(earlier.value.parse().ok()?).filter(|delta| *delta > 0)
+    }
+}
+
+impl From<PostgresErrorInterval> for ProviderIncident {
+    fn from(interval: PostgresErrorInterval) -> Self {
+        Self::PostgresReplicationErrors { interval: Box::new(interval) }
     }
 }

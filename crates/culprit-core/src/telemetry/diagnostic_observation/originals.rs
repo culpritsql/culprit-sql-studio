@@ -138,15 +138,26 @@ impl DiagnosticOriginalEvidence {
 
     pub fn with_counter_history(mut self, before: Option<&CounterIncidentFrame>) -> Result<Self> {
         if let Some((current, before)) = self.counter_history.as_ref().zip(before) {
-            for incident in current.changes_since(before)? {
-                let condition = DiagnosticOriginalCondition::Provider { incident };
-                let reference = condition.counter_interval().ok_or_else(invalid)?.after().clone();
-                let signal =
-                    DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
-                self.groups.insert(signal.key()?, OriginalGroup { signal, references: vec![reference] });
-            }
+            self.add_counter_incidents(current.changes_since(before)?)?;
         }
         Ok(self)
+    }
+
+    pub fn with_postgres_error_history(mut self, before: Option<&PostgresErrorFrame>) -> Result<Self> {
+        if let Some((current, before)) = self.postgres_error_frame().zip(before) {
+            self.add_counter_incidents(current.changes_since(before)?.into_iter().map(ProviderIncident::from))?;
+        }
+        Ok(self)
+    }
+
+    fn add_counter_incidents(&mut self, incidents: impl IntoIterator<Item = ProviderIncident>) -> Result<()> {
+        for incident in incidents {
+            let condition = DiagnosticOriginalCondition::Provider { incident };
+            let reference = condition.counter_interval().ok_or_else(invalid)?.after().clone();
+            let signal = DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
+            self.groups.insert(signal.key()?, OriginalGroup { signal, references: vec![reference] });
+        }
+        Ok(())
     }
     pub fn postgres_error_frame(&self) -> Option<&PostgresErrorFrame> {
         match self.counter_history.as_ref()? {
