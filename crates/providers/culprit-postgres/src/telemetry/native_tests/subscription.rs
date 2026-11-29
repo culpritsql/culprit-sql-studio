@@ -1,5 +1,5 @@
 //! The original counters and their reset must survive the normal producer and signed row identity.
-use super::owned_fixture::{Captured, capture, specification};
+use super::owned_fixture::{Captured, capture_parent, specification};
 use super::*;
 
 #[tokio::test]
@@ -12,7 +12,7 @@ async fn native_subscription_apply_failure() {
         selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
         budget,
     };
-    let captured = capture(&connection, request.clone(), &CollectionCancellation::default()).await;
+    let mut captured = capture_parent(&connection, request.clone(), &CollectionCancellation::default()).await;
     let set = subscription(&captured);
     assert!(set.identity.qualifiers.contains_key("subid"));
     assert!(set.properties.contains_key("counter_observed_at"));
@@ -29,7 +29,7 @@ async fn native_subscription_apply_failure() {
     let before_errors = count("apply_error_count");
     let before = evidence(&captured);
     repeat_owned_apply_failure(&connection, before_errors).await;
-    let later = capture(&connection, request.clone(), &CollectionCancellation::default()).await;
+    let later = captured.followup(&connection, request.clone(), &CollectionCancellation::default()).await;
     let after = evidence(&later);
     let intervals =
         after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap()).unwrap();
@@ -52,7 +52,7 @@ async fn native_subscription_apply_failure() {
         password: Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap()),
         ..connection
     };
-    let restricted_capture = capture(&restricted, request, &CollectionCancellation::default()).await;
+    let restricted_capture = captured.followup(&restricted, request, &CollectionCancellation::default()).await;
     let restricted_set = subscription(&restricted_capture);
     assert_eq!(restricted_set.counters, subscription(&later).counters);
     assert!(!restricted_set.properties.contains_key("counter_member"));
