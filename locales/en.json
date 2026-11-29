@@ -9681,8 +9681,6 @@
   "ui.waits.healthy_signals": "{count, plural, one {# measured signal looks healthy} other {# measured signals look healthy}}",
   "ui.waits.more_signals": "{count} more",
   "ui.waits.no_samples": "No retained samples",
-  "ui.waits.no_server": "No server to ask",
-  "ui.waits.no_server_title": "{engine} has no server, so nothing records what it waits on",
   "ui.waits.no_verdict": "Counters recorded; no health verdict",
   "ui.waits.node_observations": "Shared node observations; database pressure ungraded",
   "ui.waits.node_unavailable": "Node measurements unavailable",
