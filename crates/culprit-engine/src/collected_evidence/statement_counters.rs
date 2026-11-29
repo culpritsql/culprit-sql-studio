@@ -54,7 +54,7 @@ pub(crate) fn analyze_statement_counters(
     let Some((defs, defs_map)) = select_definitions(primary, primary_ctx, originals)? else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let delta = select_delta_window(primary, primary_ctx, &primary_rows, &defs_map, originals)?;
+    let windows = StatementWindows::select(primary, primary_ctx, &primary_rows, &defs_map, originals)?;
     evaluate_population(
         primary,
         primary_ctx,
@@ -62,7 +62,7 @@ pub(crate) fn analyze_statement_counters(
         &primary_rows,
         defs,
         &defs_map,
-        delta,
+        windows,
         pipeline,
         catalogs,
     )
@@ -236,17 +236,56 @@ struct DeltaWindow {
     samples: BTreeMap<EntryKey, (StatementCounterSample, Option<DiagnosticEvidenceRef>)>,
 }
 
-fn select_delta_window<'a>(
+const MAX_COST_COMPARISON_HOURS: f64 = 1.0;
+
+#[derive(Default)]
+struct StatementWindows {
+    current: Option<DeltaWindow>,
+    previous: Option<DeltaWindow>,
+}
+
+impl StatementWindows {
+    fn select(
+        primary: &dyn OriginalProjection,
+        context: &NativeReadContext,
+        rows: &[CounterRow<'_>],
+        definitions: &DefinitionMap<'_>,
+        originals: &[&dyn OriginalProjection],
+    ) -> Result<Self> {
+        let Some(middle) = preceding_roster(primary, context, originals)? else { return Ok(Self::default()) };
+        let Some(current) = middle.interval_until(context, rows, definitions)? else { return Ok(Self::default()) };
+        let previous = if current.hours <= MAX_COST_COMPARISON_HOURS {
+            preceding_roster(middle.original, middle.context, originals)?
+                .map(|earlier| earlier.interval_until(middle.context, &middle.rows, definitions))
+                .transpose()?
+                .flatten()
+                .filter(|window| window.hours <= MAX_COST_COMPARISON_HOURS)
+        } else {
+            None
+        };
+        Ok(Self { current: Some(current), previous })
+    }
+}
+
+struct CounterRoster<'a> {
+    original: &'a dyn OriginalProjection,
+    context: &'a NativeReadContext,
+    rows: Vec<CounterRow<'a>>,
+}
+
+fn preceding_roster<'a>(
     primary: &dyn OriginalProjection,
     primary_ctx: &NativeReadContext,
-    primary_rows: &[CounterRow<'_>],
-    defs_map: &DefinitionMap<'a>,
     originals: &[&'a dyn OriginalProjection],
-) -> Result<Option<DeltaWindow>> {
+) -> Result<Option<CounterRoster<'a>>> {
     let primary_from = validation::time(&primary_ctx.observed_from)?;
     let mut best: Option<(chrono::DateTime<chrono::FixedOffset>, &'a dyn OriginalProjection, bool)> = None;
     for &candidate in originals.iter().skip(1) {
-        if candidate.capture() == primary.capture() {
+        if candidate.capture() == primary.capture()
+            || candidate.source().target != primary.source().target
+            || candidate.source().source != primary.source().source
+            || candidate.source().partition != primary.source().partition
+        {
             continue;
         }
         let Some(header) = candidate.source().observation.snapshot() else { continue };
@@ -275,64 +314,97 @@ fn select_delta_window<'a>(
     }
     let Some((_, earlier, false)) = best else { return Ok(None) };
     let Some(earlier_ctx) = earlier.source().observation.snapshot_acquisition_context() else { return Ok(None) };
-    let Ok(hours) = validation::hours(&earlier_ctx.observed_from, &primary_ctx.observed_until) else {
-        return Ok(None);
-    };
     let (earlier_snapshot, earlier_rows) = counter_snapshot(earlier)?;
     if !earlier_snapshot.coverage.complete_scope || !all_entries_guarded(&earlier_rows) {
         return Ok(None);
     }
-    let mut earlier_top = BTreeMap::new();
-    for row in &earlier_rows {
-        if is_top_level(row.sample) {
-            earlier_top.insert(entry_key(&row.sample.identity), (row.position, row.sample));
-        }
-    }
-    let primary_top: BTreeMap<EntryKey, &StatementCounterSample> = primary_rows
-        .iter()
-        .filter(|row| is_top_level(row.sample))
-        .map(|row| (entry_key(&row.sample.identity), row.sample))
-        .collect();
+    Ok(Some(CounterRoster { original: earlier, context: earlier_ctx, rows: earlier_rows }))
+}
 
-    // Every non-excluded top-level entry from the earlier point must survive with its identical reset marker;
-    // otherwise eviction or reset lost an unknown share of the interval denominator.
-    for (id, (_, sample)) in &earlier_top {
-        let excluded = defs_map.get(id).is_some_and(|(_, def)| {
-            matches!(
-                def.origin,
-                StatementOrigin::Culprit | StatementOrigin::CulpritMonitoring | StatementOrigin::EngineInternal
-            )
-        });
-        if excluded {
-            continue;
-        }
-        if !primary_top.contains_key(id) && non_zero_executions(sample) {
+impl CounterRoster<'_> {
+    fn interval_until(
+        &self,
+        primary_ctx: &NativeReadContext,
+        primary_rows: &[CounterRow<'_>],
+        defs_map: &DefinitionMap<'_>,
+    ) -> Result<Option<DeltaWindow>> {
+        let earlier_ctx = self.context;
+        let Ok(hours) = validation::hours(&earlier_ctx.observed_from, &primary_ctx.observed_until) else {
             return Ok(None);
+        };
+        let mut earlier_top = BTreeMap::new();
+        for row in &self.rows {
+            if is_top_level(row.sample) {
+                earlier_top.insert(entry_key(&row.sample.identity), (row.position, row.sample));
+            }
         }
-    }
-    let earlier_from = validation::time(&earlier_ctx.observed_from)?;
-    let mut samples = BTreeMap::new();
-    for row in primary_rows.iter().filter(|row| is_top_level(row.sample)) {
-        let key = entry_key(&row.sample.identity);
-        if let Some(&(earlier_pos, before)) = earlier_top.get(&key) {
-            let Some(differenced) = difference_sample(before, row.sample) else {
-                return Ok(None);
-            };
-            samples.insert(key, (differenced, Some(earlier.reference(earlier_pos)?)));
-        } else {
-            let Some(since) = row.sample.identity.qualifiers.get("stats_since") else { return Ok(None) };
-            if validation::time(since)? < earlier_from {
+        let primary_top: BTreeMap<EntryKey, &StatementCounterSample> = primary_rows
+            .iter()
+            .filter(|row| is_top_level(row.sample))
+            .map(|row| (entry_key(&row.sample.identity), row.sample))
+            .collect();
+
+        // Every non-excluded top-level entry from the earlier point must survive with its identical reset marker;
+        // otherwise eviction or reset lost an unknown share of the interval denominator.
+        for (id, (_, sample)) in &earlier_top {
+            let excluded = defs_map.get(id).is_some_and(|(_, def)| {
+                matches!(
+                    def.origin,
+                    StatementOrigin::Culprit | StatementOrigin::CulpritMonitoring | StatementOrigin::EngineInternal
+                )
+            });
+            if excluded {
+                continue;
+            }
+            if !primary_top.contains_key(id) && non_zero_executions(sample) {
                 return Ok(None);
             }
-            samples.insert(key, (row.sample.clone(), None));
         }
+        let earlier_from = validation::time(&earlier_ctx.observed_from)?;
+        let mut samples = BTreeMap::new();
+        for row in primary_rows.iter().filter(|row| is_top_level(row.sample)) {
+            let key = entry_key(&row.sample.identity);
+            if let Some(&(earlier_pos, before)) = earlier_top.get(&key) {
+                let Some(differenced) = difference_sample(before, row.sample) else {
+                    return Ok(None);
+                };
+                samples.insert(key, (differenced, Some(self.original.reference(earlier_pos)?)));
+            } else {
+                let Some(since) = row.sample.identity.qualifiers.get("stats_since") else { return Ok(None) };
+                if validation::time(since)? < earlier_from {
+                    return Ok(None);
+                }
+                samples.insert(key, (row.sample.clone(), None));
+            }
+        }
+        Ok(Some(DeltaWindow {
+            from: canonical_time(&earlier_ctx.observed_from)?,
+            until: canonical_time(&primary_ctx.observed_until)?,
+            hours,
+            samples,
+        }))
     }
-    Ok(Some(DeltaWindow {
-        from: canonical_time(&earlier_ctx.observed_from)?,
-        until: canonical_time(&primary_ctx.observed_until)?,
-        hours,
-        samples,
-    }))
+}
+
+impl DeltaWindow {
+    fn attach_baseline(&self, key: &EntryKey, query: &mut QueryStat) -> Result<Option<DiagnosticEvidenceRef>> {
+        let Some((prior, Some(reference))) = self.samples.get(key) else { return Ok(None) };
+        let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
+        let temporary_work = statement_temporary_work(prior, "pg_stat_statements")?.into_iter().next();
+        if temporary_work.is_none() && metrics.parallel_workers.is_none() {
+            return Ok(None);
+        }
+        query.costs.get_or_insert_with(Default::default).preceding_work =
+            Some(Box::new(culprit_core::signals::StatementWorkBaseline {
+                from: self.from.clone(),
+                until: self.until.clone(),
+                executions: metrics.executions,
+                mean_time_ms: metrics.mean_time_ms,
+                temporary_work,
+                parallel_workers: metrics.parallel_workers,
+            }));
+        Ok(Some(reference.clone()))
+    }
 }
 
 fn non_zero_executions(sample: &StatementCounterSample) -> bool {
@@ -359,7 +431,7 @@ fn difference_sample(
     let mut totals = Vec::with_capacity(after.totals.len());
     for current in &after.totals {
         let Some(prev) = before_map.get(&current.key) else {
-            totals.push(current.clone());
+            // Instrumentation may have appeared since the earlier capture. Its lifetime value is not a delta.
             continue;
         };
         if prev.unit != current.unit {
@@ -382,7 +454,7 @@ fn difference_sample(
         };
         totals.push(StatementCounter { key: current.key.clone(), unit: current.unit, total });
     }
-    let distributions = if !non_zero_executions(before) { after.distributions.clone() } else { vec![] };
+    let distributions = if exact_calls(before) == Some(0) { after.distributions.clone() } else { vec![] };
     let sample = StatementCounterSample {
         member: after.member.clone(),
         scope: after.scope,
@@ -407,7 +479,7 @@ fn evaluate_population<'a>(
     primary_rows: &[CounterRow<'_>],
     defs: &dyn OriginalProjection,
     defs_map: &DefinitionMap<'a>,
-    delta: Option<DeltaWindow>,
+    windows: StatementWindows,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<EvaluatedStatementCounters> {
@@ -436,7 +508,7 @@ fn evaluate_population<'a>(
         }) {
             continue;
         }
-        let (effective_sample, earlier_ref) = match &delta {
+        let (effective_sample, earlier_ref) = match &windows.current {
             Some(window) => {
                 let (sample, earlier_ref) = window.samples.get(&key).ok_or_else(invalid)?;
                 (sample, earlier_ref.clone())
@@ -491,12 +563,19 @@ fn evaluate_population<'a>(
             continue;
         }
         let id = primary.source().scoped_id("collected-statement-entry-v1", &effective_sample.identity)?;
-        let query = build_query_stat(id.clone(), text.clone(), metrics, effective_sample)?;
+        let mut query = build_query_stat(id.clone(), text.clone(), metrics, effective_sample)?;
+        let baseline_ref = if earlier_ref.is_some() {
+            windows.previous.as_ref().map(|window| window.attach_baseline(&key, &mut query)).transpose()?.flatten()
+        } else {
+            None
+        };
         let definition_ref = defs.reference(*def_pos)?;
         let mut inputs = Vec::new();
         let mut seen = BTreeSet::new();
         for reference in
-            [Some(primary.reference(row.position)?), Some(definition_ref.clone()), earlier_ref].into_iter().flatten()
+            [Some(primary.reference(row.position)?), Some(definition_ref.clone()), earlier_ref, baseline_ref]
+                .into_iter()
+                .flatten()
         {
             if seen.insert(reference.key()?) {
                 inputs.push(reference);
@@ -519,7 +598,7 @@ fn evaluate_population<'a>(
         None
     } else {
         let total_time_ms = total_time_ms.unwrap_or(0.0);
-        let (windowed, window_start, window_end, window_hours) = match &delta {
+        let (windowed, window_start, window_end, window_hours) = match &windows.current {
             Some(window) => (true, Some(window.from.clone()), Some(window.until.clone()), window.hours),
             None => (false, None, Some(canonical_time(&primary_ctx.observed_until)?), 0.0),
         };

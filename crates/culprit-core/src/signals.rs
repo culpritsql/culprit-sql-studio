@@ -28,11 +28,26 @@ pub struct CompileHistory {
     pub memory: Option<crate::CompilationMemory>,
 }
 
+/// Previous adjacent interval for the same native statement generation, with two measured endpoints.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[ts(export)]
+pub struct StatementWorkBaseline {
+    pub from: String,
+    pub until: String,
+    pub executions: f64,
+    pub mean_time_ms: f64,
+    pub temporary_work: Option<crate::StatementTemporaryWork>,
+    pub parallel_workers: Option<crate::telemetry::ParallelWorkerCounts>,
+}
+
 /// What a statement's runs cost besides elapsed time, as far as the engine keeps it. Totals cover all its runs in the
 /// workload's window (or since its statistics began, for sources that keep running totals).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 pub struct QueryCosts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preceding_work: Option<Box<StatementWorkBaseline>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parallel_workers: Option<crate::telemetry::ParallelWorkerCounts>,

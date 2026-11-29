@@ -269,3 +269,27 @@ fn zero_stage_timer_and_unavailable_work_units_do_not_become_an_untimed_or_compl
 }
 
 mod postgres;
+
+#[test]
+fn elapsed_disk_temporary_work_requires_a_matching_instrument_on_the_original_statement() {
+    for (name, timer, disk) in [
+        ("stage/sql/Copying to tmp table on disk", Some("250000000000"), true),
+        ("stage/sql/converting HEAP to ondisk", None, true),
+        ("stage/sql/converting HEAP to Aria", Some("250000000000"), true),
+        ("stage/sql/converting HEAP to MyISAM", Some("250000000000"), true),
+        ("stage/sql/Copying to tmp table", Some("250000000000"), false),
+        ("stage/sql/copy to tmp table", Some("250000000000"), false),
+        ("stage/sql/Creating sort index", Some("250000000000"), false),
+    ] {
+        let mut input = snapshot();
+        let native = input.observations[0].native.mysql_mut().unwrap();
+        let MysqlStageObservation::Observed { event } = &mut native.stage else { panic!() };
+        event.event_name = name.into();
+        event.timer_wait_ps = timer.map(str::to_owned);
+        let report = explain(&input, true).unwrap();
+        let measured = t!("view.current_request_work.stage.disk_temp_timed", elapsed = format::duration(250.0));
+        let explanation = &report.entries[0].explanation;
+        assert_eq!(explanation.contains(&measured), disk && timer.is_some(), "{name}");
+        assert_eq!(explanation.contains(&t!("view.current_request_work.stage.disk_temp")), disk && timer.is_none());
+    }
+}

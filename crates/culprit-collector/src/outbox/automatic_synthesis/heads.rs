@@ -65,6 +65,8 @@ pub(super) fn retain(
     .map_err(storage)?;
     let family_limit = if replication_trend_context(source).is_some() {
         REPLICATION_PRESSURE_CAPTURE_COUNT
+    } else if points::is_statement_counter(source) {
+        points::STATEMENT_COMPARISON_CAPTURES
     } else {
         MAX_SYNTHESIS_RETAINED_VERSIONS
     };

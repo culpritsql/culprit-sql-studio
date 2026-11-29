@@ -4,6 +4,13 @@
 
 Culprit inspects self-hosted PostgreSQL, Amazon RDS, Amazon Aurora PostgreSQL, Azure Database for PostgreSQL Flexible Server and Google Cloud SQL using read-only catalog and statistics views. Cumulative workload history comes from `pg_stat_statements` paired with Culprit's saved scans for clean time-window deltas.
 
+
+When three adjacent, complete statement-counter captures share the same database, member, process and entry lifetime,
+archive analysis can compare two intervals of up to one hour each. It reports the per-call change in temporary blocks
+written or requested parallel workers that failed to launch alongside the measured latency change. Each comparison
+keeps the three counter receipts and the query definition. The comparison applies to the query family across those
+intervals. Individual runs can have different plans, parameter values and wait times.
+
 ## Connecting
 
 Select **PostgreSQL** in Studio or supply a `postgres://` URL, `libpq` key-value string or JDBC URL on the CLI. Existing connections from DBeaver, DataGrip, pgAdmin or VS Code can be imported with `culprit conn import`.

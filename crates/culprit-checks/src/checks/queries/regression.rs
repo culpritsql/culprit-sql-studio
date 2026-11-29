@@ -10,14 +10,14 @@ use crate::queries::{apply_impact, time_noun};
 use crate::support::*;
 
 /// "Much slower": the average run takes at least twice as long as before, and a few milliseconds more.
-const MIN_FACTOR: f64 = 2.0;
-const MIN_EXTRA_MS: f64 = 2.0;
+pub(super) const MIN_FACTOR: f64 = 2.0;
+pub(super) const MIN_EXTRA_MS: f64 = 2.0;
 /// A bucket counts as slow at 1.5× the old average; most buckets after the change must be slow, few before it.
 const SLOW_BUCKET: f64 = 1.5;
 const MIN_RECENT_SLOW: f64 = 0.7;
 const MAX_BASELINE_SLOW: f64 = 0.3;
-const MIN_BASELINE_RUNS: f64 = 20.0;
-const MIN_RECENT_RUNS: f64 = 10.0;
+pub(super) const MIN_BASELINE_RUNS: f64 = 20.0;
+pub(super) const MIN_RECENT_RUNS: f64 = 10.0;
 
 pub fn regression_info() -> CheckInfo {
     CheckInfo {

@@ -29,6 +29,7 @@ check!(
 );
 
 pub struct TemporaryWork<'a> {
+    comparison: Option<super::work_comparison::WorkComparison<'a>>,
     query: &'a QueryStat,
     evidence: TemporaryWorkEvidence<'a>,
     stopped: bool,
@@ -42,6 +43,7 @@ fn temporary_work(snapshot: &Snapshot) -> Vec<TemporaryWork<'_>> {
                 return None;
             }
             Some(TemporaryWork {
+                comparison: super::work_comparison::WorkComparison::written_blocks(query),
                 query,
                 evidence: temporary_work::evidence(work)?,
                 stopped: crate::all_stopped(snapshot, &[query]),
@@ -68,6 +70,10 @@ fn render(snapshot: &Snapshot, case: TemporaryWork<'_>) -> Finding {
     let mut finding = finding("temp-spill", &query.id, Category::Queries, subject(SubjectKind::Query, &query.id));
     finding.title = t!("check.temporary_work.title", query = capitalize(&query_handle(query)), work = observed.title);
     finding.summary = observed.summary;
+    if let Some(comparison) = &case.comparison {
+        finding.summary.push(' ');
+        finding.summary.push_str(&comparison.describe(&t!("check.work_comparison.blocks")));
+    }
     finding.severity = Severity::Low;
     finding.confidence = Confidence::High;
     finding.actionability = if case.stopped { Actionability::History } else { Actionability::Information };

@@ -14,6 +14,7 @@ pub fn parallel_worker_shortfall_info() -> CheckInfo {
 check!(ParallelWorkerShortfallCheck: parallel_worker_shortfall_info, decide = shortfalls, render = render, case<'s> = Shortfall<'s>, evidence = &[Evidence::Query(QueryMeasure::ParallelWorkers)]);
 
 pub struct Shortfall<'a> {
+    comparison: Option<super::work_comparison::WorkComparison<'a>>,
     query: &'a QueryStat,
     requested: u64,
     launched: u64,
@@ -23,7 +24,12 @@ fn shortfalls(snapshot: &Snapshot) -> Vec<Shortfall<'_>> {
     app_queries(snapshot)
         .filter_map(|query| {
             let (requested, launched) = query.costs.as_ref()?.parallel_workers.as_ref()?.counts()?;
-            (requested > launched && query.executions > 0.).then_some(Shortfall { query, requested, launched })
+            (requested > launched && query.executions > 0.).then(|| Shortfall {
+                query,
+                requested,
+                launched,
+                comparison: super::work_comparison::WorkComparison::workers(query),
+            })
         })
         .collect()
 }
@@ -38,6 +44,10 @@ fn render(snapshot: &Snapshot, case: Shortfall<'_>) -> Finding {
         launched = culprit_core::format::digits(case.launched.to_string())
     );
     result.confidence = Confidence::High;
+    if let Some(comparison) = &case.comparison {
+        result.summary.push(' ');
+        result.summary.push_str(&comparison.describe(&t!("check.work_comparison.workers")));
+    }
     result.severity = Severity::Low;
     result.actionability = if crate::all_stopped(snapshot, &[query]) {
         culprit_core::Actionability::History

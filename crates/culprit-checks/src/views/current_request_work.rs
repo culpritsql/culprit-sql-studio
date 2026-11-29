@@ -5,6 +5,7 @@ use culprit_core::{
 
 mod clickhouse;
 mod mssql;
+mod mysql;
 mod postgres;
 
 pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Result<CurrentRequestWorkReport> {
@@ -100,7 +101,7 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
 fn entry(row: &CurrentRequestWorkObservation) -> Result<CurrentRequestWorkEntry> {
     let details = match &row.native {
         CurrentRequestWorkNative::ClickHouse { work, .. } => clickhouse::details(work),
-        CurrentRequestWorkNative::Mysql { work } => mysql_details(work),
+        CurrentRequestWorkNative::Mysql { work } => mysql::details(work),
         CurrentRequestWorkNative::PostgresCopy { progress } => postgres::details(progress),
         CurrentRequestWorkNative::Mssql { work } => mssql::details(work),
     };
@@ -130,88 +131,6 @@ struct Details {
     metrics: Vec<Metric>,
     investigation: String,
     verify: String,
-}
-
-fn mysql_details(native: &MysqlCurrentRequestWork) -> Details {
-    let mut explanation = vec![explain_counters(native), explain_stage(&native.stage)];
-    if matches!(&native.stage, MysqlStageObservation::Observed { event } if event.timer_wait_ps.is_none()) {
-        explanation.push(t!("view.current_request_work.stage.untimed"));
-    }
-    Details {
-        explanation: explanation.join(" "),
-        metrics: metrics(native),
-        investigation: t!("view.current_request_work.investigate"),
-        verify: t!("view.current_request_work.verify"),
-    }
-}
-
-fn explain_counters(native: &MysqlCurrentRequestWork) -> String {
-    let temporary = [&native.created_tmp_tables, &native.created_tmp_disk_tables]
-        .into_iter()
-        .any(|value| value.as_deref().is_some_and(|value| value != "0"));
-    let sort = native.sort_merge_passes.as_deref().is_some_and(|value| value != "0");
-    match (temporary, sort) {
-        (true, true) => t!("view.current_request_work.entry.mixed"),
-        (true, false) => t!("view.current_request_work.entry.temporary"),
-        (false, true) => t!("view.current_request_work.entry.sort"),
-        (false, false) => t!("view.current_request_work.entry.observed"),
-    }
-}
-
-fn explain_stage(stage: &MysqlStageObservation) -> String {
-    match stage {
-        MysqlStageObservation::Observed { .. } => t!("view.current_request_work.stage.observed"),
-        MysqlStageObservation::NotObserved => t!("view.current_request_work.stage.not_observed"),
-        MysqlStageObservation::Unlinked => t!("view.current_request_work.stage.unlinked"),
-        MysqlStageObservation::Unavailable { reason } => match reason {
-            MysqlStageUnavailable::InstrumentationDisabled => t!("view.current_request_work.stage.disabled"),
-            MysqlStageUnavailable::PermissionDenied => t!("view.current_request_work.stage.denied"),
-            MysqlStageUnavailable::Unsupported => t!("view.current_request_work.stage.unsupported"),
-            MysqlStageUnavailable::NotCollected => t!("view.current_request_work.stage.not_collected"),
-        },
-    }
-}
-
-fn metrics(native: &MysqlCurrentRequestWork) -> Vec<Metric> {
-    let mut metrics = vec![
-        Metric::said_text(key!("view.current_request_work.metric.thread_id"), format::digits(native.thread_id.clone())),
-        Metric::said_text(
-            key!("view.current_request_work.metric.statement_event_id"),
-            format::digits(native.statement_event_id.clone()),
-        ),
-        Metric::said_text(
-            key!("view.current_request_work.metric.timer_start_ps"),
-            format::digits(native.timer_start_ps.clone()),
-        ),
-    ];
-    metrics.extend(counter_metrics([
-        (key!("view.current_request_work.metric.timer_wait_ps"), &native.timer_wait_ps),
-        (key!("view.current_request_work.metric.rows_examined"), &native.rows_examined),
-        (key!("view.current_request_work.metric.rows_sent"), &native.rows_sent),
-        (key!("view.current_request_work.metric.created_tmp_tables"), &native.created_tmp_tables),
-        (key!("view.current_request_work.metric.created_tmp_disk_tables"), &native.created_tmp_disk_tables),
-        (key!("view.current_request_work.metric.sort_merge_passes"), &native.sort_merge_passes),
-    ]));
-    if let MysqlStageObservation::Observed { event } = &native.stage {
-        metrics.extend([
-            Metric::said_text(key!("view.current_request_work.metric.stage_name"), &event.event_name),
-            Metric::said_text(
-                key!("view.current_request_work.metric.stage_event_id"),
-                format::digits(event.event_id.clone()),
-            ),
-            Metric::said_text(
-                key!("view.current_request_work.metric.stage_parent_event_id"),
-                format::digits(event.nesting_event_id.clone()),
-            ),
-        ]);
-        metrics.extend(counter_metrics([
-            (key!("view.current_request_work.metric.stage_timer_start_ps"), &event.timer_start_ps),
-            (key!("view.current_request_work.metric.stage_timer_wait_ps"), &event.timer_wait_ps),
-            (key!("view.current_request_work.metric.stage_work_completed"), &event.work_completed),
-            (key!("view.current_request_work.metric.stage_work_estimated"), &event.work_estimated),
-        ]));
-    }
-    metrics
 }
 
 fn counter_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, &'a Option<String>)>) -> Vec<Metric> {

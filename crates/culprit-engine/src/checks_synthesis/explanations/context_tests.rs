@@ -445,6 +445,24 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
     assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Unestablished);
 }
 
+#[tokio::test]
+async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() {
+    let (source, mut records) = test_support::current_request_work_evidence_cases().remove(0);
+    let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
+    let OperationalFact::CurrentRequestWork(point) = &mut row.fact else { panic!() };
+    let MysqlStageObservation::Observed { event } = &mut point.native.mysql_mut().unwrap().stage else { panic!() };
+    event.event_name = "stage/sql/Converting HEAP to Aria".into();
+    event.timer_wait_ps = Some("250000000000".into());
+    row.key = point.key().unwrap();
+    let captured = retained(source, records, 910_002).await;
+    let original = captured.verified_original().unwrap();
+    let explanation = current_work(&original, 0).unwrap();
+    let measured =
+        t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_core::format::duration(250.0));
+    assert!(explanation.mechanism.unwrap().contains(&measured));
+    assert!(explanation.culprits.is_empty());
+}
+
 mod execution_profiles;
 mod profile_reuse;
 mod workers;

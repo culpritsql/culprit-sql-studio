@@ -75,6 +75,11 @@ pub(super) fn validate_scope(hints: &[heads::Hint], expected: &str) -> Result<()
     Ok(())
 }
 fn choose(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> Result<bool> {
+    if anchor.purpose == Purpose::StatementWorkload
+        && hints.first().is_some_and(|hint| is_statement_counter(&hint.source))
+    {
+        return preceding_counters(hints, anchor, selected);
+    }
     let mut before = None;
     let mut after = None;
     let mut overlap = None;
@@ -105,6 +110,29 @@ fn choose(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hi
     }
     Ok(ambiguous)
 }
+/// Keep only the two immediately preceding complete-time ranges. Ties or overlap break the comparison.
+fn preceding_counters(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> Result<bool> {
+    let mut by_time = Vec::with_capacity(hints.len());
+    for hint in hints {
+        let context = native(&hint.source).ok_or_else(integrity)?;
+        let until = instant(&context.observed_until).ok_or_else(integrity)?;
+        let from = instant(&context.observed_from).ok_or_else(integrity)?;
+        by_time.push((until, from, hint));
+    }
+    by_time.sort_by_key(|(until, ..)| std::cmp::Reverse(*until));
+    let mut cutoff = instant(&anchor.context.observed_from).ok_or_else(integrity)?;
+    let mut candidates = by_time.into_iter().peekable();
+    for _ in 1..STATEMENT_COMPARISON_CAPTURES {
+        let Some((until, from, hint)) = candidates.next() else { break };
+        if until >= cutoff || candidates.peek().is_some_and(|(other_until, ..)| *other_until >= from) {
+            return Ok(true);
+        }
+        selected.push(hint);
+        cutoff = from;
+    }
+    Ok(false)
+}
+
 struct Choice {
     index: usize,
     time: chrono::DateTime<chrono::FixedOffset>,

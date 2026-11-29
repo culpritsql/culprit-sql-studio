@@ -62,6 +62,11 @@ Culprit never modifies `setup_consumers`, `setup_instruments` or global variable
 
 Digest quantiles, native latency histograms and `slow_log` samples keep their own independent sample counts and reset epochs. Internal temporary table counts, on-disk temporary table counts and sort-merge passes are projected directly from the digest summary without guessing spilled byte volumes or sizing `tmp_table_size`.
 
+For a long-running request, the automatic follow-up checks the current stage's thread and parent statement event.
+A native disk temporary-table copy or conversion stage reports its elapsed time when the instrument is timed.
+The timer covers that stage, including CPU and waits. The digest counters alone provide counts. [MySQL stage timing](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-events-stages-current-table.html) · [MariaDB native stages](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/buffers-caches-and-threads/thread-states/general-thread-states)
+
+
 ## Live activity and waits
 
 Live combines `PROCESSLIST`, `information_schema.INNODB_TRX` and lock-wait views (`performance_schema.data_lock_waits` on MySQL 8.0+, `sys.innodb_lock_waits` / `INNODB_LOCK_WAITS` on 5.7) alongside `sys.schema_table_lock_waits` metadata-lock blocking.

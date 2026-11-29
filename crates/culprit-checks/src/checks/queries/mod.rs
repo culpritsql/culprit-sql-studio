@@ -27,6 +27,7 @@ mod temp_spill;
 mod unstable_query;
 #[cfg(test)]
 mod words;
+mod work_comparison;
 
 pub use chatty_query::*;
 pub use heavy_query::*;

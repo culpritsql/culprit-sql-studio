@@ -1,0 +1,73 @@
+//! Compare per-call work only across measured adjacent intervals of an unchanged statement generation.
+use culprit_core::{QueryStat, StatementTemporaryWork, format, signals::StatementWorkBaseline, t};
+
+pub(super) struct WorkComparison<'a> {
+    before: &'a StatementWorkBaseline,
+    after: &'a QueryStat,
+    old_rate: f64,
+    new_rate: f64,
+}
+
+impl<'a> WorkComparison<'a> {
+    pub(super) fn workers(query: &'a QueryStat) -> Option<Self> {
+        let previous = query.costs.as_ref()?.preceding_work.as_ref()?;
+        let (old_requested, old_launched) = previous.parallel_workers.as_ref()?.counts()?;
+        let (new_requested, new_launched) = query.costs.as_ref()?.parallel_workers.as_ref()?.counts()?;
+        Self::increased(query, previous, old_requested - old_launched, new_requested - new_launched)
+    }
+
+    pub(super) fn written_blocks(query: &'a QueryStat) -> Option<Self> {
+        let previous = query.costs.as_ref()?.preceding_work.as_ref()?;
+        let blocks = |work: &StatementTemporaryWork| match work {
+            StatementTemporaryWork::BlockIo { written_blocks, bytes_per_block, .. } => {
+                Some((written_blocks.as_deref()?.parse::<u64>().ok()?, (*bytes_per_block)?))
+            }
+            _ => None,
+        };
+        let (old, old_size) = blocks(previous.temporary_work.as_ref()?)?;
+        let (new, new_size) = blocks(query.temporary_work.as_ref()?)?;
+        if old_size != new_size {
+            return None;
+        }
+        Self::increased(query, previous, old, new)
+    }
+
+    fn increased(after: &'a QueryStat, before: &'a StatementWorkBaseline, old: u64, new: u64) -> Option<Self> {
+        // Count and latency floors are shared with the workload regression check.
+        if !before.executions.is_finite()
+            || !after.executions.is_finite()
+            || !before.mean_time_ms.is_finite()
+            || !after.mean_time_ms.is_finite()
+            || before.executions < super::regression::MIN_BASELINE_RUNS
+            || after.executions < super::regression::MIN_RECENT_RUNS
+            || before.mean_time_ms <= 0.0
+            || after.mean_time_ms < before.mean_time_ms * super::regression::MIN_FACTOR
+            || after.mean_time_ms - before.mean_time_ms < super::regression::MIN_EXTRA_MS
+        {
+            return None;
+        }
+        let old_rate = old as f64 / before.executions;
+        let new_rate = new as f64 / after.executions;
+        // The displayed rates must still distinguish the two measurements at three decimal places.
+        ((new_rate * 1000.0).round() > (old_rate * 1000.0).round()).then_some(Self {
+            before,
+            after,
+            old_rate,
+            new_rate,
+        })
+    }
+    pub(super) fn describe(&self, measure: &str) -> String {
+        t!(
+            "check.work_comparison.measured",
+            from = &self.before.from,
+            until = &self.before.until,
+            old_ms = format::duration(self.before.mean_time_ms),
+            new_ms = format::duration(self.after.mean_time_ms),
+            old_calls = format::count(self.before.executions),
+            new_calls = format::count(self.after.executions),
+            measure = measure,
+            old_rate = format::digits(format!("{:.3}", self.old_rate)),
+            new_rate = format::digits(format!("{:.3}", self.new_rate))
+        )
+    }
+}

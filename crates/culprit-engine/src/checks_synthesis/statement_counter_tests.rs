@@ -669,6 +669,21 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     let mut fixture =
         Box::pin(LocalCaptureFixture::with_automatic_synthesis(defs_source, defs_records, &automatic)).await;
     let defs_ref = fixture.original_reference();
+    let mut earlier_refs = Vec::new();
+    for (clock, calls, elapsed) in [("11:30", 2, 50.0), ("11:45", 24, 750.0)] {
+        let (mut source, _) = measured_counter_point(clock, calls, elapsed, None, None);
+        let SourceObservation::SnapshotAcquisition { snapshot, .. } = &mut source.observation else { panic!() };
+        let point = counter_row(
+            identity_for("301", "41", true, "2020-01-01T09:00:00Z"),
+            &snapshot.observed_until,
+            calls,
+            elapsed,
+            20,
+            10,
+            10,
+        );
+        earlier_refs.push(Box::pin(fixture.append_original(source, vec![point])).await);
+    }
     let counters_ref = Box::pin(fixture.append_original(counter_source, counter_records)).await;
 
     let outbox = fixture.outbox.as_mut().unwrap();
@@ -691,4 +706,94 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     assert!(header.counts.findings >= 1, "automatic synthesis joined retained definitions to emit findings");
     assert!(header.inputs.iter().any(|input| input.capture == counters_ref));
     assert!(header.inputs.iter().any(|input| input.capture == defs_ref));
+    assert!(earlier_refs.iter().all(|earlier| header.inputs.iter().any(|input| &input.capture == earlier)));
+}
+
+fn measured_counter_point(
+    hour_minute: &str,
+    calls: u64,
+    elapsed: f64,
+    workers: Option<(u64, u64)>,
+    blocks: Option<u64>,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let from = format!("2020-01-01T{hour_minute}:00Z");
+    let until = format!("2020-01-01T{hour_minute}:01Z");
+    let identity = identity_for("410", "41", true, "2020-01-01T08:00:00Z");
+    let (mut source, _) = evidence(true, "1");
+    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut source.observation else { panic!() };
+    snapshot.observed_from = from.clone();
+    snapshot.observed_until = until.clone();
+    execution.observed_from = from;
+    execution.observed_until = until.clone();
+    let mut row = counter_row(identity, &until, calls, elapsed, 100, 20, 10);
+    let TelemetryRecord::Operational(observed) = &mut row else { panic!() };
+    let OperationalFact::StatementCounters(sample) = &mut observed.fact else { panic!() };
+    sample.totals.retain(|counter| counter.key != RuntimeMetricKey::TemporaryBlocksWritten);
+    if let Some(blocks) = blocks {
+        sample.totals.push(StatementCounter {
+            key: RuntimeMetricKey::TemporaryBlocksWritten,
+            unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
+            total: MeasurementValue::Integer(blocks.to_string()),
+        });
+    }
+    if let Some((requested, launched)) = workers {
+        for (name, value) in [(PG_WORKERS_REQUESTED, requested), (PG_WORKERS_LAUNCHED, launched)] {
+            sample.totals.push(StatementCounter {
+                key: RuntimeMetricKey::Native(name.into()),
+                unit: RuntimeMetricUnit::Count,
+                total: MeasurementValue::Integer(value.to_string()),
+            });
+        }
+    }
+    (source, vec![row])
+}
+
+#[tokio::test]
+async fn three_guarded_statement_points_compare_latency_and_per_call_work_with_all_original_receipts() {
+    let mut captures = vec![];
+    for (at, calls, elapsed, workers, blocks) in
+        [("11:00", 5, 20., (5, 5), 10), ("11:15", 35, 320., (35, 35), 40), ("11:30", 55, 1920., (75, 35), 240)]
+    {
+        let (source, rows) = measured_counter_point(at, calls, elapsed, Some(workers), Some(blocks));
+        let at = format!("2020-01-01T{at}:00Z");
+        let until = source.observation.snapshot().unwrap().observed_until.clone();
+        captures.push(seal_stream(source, rows, EvidenceFamily::OperationalSamples, &at, &until).await);
+    }
+    let [start, middle, end] = captures.as_slice() else { panic!() };
+    let id = identity_for("410", "41", true, "2020-01-01T08:00:00Z");
+    let (source, rows) = definition_capture_from(
+        end.source(),
+        "2020-01-01T10:50:00Z",
+        "2020-01-01T10:50:01Z",
+        vec![(
+            id,
+            StatementOrigin::Application,
+            DefinitionPayload::sql("SELECT id FROM public.accounts", Engine::Postgres),
+        )],
+    );
+    let defs =
+        seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, "2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z")
+            .await;
+    let result = project_with_context(end, &[&defs, middle, start]);
+    for check in ["temp-spill", "parallel-worker-shortfall"] {
+        let finding = result.findings.iter().find(|row| row.finding.check == check).unwrap();
+        assert_eq!(finding.inputs.len(), 4);
+        assert!(
+            finding.finding.summary.contains("30 calls averaged 10 ms")
+                && finding.finding.summary.contains("20 calls averaged 80 ms"),
+            "{}",
+            finding.finding.summary
+        );
+    }
+    let (source, rows) = measured_counter_point("11:15", 35, 320., None, None);
+    let middle_missing =
+        seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:15:00Z", "2020-01-01T11:15:01Z")
+            .await;
+    let limited = project_with_context(end, &[&defs, &middle_missing, start]);
+    assert!(
+        !limited
+            .findings
+            .iter()
+            .any(|row| matches!(row.finding.check.as_str(), "parallel-worker-shortfall" | "temp-spill"))
+    );
 }
