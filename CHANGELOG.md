@@ -2,6 +2,19 @@
 
 Each release's notes are its section below: the release workflow publishes them on GitHub, and the desktop app shows them when it offers the update. A release without a section here isn't drafted.
 
+## 0.6.5
+
+### Added
+
+- **Trace a slow ClickHouse query to the work it did.** Studio and the collector link temporary writes from sorts, aggregation, joins, sets and packed parts to the recorded execution. Execution evidence also distinguishes CPU-slot, memory, worker-pool and read/write lock waits. Open the query to see the native counter, its unit and what to verify next.
+- **Investigate provider failures from captured evidence.** Follow a lost PostgreSQL replication slot, failed TimescaleDB job, stopped MySQL or MariaDB replication channel, unhealthy group member, YugabyteDB memory limit, suspended SQL Server availability replica or failed SQL Agent run. Captures retain the native subject and the evidence used to verify recovery where the source supports it.
+- **See replication pressure on the timeline.** Comparable captures reveal growth in retained WAL, replay distance, channel lag and replication queues. Each change links to both source observations and works with archived evidence.
+
+### Fixes
+
+- **Desktop packaging and security.** Studio uses matching Tauri 2.13 components and removes the old Linux GTK dependency with the GLib unsoundness advisory. Linux file dialogs use the system desktop portal.
+- **Wait history in Studio.** The dashboard explains which wait statistics the selected database records, including ClickHouse query work counters.
+
 ## 0.6.4
 
 ### Added
