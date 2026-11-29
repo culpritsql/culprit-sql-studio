@@ -1080,7 +1080,7 @@ def main():
         fixture = replace(next(f for f in FIXTURES if f.name == "postgres"), name="postgres-subscription-errors")
         with Database(fixture) as database:
             seed_subscription_failure(database)
-            for crate, selection in args.test or [("culprit-postgres", "native_subscription_apply_failure")]:
+            for crate, selection in args.test or [("culprit-postgres", "native_subscription_error_intervals")]:
                 run_tests(database.commands, crate, selection, database.test_environment())
         count += 1
     if "mssql-agent" in args.fixtures:
