@@ -220,7 +220,6 @@ pub fn observe_diagnostic_original(
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
     DiagnosticOriginalEvidence::new(source, input, rows)?.with_replication_history(previous, &[])?.observe(
-        input,
         previous,
         historical,
         analyzed_at,
