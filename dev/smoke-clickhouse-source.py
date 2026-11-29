@@ -289,6 +289,36 @@ def await_fixture_state(db, future, predicate, name):
     raise AssertionError(f"{name} never reached the expected state")
 
 
+def verify_part_cleanup_observation(db):
+    if db.run("SELECT count() FROM system.columns WHERE database='system' AND table='parts' "
+              "AND name IN ('removal_state','last_removal_attempt_time')").stdout.strip() != "2":
+        return
+    table = "orders.retention_probe"
+    db.run(f"CREATE TABLE {table} (n UInt64) ENGINE=MergeTree PARTITION BY intDiv(n,1000000) ORDER BY n "
+           "SETTINGS index_granularity=1,old_parts_lifetime=0")
+    db.run(f"SYSTEM STOP MERGES {table}")
+    for offset in (0, 100000):
+        db.run(f"INSERT INTO {table} SELECT number+{offset} FROM numbers(100000)")
+    db.run(f"INSERT INTO {table} VALUES (1000001)")
+    node = db.run("SELECT hostName()").stdout.strip()
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        read = workers.submit(db.run, f"SELECT n,sleepEachRow(0.00010) FROM {table} WHERE n<1000000 "
+                              "SETTINGS max_block_size=256,max_threads=1 FORMAT Null", "--query_id=retention-reader")
+        await_fixture_state(db, read, "SELECT count() FROM system.processes "
+                            "WHERE query_id='retention-reader' AND elapsed>0.5", "part reader")
+        db.run(f"SYSTEM START MERGES {table}")
+        db.run(f"OPTIMIZE TABLE {table} PARTITION 0 FINAL")
+        # Removing this fixture-only partition also makes the cleaner inspect the old parts held by the reader.
+        db.run(f"ALTER TABLE {table} DROP PARTITION 1")
+        retained = db.observe("part_retention", table="retention_probe", node=node, row_limit=17)
+        held = [part for part in retained if part["removal_state"] == "Part ownership is not unique"]
+        assert len(held) == 2 and all(part["table"] == "retention_probe" and int(part["bytes_on_disk"]) > 0
+                                      and 0 < int(part["attempted_s"]) <= int(part["observed_us"]) // 1000000
+                                      for part in held), retained
+        read.result()
+    print("Native cleanup recorded shared ownership for two inactive parts", flush=True)
+
+
 def verify_packed_part_spill(db):
     available = db.run("SELECT count() FROM system.merge_tree_settings WHERE name='max_bytes_to_buffer_for_packed_part'")
     if available.stdout.strip() == "0":
@@ -478,6 +508,7 @@ def verify(image, provider_test, cli):
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)
+        verify_part_cleanup_observation(db)
         verify_packed_part_spill(db)
         verify_memory_overcommit_wait(db)
         verify_table_lock_contention(db)

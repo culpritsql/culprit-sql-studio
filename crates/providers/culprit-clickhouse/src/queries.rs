@@ -20,6 +20,7 @@ pub(crate) const REPLICAS: &str = include_str!("sql/replicas.sql");
 pub(crate) const REPLICATION_QUEUE: &str = include_str!("sql/replication_queue.sql");
 pub(crate) const ASYNC_INSERTS: &str = include_str!("sql/async_inserts.sql");
 pub(crate) const EXECUTION: &str = include_str!("sql/execution.sql");
+pub(crate) const PART_RETENTION: &str = include_str!("sql/part_retention.sql");
 pub(crate) const PART_HISTORY: &str = include_str!("sql/part_history.sql");
 pub(crate) const TABLES: &str = include_str!("sql/tables.sql");
 pub(crate) const COLUMNS: &str = include_str!("sql/columns.sql");

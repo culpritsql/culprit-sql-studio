@@ -27,6 +27,7 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             queries::QUERY_SAMPLES,
             queries::EXECUTION,
             queries::PART_HISTORY,
+            queries::PART_RETENTION,
             queries::IDENTITY,
             queries::NODE_MINUTES,
             queries::ACTIVITY_MINUTES,

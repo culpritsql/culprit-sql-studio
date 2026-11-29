@@ -78,12 +78,16 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     target.incarnation = Some("dc394046-b438-420d-bf2d-dece80b81270".into());
     let scope =
         ClickHouseInvestigation { target: target.clone(), request: failure.request(), table: Some("events".into()) };
+    let ended = chrono::DateTime::from_timestamp_micros(failure.ended_us).unwrap();
     let window = StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
-        observed_from: "2025-02-01T00:00:00Z".into(),
-        observed_until: "2025-02-01T00:00:01Z".into(),
-        records: 1,
-        sources: vec![StateSourceCoverage::collected("system.part_log".into(), 1)],
+        observed_from: ended.to_rfc3339(),
+        observed_until: (ended + chrono::TimeDelta::seconds(1)).to_rfc3339(),
+        records: 2,
+        sources: vec![
+            StateSourceCoverage::collected("system.part_log".into(), 1),
+            StateSourceCoverage::collected(CLICKHOUSE_PART_RETENTION_SOURCE.into(), 1),
+        ],
     };
     let mut source = CollectionDescription {
         target: CollectionTarget::Database(target),
@@ -110,9 +114,29 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     assert!(fits(event.clone(), &source));
     assert!(!fits(ClickHousePartEvent { table: "other".into(), ..event.clone() }, &source));
     assert!(!fits(ClickHousePartEvent { occurred_us: event.occurred_us + 1, ..event.clone() }, &source));
+    let captured_us = chrono::DateTime::parse_from_rfc3339(&window.observed_until).unwrap().timestamp_micros();
+    let part = ClickHousePartRetention {
+        node: failure.node.clone(),
+        database: failure.database.clone(),
+        table: "events".into(),
+        part_name: "p_1".into(),
+        bytes_on_disk: 500,
+        attempted_s: (captured_us / 1_000_000 - 1) as u32,
+        observed_us: captured_us,
+        removal_state: "Part ownership is not unique".into(),
+    };
+    let captured = |p, source: &CollectionDescription| {
+        let row = ClickHouseObservation::PartRetention(p);
+        row.is_valid() && row.fits_source(source)
+    };
+    assert!(captured(part.clone(), &source));
+    assert!(!captured(ClickHousePartRetention { table: "other".into(), ..part.clone() }, &source));
+    assert!(!captured(ClickHousePartRetention { observed_us: captured_us + 1, ..part.clone() }, &source));
+    assert!(!captured(ClickHousePartRetention { attempted_s: 0, ..part.clone() }, &source));
     assert!(!ClickHouseObservation::Failure(failure).fits_source(&source));
     source.observation = SourceObservation::Snapshot(window);
     assert!(!fits(event, &source));
+    assert!(!captured(part, &source));
 }
 
 #[test]

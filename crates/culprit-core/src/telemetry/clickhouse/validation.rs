@@ -54,6 +54,12 @@ impl ClickHouseObservation {
                 .qualified("query_id", &row.query_id)
                 .qualified("started_us", row.started_us.to_string())
                 .qualified("ended_us", row.ended_us.to_string()),
+            Self::PartRetention(row) => NativeIdentity::new("clickhouse-part-retention-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("table", &row.table)
+                .qualified("part", &row.part_name)
+                .qualified("at", row.observed_us.to_string()),
             Self::PartEvent(row) => NativeIdentity::new("clickhouse-part-event-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -141,6 +147,12 @@ impl ClickHouseObservation {
                         && row.family.parse::<u64>().is_ok()
                         && ObservationBounds::new(&row.from, &row.until).is_some()
                 }
+                Self::PartRetention(row) => {
+                    valid_key(&row.part_name)
+                        && valid_key(&row.removal_state)
+                        && row.attempted_s > 0
+                        && i64::from(row.attempted_s) <= row.observed_us.div_euclid(1_000_000)
+                }
                 Self::PartEvent(row) => row.occurred_us > 0 && valid_key(&row.event),
                 Self::DistributedRegression(row) => row.is_valid(),
                 Self::ExecutionPressure(row) => row.is_valid(),
@@ -225,6 +237,14 @@ impl ClickHouseObservation {
                 (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::Execution(row)) => {
                     &focus.target == target && focus.request == row.focus
                 }
+                (SourceObservation::ClickHouseInvestigation { focus, snapshot }, Self::PartRetention(row)) => {
+                    &focus.target == target
+                        && focus.table.as_ref() == Some(&row.table)
+                        && row.observed_us >= focus.request.ended_us
+                        && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+                            .zip(DateTime::<Utc>::from_timestamp_micros(row.observed_us))
+                            .is_some_and(|(bounds, at)| bounds.contains(&at.to_rfc3339()))
+                }
                 (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::PartEvent(row)) => {
                     &focus.target == target
                         && focus.table.as_ref() == Some(&row.table)
@@ -236,9 +256,10 @@ impl ClickHouseObservation {
                         && row.query_id == focus.request.query_id
                         && (focus.request.started_us..=focus.request.ended_us).contains(&row.sampled_us)
                 }
-                (SourceObservation::Snapshot(_), Self::Execution(_) | Self::PartEvent(_) | Self::QuerySample(_)) => {
-                    false
-                }
+                (
+                    SourceObservation::Snapshot(_),
+                    Self::Execution(_) | Self::PartEvent(_) | Self::PartRetention(_) | Self::QuerySample(_),
+                ) => false,
                 (SourceObservation::Snapshot(header), Self::ExecutionPressure(row)) => {
                     DateTime::parse_from_rfc3339(&header.observed_from).is_ok_and(|clock| {
                         let upper = clock.timestamp_micros();

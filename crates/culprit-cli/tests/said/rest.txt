@@ -339,6 +339,7 @@ ClickHouse
   system.query_log.execution ClickHouse system table measurements · adds detail
   system.query_metric_log   ClickHouse system table measurements · adds detail
   system.part_log           ClickHouse system table measurements · adds detail
+  system.parts.removal      ClickHouse system table measurements · adds detail
 $ culprit --format text deadlocks --file -
 The source returned 1 recorded deadlock graph.
 The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.

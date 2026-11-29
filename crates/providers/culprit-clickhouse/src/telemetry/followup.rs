@@ -4,6 +4,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+pub(super) const MAX_RETENTION_PARTS: u32 = 16;
+
 #[derive(Deserialize)]
 struct Execution {
     endpoint: Option<String>,
@@ -14,6 +16,7 @@ struct Execution {
     family: String,
     outcome: String,
     exception_code: u32,
+    exception_name: String,
     query_duration_ms: u64,
     read_rows: u64,
     read_bytes: u64,
@@ -116,6 +119,12 @@ impl Reader {
                 ClickHouseObservation::PartEvent,
             )
             .await?;
+            if matches!(
+                ClickHouseIncident::from_exception_name(&row.exception_name),
+                Some(ClickHouseIncident::PartsLimit | ClickHouseIncident::DiskSpace)
+            ) {
+                self.read_part_retention(&mut out, focus, table, budget).await?;
+            }
         }
         Ok(out)
     }
@@ -130,6 +139,37 @@ struct ContextRead {
 }
 
 impl Reader {
+    async fn read_part_retention(
+        &mut self,
+        out: &mut Captured,
+        focus: &ClickHouseInvestigation,
+        table: &str,
+        budget: &CollectionBudget,
+    ) -> Result<()> {
+        // The execution, its samples, and its part history retain priority under older budgets.
+        if budget.max_queries < required_queries(focus) + 2 {
+            out.skipped(sources::PART_RETENTION.name, CollectionStop::QueryLimit);
+            return Ok(());
+        }
+        let rows = budget.max_snapshot_rows.saturating_sub(out.records.len() as u32).min(MAX_RETENTION_PARTS);
+        let params = vec![
+            ("node", focus.request.node.clone()),
+            ("table", table.to_owned()),
+            ("row_limit", (rows + 1).to_string()),
+        ];
+        self.read_context(
+            out,
+            ContextRead {
+                source: sources::PART_RETENTION.name,
+                sql: queries::PART_RETENTION,
+                params,
+                rows,
+                full_window: true,
+            },
+            ClickHouseObservation::PartRetention,
+        )
+        .await
+    }
     async fn read_samples(
         &mut self,
         out: &mut Captured,

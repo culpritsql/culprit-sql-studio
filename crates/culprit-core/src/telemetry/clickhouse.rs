@@ -59,6 +59,7 @@ pub enum ClickHouseObservation {
     Failure(ClickHouseFailure),
     Execution(ClickHouseExecution),
     PartEvent(ClickHousePartEvent),
+    PartRetention(ClickHousePartRetention),
     QueryFamily(ClickHouseQueryFamily),
     Parts(ClickHouseParts),
     Merge(ClickHouseMerge),
@@ -225,6 +226,7 @@ observation_sources! {
     PartsMinute => "system.part_log.minutes",
     Execution => "system.query_log.execution",
     PartEvent => "system.part_log",
+    PartRetention => CLICKHOUSE_PART_RETENTION_SOURCE,
     QueryFamily => "system.query_log.families",
     Failure => "system.query_log.exceptions",
     QuerySample => "system.query_metric_log",
@@ -300,6 +302,21 @@ pub struct ClickHouseExecution {
     pub memory_usage: u64,
     pub profile: std::collections::BTreeMap<String, u64>,
 }
+pub const CLICKHOUSE_PART_RETENTION_SOURCE: &str = "system.parts.removal";
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct ClickHousePartRetention {
+    pub node: String,
+    pub database: String,
+    pub table: String,
+    pub part_name: String,
+    pub bytes_on_disk: u64,
+    pub attempted_s: u32,
+    pub observed_us: i64,
+    /// The cleanup thread's native verdict at the latest removal attempt.
+    pub removal_state: String,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct ClickHousePartEvent {

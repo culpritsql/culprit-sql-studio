@@ -228,22 +228,7 @@ impl ClickHouseObservation {
             },
             Self::DistributedRegression(_) => DistributedQueryRegression,
             Self::ExecutionPressure(row) => row.event.incident(),
-            Self::Failure(row) => match row.exception_name.as_str() {
-                "TOO_MANY_ROWS" | "TOO_MANY_BYTES" | "QUOTA_EXCEEDED" | "TOO_SLOW" => QueryLimit,
-                "NO_ACTIVE_REPLICAS" | "TOO_FEW_LIVE_REPLICAS" | "ALL_REPLICAS_ARE_STALE" => ReplicaUnavailable,
-                "NETWORK_ERROR" | "ALL_CONNECTION_TRIES_FAILED" | "CANNOT_READ_FROM_SOCKET" => NetworkFailure,
-                "READONLY" | "TABLE_IS_READ_ONLY" => ReadOnlyWrite,
-                "MEMORY_LIMIT_EXCEEDED" | "MEMORY_LIMIT_EXCEEDED_FOR_USER" => MemoryLimit,
-                "TOO_MANY_PARTS" => PartsLimit,
-                "TOO_MANY_SIMULTANEOUS_QUERIES" | "TOO_MANY_SIMULTANEOUS_QUERIES_FOR_USER" => ConcurrencyLimit,
-                "CANNOT_SCHEDULE_TASK" => TaskSchedulingFailure,
-                "DEADLOCK_AVOIDED" => DeadlockAvoided,
-                "TIMEOUT_EXCEEDED" | "SOCKET_TIMEOUT" => Timeout,
-                "NOT_ENOUGH_SPACE" | "CANNOT_RESERVE" => DiskSpace,
-                "KEEPER_EXCEPTION" | "NO_ZOOKEEPER" => Keeper,
-                "QUERY_WAS_CANCELLED" | "QUERY_WAS_CANCELLED_BY_CLIENT" => return None,
-                _ => RejectedQuery,
-            },
+            Self::Failure(row) => return ClickHouseIncident::from_exception_name(&row.exception_name),
             Self::ViewEvent(row) => {
                 if row.exception_code > 0 {
                     MaterializedViewFailure
@@ -267,6 +252,25 @@ impl ClickHouseObservation {
     }
 }
 impl ClickHouseIncident {
+    pub fn from_exception_name(name: &str) -> Option<Self> {
+        use ClickHouseIncident::*;
+        Some(match name {
+            "TOO_MANY_ROWS" | "TOO_MANY_BYTES" | "QUOTA_EXCEEDED" | "TOO_SLOW" => QueryLimit,
+            "NO_ACTIVE_REPLICAS" | "TOO_FEW_LIVE_REPLICAS" | "ALL_REPLICAS_ARE_STALE" => ReplicaUnavailable,
+            "NETWORK_ERROR" | "ALL_CONNECTION_TRIES_FAILED" | "CANNOT_READ_FROM_SOCKET" => NetworkFailure,
+            "READONLY" | "TABLE_IS_READ_ONLY" => ReadOnlyWrite,
+            "MEMORY_LIMIT_EXCEEDED" | "MEMORY_LIMIT_EXCEEDED_FOR_USER" => MemoryLimit,
+            "TOO_MANY_PARTS" => PartsLimit,
+            "TOO_MANY_SIMULTANEOUS_QUERIES" | "TOO_MANY_SIMULTANEOUS_QUERIES_FOR_USER" => ConcurrencyLimit,
+            "CANNOT_SCHEDULE_TASK" => TaskSchedulingFailure,
+            "DEADLOCK_AVOIDED" => DeadlockAvoided,
+            "TIMEOUT_EXCEEDED" | "SOCKET_TIMEOUT" => Timeout,
+            "NOT_ENOUGH_SPACE" | "CANNOT_RESERVE" => DiskSpace,
+            "KEEPER_EXCEPTION" | "NO_ZOOKEEPER" => Keeper,
+            "QUERY_WAS_CANCELLED" | "QUERY_WAS_CANCELLED_BY_CLIENT" => return None,
+            _ => RejectedQuery,
+        })
+    }
     pub fn is_shared_node(self) -> bool {
         matches!(self, Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue)
     }

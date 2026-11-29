@@ -34,11 +34,12 @@ pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
     };
     let mut followup = RecipeDescriptor {
         id: "clickhouse.recorded-execution".into(),
+        version: 4,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::ClickHouseInvestigation,
         budget: CollectionBudget {
-            max_queries: IDENTITY_READS + 3,
-            max_snapshot_rows: 1 + 2 * MAX_ROWS_PER_SOURCE,
+            max_queries: IDENTITY_READS + 4,
+            max_snapshot_rows: 1 + 2 * MAX_ROWS_PER_SOURCE + followup::MAX_RETENTION_PARTS,
             ..baseline.budget.clone()
         },
         ..baseline.clone()

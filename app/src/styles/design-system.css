@@ -1150,6 +1150,8 @@ li code,
 .operational-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-wrap: anywhere; }
 .operational-card h4 { margin: 0 0 8px; font-size: var(--fs-ui); }
 .operational-card p { font-size: var(--fs-ui-sm); line-height: 1.6; margin: 6px 0; }
+.ch-capture-history { margin-block: 12px; }
+.ch-capture-history > section { margin-block-start: 18px; }
 .operational-card dl { margin: 8px 0; font-size: var(--fs-ui-sm); }
 .operational-card dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; }
 .operational-card dt { color: var(--text-3); }

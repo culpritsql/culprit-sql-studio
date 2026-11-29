@@ -80,6 +80,14 @@ test("an archived coordinator opens recorded memory and searches only its select
               },
             },
             {
+              kind: "part-retention",
+              observation: {
+                node: focus.node, database: focus.database, table: "events", part_name: "all_20_20_0",
+                bytes_on_disk: 3641596n, attempted_s: 1795341600, observed_us: 1795341606000000n,
+                removal_state: "Part ownership is not unique",
+              },
+            },
+            {
               kind: "query-sample",
               observation: {
                 node: focus.node,
@@ -128,6 +136,7 @@ test("an archived coordinator opens recorded memory and searches only its select
   await archive.locator(".operational-card summary").filter({ hasText: "2026-11-22T09:00" }).click();
   await expect(archive.getByRole("heading", { name: english["ui.clickhouse.execution_history"] })).toBeVisible();
   await expect(archive.getByRole("columnheader", { name: english["ui.clickhouse.sample_memory"] })).toBeVisible();
+  await expect(archive.getByRole("row", { name: /all_20_20_0.*Part ownership is not unique/ })).toBeVisible();
   await archive.getByText(english["ui.clickhouse.distributed"], { exact: true }).click();
   const search = archive.getByRole("button", { name: english["ui.clickhouse.find_workers"] });
   await expect(search).toBeDisabled();

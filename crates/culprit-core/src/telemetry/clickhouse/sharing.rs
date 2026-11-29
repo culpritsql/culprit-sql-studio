@@ -48,6 +48,10 @@ impl ClickHouseObservation {
                 mask(&mut row.focus.query_id, opaque);
                 &mut row.focus.node
             }
+            Self::PartRetention(row) => {
+                mask(&mut row.part_name, opaque);
+                &mut row.node
+            }
             Self::PartEvent(row) => {
                 for value in [&mut row.part_name, &mut row.partition_id, &mut row.query_id] {
                     mask(value, opaque);
