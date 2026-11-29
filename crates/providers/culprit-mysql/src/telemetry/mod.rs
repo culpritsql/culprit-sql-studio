@@ -11,6 +11,7 @@ mod runtime_distributions;
 mod session_memory;
 mod settings_profile;
 mod snapshot_io;
+mod thread_pool;
 use crate::{
     connect::{Connector, Scope},
     native::{

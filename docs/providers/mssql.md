@@ -158,6 +158,8 @@ Catalog and DMV readers inspect tables, columns, constraints, statistics (`DBCC`
 
 ## Limits and evidence
 
+A failed SQL Agent run can identify the last failed step from its retained history. The step and run must have the same job and server, a continuous sequence of history IDs, and consistent execution times. The incident links directly to the recorded step. If the history has a gap or a later step succeeded, the incident shows only the failed run.
+
 - **Session guardrails**: Every monitoring connection sets `LOCK_TIMEOUT 2000`, `DEADLOCK_PRIORITY LOW` and `READ UNCOMMITTED` where appropriate, tags every query with `/* culprit */` so Culprit's own SQL is excluded from workload findings, and never replays timed-out batches automatically.
 - **Confirmed cancellation**: Background telemetry owns each TDS connection until completion or confirmed cancellation; if driver cancellation remains uncertain, the workspace fences further background polls rather than leaking orphaned sessions.
 - **Azure SQL pressure admission**: Heavy background recipes verify database CPU, instance CPU, worker %, data I/O and log-write pressure before running and abort immediately when pressure is elevated.

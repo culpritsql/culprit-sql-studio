@@ -11,6 +11,8 @@ pub const MAX_MSSQL_AGENT_JOB_OBSERVATIONS: usize = 1024;
 pub const MAX_MSSQL_AGENT_LABEL_BYTES: usize = 1024;
 pub const MAX_MSSQL_AGENT_SERVICES: usize = 3;
 
+mod failures;
+pub use failures::failed_agent_run_steps;
 mod metadata;
 mod points;
 mod read;

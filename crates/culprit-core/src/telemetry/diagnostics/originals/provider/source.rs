@@ -11,6 +11,7 @@ pub enum ProviderIncidentSource {
     PostgresSlots,
     MysqlChannels,
     MysqlOperational,
+    MariaThreadPool,
     AvailabilityGroups,
     YsqlOperational,
     GaleraComponent,
@@ -36,6 +37,7 @@ impl ProviderIncidentSource {
             }
             SourceObservation::Snapshot(_) if snapshot.dataset == SnapshotDataset::Operational => {
                 match source.source.as_str() {
+                    MARIADB_THREAD_POOL_GROUPS => Self::MariaThreadPool,
                     "mysql-global-status" => Self::MysqlOperational,
                     "postgres-operational-state" => Self::PostgresDatabase,
                     "postgres-instance-state" => Self::PostgresArchiver,
@@ -86,6 +88,12 @@ impl ProviderIncidentSource {
         let shared_instance = |engine| matches!(target, CollectionTarget::Shared(resource) if Some(resource) == instance && resource.engine == engine);
         let database_target = |engine| database(engine) && *partition == SourcePartition::Target;
         match self {
+            Self::MariaThreadPool => {
+                source == MARIADB_THREAD_POOL_GROUPS
+                    && shared_instance(Engine::Mysql)
+                    && instance
+                        .is_some_and(|resource| resource.namespace == NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE))
+            }
             Self::PostgresCleanup => source == "postgres-cleanup" && database_target(Engine::Postgres),
             Self::PostgresSequences => source == "postgres-sequences" && database_target(Engine::Postgres),
             Self::MysqlOperational => source == "mysql-global-status" && database_target(Engine::Mysql),
@@ -117,7 +125,9 @@ impl ProviderIncidentSource {
             Self::PostgresSlots | Self::MysqlChannels | Self::AgentJobs | Self::PostgresArchiver => {
                 MeasurementScope::Server
             }
-            Self::MysqlOperational | Self::GaleraComponent | Self::GroupMembership => MeasurementScope::Server,
+            Self::MariaThreadPool | Self::MysqlOperational | Self::GaleraComponent | Self::GroupMembership => {
+                MeasurementScope::Server
+            }
         }
     }
     pub(in crate::telemetry::diagnostics::originals) fn fits_scope(self, scope: &DiagnosticScope) -> bool {

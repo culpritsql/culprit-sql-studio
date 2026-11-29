@@ -46,6 +46,9 @@ async fn request(registration: &Registration) -> CollectionRequest {
     };
     CollectionRequest {
         subject: match registration.acquisition.subject() {
+            RecipeSubject::Shared(_) if matches!(registration.acquisition, Acquisition::ThreadPool) => {
+                CollectionSubject::Shared { resource: crate::native::galera::tests::resource() }
+            }
             RecipeSubject::Database => CollectionSubject::Database,
             RecipeSubject::Shared(kind) => CollectionSubject::Shared { resource: resource(kind, Engine::Mysql) },
         },
@@ -211,6 +214,13 @@ async fn shared_native_sources_never_fall_through_to_database_or_other_resource_
                 panic!("provider catalog cannot declare collector control")
             }
         };
+        assert!(!registration.accepts(&wrong));
+        if matches!(registration.acquisition, Acquisition::ThreadPool) {
+            let owners: Vec<_> =
+                REGISTRATIONS.iter().filter(|candidate| candidate.accepts(&wrong)).map(|r| r.id).collect();
+            assert_eq!(owners, ["mysql.operational"]);
+            continue;
+        }
         assert!(crate::telemetry::source(connector(), &wrong).is_err(), "{}", registration.id);
     }
     let registration = REGISTRATIONS.iter().find(|recipe| recipe.id == "mysql.native-failures").unwrap();

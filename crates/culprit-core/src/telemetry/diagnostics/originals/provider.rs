@@ -73,6 +73,9 @@ pub enum ProviderIncident {
         job: String,
         run: String,
     },
+    ThreadPoolGroupStalled {
+        group: u32,
+    },
     GaleraNonPrimary,
     GaleraDisconnected,
     GroupMemberUnreachable {
@@ -112,6 +115,7 @@ impl ProviderIncident {
     }
     pub(super) fn source(&self) -> ProviderIncidentSource {
         match self {
+            Self::ThreadPoolGroupStalled { .. } => ProviderIncidentSource::MariaThreadPool,
             Self::PostgresCleanupHorizon { .. } => ProviderIncidentSource::PostgresCleanup,
             Self::InnodbWaits { .. } | Self::ConnectionRefusals { .. } | Self::InnodbPurgeBacklog { .. } => {
                 ProviderIncidentSource::MysqlOperational
@@ -154,7 +158,7 @@ impl ProviderIncident {
                     && canonical_time(ended_at).is_ok()
             }
             Self::TserverMemoryLimit { node } => crate::engines::ysql_node_member(node).is_some(),
-            Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
+            Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
             Self::TimescaleJobFailed { job, started_at, finished_at, sql_state, extension, native_run_id } => {
                 positive(job).is_some()
                     && ObservationBounds::new(started_at, finished_at).is_some()
@@ -182,6 +186,7 @@ impl ProviderIncident {
             == match self {
                 Self::SequenceBoundary { .. } => "pg_sequences",
                 Self::AutoIncrementBoundary { .. } => "information_schema.tables",
+                Self::ThreadPoolGroupStalled { .. } => MARIADB_THREAD_POOL_GROUPS,
                 Self::ChecksumFailure { .. } => "pg_stat_database",
                 Self::PostgresCleanupHorizon { pin } => pin.native_source(),
                 Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } => INNODB_METRICS_SOURCE,
@@ -212,6 +217,13 @@ impl ProviderIncident {
             return None;
         }
         let incident = match (family, &row.fact) {
+            (ProviderIncidentSource::MariaThreadPool, OperationalFact::CounterSet(_)) => {
+                let point = MariadbThreadGroup::from_observation(header, row)?;
+                if !point.stalled || point.queued == 0 {
+                    return None;
+                }
+                Self::ThreadPoolGroupStalled { group: point.group }
+            }
             (
                 ProviderIncidentSource::PostgresSequences | ProviderIncidentSource::MysqlAllocators,
                 OperationalFact::CatalogCounters(point),

@@ -91,6 +91,12 @@ Ordinary scans capture a lightweight 5-variable Galera readiness and flow-contro
 
 Two complete captures of the same synced member can explain writes rejected during certification and local transactions aborted by the applier. One transaction can contribute to both counts, so the incident shows them separately. Flow control has its own incident when the node records at least one new second paused and the increase covers at least 20% of the interval between the earliest and latest capture times. Both readings carry the member identity and original timestamps. Locating the member that requested the pause requires additional evidence.
 
+### Thread-pool admission
+
+Schedule `mariadb.thread-pool` on a discovered MariaDB instance using the Unix thread pool. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. A capture of the same group with an empty queue and a cleared stall flag verifies recovery. The original records include active workers, standby workers and queue length. The group summary cannot identify the waiting SQL.
+
+The profile reads one summary per configured group, up to 128 groups. A larger configuration, unavailable instrumentation or a saturated listener can leave a coverage gap. This read uses the collector's existing connection settings and requires target qualification for scheduled collection.
+
 ## Verification
 
 Verified across **MariaDB 10.5.29, 10.6.28, 10.11 and 11.8**—exercising `performance_schema` on and off, `mysql.slow_log` + `userstat` fallback, `ANALYZE FORMAT=JSON` plans, `IGNORED` indexes, blocking chains, InnoDB deadlocks and `SHOW ANALYZE` live progress.

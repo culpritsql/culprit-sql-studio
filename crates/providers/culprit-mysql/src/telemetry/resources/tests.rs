@@ -99,7 +99,13 @@ async fn mariadb_galera_discovery_uses_its_actual_native_uid_without_performance
     let mut reader = Read::with(replies);
     let discovered = discover_from(&mut reader, &request()).await.unwrap();
     assert_eq!(discovered[0].identity, crate::native::galera::tests::resource());
-    assert_eq!(discovered[0].collections, [TelemetryCollection::Snapshot(SnapshotDataset::Galera)]);
+    assert_eq!(
+        discovered[0].collections,
+        [
+            TelemetryCollection::Snapshot(SnapshotDataset::Galera),
+            TelemetryCollection::Snapshot(SnapshotDataset::Operational)
+        ]
+    );
     assert_eq!(reader.queries.len(), 6);
     assert_eq!(reader.closed, 1);
     assert_eq!(reader.queries[1].0, "SELECT @@GLOBAL.server_uid AS server_uid");

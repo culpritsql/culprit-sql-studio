@@ -1,0 +1,53 @@
+//! SQL Agent retains separate history rows for a job outcome and each executed step.
+use super::MssqlAgentHistory;
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use std::collections::BTreeMap;
+
+/// Positions refer to the same complete history read. A gap in native row IDs can hide an intervening attempt.
+pub fn failed_agent_run_steps<'a>(
+    history: impl IntoIterator<Item = (usize, &'a MssqlAgentHistory)>,
+) -> Vec<(usize, usize)> {
+    let mut ordered = BTreeMap::new();
+    for (position, row) in history {
+        let Some(id) = row.instance_id.parse::<i32>().ok().filter(|_| row.is_valid()) else { return vec![] };
+        if ordered.insert(id, (position, row)).is_some() {
+            return vec![];
+        }
+    }
+    let mut previous_id = None;
+    let mut last_by_job = BTreeMap::new();
+    let mut pairs = Vec::new();
+    for (id, (position, row)) in ordered {
+        if previous_id != id.checked_sub(1) {
+            last_by_job.clear();
+        }
+        previous_id = Some(id);
+        if row.step_id != "0" {
+            last_by_job.insert(&row.job_id, (position, row));
+        } else if let Some((step_position, last)) = last_by_job.remove(&row.job_id)
+            && row.run_status == 0
+            && last.run_status == 0
+            && row.reported_server.as_ref().is_some_and(|server| !server.is_empty())
+            && row.reported_server == last.reported_server
+            && contains_step(row, last)
+        {
+            pairs.push((position, step_position));
+        }
+    }
+    pairs
+}
+
+fn contains_step(run: &MssqlAgentHistory, step: &MssqlAgentHistory) -> bool {
+    let Some((start, end)) = local_interval(run) else { return false };
+    local_interval(step).is_some_and(|(step_start, step_end)| start <= step_start && step_end <= end)
+}
+
+fn local_interval(row: &MssqlAgentHistory) -> Option<(NaiveDateTime, NaiveDateTime)> {
+    // Both rows use the Agent's server-local clock with whole-second precision.
+    let date = NaiveDate::parse_from_str(&row.run_date, "%Y%m%d").ok()?;
+    let clock = row.run_time.parse::<u32>().ok()?;
+    let start = date.and_hms_opt(clock / 10000, clock / 100 % 100, clock % 100)?;
+    let duration = row.run_duration.parse::<i64>().ok()?;
+    let seconds = duration / 10000 * 3600 + duration / 100 % 100 * 60 + duration % 100;
+    Some((start, start.checked_add_signed(TimeDelta::try_seconds(seconds)?)?))
+}

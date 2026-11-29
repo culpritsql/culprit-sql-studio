@@ -1,5 +1,7 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
+mod agent_steps;
 mod clickhouse;
+mod job_history;
 mod timescale;
 use super::incidents::resolve;
 use super::*;
@@ -69,16 +71,16 @@ mod source_answers;
 
 pub(super) struct IncidentExplanations<'a> {
     originals: &'a [&'a dyn OriginalProjection],
-    policies: timescale::PolicyCatalog<'a>,
+    jobs: job_history::JobHistory<'a>,
 }
 
 impl<'a> IncidentExplanations<'a> {
     pub(super) fn new(originals: &'a [&'a dyn OriginalProjection]) -> Self {
-        Self { originals, policies: timescale::PolicyCatalog::new(originals) }
+        Self { originals, jobs: job_history::JobHistory::new(originals) }
     }
 
     pub(super) fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
-        let mut explanation = from_report(self.originals, episode, &self.policies)?;
+        let mut explanation = from_report(self.originals, episode, &self.jobs)?;
         source_answers::append(self.originals, episode, &mut explanation)?;
         commit_pipeline::append(self.originals, episode, &mut explanation)?;
         explanation.candidates = super::incidents::distinct(explanation.candidates)?;
@@ -89,7 +91,7 @@ impl<'a> IncidentExplanations<'a> {
 fn from_report(
     originals: &[&dyn OriginalProjection],
     episode: &DiagnosticEpisode,
-    policies: &timescale::PolicyCatalog<'_>,
+    jobs: &job_history::JobHistory<'_>,
 ) -> Result<Explanation> {
     let Some(report) = &episode.report else { return Ok(Explanation::default()) };
     let reference = match report {
@@ -125,9 +127,7 @@ fn from_report(
                     &incident.next_step(episode.lifecycle),
                     &incident.verification(),
                 );
-                if matches!(incident, ProviderIncident::TimescaleJobFailed { .. }) {
-                    policies.annotate_failed_run(original, position, &mut explanation)?;
-                }
+                jobs.annotate(original, position, &mut explanation)?;
                 return Ok(explanation);
             }
             original_observation(original, position)

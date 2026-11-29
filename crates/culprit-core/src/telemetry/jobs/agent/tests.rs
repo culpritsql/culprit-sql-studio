@@ -265,3 +265,46 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
         );
     }
 }
+
+#[test]
+fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_server() {
+    let read = read();
+    let OperationalFact::MssqlAgentHistory(history) = &read.observations[1].fact else { panic!() };
+    let mut step = history.as_ref().clone();
+    step.instance_id = "12".into();
+    step.run_time = "235957".into();
+    step.run_duration = "4".into();
+    let mut summary = step.clone();
+    summary.step_id = "0".into();
+    summary.instance_id = "14".into();
+    summary.run_time = "235955".into();
+    summary.run_duration = "8".into();
+    let mut concurrent = step.clone();
+    concurrent.job_id = "56644321-0000-4000-8000-000000000001".into();
+    concurrent.instance_id = "13".into();
+    let pairs = |step: &MssqlAgentHistory, other: &MssqlAgentHistory, summary: &MssqlAgentHistory| {
+        failed_agent_run_steps([(2, summary), (0, step), (1, other)])
+    };
+    assert_eq!(pairs(&step, &concurrent, &summary), [(2, 0)]);
+    assert!(failed_agent_run_steps([(2, &summary), (0, &step)]).is_empty());
+    for change in
+        ["foreign server", "unknown server", "after run", "before run", "retry", "later success", "duplicate row"]
+    {
+        let mut altered = step.clone();
+        let mut middle = concurrent.clone();
+        match change {
+            "foreign server" => altered.reported_server = Some("another server".into()),
+            "unknown server" => altered.reported_server = None,
+            "after run" => altered.run_duration = "12".into(),
+            "before run" => altered.run_time = "235950".into(),
+            "retry" => altered.run_status = 2,
+            "later success" => {
+                middle.job_id = step.job_id.clone();
+                middle.run_status = 1;
+            }
+            "duplicate row" => middle.instance_id = step.instance_id.clone(),
+            _ => unreachable!(),
+        }
+        assert!(pairs(&altered, &middle, &summary).is_empty(), "{change}");
+    }
+}

@@ -6,6 +6,7 @@ impl ProviderIncident {
         matches!(
             self,
             Self::ReplicationPressure { .. }
+                | Self::ThreadPoolGroupStalled { .. }
                 | Self::GaleraNonPrimary
                 | Self::GaleraDisconnected
                 | Self::GroupMemberUnreachable { .. }
@@ -25,6 +26,10 @@ impl ProviderIncidentSource {
     ) -> bool {
         match record {
             TelemetryRecord::Operational(row) => match (self, &row.fact) {
+                (Self::MariaThreadPool, OperationalFact::CounterSet(_)) => {
+                    MariadbThreadGroup::from_observation(header, row)
+                        .is_some_and(|point| !point.stalled && point.queued == 0)
+                }
                 (Self::GaleraComponent, OperationalFact::MariadbGalera(point)) => {
                     row.source == point.source()
                         && point.fits_source(header)

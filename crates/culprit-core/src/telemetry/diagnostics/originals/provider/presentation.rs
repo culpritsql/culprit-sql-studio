@@ -10,6 +10,9 @@ impl ProviderIncident {
 
     pub fn title(&self) -> String {
         match self {
+            Self::ThreadPoolGroupStalled { group } => {
+                crate::t!("incident.mariadb.thread_pool.stalled", group = group.to_string())
+            }
             Self::SequenceBoundary { sequence } => crate::t!("incident.native.sequence.boundary", name = sequence),
             Self::AutoIncrementBoundary { column } => crate::t!("incident.native.auto.boundary", name = column),
             Self::ChecksumFailure { at } => crate::t!("incident.native.checksum", at = at),
@@ -47,6 +50,7 @@ impl ProviderIncident {
     }
     pub fn guidance(&self) -> String {
         match self {
+            Self::ThreadPoolGroupStalled { .. } => crate::t!("incident.mariadb.thread_pool.action"),
             Self::SequenceBoundary { .. } | Self::AutoIncrementBoundary { .. } => {
                 crate::t!("incident.native.sequence.next")
             }
@@ -77,6 +81,7 @@ impl ProviderIncident {
     }
     pub fn verification(&self) -> String {
         match self {
+            Self::ThreadPoolGroupStalled { .. } => crate::t!("incident.mariadb.thread_pool.verify"),
             Self::SequenceBoundary { .. } | Self::AutoIncrementBoundary { .. } => {
                 crate::t!("incident.native.sequence.verify")
             }

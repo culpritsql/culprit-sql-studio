@@ -13,6 +13,7 @@ enum Acquisition {
     SessionMemory,
     GroupReplication,
     Galera,
+    ThreadPool,
     CurrentRequestWork,
     Snapshot(Recipe),
 }
@@ -26,6 +27,7 @@ impl Acquisition {
             Self::Jobs => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
             Self::SessionMemory => TelemetryCollection::Snapshot(SnapshotDataset::SessionMemory),
             Self::GroupReplication => TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication),
+            Self::ThreadPool => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             Self::Galera => TelemetryCollection::Snapshot(SnapshotDataset::Galera),
             Self::CurrentRequestWork => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
             Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
@@ -33,7 +35,7 @@ impl Acquisition {
     }
     fn subject(self) -> RecipeSubject {
         match self {
-            Self::NativeFailures | Self::SessionMemory | Self::GroupReplication | Self::Galera => {
+            Self::NativeFailures | Self::SessionMemory | Self::GroupReplication | Self::Galera | Self::ThreadPool => {
                 RecipeSubject::Shared(SharedResourceKind::Instance)
             }
             _ => RecipeSubject::Database,
@@ -51,6 +53,7 @@ impl Acquisition {
             Self::SessionMemory => crate::session_memory::bounded_budget(&budget),
             Self::Snapshot(Recipe::Settings) => settings_profile::bounded_budget(&budget),
             Self::GroupReplication => crate::group_replication::bounded_budget(&budget),
+            Self::ThreadPool => thread_pool::budget(),
             Self::Galera => crate::galera::bounded_budget(&budget),
             Self::CurrentRequestWork => crate::progress::bounded_budget(&budget),
             Self::Deadlocks => events::bounded_budget(&budget),
@@ -68,6 +71,7 @@ impl Acquisition {
             Self::Jobs => crate::jobs::source(connector, request),
             Self::SessionMemory => session_memory::source(connector, request),
             Self::GroupReplication => crate::group_replication::source(connector, request),
+            Self::ThreadPool => thread_pool::source(connector, request),
             Self::Galera => crate::galera::source(connector, request),
             Self::CurrentRequestWork => crate::progress::source(connector, request),
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
@@ -82,6 +86,7 @@ impl Acquisition {
             Self::GroupReplication => {
                 native::group_replication::supported(platform.flavor, &platform.version, platform.performance_schema)
             }
+            Self::ThreadPool => thread_pool::supported(platform),
             Self::Galera => native::galera::supported(platform.flavor, &platform.version),
             Self::SessionMemory => {
                 native::session_memory::availability(platform.flavor, &platform.version, platform.performance_schema)
@@ -161,6 +166,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::investigation("mysql.session-memory", Acquisition::SessionMemory),
     Registration::investigation("mysql.group-replication", Acquisition::GroupReplication),
     Registration::investigation("mariadb.galera", Acquisition::Galera),
+    Registration::investigation("mariadb.thread-pool", Acquisition::ThreadPool),
     Registration::investigation("mysql.jobs", Acquisition::Jobs),
     Registration {
         version: 2,

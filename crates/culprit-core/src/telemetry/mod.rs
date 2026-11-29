@@ -1492,6 +1492,8 @@ mod tests {
 #[cfg(test)]
 mod contracts_tests;
 
+mod mariadb_thread_pool;
+pub use mariadb_thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup};
 mod group_replication;
 pub use group_replication::*;
 
