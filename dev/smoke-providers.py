@@ -89,7 +89,7 @@ MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
 OPTIONAL_NATIVE_MODULES = {
     "culprit-postgres": (
         "telemetry::native_tests::replication::", "jobs::", "maintenance_waits::", "metadata_queue::", "short_blocker::",
-        "transaction_metadata::native_tests::",
+        "transaction_metadata::native_tests::", "telemetry::native_tests::subscription::",
     ),
     "culprit-mysql": (
         "telemetry::native_tests::replication::", "telemetry::native_tests::replication_movement::",
