@@ -1,6 +1,6 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 mod clickhouse;
-pub(super) mod timescale;
+mod timescale;
 use super::incidents::resolve;
 use super::*;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
@@ -67,16 +67,23 @@ fn append_paragraph(existing: &mut Option<String>, additional: Option<String>) {
 mod commit_pipeline;
 mod source_answers;
 
-pub(super) fn for_episode(
-    originals: &[&dyn OriginalProjection],
-    episode: &DiagnosticEpisode,
-    policies: &timescale::PolicyCatalog<'_>,
-) -> Result<Explanation> {
-    let mut explanation = from_report(originals, episode, policies)?;
-    source_answers::append(originals, episode, &mut explanation)?;
-    commit_pipeline::append(originals, episode, &mut explanation)?;
-    explanation.candidates = super::incidents::distinct(explanation.candidates)?;
-    Ok(explanation)
+pub(super) struct IncidentExplanations<'a> {
+    originals: &'a [&'a dyn OriginalProjection],
+    policies: timescale::PolicyCatalog<'a>,
+}
+
+impl<'a> IncidentExplanations<'a> {
+    pub(super) fn new(originals: &'a [&'a dyn OriginalProjection]) -> Self {
+        Self { originals, policies: timescale::PolicyCatalog::new(originals) }
+    }
+
+    pub(super) fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
+        let mut explanation = from_report(self.originals, episode, &self.policies)?;
+        source_answers::append(self.originals, episode, &mut explanation)?;
+        commit_pipeline::append(self.originals, episode, &mut explanation)?;
+        explanation.candidates = super::incidents::distinct(explanation.candidates)?;
+        Ok(explanation)
+    }
 }
 
 fn from_report(

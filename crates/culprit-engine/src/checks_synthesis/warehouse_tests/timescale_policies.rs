@@ -38,8 +38,7 @@ async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> expla
     assert_eq!(update.revisions.len(), 1);
     let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
     let originals: &[&dyn OriginalProjection] = &[&original];
-    let catalog = explanations::timescale::PolicyCatalog::new(originals);
-    let result = explanations::for_episode(originals, &episode, &catalog).unwrap();
+    let result = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
     for evidence in &result.context_evidence {
         let reference = evidence.reference.as_ref().unwrap();
         let (resolved, position) = incidents::resolve(originals, reference).unwrap().unwrap();

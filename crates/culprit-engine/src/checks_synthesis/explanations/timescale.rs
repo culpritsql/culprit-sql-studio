@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(in crate::checks_synthesis) struct PolicyCatalog<'a> {
+pub(super) struct PolicyCatalog<'a> {
     definitions: BTreeMap<(&'a str, &'a str), Option<Definition<'a>>>,
 }
 
@@ -12,7 +12,7 @@ struct Definition<'a> {
 }
 
 impl<'a> PolicyCatalog<'a> {
-    pub(in crate::checks_synthesis) fn new(originals: &[&'a dyn OriginalProjection]) -> Self {
+    pub(super) fn new(originals: &[&'a dyn OriginalProjection]) -> Self {
         let mut definitions = BTreeMap::new();
         for &original in originals {
             let SourceObservation::Jobs { snapshot, metadata } = &original.source().observation else { continue };
