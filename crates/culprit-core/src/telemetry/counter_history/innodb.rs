@@ -71,7 +71,9 @@ impl InnodbWaitInterval {
     pub fn increase(&self) -> Option<u64> {
         let first = identity::parse_utc_instant(&self.before.observed_at).ok()?;
         // InnoDB timestamps have one-second resolution. A reset in the first read's second is ambiguous.
-        if !valid_digest(&self.member)
+        let metric_key = NativeIdentity::new(self.wait.metric()).key().ok()?;
+        if !matches!(&self.after.reference.native_key, NativeRecordIdentity::Operational { key, .. } if key == &metric_key)
+            || !valid_digest(&self.member)
             || std::iter::once(&self.enabled_at)
                 .chain(self.reset_at.as_ref())
                 .any(|time| !identity::parse_utc_instant(time).is_ok_and(|t| t.timestamp() < first.timestamp()))
@@ -104,16 +106,13 @@ impl InnodbWaitInterval {
 
     pub(super) fn matches_after(&self, source: &CollectionDescription, record: &TelemetryRecord) -> bool {
         let row = DiagnosticOriginalRow { reference: &self.after.reference, record };
-        read(source, &row).is_some_and(|(owner, point)| owner == self.owner() && point == self.after)
+        diagnostic_original_source_kind(source)
+            == Some(DiagnosticSourceKind::Provider(ProviderIncidentSource::MysqlOperational))
+            && read(source, &row).is_some_and(|(owner, point)| owner == self.owner() && point == self.after)
     }
 }
 
 fn read(source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> Option<(CounterOwner, InnodbWaitReading)> {
-    if diagnostic_original_source_kind(source)
-        != Some(DiagnosticSourceKind::Provider(ProviderIncidentSource::MysqlOperational))
-    {
-        return None;
-    }
     let TelemetryRecord::Operational(observation) = row.record else { return None };
     let OperationalFact::CounterSet(set) = &observation.fact else { return None };
     if observation.source != INNODB_METRICS_SOURCE
@@ -121,6 +120,7 @@ fn read(source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> Opti
         || observation.key != set.key().ok()?
         || !set.identity.qualifiers.is_empty()
         || set.properties.get("enabled")? != "1"
+        || set.properties.get("native_type")? != "status_counter"
     {
         return None;
     }
