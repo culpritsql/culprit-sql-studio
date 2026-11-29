@@ -55,7 +55,7 @@ fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&
 async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_replay() {
     let dir = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "shard".into(), "file:innodb".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(dir.path(), contract.clone()).unwrap();
+    let store = FileRecoveryStore::create(&dir.path().join("recovery"), contract.clone()).unwrap();
     let owner = store.acquire().await.unwrap();
     let mut harness = Harness::with_recovery_store(Some(store.id())).await;
     harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
