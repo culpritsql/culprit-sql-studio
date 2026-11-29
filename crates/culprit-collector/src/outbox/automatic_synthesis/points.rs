@@ -2,6 +2,7 @@
 use super::*;
 use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
+mod replication;
 mod selection;
 
 // This bounds retained enrichment freshness, not native sampling/causal duration or source cost.
@@ -98,7 +99,6 @@ enum Purpose {
     TransactionMetadata,
     CommitAndTransaction,
     StatementWorkload,
-    ReplicationTrend(SnapshotDataset),
 }
 impl Purpose {
     fn including(self, other: Self) -> Self {
@@ -119,7 +119,6 @@ struct Anchor {
 impl Anchor {
     fn accepts(&self, dataset: SnapshotDataset) -> bool {
         match self.purpose {
-            Purpose::ReplicationTrend(expected) => dataset == expected,
             Purpose::TransactionMetadata => dataset == SnapshotDataset::TransactionMetadata,
             Purpose::StatementWorkload => {
                 matches!(dataset, SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions)
@@ -167,15 +166,6 @@ fn activity_purpose(source: &CollectionDescription, row: &TelemetryRecord) -> Op
     .then_some(Purpose::CommitPipeline)
 }
 fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
-    if let Some(context) = replication_trend_context(capture.source()) {
-        let dataset = dataset(capture.source()).ok_or_else(integrity)?;
-        return Ok(AnchorSelection::Ready(Box::new(Anchor {
-            at: instant(&context.observed_from).ok_or_else(integrity)?,
-            context,
-            purpose: Purpose::ReplicationTrend(dataset),
-            capture: capture.original().clone(),
-        })));
-    }
     if dataset(capture.source()) == Some(SnapshotDataset::TransactionMetadata) {
         let Some(context) = native(capture.source()) else {
             return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
@@ -224,6 +214,9 @@ pub(super) struct PointSelection {
     pub issues: Vec<SynthesisContextIssue>,
 }
 pub(super) fn select(conn: &Connection, capture: &SynthesisCapture) -> Result<PointSelection> {
+    if let Some(context) = replication_trend_context(capture.source()) {
+        return replication::select(conn, capture.source(), capture.original(), &context);
+    }
     match anchor(capture)? {
         AnchorSelection::NotRequired => Ok(PointSelection { hints: vec![], issues: vec![] }),
         AnchorSelection::Unavailable(issue) => Ok(PointSelection { hints: vec![], issues: vec![issue] }),
@@ -262,11 +255,6 @@ fn near(point: &NativeReadContext, anchor: &Anchor) -> bool {
     let (Some(from), Some(until)) = (instant(&point.observed_from), instant(&point.observed_until)) else {
         return false;
     };
-    if let Purpose::ReplicationTrend(_) = anchor.purpose {
-        return point.target == anchor.context.target
-            && until < anchor.at
-            && anchor.at.signed_duration_since(until) <= chrono::Duration::minutes(MAX_REPLICATION_COMPARISON_MINUTES);
-    }
     if anchor.purpose == Purpose::StatementWorkload {
         return until <= anchor.at
             && anchor.at.signed_duration_since(until) <= chrono::Duration::seconds(MAX_STATEMENT_CONTEXT_SECONDS);

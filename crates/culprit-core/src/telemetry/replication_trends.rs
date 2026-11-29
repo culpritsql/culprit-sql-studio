@@ -1,7 +1,11 @@
 //! Compare native queue gauges at two ordered observations. No rate, continuous ownership or query cause is inferred.
 use super::*;
 mod channels;
+mod history;
 mod membership;
+mod readings;
+pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationHistory, ReplicationHistoryBoundary};
+pub use readings::*;
 
 pub const MAX_REPLICATION_COMPARISON_MINUTES: i64 = 60;
 
