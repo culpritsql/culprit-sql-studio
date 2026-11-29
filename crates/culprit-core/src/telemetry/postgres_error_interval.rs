@@ -99,16 +99,16 @@ impl PostgresErrorInterval {
         let formatted = crate::format::digits(count.to_string());
         match self.error {
             PostgresReplicationError::Apply => {
-                crate::t!("incident.pg_subscription.apply", n = count, count = formatted, name = self.subject)
+                crate::t!("incident.pg_subscription.apply", n = count, count = formatted, name = &self.subject)
             }
             PostgresReplicationError::InitialSync => {
-                crate::t!("incident.pg_subscription.sync", n = count, count = formatted, name = self.subject)
+                crate::t!("incident.pg_subscription.sync", n = count, count = formatted, name = &self.subject)
             }
             PostgresReplicationError::Recovery { conflict } => crate::t!(
                 "incident.pg_recovery.cancellations",
                 n = count,
                 count = formatted,
-                name = self.subject,
+                name = &self.subject,
                 kind = conflict.description()
             ),
         }
@@ -118,11 +118,11 @@ impl PostgresErrorInterval {
         match self.error {
             PostgresReplicationError::Apply | PostgresReplicationError::InitialSync => crate::t!(
                 "incident.pg_subscription.verify",
-                from = self.before.observed_at,
-                until = self.after.observed_at
+                from = &self.before.observed_at,
+                until = &self.after.observed_at
             ),
             PostgresReplicationError::Recovery { .. } => {
-                crate::t!("incident.pg_recovery.verify", from = self.before.observed_at, until = self.after.observed_at)
+                crate::t!("incident.pg_recovery.verify", from = &self.before.observed_at, until = &self.after.observed_at)
             }
         }
     }
