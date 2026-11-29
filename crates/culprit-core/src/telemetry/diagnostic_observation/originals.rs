@@ -174,6 +174,27 @@ impl DiagnosticOriginalEvidence {
             && observation == &episode.latest
             && group.references.get(1..).is_some_and(|expected| expected == peers)
     }
+    pub fn recovery_proof(
+        &self,
+        episode: &DiagnosticEpisode,
+        input: &DiagnosticCaptureRef,
+    ) -> Option<DiagnosticRecoveryProof> {
+        if !episode.original_scope_can_resolve(&self.source) {
+            return None;
+        }
+        if let Some(trigger) = episode.signal.replication_pressure() {
+            let point = self.pressure.as_ref()?.recovery(trigger)?;
+            let header = self.source.observation.snapshot()?;
+            let proof = DiagnosticRecoveryProof::ReplicationGaugeReturned {
+                capture: input.clone(),
+                observed_at: header.observed_until.clone(),
+                point: Box::new(point),
+            };
+            return proof.matches_source(episode, &self.source, input).then_some(proof);
+        }
+        self.can_resolve(episode).then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() })
+    }
+
     pub fn can_resolve(&self, episode: &DiagnosticEpisode) -> bool {
         let DiagnosticSignal::OriginalObservation { condition, native_key } = &episode.signal else {
             return false;
@@ -310,9 +331,9 @@ impl DiagnosticOriginalEvidence {
                 continue;
             }
             let before = episode.clone();
-            if evidence.can_resolve(episode) {
+            if let Some(proof) = evidence.recovery_proof(episode, input) {
                 episode.lifecycle = DiagnosticLifecycle::Resolved;
-                episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.clone() });
+                episode.recovery = Some(proof);
                 *episode = episode.recover_source_read_stages()?;
             } else {
                 // Empty retained buffers, rollover, partial history and vanished task rows prove no recovery.

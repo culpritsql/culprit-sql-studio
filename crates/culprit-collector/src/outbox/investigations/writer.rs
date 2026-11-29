@@ -369,7 +369,11 @@ impl Files {
                     return Err(integrity());
                 }
                 if matches!(revision.episode.signal, DiagnosticSignal::OriginalObservation { .. })
-                    && !original_source.as_ref().is_some_and(|original| original.can_resolve(&revision.episode))
+                    && original_source
+                        .as_ref()
+                        .and_then(|original| original.recovery_proof(&revision.episode, &current.parent))
+                        .as_ref()
+                        != Some(proof)
                 {
                     return Err(integrity());
                 }

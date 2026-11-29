@@ -102,8 +102,8 @@ impl ReplicationPressureFrame {
             .then(|| &self.references[reading.row])
     }
 
-    pub fn recovery(&self, trigger: &ReplicationPressureTrigger) -> Option<&DiagnosticEvidenceRef> {
+    pub fn recovery(&self, trigger: &ReplicationPressureTrigger) -> Option<ReplicationPressurePoint> {
         let reading = self.reading(trigger)?;
-        (reading.value <= trigger.baseline.value.parse::<u64>().ok()?).then(|| &self.references[reading.row])
+        (reading.value <= trigger.baseline.value.parse::<u64>().ok()?).then(|| self.point(reading))
     }
 }

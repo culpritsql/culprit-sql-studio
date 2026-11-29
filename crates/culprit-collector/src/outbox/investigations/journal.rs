@@ -294,6 +294,7 @@ pub(in crate::outbox) fn episode_references(
         .into_iter()
         .chain(episode.peak.iter())
         .chain(episode.signal.references())
+        .chain(episode.recovery.as_ref().and_then(DiagnosticRecoveryProof::observation))
         .chain(episode.report.iter().flat_map(DiagnosticReport::references))
         .chain(episode.source_reads.iter().flat_map(|stage| {
             let answer = match &stage.state {
