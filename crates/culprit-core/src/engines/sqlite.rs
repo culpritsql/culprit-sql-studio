@@ -6,7 +6,33 @@ use crate::dialect::{NewIndex, keys, unique};
 
 pub(super) struct Sqlite;
 
+const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
+    columns:
+        "/* culprit */ SELECT 'main', m.name, CASE m.type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, p.name, p.type
+               FROM main.sqlite_schema m
+               JOIN pragma_table_list t ON t.schema = 'main' AND t.name = m.name AND t.type <> 'shadow'
+               JOIN pragma_table_xinfo(CASE WHEN t.type = 'virtual' THEN NULL ELSE m.name END) p
+              WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND p.hidden <> 1
+              ORDER BY m.name, p.cid",
+    databases: "/* culprit */ SELECT name FROM pragma_database_list ORDER BY seq",
+    supplemental: Some(SupplementalCatalogQueries {
+        list_tables: "/* culprit */ SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual' ORDER BY name",
+        columns_for: virtual_columns,
+    }),
+};
+
+fn virtual_columns(name: &str) -> String {
+    let quoted = format!("'{}'", name.replace('\'', "''"));
+    format!(
+        "/* culprit */ SELECT 'main', {quoted}, 'BASE TABLE', name, type FROM pragma_table_xinfo({quoted}) WHERE hidden <> 1 ORDER BY cid"
+    )
+}
+
 impl EngineSpec for Sqlite {
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        Some(EDITOR_CATALOG)
+    }
+
     fn default_port(&self) -> Option<u16> {
         None
     }

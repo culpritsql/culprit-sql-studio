@@ -675,15 +675,14 @@ impl Execution<'_> {
 
     /// Databases, tables, views and columns for editor completion, read live through the read-only run path.
     pub(crate) async fn catalog(&self, name: &str) -> Result<catalog::Catalog> {
-        let info = self.connections.connection(name)?;
         let observed = self.connections.observed_provider(name).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
-            let columns = self.connections.forget_rejected(name, catalog::columns(provider, info.engine).await)?;
-            let databases = match self
-                .connections
-                .forget_rejected(name, provider.run(catalog::databases_sql(info.engine), 500).await)
-            {
+            let queries = provider
+                .editor_catalog_queries()
+                .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("collection.unsupported")))?;
+            let columns = self.connections.forget_rejected(name, catalog::columns(provider, queries).await)?;
+            let databases = match self.connections.forget_rejected(name, provider.run(queries.databases, 500).await) {
                 Ok(databases) => Some(databases),
                 Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => {
                     return Err(error);

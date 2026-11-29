@@ -332,7 +332,7 @@ table.grid td.trendcell {
   white-space: nowrap;
 }
 
-.ch-query-sample {
+.query-sample {
   display: block;
   overflow: hidden;
   margin-top: 3px;

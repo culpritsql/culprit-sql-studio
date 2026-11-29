@@ -1,7 +1,7 @@
 //! The live catalog for editor completion: databases, tables and views with their columns, read from the standard
 //! information schema through the read-only run path. Cheap, and it works on connections that were never scanned.
 
-use culprit_core::{Engine, Provider, Result, ResultSet};
+use culprit_core::{Provider, Result, ResultSet, engines::EditorCatalogQueries};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,57 +31,15 @@ pub struct CatalogColumn {
     pub data_type: String,
 }
 
-/// Columns of every user table and view, in table order.
-pub(crate) fn columns_sql(engine: Engine) -> &'static str {
-    match engine {
-        Engine::Clickhouse => "/* culprit */ SELECT c.database, c.table, if(t.engine = 'View', 'VIEW', 'BASE TABLE'), c.name, c.type FROM system.columns AS c INNER JOIN system.tables AS t ON (t.database,t.name)=(c.database,c.table) WHERE c.database=currentDatabase() ORDER BY c.table,c.position",
-        Engine::Mssql => {
-            "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.DATA_TYPE
-               FROM INFORMATION_SCHEMA.COLUMNS c
-               JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
-              ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION"
-        }
-        Engine::Postgres | Engine::Yugabyte => {
-            "SELECT c.table_schema, c.table_name, t.table_type, c.column_name, c.data_type
-               FROM information_schema.columns c
-               JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-              WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema') AND c.table_schema NOT LIKE 'pg_toast%'
-              ORDER BY c.table_schema, c.table_name, c.ordinal_position"
-        }
-        Engine::Mysql => {
-            "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.COLUMN_TYPE
-               FROM information_schema.COLUMNS c
-               JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
-              WHERE c.TABLE_SCHEMA = DATABASE()
-              ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION"
-        }
-        Engine::Sqlite => {
-            "/* culprit */ SELECT 'main', m.name, CASE m.type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, p.name, p.type
-               FROM main.sqlite_schema m
-               JOIN pragma_table_list t ON t.schema = 'main' AND t.name = m.name AND t.type <> 'shadow'
-               JOIN pragma_table_xinfo(CASE WHEN t.type = 'virtual' THEN NULL ELSE m.name END) p
-              WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND p.hidden <> 1
-              ORDER BY m.name, p.cid"
-        }
-    }
-}
-
 /// Virtual tables can need modules linked only into the application. Read their columns separately so one missing
 /// module cannot lose completion for the rest of the file. Both the result size and the time spent listing them are
 /// bounded; every call goes through the provider's read-only, timed path.
-pub(crate) async fn columns(provider: &dyn Provider, engine: Engine) -> Result<ResultSet> {
+pub(crate) async fn columns(provider: &dyn Provider, queries: EditorCatalogQueries) -> Result<ResultSet> {
     const LIMIT: usize = 50_000;
-    let mut columns = provider.run(columns_sql(engine), LIMIT).await?;
-    if engine != Engine::Sqlite {
-        return Ok(columns);
-    }
+    let mut columns = provider.run(queries.columns, LIMIT).await?;
+    let Some(supplement) = queries.supplemental else { return Ok(columns) };
     let started = std::time::Instant::now();
-    let tables = provider
-        .run(
-            "/* culprit */ SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual' ORDER BY name",
-            LIMIT,
-        )
-        .await?;
+    let tables = provider.run(supplement.list_tables, LIMIT).await?;
     columns.truncated |= tables.truncated;
     for row in tables.rows {
         if columns.rows.len() >= LIMIT || started.elapsed() >= std::time::Duration::from_secs(2) {
@@ -89,31 +47,19 @@ pub(crate) async fn columns(provider: &dyn Provider, engine: Engine) -> Result<R
             break;
         }
         let Some(name) = row.first().and_then(serde_json::Value::as_str) else { continue };
-        let quoted = format!("'{}'", name.replace('\'', "''"));
-        let sql = format!(
-            "/* culprit */ SELECT 'main', {quoted}, 'BASE TABLE', name, type FROM pragma_table_xinfo({quoted}) WHERE hidden <> 1 ORDER BY cid"
-        );
-        if let Ok(part) = provider.run(&sql, LIMIT - columns.rows.len()).await {
-            columns.rows.extend(part.rows);
-            columns.truncated |= part.truncated;
+        let sql = (supplement.columns_for)(name);
+        match provider.run(&sql, LIMIT - columns.rows.len()).await {
+            Ok(part) => {
+                columns.rows.extend(part.rows);
+                columns.truncated |= part.truncated;
+            }
+            Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
+            Err(_) => columns.truncated = true,
         }
     }
     // Folding expects all of a table's columns together, as the single catalog query returns on server engines.
     columns.rows.sort_by(|a, b| a.get(1).and_then(|v| v.as_str()).cmp(&b.get(1).and_then(|v| v.as_str())));
     Ok(columns)
-}
-
-pub(crate) fn databases_sql(engine: Engine) -> &'static str {
-    match engine {
-        Engine::Clickhouse => "/* culprit */ SELECT name FROM system.databases ORDER BY name",
-        Engine::Mssql => "SELECT name FROM sys.databases WHERE state = 0 ORDER BY name",
-        Engine::Postgres | Engine::Yugabyte => "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname",
-        Engine::Sqlite => "SELECT name FROM pragma_database_list ORDER BY seq",
-        Engine::Mysql => {
-            "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
-              WHERE SCHEMA_NAME NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema') ORDER BY SCHEMA_NAME"
-        }
-    }
 }
 
 fn text(value: Option<&serde_json::Value>) -> String {

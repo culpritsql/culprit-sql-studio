@@ -114,6 +114,11 @@ pub enum ExplainMode {
 pub trait Provider: Send + Sync {
     fn engine(&self) -> Engine;
 
+    /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
+    fn editor_catalog_queries(&self) -> Option<crate::engines::EditorCatalogQueries> {
+        self.engine().spec().editor_catalog_queries()
+    }
+
     /// Native work across this provider's sessions must be settled before another observation starts.
     /// Implementations that retain workers override this state; an uncertain cancellation must never be hidden in
     /// a successful snapshot or collector note. A closed socket alone does not prove native shutdown.

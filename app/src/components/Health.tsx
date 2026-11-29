@@ -1,4 +1,4 @@
-import { ClickHouseHealth } from "./ClickHouseHealth";
+import { healthPanelFor } from "./ProviderEvidencePanels";
 import { IncidentHistoryImport } from "./IncidentHistory";
 import { ProviderAcquisition } from "./ProviderAcquisition";
 import { SourceAcquisitions } from "./SourceAcquisitions";
@@ -225,7 +225,8 @@ export function HealthTab({
   const cleanupSources = new Set(["persistent version store", "open transactions", ...cleanupReads.map((read) => read.source), ...(retention?.sources.map((source) => source.source) ?? [])]);
   const cleanupIssues = [...cleanupSources].map((source) => observationReadIssue(source, report.snapshot.sources ?? [])).filter((source) => source !== undefined);
   const cleanupUnexplained = !cleanup && (cleanupReads.length > 0 || retention !== null);
-  const hasDetailedEvidence = [engine === "clickhouse", report.provider_acquisition, sourceAcquisitions.length > 0, numaNodes.length > 0, numaRecorded, cdcHistory.present, changeFeedHistory.present, memoryFailures && memoryReport, nativeFailures && nativeReport, requests && requestReport,
+  const HealthPanel = healthPanelFor(engine ?? report.snapshot.server.engine);
+  const hasDetailedEvidence = [HealthPanel, report.provider_acquisition, sourceAcquisitions.length > 0, numaNodes.length > 0, numaRecorded, cdcHistory.present, changeFeedHistory.present, memoryFailures && memoryReport, nativeFailures && nativeReport, requests && requestReport,
     sessions && sessionReport, pageWaits && pageReport, tasks && taskReport, compilation && compilationReport, completedSpillRead, completedSpillReport, compilerAdmission && compilerAdmissionReport, statementWork, waitCounters, waitCounterRead, performanceCounters.length > 0, runtimeFragments, queryWaitFragments, indexConfiguration.length > 0, tableMemory.length > 0, groupReplication.length > 0, galera.length > 0, fullTextPopulations.length > 0, performanceRecorded, counterRatios, counterRatioRead, instanceResources, instanceResourceRead, instanceResourceRecorded, storage, storageRead, suspectPages, suspectRecorded, databaseProperties, databasePropertiesRead, databasePropertiesRecorded, managedInstanceResources, managedInstanceResourcesRead, poolSettings, poolSettingsRead, memoryClerks, memoryClerkRecorded, tempdbMetadataMemory, tempdbMetadataRead, tempdbMetadataRecorded, hyperscaleLogComponents, hyperscaleLogRead, hyperscaleLogRecorded, configuredLogRates, configuredLogRateRead, connectionOutcomes, connectionOutcomesRead, pageServerReads, pageServerCarrier, jobs, jobsSources.length > 0, cleanup, cleanupUnexplained, report.replication].some(Boolean);
   const hasReadIssue = [cdcHistory.issue, changeFeedHistory.issue, memoryIssue, nativeIssue, requestIssue, sessionIssue, pageIssue, taskIssue, compilationIssue, completedSpillIssue, compilerAdmissionIssue, waitCounterIssue, performanceIssue, counterRatioIssue, instanceResourceIssue, storageIssue, suspectIssue, databasePropertiesIssue, memoryClerkIssue, tempdbMetadataIssue, hyperscaleLogIssue, configuredLogRateIssue, connectionOutcomesIssue, pageServerIssue].some(Boolean) || cleanupIssues.length > 0;
   if (!signals.length && !resources.length && !hasOperationalHealth(report) && !hasDetailedEvidence && !hasReadIssue) {
@@ -271,7 +272,7 @@ export function HealthTab({
       {engine && <StorageLatency files={pressure?.files ?? []} engine={engine} report={report} />}
       <Replication replicas={pressure?.replicas ?? []} report={report} />
       <OperationalHealth report={report} />
-      {engine === "clickhouse" && <ClickHouseHealth key={report.snapshot.id} snapshot={report.snapshot} />}
+      {HealthPanel && <HealthPanel key={report.snapshot.id} snapshot={report.snapshot} />}
       <ProviderAcquisition key={`provider-acquisition:${report.snapshot.id}`} report={report.provider_acquisition}/>
       <SourceAcquisitions reports={sourceAcquisitions} />
       {memoryFailures && memoryReport && <RetainedMemoryFailures key={`retained-memory-failures:${memoryFailures.observed_until}`} evidence={memoryFailures} report={memoryReport} />}

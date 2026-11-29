@@ -74,7 +74,22 @@ pub fn wait_category(event: &str) -> &'static str {
     wait_instrument(event).map_or("Other", |(_, category)| category)
 }
 
+const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
+    columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.COLUMN_TYPE
+               FROM information_schema.COLUMNS c
+               JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+              WHERE c.TABLE_SCHEMA = DATABASE()
+              ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION",
+    databases: "/* culprit */ SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
+              WHERE SCHEMA_NAME NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema') ORDER BY SCHEMA_NAME",
+    supplemental: None,
+};
+
 impl EngineSpec for Mysql {
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        Some(EDITOR_CATALOG)
+    }
+
     fn commit_counter_kind(
         &self,
         source: &str,

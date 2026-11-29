@@ -8,15 +8,15 @@ import { QueryTrend, Sparkline } from "../components/Trends";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { PlanForcingStatus } from "../components/PlanForcingStatus";
 import { QueryCostsPanel } from "../components/BeyondTime";
-import { ClickHouseQueryWork } from "../components/ClickHouseExecutions";
-import { DocdbWork } from "../components/DocdbWork";
+import { QueryWorkEvidence } from "../components/QueryWorkEvidence";
+import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "../lib/query-measurements";
 import { Sql } from "../components/Sql";
 import type { Plan } from "../gen/Plan";
 import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
-import { bytes, count, duration, oneLine, percent, when } from "../lib/format";
+import { count, duration, oneLine, percent, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
 import { addPlan, compare } from "../lib/plans";
@@ -33,7 +33,7 @@ import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
 const PAGE_SIZE = 100;
 type QueryEntry = { query: QueryStat; figures: Figures; search: string };
 
-type SortKey = "share" | "runs" | "avg" | "max" | "rows" | "reads" | "cpu" | "bytes_read" | "memory" | "p95";
+type SortKey = "share" | "runs" | "avg" | "max" | "rows" | "reads" | ResourceMeasure;
 
 type ColumnKey = "runs" | "avg" | "max" | "rows" | "reads";
 
@@ -78,7 +78,7 @@ function QueryCell({ q }: { q: QueryStat }) {
         {s.target && <span className="qsum-table">{s.target}</span>}
         {s.predicate ? <span className="qsum-pred">{s.predicate}</span> : !s.target && <span className="qsum-pred">{oneLine(q.text)}</span>}
       </span>
-      {q.costs?.clickhouse && s.target && <small className="ch-query-sample" title={oneLine(q.text)}>{oneLine(q.text)}</small>}
+      {hasExecutionWindow(q) && s.target && <small className="query-sample" title={oneLine(q.text)}>{oneLine(q.text)}</small>}
     </>
   );
 }
@@ -87,6 +87,7 @@ function QueryCell({ q }: { q: QueryStat }) {
  * where they measured the statement). */
 function value(entry: QueryEntry, key: SortKey): number {
   const q = entry.query;
+  if (isResourceMeasure(key)) return resourceValue(q, key) ?? -1;
   switch (key) {
     case "share":
       return entry.figures.share;
@@ -100,24 +101,18 @@ function value(entry: QueryEntry, key: SortKey): number {
       return q.executions > 0 ? (q.rows ?? 0) / q.executions : 0;
     case "reads":
       return readsPerRun(q) ?? 0;
-    case "memory": return Number(q.costs?.clickhouse?.max_memory_bytes ?? -1);
-    case "bytes_read": return Number(q.costs?.clickhouse?.bytes_read ?? -1);
-    case "p95": return q.costs?.clickhouse?.p95_ms ?? -1;
-    case "cpu":
-      return q.cpu_time_ms ?? -1;
-  }
-}
 
-function readsPerRun(query: QueryStat): number | null {
-  const reads = query.costs?.docdb?.rows_scanned ?? query.logical_reads;
-  return reads != null && query.executions > 0 ? reads / query.executions : null;
+  }
 }
 
 export function Queries({ report }: { report: Report }) {
   const workload = report.snapshot.workload;
-  const storageEntries = workload?.queries.some((q) => q.costs?.docdb?.rows_scanned != null) ?? false;
+  const storageEntries = workload?.queries.some(hasStorageEntries) ?? false;
   const selected = useStore((s) => s.query);
-  const [sort, setSort] = useState<SortKey>("share");
+  const [selectedSort, setSort] = useState<SortKey>("share");
+  const availableMeasures = useMemo(() =>
+    RESOURCE_MEASURES.filter(metric => workload?.queries.some(query => resourceValue(query, metric) != null)), [workload]);
+  const sort = isResourceMeasure(selectedSort) && !availableMeasures.includes(selectedSort) ? "share" : selectedSort;
   const [filter, setFilter] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
@@ -160,7 +155,7 @@ export function Queries({ report }: { report: Report }) {
   // Per-day only over windows long enough to mean it; measured totals otherwise. A burst, or fewer runs than days, is
   // its count, with when it ran (`figures`).
   const rates = honest(workload);
-  const resourceSort = sort === "cpu" || sort === "bytes_read" || sort === "memory" || sort === "p95" ? sort : null;
+  const resourceSort = isResourceMeasure(sort) ? sort : null;
 
   return (
     <div className="split">
@@ -170,9 +165,9 @@ export function Queries({ report }: { report: Report }) {
             <Search size={13} />
             <input ref={searchRef} value={filter} placeholder={t("ui.queries.filter")} onChange={(e) => setFilter(e.target.value)} />
           </label>
-          {workload.queries.some(q => q.costs?.clickhouse) && <label>{t("ui.clickhouse.rank")} <select value={sort} onChange={e => setSort(e.target.value as SortKey)}>
-            {(["share", "cpu", "bytes_read", "memory", "p95", "runs", "avg", "max", "rows", "reads"] as const).map(key =>
-              <option key={key} value={key}>{["cpu","bytes_read","memory","p95"].includes(key) ? t(`ui.clickhouse.${key}`) : t(`ui.queries.col.${key}`)}</option>)}
+          {availableMeasures.length > 0 && <label>{t("ui.queries.rank")} <select value={sort} onChange={e => setSort(e.target.value as SortKey)}>
+            {(["share", ...availableMeasures, "runs", "avg", "max", "rows", "reads"] as const).map(key =>
+              <option key={key} value={key}>{isResourceMeasure(key) ? resourceLabel(key) : t(`ui.queries.col.${key}`)}</option>)}
           </select></label>}
           <span className="spacer" />
           <span className="muted">
@@ -190,7 +185,7 @@ export function Queries({ report }: { report: Report }) {
                 <th className="col-trend" title={t("ui.queries.col.trend_title")}>
                   {t("ui.queries.col.trend")}
                 </th>
-                {resourceSort && <th className="r">{t(`ui.clickhouse.${resourceSort}`)}</th>}
+                {resourceSort && <th className="r">{resourceLabel(resourceSort)}</th>}
                 {COLUMNS.map((c) => (
                   <th
                     key={c.key}
@@ -224,8 +219,7 @@ export function Queries({ report }: { report: Report }) {
                     <td className="trendcell col-trend">
                       <Sparkline query={q} timeline={workload.timeline} alert={regressed.has(q.id)} />
                     </td>
-                    {resourceSort && <td className="r">{resourceSort === "cpu" ? duration(q.cpu_time_ms) : resourceSort === "p95" ? duration(q.costs?.clickhouse?.p95_ms) :
-                      bytes(q.costs?.clickhouse ? Number(resourceSort === "memory" ? q.costs.clickhouse.max_memory_bytes : q.costs.clickhouse.bytes_read) : null)}</td>}
+                    {resourceSort && <td className="r">{formatResource(q, resourceSort)}</td>}
                     <td className="r">
                       {f.said != null ? (
                         <span className={rates.perDay ? "muted" : undefined} title={f.said}>
@@ -390,8 +384,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
               <p className="muted">{query.requests.sample_truncated ? t("ui.queries.requests.note_partial") : t("ui.queries.requests.note")}</p>
             </section>}
             <QueryCostsPanel report={report} query={query} />
-            {query.costs?.clickhouse && <ClickHouseQueryWork resources={query.costs.clickhouse} executions={query.executions} target={report.snapshot.identity} />}
-            <DocdbWork metrics={query.costs?.docdb} basis="workload" runs={query.executions} />
+            <QueryWorkEvidence query={query} target={report.snapshot.identity} />
             {related.length > 0 && (
               <section>
                 <h3>{t("ui.queries.findings")}</h3>

@@ -112,6 +112,16 @@ pub enum DiagnosticOriginalCondition {
     },
 }
 impl DiagnosticOriginalCondition {
+    pub fn investigation_label(&self) -> String {
+        match self {
+            Self::Provider { incident } => incident.title(),
+            Self::ClickHouse { incident, .. } => incident.followup(),
+            Self::MssqlWorkerQueue => crate::t!("view.worker_starvation.question"),
+            Self::MssqlCleanupBoundary { .. } => crate::t!("view.tempdb_question.question"),
+            _ => crate::t!("view.incident_history.condition", kind = "other"),
+        }
+    }
+
     pub fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
         match self {
             Self::Provider { incident } => incident.counter_interval(),

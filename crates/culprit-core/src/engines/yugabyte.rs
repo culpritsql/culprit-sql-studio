@@ -44,6 +44,10 @@ pub fn session_target(session: &str) -> crate::Result<(String, i32, String)> {
 }
 
 impl EngineSpec for Yugabyte {
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        Some(super::postgres::EDITOR_CATALOG)
+    }
+
     fn default_port(&self) -> Option<u16> {
         Some(5433)
     }

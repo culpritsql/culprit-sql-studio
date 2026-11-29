@@ -8,7 +8,20 @@ use crate::model::Capability;
 
 pub(super) struct Mssql;
 
+const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
+    columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.DATA_TYPE
+               FROM INFORMATION_SCHEMA.COLUMNS c
+               JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+              ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION",
+    databases: "/* culprit */ SELECT name FROM sys.databases WHERE state = 0 ORDER BY name",
+    supplemental: None,
+};
+
 impl EngineSpec for Mssql {
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        Some(EDITOR_CATALOG)
+    }
+
     fn execution_task_wait(&self, native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
         execution_profile::wait_kind(native_type)
     }

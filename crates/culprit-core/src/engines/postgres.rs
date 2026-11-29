@@ -81,7 +81,21 @@ const USER_SETTINGS: &[&str] = &[
     "idle_in_transaction_session_timeout",
 ];
 
+pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
+    columns: "/* culprit */ SELECT c.table_schema, c.table_name, t.table_type, c.column_name, c.data_type
+               FROM information_schema.columns c
+               JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+              WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema') AND c.table_schema NOT LIKE 'pg_toast%'
+              ORDER BY c.table_schema, c.table_name, c.ordinal_position",
+    databases: "/* culprit */ SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname",
+    supplemental: None,
+};
+
 impl EngineSpec for Postgres {
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        Some(EDITOR_CATALOG)
+    }
+
     fn commit_counter_kind(
         &self,
         source: &str,

@@ -110,8 +110,27 @@ impl SessionIdFormat {
     }
 }
 
+/// Read-only catalog SQL in the engine's dialect. Column rows are schema, table, table kind, column and native type.
+#[derive(Clone, Copy)]
+pub struct EditorCatalogQueries {
+    pub columns: &'static str,
+    pub databases: &'static str,
+    /// Some table types can only be inspected individually, for example SQLite virtual tables.
+    pub supplemental: Option<SupplementalCatalogQueries>,
+}
+
+#[derive(Clone, Copy)]
+pub struct SupplementalCatalogQueries {
+    pub list_tables: &'static str,
+    pub columns_for: fn(&str) -> String,
+}
+
 /// One engine, as checks and every surface see it.
 pub trait EngineSpec: Send + Sync {
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        None
+    }
+
     /// A native source without wait categories can explain which request measurements it does retain.
     fn unavailable_wait_categories(&self) -> Option<&'static str> {
         None

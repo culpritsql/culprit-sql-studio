@@ -142,7 +142,7 @@ export function ArchiveQueryWorkers({
             {result.workers.map(worker => (
               <p key={workerKey(worker)}>
                 <code>{worker.query_id}</code> · {worker.node} · {duration(Number(worker.query_duration_ms))} ·{" "}
-                {t("ui.clickhouse.bytes_read")} {bytes(Number(worker.read_bytes))}
+                {t("ui.queries.measure.bytes_read")} {bytes(Number(worker.read_bytes))}
               </p>
             ))}
           </section>

@@ -823,3 +823,19 @@ fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
     assert_eq!(crate::Engine::Postgres.spec().native_wait_class("BufferPin: BufferPin"), Some(WaitClass::Latch));
     assert_eq!(crate::Engine::Postgres.spec().commit_wait_stage("BufferPin: BufferPin"), None);
 }
+
+#[test]
+fn every_builtin_editor_catalog_uses_tagged_reads_and_quotes_supplemental_table_names() {
+    for engine in Engine::ALL {
+        let catalog = engine.spec().editor_catalog_queries().expect("a built-in editor catalog");
+        for sql in [catalog.columns, catalog.databases] {
+            assert!(sql.starts_with("/* culprit */ SELECT"), "{engine:?}");
+        }
+        if let Some(extra) = catalog.supplemental {
+            assert!(extra.list_tables.starts_with("/* culprit */ SELECT"));
+            let sql = (extra.columns_for)("table'with quote");
+            assert!(sql.starts_with("/* culprit */ SELECT"));
+            assert!(sql.contains("'table''with quote'"));
+        }
+    }
+}

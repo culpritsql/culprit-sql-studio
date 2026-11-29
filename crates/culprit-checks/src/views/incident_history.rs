@@ -355,28 +355,9 @@ fn link(label: String, reference: &DiagnosticEvidenceRef, availability: &str) ->
 }
 // Names the controller's existing typed question, without reinterpreting a native wait or attributing a cause.
 fn question_label(signal: &DiagnosticSignal) -> String {
-    if matches!(
-        signal,
-        DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
-            ..
-        }
-    ) {
-        return t!("view.tempdb_question.question");
-    }
     let kind = match signal {
-        DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::Provider { incident }, ..
-        } => return incident.title(),
-        DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::ClickHouse { incident, .. },
-            ..
-        } => return incident.followup(),
-        DiagnosticSignal::WorkerStarvation { .. }
-        | DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::MssqlWorkerQueue, .. } => {
-            return t!("view.worker_starvation.question");
-        }
-        DiagnosticSignal::OriginalObservation { .. } => "other",
+        DiagnosticSignal::OriginalObservation { condition, .. } => return condition.investigation_label(),
+        DiagnosticSignal::WorkerStarvation { .. } => return t!("view.worker_starvation.question"),
         DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => "long-running",
         DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. } => "blocked",
         DiagnosticSignal::Activity { condition: ActivityCondition::IdleBlocker, .. } => "idle-blocker",

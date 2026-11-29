@@ -127,21 +127,21 @@ export function ClickHouseQueryWork({
       <h3>{t("ui.clickhouse.resource_use")}</h3>
       <dl className="obs-fields">
         <div>
-          <dt>{t("ui.clickhouse.cpu")}</dt>
+          <dt>{t("ui.queries.measure.cpu")}</dt>
           <dd>
             {duration(Number(resources.cpu_samples) === executions ? Number(resources.total_cpu_us) / 1000 : null)}
           </dd>
         </div>
         <div>
-          <dt>{t("ui.clickhouse.bytes_read")}</dt>
+          <dt>{t("ui.queries.measure.bytes_read")}</dt>
           <dd>{bytes(Number(resources.bytes_read))}</dd>
         </div>
         <div>
-          <dt>{t("ui.clickhouse.memory")}</dt>
+          <dt>{t("ui.queries.measure.memory")}</dt>
           <dd>{bytes(Number(resources.max_memory_bytes))}</dd>
         </div>
         <div>
-          <dt>{t("ui.clickhouse.p95")}</dt>
+          <dt>{t("ui.queries.measure.p95")}</dt>
           <dd>
             {t("ui.clickhouse.tail", {
               time: duration(resources.p95_ms),

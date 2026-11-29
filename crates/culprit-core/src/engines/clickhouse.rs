@@ -7,7 +7,17 @@ pub(super) struct ClickHouse;
 const PRODUCTS: &[ProductSpec] =
     &[ProductSpec::primary(DatabaseProduct::Clickhouse, "ClickHouse", key!("core.engines.clickhouse.plan_format"))];
 
+const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
+    columns: "/* culprit */ SELECT c.database, c.table, if(t.engine = 'View', 'VIEW', 'BASE TABLE'), c.name, c.type FROM system.columns AS c INNER JOIN system.tables AS t ON (t.database,t.name)=(c.database,c.table) WHERE c.database=currentDatabase() ORDER BY c.table,c.position",
+    databases: "/* culprit */ SELECT name FROM system.databases ORDER BY name",
+    supplemental: None,
+};
+
 impl EngineSpec for ClickHouse {
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        Some(EDITOR_CATALOG)
+    }
+
     fn default_port(&self) -> Option<u16> {
         Some(8443)
     }
