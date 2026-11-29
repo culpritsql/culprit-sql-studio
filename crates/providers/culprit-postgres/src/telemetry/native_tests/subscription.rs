@@ -94,15 +94,38 @@ fn evidence(captured: &Captured) -> DiagnosticOriginalEvidence {
 // makes PostgreSQL produce another real failure between independently sealed collector reads.
 async fn repeat_owned_apply_failure(spec: &ConnectionSpec, baseline: u64) {
     use crate::connect::{Connector, INTERACTIVE};
-    let client = Connector::new(spec).unwrap().connect(INTERACTIVE).await.unwrap();
-    client.batch_execute("/* culprit */ ALTER SUBSCRIPTION orders_sub ENABLE").await.unwrap();
-    let outcome=tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        loop {
-            let row=client.query_one("/* culprit */ SELECT apply_error_count FROM pg_catalog.pg_stat_subscription_stats WHERE subname='orders_sub'", &[]).await?;
-            if row.get::<_,i64>(0) > i64::try_from(baseline).unwrap() { return Ok::<(),tokio_postgres::Error>(()); }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-    }).await;
-    client.batch_execute("/* culprit */ ALTER SUBSCRIPTION orders_sub DISABLE").await.unwrap();
+    use crate::native_test_support::{actor::Actor, owner};
+    let connector = Connector::new(spec).unwrap();
+    let client = connector.connect(INTERACTIVE).await.unwrap();
+    let cancellation = CollectionCancellation::default();
+    let mut subscriber_control = Actor::open(
+        &connector,
+        "culprit_smoke",
+        &format!("culprit_owned_{}", owner()),
+        "culprit-subscription-fixture",
+        &cancellation,
+    )
+    .await
+    .unwrap();
+    subscriber_control.execute("ALTER SUBSCRIPTION orders_sub ENABLE").await.unwrap();
+    let outcome =
+        tokio::time::timeout(std::time::Duration::from_secs(30), wait_for_apply_error(&client, baseline)).await;
+    let disabled = subscriber_control.execute("ALTER SUBSCRIPTION orders_sub DISABLE").await;
+    assert!(subscriber_control.retire().await);
+    disabled.unwrap();
     outcome.expect("the subscriber retried the pending insert within the fixture deadline").unwrap();
+}
+
+async fn wait_for_apply_error(
+    client: &tokio_postgres::Client,
+    baseline: u64,
+) -> std::result::Result<(), tokio_postgres::Error> {
+    let baseline = i64::try_from(baseline).unwrap();
+    loop {
+        let row=client.query_one("/* culprit */ SELECT apply_error_count FROM pg_catalog.pg_stat_subscription_stats WHERE subname='orders_sub'", &[]).await?;
+        if row.get::<_, i64>(0) > baseline {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }
