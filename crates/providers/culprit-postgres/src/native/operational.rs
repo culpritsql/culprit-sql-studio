@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 pub(crate) fn sources(meta: &Metadata) -> Vec<&'static str> {
     let mut sources =
-        vec!["pg_stat_database", "pg_stat_archiver", "pg_stat_bgwriter", "pg_database", "pg_stat_database_conflicts"];
+        vec!["pg_stat_database", "pg_stat_archiver", "pg_stat_bgwriter", "pg_database", replication_errors::CONFLICTS];
     if meta.statements.as_ref().is_some_and(|catalog| catalog.info) {
         sources.push("pg_stat_statements_info");
     }
@@ -18,7 +18,7 @@ pub(crate) fn sources(meta: &Metadata) -> Vec<&'static str> {
         sources.push(super::memory::SOURCE_NAME);
     }
     if meta.version >= 150_000 {
-        sources.push("pg_stat_subscription_stats");
+        sources.push(replication_errors::SUBSCRIPTIONS);
     }
     if meta.version >= 160_000 {
         sources.push("pg_stat_io");
@@ -48,7 +48,7 @@ pub(crate) fn selected_sources(meta: &Metadata, selection: Selection) -> Vec<&'s
 fn source_scope(source: &str) -> MeasurementScope {
     if matches!(
         source,
-        "pg_stat_database" | "pg_stat_database_conflicts" | "pg_database" | "pg_stat_subscription_stats"
+        "pg_stat_database" | replication_errors::CONFLICTS | "pg_database" | replication_errors::SUBSCRIPTIONS
     ) {
         MeasurementScope::Database
     } else {
@@ -61,23 +61,55 @@ pub(crate) fn selected_query(
     selection: Selection,
     memory_access: super::memory::Access,
 ) -> String {
-    let branches=selected_sources(meta, selection).iter().filter(|name| **name != super::memory::SOURCE_NAME || memory_access==super::memory::Access::Available).map(|name| {
-        if *name==super::memory::SOURCE_NAME { return super::memory::branch_sql(); }
-        let values=if *name=="pg_database" {
-            "pg_catalog.jsonb_build_object('datname',s.datname,'xid_age',pg_catalog.age(s.datfrozenxid),'mxid_age',pg_catalog.mxid_age(s.datminmxid))".to_owned()
-        } else if *name==super::sessions::SOURCE { super::sessions::values_sql("s") }
-        else {"pg_catalog.to_jsonb(s)".to_owned()};
-        let filter=match *name {
-            "pg_stat_database"|"pg_stat_database_conflicts"=>format!(" WHERE s.datid={}",meta.database_oid),
-            "pg_database"=>format!(" WHERE s.oid={}",meta.database_oid),
-            "pg_stat_subscription_stats"=>format!(" WHERE s.subid IN (SELECT oid FROM pg_catalog.pg_subscription WHERE subdbid={})",meta.database_oid),
-            _=>String::new(),
+    let branches = selected_sources(meta, selection)
+        .into_iter()
+        .filter(|name| *name != super::memory::SOURCE_NAME || memory_access == super::memory::Access::Available)
+        .map(|name| branch(name, meta))
+        .collect::<Vec<_>>();
+    let query = format!("SELECT * FROM ({}) native_health LIMIT {limit}", branches.join(" UNION ALL "));
+    if matches!(selection, Selection::Database) {
+        let member = if meta.counter_member_access {
+            super::instance::endpoint_json_sql()
+        } else {
+            "SELECT NULL::jsonb AS member".into()
         };
-        let relation=if *name=="pg_stat_statements_info" {format!("{}.pg_stat_statements_info",crate::rows::quote_ident(&meta.statements.as_ref().expect("declared statistics source").schema))}else{format!("pg_catalog.{name}")};
-        format!("SELECT '{name}'::text AS native_source, ({values})::text AS native_values FROM {relation} s{filter}")
-    }).collect::<Vec<_>>();
-    format!("SELECT * FROM ({}) native_health LIMIT {limit}", branches.join(" UNION ALL "))
+        format!("WITH counter_owner AS ({member}) {query}")
+    } else {
+        query
+    }
 }
+
+fn branch(name: &str, meta: &Metadata) -> String {
+    if name == super::memory::SOURCE_NAME {
+        return super::memory::branch_sql();
+    }
+    let values = match name {
+        "pg_database" => "pg_catalog.jsonb_build_object('datname',s.datname,'xid_age',pg_catalog.age(s.datfrozenxid),'mxid_age',pg_catalog.mxid_age(s.datminmxid))".into(),
+        super::sessions::SOURCE => super::sessions::values_sql("s"),
+        replication_errors::CONFLICTS => replication_errors::conflict_values(meta.version),
+        replication_errors::SUBSCRIPTIONS => replication_errors::subscription_values(),
+        _ => "pg_catalog.to_jsonb(s)".into(),
+    };
+    let filter = match name {
+        "pg_stat_database" | replication_errors::CONFLICTS => format!(" WHERE s.datid={}", meta.database_oid),
+        "pg_database" => format!(" WHERE s.oid={}", meta.database_oid),
+        replication_errors::SUBSCRIPTIONS => format!(
+            " WHERE s.subid IN (SELECT oid FROM pg_catalog.pg_subscription WHERE subdbid={})",
+            meta.database_oid
+        ),
+        _ => String::new(),
+    };
+    let namespace = if name == "pg_stat_statements_info" {
+        crate::rows::quote_ident(&meta.statements.as_ref().expect("declared statistics source").schema)
+    } else {
+        "pg_catalog".into()
+    };
+    format!(
+        "SELECT '{name}'::text AS native_source, ({values})::text AS native_values FROM {namespace}.{name} s{filter}"
+    )
+}
+
+mod replication_errors;
 pub(crate) fn decode(row: &Row, meta: &Metadata, selection: Selection) -> Result<TelemetryRecord> {
     let source = text(row, "native_source")?;
     if !sources(meta).contains(&source.as_str()) || !selection.includes(&source) {
@@ -119,6 +151,9 @@ pub(crate) fn decode_values(source: String, values: Value, meta: CounterReadCont
     let mut identity =
         NativeIdentity::new(&source).qualified("postmaster_started_at", canonical_time(meta.started_at)?);
     let mut properties = BTreeMap::new();
+    if matches!(source.as_str(), replication_errors::CONFLICTS | replication_errors::SUBSCRIPTIONS) {
+        replication_errors::retain_context(&values, &mut properties)?;
+    }
     if source == super::sessions::SOURCE {
         properties.insert("server_version_num".into(), meta.version.to_string());
         for key in [
@@ -158,7 +193,7 @@ pub(crate) fn decode_values(source: String, values: Value, meta: CounterReadCont
     if scope == MeasurementScope::Database {
         identity = identity.qualified("dbid", meta.database_oid);
     }
-    if source == "pg_stat_subscription_stats" {
+    if source == replication_errors::SUBSCRIPTIONS {
         identity = identity.qualified("subid", json_oid(&values, "subid")?);
     }
     let mut counters = vec![];
@@ -244,7 +279,7 @@ fn spec(source: &str, name: &str) -> Option<(CounterUnit, CounterNature)> {
     let count = match source {
         "pg_database" => false,
         "pg_stat_statements_info" => name == "dealloc",
-        "pg_stat_database_conflicts" => matches!(
+        replication_errors::CONFLICTS => matches!(
             name,
             "confl_tablespace"
                 | "confl_lock"
@@ -253,7 +288,7 @@ fn spec(source: &str, name: &str) -> Option<(CounterUnit, CounterNature)> {
                 | "confl_deadlock"
                 | "confl_active_logicalslot"
         ),
-        "pg_stat_subscription_stats" => matches!(name, "apply_error_count" | "sync_error_count"),
+        replication_errors::SUBSCRIPTIONS => replication_errors::is_subscription_counter(name),
         "pg_stat_database" => matches!(
             name,
             "xact_commit"

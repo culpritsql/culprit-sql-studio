@@ -20,6 +20,7 @@ from mysql_replication_fixture import MySqlMovingReplication
 from mysql_group_replication_fixture import MySqlGroupReplication
 from mariadb_galera_fixture import MariaDbGalera
 from postgres_activity_cost import measure_activity_cost
+from postgres_subscription_fixture import seed_subscription_failure
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -406,7 +407,9 @@ SELECT 1;"""
         if fixture.engine == "postgres":
             preload = "timescaledb,pg_stat_statements" if fixture.name == "timescale" else "pg_stat_statements"
             command = ["-c", f"shared_preload_libraries={preload}", "-c", "track_io_timing=on"]
-            if fixture.name in ("timescale", "postgres"):
+            if fixture.name == "postgres-subscription-errors":
+                command += ["-c", "wal_level=logical"]
+            if fixture.name in ("timescale", "postgres", "postgres-subscription-errors"):
                 command += ["-c", f"cluster_name=culprit_owned_{self.owner}"]
             return ({"POSTGRES_PASSWORD": self.password, "POSTGRES_DB": fixture.database}, command)
         if fixture.engine == "mysql":
@@ -1004,7 +1007,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", nargs="+", choices=[f.name for f in FIXTURES + REPLICATION_FIXTURES]
                         + list(POSTGRES_REPLICATION_IMAGES) + list(MYSQL_ACCEPTANCE_CASES) + list(MSSQL_DEDICATED_CASES)
-                        + ["postgres-readable-secondary", "postgres-output-consumer", "postgres-short-blocker", "postgres-activity-cost", "mariadb-galera", "mssql-agent", "mssql-hadr", "mssql-replication", "mysql-moving-replication", "mysql-group-replication", "yugabyte-cluster", "ssh", "all"])
+                        + ["postgres-subscription-errors", "postgres-readable-secondary", "postgres-output-consumer", "postgres-short-blocker", "postgres-activity-cost", "mariadb-galera", "mssql-agent", "mssql-hadr", "mssql-replication", "mysql-moving-replication", "mysql-group-replication", "yugabyte-cluster", "ssh", "all"])
     parser.add_argument("--test", nargs=2, action="append", metavar=("CRATE", "FILTER"),
                         help="run only this live test selection; repeat for multiple commands in the same fixture")
     args = parser.parse_args()
@@ -1072,6 +1075,13 @@ def main():
         standby = Database(Fixture("pg-recovery-standby", "postgres:18.6", "postgres", 5432, "culprit_replication", "postgres"))
         with PostgresReadableRecovery(primary, standby, OWNER_LABEL) as database:
             database.verify(args.test)
+        count += 1
+    if "postgres-subscription-errors" in args.fixtures:
+        fixture = replace(next(f for f in FIXTURES if f.name == "postgres"), name="postgres-subscription-errors")
+        with Database(fixture) as database:
+            seed_subscription_failure(database)
+            for crate, selection in args.test or [("culprit-postgres", "native_subscription_apply_failure")]:
+                run_tests(database.commands, crate, selection, database.test_environment())
         count += 1
     if "mssql-agent" in args.fixtures:
         fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name="mssql-agent")

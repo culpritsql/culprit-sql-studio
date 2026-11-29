@@ -1,0 +1,27 @@
+"""An owned publisher and subscriber in different databases of the disposable PostgreSQL server."""
+import json
+import time
+
+
+def seed_subscription_failure(database):
+    database.sql("CREATE DATABASE publisher", database="postgres")
+    database.sql("CREATE TABLE replicated_orders (id integer PRIMARY KEY); "
+                 "CREATE PUBLICATION orders_pub FOR TABLE replicated_orders", database="publisher")
+    # A subscription cannot wait for its own slot creation on the same PostgreSQL instance.
+    database.sql("SELECT * FROM pg_create_logical_replication_slot('orders_slot','pgoutput')", database="publisher")
+    database.sql("CREATE TABLE replicated_orders (id integer PRIMARY KEY); INSERT INTO replicated_orders VALUES (7)")
+    database.sql("CREATE SUBSCRIPTION orders_sub CONNECTION 'host=/var/run/postgresql dbname=publisher user=postgres' "
+                 "PUBLICATION orders_pub WITH (slot_name=orders_slot, create_slot=false, enabled=false, copy_data=false)")
+    database.sql("SELECT pg_stat_reset_subscription_stats(oid) FROM pg_subscription WHERE subname='orders_sub'")
+    database.sql("ALTER SUBSCRIPTION orders_sub ENABLE")
+    database.sql("INSERT INTO replicated_orders VALUES (7)", database="publisher")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        _, output = database.sql("SELECT row_to_json(s) FROM pg_stat_subscription_stats s WHERE subname='orders_sub'",
+                                 tuples=True)
+        counters = json.loads(output.strip())
+        if counters["apply_error_count"] > 0 and counters["confl_insert_exists"] > 0:
+            database.sql("ALTER SUBSCRIPTION orders_sub DISABLE")
+            return
+        time.sleep(0.2)
+    raise RuntimeError("The subscriber did not record the duplicate primary key")

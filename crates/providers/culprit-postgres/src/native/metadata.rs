@@ -20,6 +20,7 @@ pub(crate) struct Metadata {
     pub at: String,
     pub block_bytes: u32,
     pub full_visibility: bool,
+    pub counter_member_access: bool,
     pub standby: bool,
     pub replay_pause_access: super::replication::ReplayPauseAccess,
     pub statements: Option<StatementCatalog>,
@@ -83,6 +84,8 @@ async fn read_context<R: QueryRead>(reader: &mut R, host: &str, port: u16, state
     let sql = format!("SELECT pg_catalog.version() AS build, d.oid::text AS database_oid, d.datname AS database,
       pg_catalog.current_setting('server_version_num') AS version,
       pg_catalog.current_setting('block_size') AS block_bytes, pg_catalog.pg_is_in_recovery() AS standby, {} AS started_at, {} AS observed_at,
+      COALESCE(pg_catalog.has_function_privilege(pg_catalog.to_regprocedure('pg_catalog.pg_control_system()'), 'EXECUTE'), false)
+        AND pg_catalog.inet_server_addr() IS NOT NULL AS counter_member_access,
       (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user)
         OR pg_catalog.pg_has_role(current_user, 'pg_read_all_stats', 'USAGE') AS full_visibility,
       {statement_catalog},{}
@@ -113,6 +116,7 @@ async fn read_context<R: QueryRead>(reader: &mut R, host: &str, port: u16, state
         at: text(&row, "observed_at")?,
         block_bytes,
         full_visibility: flag(&row, "full_visibility")?,
+        counter_member_access: row.value("counter_member_access").is_some() && flag(&row, "counter_member_access")?,
         standby: flag(&row, "standby")?,
         replay_pause_access: super::replication::ReplayPauseAccess::from_row(&row)?,
         statements,
