@@ -523,6 +523,7 @@ fn rows(n: f64) -> String {
 
 fn kind_word(kind: PlanKind) -> String {
     match kind {
+        PlanKind::Compiled => t!("core.plan_compare.kind.compiled"),
         PlanKind::Estimated => t!("core.plan_compare.kind.estimated"),
         PlanKind::Generic => t!("core.plan_compare.kind.generic"),
         PlanKind::Actual => t!("core.plan_compare.kind.actual"),

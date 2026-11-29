@@ -59,6 +59,7 @@ pub fn plan_engine_label(plan: &Plan) -> &'static str {
 
 pub fn kind_label(kind: PlanKind) -> String {
     match kind {
+        PlanKind::Compiled => t!("common.plan_kind.compiled"),
         PlanKind::Estimated => t!("common.plan_kind.estimated"),
         PlanKind::Generic => t!("common.plan_kind.generic"),
         PlanKind::Actual => t!("common.plan_kind.actual"),
@@ -67,6 +68,7 @@ pub fn kind_label(kind: PlanKind) -> String {
 
 pub fn kind_inline(kind: PlanKind) -> String {
     match kind {
+        PlanKind::Compiled => t!("engine.export.plan_kind_inline.compiled"),
         PlanKind::Estimated => t!("engine.export.plan_kind_inline.estimated"),
         PlanKind::Generic => t!("engine.export.plan_kind_inline.generic"),
         PlanKind::Actual => t!("engine.export.plan_kind_inline.actual"),

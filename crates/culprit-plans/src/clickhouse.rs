@@ -1,8 +1,18 @@
-//! ClickHouse EXPLAIN PLAN JSON records a physical step tree. It supplies no actual run or portable cost.
+//! ClickHouse exposes an estimated EXPLAIN tree and a versioned graph recorded for a single execution.
+mod recorded;
 use culprit_core::{Engine, Error, NodeKind, Plan, PlanKind, PlanNode, Result, message};
 use serde_json::Value;
 
+const MAX_NODES: u32 = 4096;
+
+fn invalid() -> Error {
+    Error::invalid(message!("provider.clickhouse.plan"))
+}
+
 pub(crate) fn recognized(value: &Value) -> bool {
+    if recorded::recognized(value) {
+        return true;
+    }
     let Some(root) = value.pointer("/0/Plan") else {
         return false;
     };
@@ -13,15 +23,21 @@ pub(crate) fn recognized(value: &Value) -> bool {
             .is_some_and(|op| op.starts_with("ReadFrom") || matches!(op, "Expression" | "Aggregating" | "Sorting"))
 }
 pub fn parse(raw: &str) -> Result<Plan> {
-    let invalid = || Error::invalid(message!("provider.clickhouse.plan"));
-    let value: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
-    if !recognized(&value) || value.as_array().is_none_or(|plans| plans.len() != 1) {
+    if raw.len() > crate::MAX_PLAN_BYTES {
         return Err(invalid());
     }
-    let root = node(&value[0]["Plan"], 0, &mut 0)?;
+    let value: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+    let (kind, root) = if recorded::recognized(&value) {
+        recorded::parse(&value)?
+    } else {
+        if !recognized(&value) || value.as_array().is_none_or(|plans| plans.len() != 1) {
+            return Err(invalid());
+        }
+        (PlanKind::Estimated, node(&value[0]["Plan"], 0, &mut 0)?)
+    };
     Ok(Plan {
         engine: Engine::Clickhouse,
-        kind: PlanKind::Estimated,
+        kind,
         statement: None,
         total_cost: 0.0,
         root,
@@ -35,13 +51,25 @@ pub fn parse(raw: &str) -> Result<Plan> {
     })
 }
 fn node(value: &Value, depth: usize, count: &mut u32) -> Result<PlanNode> {
-    if depth >= culprit_core::MAX_PLAN_DEPTH || *count >= 4096 {
+    if depth >= culprit_core::MAX_PLAN_DEPTH || *count >= MAX_NODES {
         return Err(culprit_core::plan::too_deep());
     }
-    let invalid = || Error::invalid(message!("provider.clickhouse.plan"));
     let op = value.get("Node Type").and_then(Value::as_str).filter(|v| !v.is_empty()).ok_or_else(invalid)?;
     *count += 1;
     let id = *count;
+    let children = match value.get("Plans") {
+        None => vec![],
+        Some(rows) => {
+            rows.as_array().ok_or_else(invalid)?.iter().map(|row| node(row, depth + 1, count)).collect::<Result<_>>()?
+        }
+    };
+    let mut node = operator(op, id, children);
+    node.props = pruning_steps(value);
+    node.detail = value.get("Description").and_then(Value::as_str).map(str::to_owned);
+    Ok(node)
+}
+
+fn operator(op: &str, id: u32, children: Vec<PlanNode>) -> PlanNode {
     let kind = match op {
         "Aggregating" | "MergingAggregated" => NodeKind::Aggregate,
         "Sorting" | "MergeSorting" => NodeKind::Sort,
@@ -50,17 +78,11 @@ fn node(value: &Value, depth: usize, count: &mut u32) -> Result<PlanNode> {
         s if s.starts_with("ReadFrom") => NodeKind::Scan,
         _ => NodeKind::Other,
     };
-    let children = match value.get("Plans") {
-        None => vec![],
-        Some(rows) => {
-            rows.as_array().ok_or_else(invalid)?.iter().map(|row| node(row, depth + 1, count)).collect::<Result<_>>()?
-        }
-    };
-    Ok(PlanNode {
+    PlanNode {
         id,
         op: op.into(),
         kind,
-        detail: value.get("Description").and_then(Value::as_str).map(str::to_owned),
+        detail: None,
         object: None,
         index: None,
         seek_predicate: None,
@@ -76,10 +98,10 @@ fn node(value: &Value, depth: usize, count: &mut u32) -> Result<PlanNode> {
         act_time_ms: None,
         runtime: None,
         warnings: vec![],
-        props: pruning_steps(value),
+        props: Default::default(),
         facts: Default::default(),
         children,
-    })
+    }
 }
 
 /// Each native index step has its own input and output population in the current estimated plan.
