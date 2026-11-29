@@ -34,8 +34,8 @@ impl TerminalPlan {
         self.query_id == request.query_id && self.started_us == request.started_us && self.ended_us == request.ended_us
     }
     fn plan(&self) -> Result<Option<Plan>> {
-        if self.plan_bytes > u64::from(MAX_SAMPLE_PLAN_BYTES) && self.payload.is_empty() {
-            return Ok(None);
+        if self.plan_bytes > u64::from(MAX_SAMPLE_PLAN_BYTES) {
+            return if self.payload.is_empty() { Ok(None) } else { Err(invalid_response()) };
         }
         if self.plan_bytes != self.payload.len() as u64 {
             return Err(invalid_response());
@@ -63,10 +63,8 @@ pub(super) async fn sample(
     }
     examples.sort_by_key(|e| std::cmp::Reverse(e.query_duration_ms));
     let client = &provider.client;
-    let mut sources = match client.rows::<PlanSource>(OWNER_AND_COLUMN, vec![]).await {
-        Ok(sources) => sources,
-        Err(error) if error.code == culprit_core::ErrorCode::PermissionDenied => return Ok(None),
-        Err(error) => return Err(error),
+    let Some(mut sources) = optional_rows::<PlanSource>(client, OWNER_AND_COLUMN, vec![]).await? else {
+        return Ok(None);
     };
     if sources.len() != 1 {
         return Err(invalid_response());
@@ -94,26 +92,47 @@ async fn read(
 ) -> Result<Option<Plan>> {
     let first = &examples[0].focus;
     let second = &examples.last().ok_or_else(invalid_response)?.focus;
-    let rows: Vec<TerminalPlan> = client
-        .rows(
-            TERMINAL_PLANS,
-            vec![
-                ("from", parameter(clock(first.ended_us.min(second.ended_us))?)),
-                ("until", parameter(clock(first.ended_us.max(second.ended_us))?)),
-                ("first_id", first.query_id.clone()),
-                ("first_start", parameter(clock(first.started_us)?)),
-                ("first_end", parameter(clock(first.ended_us)?)),
-                ("second_id", second.query_id.clone()),
-                ("second_start", parameter(clock(second.started_us)?)),
-                ("second_end", parameter(clock(second.ended_us)?)),
-                ("max_bytes", MAX_SAMPLE_PLAN_BYTES.to_string()),
-                ("server", owner.server_uuid.clone()),
-                ("node", owner.node.clone()),
-                ("family", family.into()),
-            ],
-        )
-        .await?;
+    let Some(rows) = optional_rows::<TerminalPlan>(
+        client,
+        TERMINAL_PLANS,
+        vec![
+            ("from", parameter(clock(first.ended_us.min(second.ended_us))?)),
+            ("until", parameter(clock(first.ended_us.max(second.ended_us))?)),
+            ("first_id", first.query_id.clone()),
+            ("first_start", parameter(clock(first.started_us)?)),
+            ("first_end", parameter(clock(first.ended_us)?)),
+            ("second_id", second.query_id.clone()),
+            ("second_start", parameter(clock(second.started_us)?)),
+            ("second_end", parameter(clock(second.ended_us)?)),
+            ("max_bytes", MAX_SAMPLE_PLAN_BYTES.to_string()),
+            ("server", owner.server_uuid.clone()),
+            ("node", owner.node.clone()),
+            ("family", family.into()),
+        ],
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
     select(&rows, examples)
+}
+
+// Column visibility and permission to read the column can be granted independently.
+async fn optional_rows<T: serde::de::DeserializeOwned>(
+    client: &crate::client::Client,
+    sql: &'static str,
+    parameters: crate::client::Parameters,
+) -> Result<Option<Vec<T>>> {
+    match client.rows(sql, parameters).await {
+        Ok(rows) => Ok(Some(rows)),
+        Err(error)
+            if error.code == culprit_core::ErrorCode::PermissionDenied
+                && client.shutdown() == SourceShutdown::Quiescent =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn select(rows: &[TerminalPlan], examples: &[&ClickHouseExecution]) -> Result<Option<Plan>> {

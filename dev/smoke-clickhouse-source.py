@@ -328,8 +328,11 @@ def verify(image, provider_test, cli):
             db.run(f"INSERT INTO orders.events VALUES ({value})", f"--query_id=insert-{value}")
         refused = db.run("INSERT INTO orders.events VALUES (7)", "--query_id=refused", check=False)
         assert "TOO_MANY_PARTS" in refused.stderr, refused.stderr
+        recorded_plans = db.run("SELECT count() FROM system.columns WHERE database='system' "
+                                "AND table='query_log' AND name='query_plan' AND type='JSON'").stdout.strip() == "1"
+        record_plan = ["--log_query_plans=1"] if recorded_plans else []
         for value in (1, 2):
-            db.run(f"SELECT sum(n) FROM orders.events WHERE n > {value}", "--log_comment=checkout")
+            db.run(f"SELECT sum(n) FROM orders.events WHERE n > {value}", "--log_comment=checkout", *record_plan)
         db.run("SELECT countIf(toString(n) = 'fixture-private-value') FROM orders.events")
         db.run("/* culprit */ SELECT avg(n) FROM orders.events", "--query_id=probe-self")
         # Some servers drop the leading comment when expanding typed parameters. The reserved
@@ -394,7 +397,8 @@ def verify(image, provider_test, cli):
             for system_table in ["databases", "tables", "columns"]:
                 db.run(f"GRANT SELECT ON system.{system_table} TO catalog_reader")
             port = subprocess.check_output(["docker", "port", db.container, "8123/tcp"], text=True).strip().rsplit(":", 1)[1]
-            env = os.environ | {"CULPRIT_TEST_CLICKHOUSE_PORT": port, "CULPRIT_TEST_CLICKHOUSE_PASSWORD": password}
+            env = os.environ | {"CULPRIT_TEST_CLICKHOUSE_PORT": port, "CULPRIT_TEST_CLICKHOUSE_PASSWORD": password,
+                                "CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS": str(int(recorded_plans))}
             if cli:
                 verify_cli(cli,port,password,db)
             if provider_test:
