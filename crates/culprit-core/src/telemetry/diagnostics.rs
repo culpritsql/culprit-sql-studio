@@ -622,6 +622,7 @@ impl DiagnosticEpisode {
                 || self.issue.is_some())
             && self.report.as_ref().is_none_or(|report| {
                 report.is_valid()
+                    && report.original_verdict().is_none_or(|verdict| verdict.applies_to(&self.signal))
                     && matches!(
                         (&self.signal, report),
                         (DiagnosticSignal::OriginalObservation { .. }, DiagnosticReport::OriginalObservation { .. })
@@ -848,10 +849,13 @@ impl CompilationAdmissionReport {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum DiagnosticReport {
-    /// Interpretation of the exact original source row, without issuing a native follow-up or supplying a cause.
+    /// Interpretation of the exact original row, including a source-reported reason when available.
     OriginalObservation {
         observation: DiagnosticEvidenceRef,
         peers: Vec<DiagnosticEvidenceRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        verdict: Option<OriginalObservationVerdict>,
     },
     Blocking {
         observation: DiagnosticEvidenceRef,
@@ -884,6 +888,9 @@ pub enum DiagnosticReport {
     },
 }
 impl DiagnosticReport {
+    pub fn original_verdict(&self) -> Option<OriginalObservationVerdict> {
+        if let Self::OriginalObservation { verdict, .. } = self { *verdict } else { None }
+    }
     pub fn matches_observation(
         &self,
         episode: &DiagnosticEpisode,
@@ -891,8 +898,12 @@ impl DiagnosticReport {
         row: &ExportedRecord,
     ) -> bool {
         match (self, &source.observation, &row.record) {
-            (Self::OriginalObservation { observation, .. }, _, record) => {
-                observation == &episode.latest && episode.original_observation_matches(source, record)
+            (Self::OriginalObservation { observation, verdict, .. }, _, record) => {
+                observation == &episode.latest
+                    && episode.original_observation_matches(source, record)
+                    && verdict.is_none_or(|reason| {
+                        OriginalObservationVerdict::from_record(&episode.signal, source, record) == Some(reason)
+                    })
             }
             (
                 Self::Blocking { .. },

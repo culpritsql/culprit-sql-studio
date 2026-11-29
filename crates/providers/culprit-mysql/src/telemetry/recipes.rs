@@ -159,7 +159,10 @@ const REGISTRATIONS: &[Registration] = &[
             Acquisition::Snapshot(Recipe::Operational(native::operational::Kind::Status)),
         )
     },
-    Registration::baseline("mysql.replication", Acquisition::Snapshot(Recipe::Replication)),
+    Registration {
+        version: 2,
+        ..Registration::baseline("mysql.replication", Acquisition::Snapshot(Recipe::Replication))
+    },
     Registration { version: 2, ..Registration::baseline("mysql.settings", Acquisition::Snapshot(Recipe::Settings)) },
     Registration::baseline("mysql.native-failures", Acquisition::NativeFailures),
     Registration::investigation("mysql.runtime-distributions", Acquisition::RuntimeDistributions),

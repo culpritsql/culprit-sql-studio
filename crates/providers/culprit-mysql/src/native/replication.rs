@@ -1,5 +1,6 @@
 //! One native channel read for the app and export; server-wide channels never become database-specific lag.
 mod fields;
+mod receiver;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -25,7 +26,7 @@ pub(crate) async fn read(
     let mut keys = std::collections::BTreeSet::new();
     rows.iter()
         .map(|row| {
-            let point = observation(row)?;
+            let point = observation(row, flavor)?;
             if !keys.insert(point.fact.key()) {
                 return Err(invalid());
             }
@@ -34,12 +35,15 @@ pub(crate) async fn read(
         .collect()
 }
 
-pub(crate) fn decode(row: &Rec) -> Result<TelemetryRecord> {
-    observation(row).map(TelemetryRecord::Replication)
+pub(crate) fn decode(row: &Rec, flavor: Flavor) -> Result<TelemetryRecord> {
+    observation(row, flavor).map(TelemetryRecord::Replication)
 }
 
-fn observation(row: &Rec) -> Result<ReplicationObservation> {
-    let properties = fields::properties(row)?;
+fn observation(row: &Rec, flavor: Flavor) -> Result<ReplicationObservation> {
+    let mut properties = fields::properties(row)?;
+    if flavor == Flavor::Mysql && receiver::reports_purged_gtids(row) {
+        properties.insert(MysqlPurgedGtids::PROPERTY.into(), MysqlPurgedGtids::SOURCE_ERROR.into());
+    }
     let channel = properties.get("channel").cloned().ok_or_else(invalid)?;
     let set = NativeCounterSet {
         ratios: Vec::new(),

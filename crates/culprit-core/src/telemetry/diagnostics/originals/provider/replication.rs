@@ -1,5 +1,7 @@
 //! A current failure requires the native verdict and the identity of the resource that reported it.
 use super::*;
+mod gtids;
+pub use gtids::MysqlPurgedGtids;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -150,6 +152,10 @@ fn stopped_thread(data: &NativeCounterSet, state: &str, key: &str, field: &str) 
     if !data.properties.get(state)?.eq_ignore_ascii_case("no") {
         return None;
     }
+    u32::try_from(channel_gauge(data, key, field)?).ok().filter(|code| *code > 0)
+}
+
+fn channel_gauge(data: &NativeCounterSet, key: &str, field: &str) -> Option<u64> {
     let counter = data.counters.iter().find(|v| {
         v.key == key
             && v.native_name == field
@@ -158,5 +164,5 @@ fn stopped_thread(data: &NativeCounterSet, state: &str, key: &str, field: &str) 
             && v.nature == CounterNature::Gauge
             && v.scope == MeasurementScope::Server
     })?;
-    u32::try_from(counter.value.integer()?).ok().filter(|code| *code > 0)
+    counter.value.integer()
 }

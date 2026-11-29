@@ -127,10 +127,16 @@ fn from_report(
                     &incident.next_step(episode.lifecycle),
                     &incident.verification(),
                 );
-                append_paragraph(
-                    &mut explanation.mechanism,
-                    incident.original_detail(original.source(), &original.records()[position].row().record),
-                );
+                if let Some(detail) =
+                    incident.describe_original(original.source(), &original.records()[position].row().record)
+                {
+                    append_paragraph(&mut explanation.mechanism, Some(detail.explanation));
+                    if episode.lifecycle != DiagnosticLifecycle::Resolved
+                        && let Some(action) = detail.investigation
+                    {
+                        explanation.action = Some(action);
+                    }
+                }
                 jobs.annotate(original, position, &mut explanation)?;
                 return Ok(explanation);
             }

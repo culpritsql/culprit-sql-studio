@@ -27,6 +27,7 @@ pub struct DiagnosticOriginalEvidence {
     conditions: BTreeMap<String, DiagnosticOriginalCondition>,
 }
 struct OriginalGroup {
+    verdict: Option<OriginalObservationVerdict>,
     signal: DiagnosticSignal,
     references: Vec<DiagnosticEvidenceRef>,
 }
@@ -61,7 +62,11 @@ impl DiagnosticOriginalEvidence {
                 condition: condition.clone(),
                 native_key: row.record.native_identity(),
             };
-            let group = groups.entry(signal.key()?).or_insert_with(|| OriginalGroup { signal, references: vec![] });
+            let group = groups.entry(signal.key()?).or_insert_with(|| OriginalGroup {
+                verdict: OriginalObservationVerdict::from_record(&signal, source, row.record),
+                signal,
+                references: vec![],
+            });
             if group.references.len() >= MAX_DIAGNOSTIC_INPUTS {
                 return Err(DeliveryProblem::Capacity.error());
             }
@@ -97,8 +102,14 @@ impl DiagnosticOriginalEvidence {
             let key = episode.signal.key()?;
             owned.insert(key.clone());
             if let Some(reference) = frame.persisting(trigger) {
-                self.groups
-                    .insert(key, OriginalGroup { signal: episode.signal.clone(), references: vec![reference.clone()] });
+                self.groups.insert(
+                    key,
+                    OriginalGroup {
+                        signal: episode.signal.clone(),
+                        references: vec![reference.clone()],
+                        verdict: None,
+                    },
+                );
             }
         }
         let preceding = frame.preceding(predecessors)?;
@@ -111,7 +122,7 @@ impl DiagnosticOriginalEvidence {
             let signal = DiagnosticSignal::OriginalObservation { condition, native_key: reference.native_key.clone() };
             let key = signal.key()?;
             if !owned.contains(&key) {
-                self.groups.insert(key, OriginalGroup { signal, references: vec![reference] });
+                self.groups.insert(key, OriginalGroup { signal, references: vec![reference], verdict: None });
             }
         }
         self.add_counter_incidents(member_incidents)?;
@@ -133,7 +144,7 @@ impl DiagnosticOriginalEvidence {
             let condition = DiagnosticOriginalCondition::Provider { incident };
             let reference = condition.counter_interval().ok_or_else(invalid)?.after().clone();
             let signal = DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
-            self.groups.insert(signal.key()?, OriginalGroup { signal, references: vec![reference] });
+            self.groups.insert(signal.key()?, OriginalGroup { signal, references: vec![reference], verdict: None });
         }
         Ok(())
     }
@@ -169,7 +180,7 @@ impl DiagnosticOriginalEvidence {
         Ok(self.conditions.get(&reference.key()?))
     }
     pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(DiagnosticReport::OriginalObservation { observation, peers }) = &episode.report else {
+        let Some(DiagnosticReport::OriginalObservation { observation, peers, verdict }) = &episode.report else {
             return false;
         };
         if let Some(interval) = episode.signal.counter_interval() {
@@ -189,6 +200,7 @@ impl DiagnosticOriginalEvidence {
         let Some(group) = episode.signal.key().ok().and_then(|key| self.groups.get(&key)) else { return false };
         episode.is_valid()
             && DiagnosticScope::from_source(&self.source).is_ok_and(|scope| scope == episode.scope)
+            && verdict.is_none_or(|reason| group.verdict == Some(reason))
             && group.references.first() == Some(&episode.latest)
             && observation == &episode.latest
             && group.references.get(1..).is_some_and(|expected| expected == peers)
@@ -324,6 +336,7 @@ impl DiagnosticOriginalEvidence {
             };
             observed.insert(episode.id.clone());
             episode.report = Some(DiagnosticReport::OriginalObservation {
+                verdict: group.verdict,
                 observation: reference.clone(),
                 peers: group.references[1..].to_vec(),
             });

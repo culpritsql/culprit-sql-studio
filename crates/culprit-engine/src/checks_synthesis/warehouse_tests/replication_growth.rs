@@ -157,3 +157,51 @@ fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
     assert!(smaller.confirmed(&baseline, &spike).next().is_none());
     assert!(spike.confirmed(&baseline, &smaller).next().is_none());
 }
+
+#[tokio::test]
+async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_options_without_another_read() {
+    use culprit_evidence::original_projection::OriginalProjection;
+    let (source, records) = test_support::replication_evidence(test_support::ReplicationCase::MySqlPurgedGtids);
+    let snapshot = source.observation.snapshot().unwrap();
+    let (from, until) = (snapshot.observed_from.clone(), snapshot.observed_until.clone());
+    let warehouse = Warehouse::open(ReadOnlyFixture::capture_at(source, records, 40, &from, &until).await, false).await;
+    let capture = hydrate(&warehouse, EvidenceFamily::ReplicationSamples).await;
+    let original = capture.verified_original().unwrap();
+    let reference = original.reference(0).unwrap();
+    let record = &original.records()[0].row().record;
+    let work = warehouse.work();
+    let rows = [DiagnosticOriginalRow { reference: &reference, record }];
+    let update =
+        observe_diagnostic_original(original.source(), original.original(), &rows, None, &[], RECORDED_AT).unwrap();
+    let [revision] = update.revisions.as_slice() else { panic!("expected one stopped channel") };
+    let report = revision.episode.report.as_ref().unwrap();
+    let mut generic_error = original.records()[0].row().clone();
+    let TelemetryRecord::Replication(row) = &mut generic_error.record else { unreachable!() };
+    let ReplicationFact::Native(point) = &mut row.fact else { unreachable!() };
+    point.measurements.properties.remove(MysqlPurgedGtids::PROPERTY);
+    assert!(!report.matches_observation(&revision.episode, original.source(), &generic_error));
+
+    let mut legacy = serde_json::to_value(report).unwrap();
+    assert!(legacy.as_object_mut().unwrap().remove("verdict").is_some());
+    let legacy: DiagnosticReport = serde_json::from_value(legacy).unwrap();
+    assert!(legacy.matches_observation(&revision.episode, original.source(), &generic_error));
+
+    let payload = serde_json::to_vec(revision).unwrap();
+    let restored: DiagnosticRevision = serde_json::from_slice(&payload).unwrap();
+    let history = culprit_checks::incident_history::explain(
+        &[culprit_checks::incident_history::HistoryRevision { revision: &restored, original: None }],
+        culprit_core::IncidentHistoryProvenance::ImportedArtifact,
+        false,
+    )
+    .unwrap();
+    let [entry] = history.entries.as_slice() else { panic!("expected the incident in Studio history") };
+    assert!(entry.title.contains("purged binary logs") && entry.next_step.contains("another source"));
+    let episode = revision.episode.finish_original_observation_planning().unwrap();
+    let originals: &[&dyn OriginalProjection] = &[&original];
+    let answer = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
+    let mechanism = answer.mechanism.unwrap();
+    assert!(mechanism.contains("orders") && mechanism.contains("purged binary logs"));
+    assert!(answer.action.unwrap().contains("another source"));
+    assert!(answer.culprits.is_empty());
+    assert_eq!(warehouse.work(), work);
+}

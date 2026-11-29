@@ -100,6 +100,8 @@ fn entry(
     let episode = &revision.episode;
     let evidence = evidence_links(revision, provenance);
     let reasons = recorded_reasons(revision, predecessor_selected);
+    let verdict =
+        episode.report.as_ref().and_then(DiagnosticReport::original_verdict).and_then(|v| v.detail(&episode.signal));
     Ok(IncidentHistoryEntry {
         controller_version: revision.controller_version,
         revision_id: revision.id.clone(),
@@ -129,7 +131,8 @@ fn entry(
         analysis: episode.analysis,
         title: t!(
             "view.incident_history.revision",
-            condition = question_label(&episode.signal),
+            condition =
+                verdict.as_ref().map(|v| v.explanation.clone()).unwrap_or_else(|| question_label(&episode.signal)),
             revision = format::digits(episode.revision.clone())
         ),
         phase: t!(
@@ -152,7 +155,11 @@ fn entry(
             ..
         } = &episode.signal
         {
-            incident.next_step(episode.lifecycle)
+            if episode.lifecycle == DiagnosticLifecycle::Resolved {
+                incident.verification()
+            } else {
+                verdict.and_then(|v| v.investigation).unwrap_or_else(|| incident.next_step(episode.lifecycle))
+            }
         } else if episode
             .source_reads
             .get(SourceReadQuestion::TemporarySpaceContributors)

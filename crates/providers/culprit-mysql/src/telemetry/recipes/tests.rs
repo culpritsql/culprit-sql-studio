@@ -90,7 +90,7 @@ fn native_projection_revisions_invalidate_only_changed_recipe_identities_without
     for recipe in &declarations {
         let expected = match recipe.id.as_str() {
             "mysql.activity" => 3,
-            "mysql.current-request-work" | "mysql.deadlock-history" | "mysql.settings" => 2,
+            "mysql.current-request-work" | "mysql.deadlock-history" | "mysql.replication" | "mysql.settings" => 2,
             "mysql.operational" => 5,
             _ => 1,
         };

@@ -135,7 +135,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
 
     let sql =
         DefinitionPayload::sql("SELECT payload FROM dbo.orders WHERE customer_id=9264", culprit_core::Engine::Mssql);
-    for (index, (source, records)) in [
+    for (index, (family, (source, records))) in [
         test_support::request_memory_evidence(sql, true),
         test_support::request_memory_evidence(
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
@@ -165,6 +165,11 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     .chain(test_support::statement_work_evidence_cases())
     .chain(test_support::runtime_distribution_evidence_cases())
     .chain(std::iter::once(test_support::clickhouse_archive_capture()))
+    .map(|case| (EvidenceFamily::OperationalSamples, case))
+    .chain([(
+        EvidenceFamily::ReplicationSamples,
+        test_support::replication_evidence(test_support::ReplicationCase::MySqlPurgedGtids),
+    )])
     .enumerate()
     {
         let scenario = Scenario::new(
@@ -183,8 +188,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
         let reader =
             crate::evidence::new(server.client.clone(), Arc::new(ProjectionIndexes::new(scenario.indexes.clone())))
                 .unwrap();
-        let result =
-            reader.read_capture(&scenario.range, &[EvidenceFamily::OperationalSamples], budget, None).await.unwrap();
+        let result = reader.read_capture(&scenario.range, &[family], budget, None).await.unwrap();
         assert!(result.is_read_complete(), "{:?}", result.gaps());
         assert_eq!(result.source(), &source);
         assert_eq!(result.records().len(), records.len());

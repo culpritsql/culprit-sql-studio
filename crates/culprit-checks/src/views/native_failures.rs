@@ -2,7 +2,10 @@
 use culprit_core::{
     DeadlockPattern, Error, Result, RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState,
     format, t,
-    telemetry::{MssqlExtendedEventKind, NativeFailureRecord, NativeFailureSnapshot, PostgresFailureKind},
+    telemetry::{
+        MssqlExtendedEventKind, MysqlErrorLogObservation, NativeFailureRecord, NativeFailureSnapshot,
+        PostgresFailureKind,
+    },
 };
 
 pub fn explain(evidence: &NativeFailureSnapshot, source: Option<&SourceOutcome>) -> Result<RetainedFailureReport> {
@@ -86,7 +89,7 @@ impl NativeFailureCase {
     fn of(observation: &NativeFailureRecord) -> Self {
         match observation {
             NativeFailureRecord::MysqlErrorLog(row) => {
-                Self { position: row.position, meaning: NativeFailureMeaning::mysql(row.error_code.as_deref()) }
+                Self { position: row.position, meaning: NativeFailureMeaning::mysql(row) }
             }
             NativeFailureRecord::MssqlExtendedEvent(row) => Self {
                 position: row.position,
@@ -116,6 +119,7 @@ enum NativeFailureMeaning {
     Allocation,
     Resources,
     SortMemory,
+    SourcePurgedGtids,
     Postgres { kind: PostgresFailureKind, deadlock_pattern: Option<DeadlockPattern> },
     MssqlAttention,
     MssqlError { number: u32, severity: u8 },
@@ -124,8 +128,11 @@ enum NativeFailureMeaning {
 }
 
 impl NativeFailureMeaning {
-    fn mysql(code: Option<&str>) -> Self {
-        match code {
+    fn mysql(row: &MysqlErrorLogObservation) -> Self {
+        match row.error_code.as_deref() {
+            Some("MY-011809") if row.subsystem.as_deref() == Some("Server") && row.priority == "Warning" => {
+                Self::SourcePurgedGtids
+            }
             Some("MY-010935") => Self::Allocation,
             Some("MY-010934") => Self::Resources,
             Some("MY-013131") => Self::SortMemory,
@@ -136,6 +143,11 @@ impl NativeFailureMeaning {
 
 fn render(case: NativeFailureCase) -> RetainedFailureExplanation {
     let (title, explanation, investigation) = match case.meaning {
+        NativeFailureMeaning::SourcePurgedGtids => (
+            t!("incident.mysql.purged_gtids.source_title"),
+            t!("incident.mysql.purged_gtids.source"),
+            t!("incident.mysql.purged_gtids.investigate"),
+        ),
         NativeFailureMeaning::Allocation => (
             t!("view.native_failures.cause.allocation.title"),
             t!("view.native_failures.cause.allocation.explanation"),

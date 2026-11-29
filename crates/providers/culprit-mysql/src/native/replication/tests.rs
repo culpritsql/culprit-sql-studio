@@ -32,7 +32,7 @@ fn maria(channel: &str) -> Rec {
 
 fn sample(row: &Rec) -> NativeReplicationSample {
     let TelemetryRecord::Replication(ReplicationObservation { fact: ReplicationFact::Native(sample), .. }) =
-        decode(row).unwrap()
+        decode(row, if row.has_column("connection_name") { Flavor::Mariadb } else { Flavor::Mysql }).unwrap()
     else {
         panic!("expected native channel");
     };
@@ -155,10 +155,13 @@ fn native_column_absence_null_and_zero_never_become_each_other() {
     }
     assert_eq!(counter(&zero, "remaining-delay").value.integer(), Some(0));
     for value in [Value::Int(-1), Value::Double(1.0), "1.5".into(), "18446744073709551616".into()] {
-        assert!(decode(&mysql("a").with_fields(&[("read_source_log_pos", value)])).is_err());
+        assert!(decode(&mysql("a").with_fields(&[("read_source_log_pos", value)]), Flavor::Mysql).is_err());
     }
-    assert!(decode(&mysql("a").with_fields(&[("channel_name", Value::NULL)])).is_err());
-    assert!(decode(&mysql("a").with_fields(&[("last_io_error_timestamp", "private query text".into())])).is_err());
+    assert!(decode(&mysql("a").with_fields(&[("channel_name", Value::NULL)]), Flavor::Mysql).is_err());
+    assert!(
+        decode(&mysql("a").with_fields(&[("last_io_error_timestamp", "private query text".into())]), Flavor::Mysql)
+            .is_err()
+    );
 }
 
 #[test]
@@ -230,4 +233,39 @@ async fn failure_empty_and_duplicate_channels_preserve_the_native_read_result_wi
     let mut reader = Read::with(vec![Ok(vec![mysql("same"), mysql("same")])]);
     assert!(read(&mut reader, Flavor::Mysql, "8.4.11").await.is_err());
     assert_eq!(reader.queries.len(), 1);
+}
+
+#[test]
+fn a_binlog_refusal_identifies_missing_gtids_only_on_the_stopped_auto_positioned_mysql_receiver() {
+    let current = "Cannot replicate because the source purged required binary logs. Replicate the missing transactions from elsewhere, or provision a new replica from backup.";
+    let legacy = "The slave is connecting using CHANGE MASTER TO MASTER_AUTO_POSITION = 1, but the master has purged binary logs containing GTIDs that the slave requires. Replicate the missing transactions from elsewhere,";
+    for (flavor, state, auto, code, wrapper, detail, confirmed) in [
+        (Flavor::Mysql, "No", 1, 13114, "source", current, true),
+        (Flavor::Mysql, "No", 1, 1236, "master", legacy, true),
+        (Flavor::Mysql, "No", 1, 13114, "source", legacy, true),
+        (Flavor::Mysql, "Yes", 1, 13114, "source", current, false),
+        (Flavor::Mysql, "No", 0, 13114, "source", current, false),
+        (Flavor::Mariadb, "No", 1, 13114, "source", current, false),
+        (Flavor::Mysql, "No", 1, 1045, "source", current, false),
+        (Flavor::Mysql, "No", 1, 13114, "unrecognized", current, false),
+        (Flavor::Mysql, "No", 1, 13114, "source", "could not find first log file", false),
+    ] {
+        let message = format!(
+            "Got fatal error 1236 from {wrapper} when reading data from binary log: '{detail} PRIVATE_GTID_CANARY'"
+        );
+        let record = observation(
+            &mysql("orders").with_fields(&[
+                ("replica_io_running", state.into()),
+                ("auto_position", Value::UInt(auto)),
+                ("last_io_errno", Value::UInt(code)),
+                ("last_io_error", message.into()),
+            ]),
+            flavor,
+        )
+        .unwrap();
+        assert_eq!(MysqlPurgedGtids::from_observation(&record).is_some(), confirmed);
+        let archived = serde_json::to_string(&record).unwrap();
+        assert!(!archived.contains("PRIVATE_GTID_CANARY"));
+        assert!(!archived.contains("Got fatal error"));
+    }
 }

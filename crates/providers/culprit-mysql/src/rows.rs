@@ -80,6 +80,12 @@ impl Rec {
         }
     }
 
+    /// Optional native diagnostics may be absent, unrecognized, or in another encoding.
+    pub(crate) fn text_bytes(&self, name: &str) -> Option<&[u8]> {
+        let Value::Bytes(bytes) = self.value(name)? else { return None };
+        Some(bytes)
+    }
+
     pub(crate) fn decoded_value_bytes(&self) -> usize {
         decoded_value_bytes(&self.values)
     }

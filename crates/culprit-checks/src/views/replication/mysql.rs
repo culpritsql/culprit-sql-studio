@@ -44,7 +44,12 @@ pub(super) fn explain(row: &ReplicationObservation, sample: &NativeReplicationSa
         parallel(sample),
         filters(sample),
     ];
-    report.investigation = t!("view.replication.mysql.investigate");
+    if let Some(failure) = MysqlPurgedGtids::from_observation(row) {
+        report.explanation = failure.explanation();
+        report.investigation = failure.investigation();
+    } else {
+        report.investigation = t!("view.replication.mysql.investigate");
+    }
     report.verify = t!("view.replication.mysql.verify");
     Some(report)
 }

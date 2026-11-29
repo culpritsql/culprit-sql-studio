@@ -65,7 +65,8 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         reference.clone(),
     )
     .unwrap();
-    episode.report = Some(DiagnosticReport::OriginalObservation { observation: reference, peers: vec![] });
+    episode.report =
+        Some(DiagnosticReport::OriginalObservation { observation: reference, peers: vec![], verdict: None });
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::Unsupported);
     let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();

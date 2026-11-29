@@ -10,6 +10,7 @@ pub enum ReplicationCase {
     PostgresSlots,
     PostgresLegacySlot,
     MySqlChannel,
+    MySqlPurgedGtids,
     MariaDbChannel,
     MssqlAvailabilityGroup,
     MssqlGeoLink,
@@ -36,6 +37,7 @@ impl ReplicationCase {
         Self::PostgresSlots,
         Self::PostgresLegacySlot,
         Self::MySqlChannel,
+        Self::MySqlPurgedGtids,
         Self::MariaDbChannel,
         Self::MssqlAvailabilityGroup,
         Self::MssqlGeoLink,
@@ -74,6 +76,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
         PostgresLegacySlot => {
             (Engine::Postgres, vec![legacy_slot()], vec!["pg_stat_replication", "pg_replication_slots"])
         }
+        MySqlPurgedGtids => (Engine::Mysql, vec![purged_channel()], vec!["replication-channels"]),
         MySqlChannel | MariaDbChannel => {
             (Engine::Mysql, channels(matches!(case, MariaDbChannel)), vec!["replication-channels"])
         }
@@ -178,6 +181,28 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             sources,
         }),
     };
+    if matches!(case, MySqlPurgedGtids) {
+        source.source = "mysql-replication-channels".into();
+        source.partition = SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("database-instance"),
+                native: NativeIdentity::new("mysql-replica"),
+            }),
+            epoch: Some("replica-start".into()),
+        };
+        let SourceObservation::Snapshot(snapshot) = source.observation else { unreachable!() };
+        let execution = NativeReadContext {
+            target: source.target.clone(),
+            partition: source.partition.clone(),
+            database_writable: Some(true),
+            observed_from: snapshot.observed_from.clone(),
+            observed_until: snapshot.observed_until.clone(),
+        };
+        source.observation =
+            SourceObservation::SnapshotAcquisition { snapshot, execution: Box::new(execution), settings_context: None };
+    }
     if matches!(
         case,
         MssqlHyperscale
@@ -526,6 +551,37 @@ fn legacy_slot() -> ReplicationObservation {
         ],
         &[("kept", 0, CounterUnit::Bytes)],
     )
+}
+
+fn purged_channel() -> ReplicationObservation {
+    let source = "replication-channels";
+    let channel = "orders";
+    let scope = MeasurementScope::Server;
+    let measurements = NativeCounterSet {
+        identity: NativeIdentity::new(serde_json::to_string(channel).unwrap()),
+        scope,
+        properties: [
+            ("channel", channel),
+            ("io_running", "No"),
+            ("sql_running", "Yes"),
+            (MysqlPurgedGtids::PROPERTY, MysqlPurgedGtids::SOURCE_ERROR),
+        ]
+        .map(|(key, value)| (key.into(), value.into()))
+        .into(),
+        counters: [
+            ("io-error-code", "last_io_errno", 13114),
+            ("sql-error-code", "last_sql_errno", 0),
+            ("auto-position", "auto_position", 1),
+        ]
+        .map(|(key, field, value)| NativeCounterSample::gauge(key, value, CounterUnit::Count, scope, source, field))
+        .into(),
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    ReplicationObservation {
+        source: source.into(),
+        fact: ReplicationFact::Native(Box::new(NativeReplicationSample::new(measurements).unwrap())),
+    }
 }
 
 fn channels(mariadb: bool) -> Vec<ReplicationObservation> {

@@ -39,8 +39,9 @@ fn exact_native_codes_select_the_documented_cases_without_message_priority_or_cl
         (None, NativeFailureMeaning::Unclassified, t!("view.native_failures.cause.unknown.title")),
     ];
     for (code, meaning, title) in cases {
-        assert_eq!(NativeFailureMeaning::mysql(code), meaning);
-        let evidence = evidence(vec![row(0, code)]);
+        let original = row(0, code);
+        assert_eq!(NativeFailureCase::of(&original).meaning, meaning);
+        let evidence = evidence(vec![original]);
         let report = explain(&evidence, None).unwrap();
         assert_eq!(report.entries[0].title, title);
         assert!(!report.entries[0].investigation.is_empty());
@@ -197,4 +198,21 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
     assert!(report.limitations.contains(&t!("native_logs.mssql.limit.scope")));
     assert!(report.limitations.contains(&t!("native_logs.mssql.unplaced")));
     assert!(!serde_json::to_string(&report).unwrap().contains("message-says-timeout"));
+}
+
+#[test]
+fn purged_gtid_warning_belongs_to_the_reporting_server_and_identifies_no_channel_on_the_source() {
+    for (priority, subsystem, code, confirmed) in [
+        ("Warning", "Server", "MY-011809", true),
+        ("Warning", "Repl", "MY-011809", false),
+        ("Note", "Server", "MY-011809", false),
+        ("Error", "Repl", "MY-013114", false),
+    ] {
+        let NativeFailureRecord::MysqlErrorLog(mut item) = row(0, Some(code)) else { unreachable!() };
+        item.priority = priority.into();
+        item.subsystem = Some(subsystem.into());
+        let evidence = evidence(vec![NativeFailureRecord::MysqlErrorLog(item)]);
+        let report = explain(&evidence, None).unwrap();
+        assert_eq!(report.entries[0].title == t!("incident.mysql.purged_gtids.source_title"), confirmed);
+    }
 }

@@ -8,7 +8,9 @@ mod ysql;
 use super::*;
 use crate::{Engine, MeasurementScope, TerminationReason};
 pub use cleanup::*;
-pub use replication::ReplicationIncident;
+pub use replication::{MysqlPurgedGtids, ReplicationIncident};
+mod verdict;
+pub use verdict::OriginalObservationVerdict;
 
 mod source;
 pub use source::ProviderIncidentSource;
@@ -328,3 +330,4 @@ impl ProviderIncident {
 }
 
 mod presentation;
+pub use presentation::OriginalIncidentDetail;

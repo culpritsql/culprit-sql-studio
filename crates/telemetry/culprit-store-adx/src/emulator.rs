@@ -363,7 +363,11 @@ async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCa
         evidence::group_replication_evidence(evidence::GroupReplicationCase::MemberError),
         evidence::group_replication_evidence(evidence::GroupReplicationCase::Unreachable),
     ];
-    for (index, (source, records)) in cases.into_iter().enumerate() {
+    let samples = cases.into_iter().map(|case| (EvidenceFamily::OperationalSamples, case)).chain([(
+        EvidenceFamily::ReplicationSamples,
+        evidence::replication_evidence(evidence::ReplicationCase::MySqlPurgedGtids),
+    )]);
+    for (index, (family, (source, records))) in samples.enumerate() {
         let recovery =
             Recovery::capture("adx:test", catalog.digest(), source.clone(), records.clone(), 51_000 + index as u64);
         let scenario = Scenario::new(recovery, emulator.clone()).await;
@@ -371,11 +375,13 @@ async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCa
         scenario.publish(emulator).await;
         let reader =
             crate::evidence::new(emulator.clone(), Arc::new(ProjectionIndexes::new(scenario.blobs.clone()))).unwrap();
-        let capture = reader
-            .read_capture(&scenario.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
-            .await
-            .unwrap();
-        evidence::assert_operational_capture(&capture, &source, &records);
+        let capture =
+            reader.read_capture(&scenario.range, &[family], EvidenceReadBudget::default(), None).await.unwrap();
+        if family == EvidenceFamily::ReplicationSamples {
+            evidence::assert_replication_capture(&capture, &source, &records);
+        } else {
+            evidence::assert_operational_capture(&capture, &source, &records);
+        }
     }
 }
 

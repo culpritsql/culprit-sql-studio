@@ -1,4 +1,9 @@
 use super::*;
+/// Additional operator guidance warranted by a verified original row.
+pub struct OriginalIncidentDetail {
+    pub explanation: String,
+    pub investigation: Option<String>,
+}
 impl ProviderIncident {
     pub fn recorded_details(&self) -> Vec<String> {
         match self {
@@ -9,8 +14,19 @@ impl ProviderIncident {
     }
 
     pub fn original_detail(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<String> {
+        self.describe_original(source, record).map(|detail| detail.explanation)
+    }
+
+    pub fn describe_original(
+        &self,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<OriginalIncidentDetail> {
+        if let Some(verdict) = self.original_verdict(source, record) {
+            return verdict.for_incident(self);
+        }
         let TelemetryRecord::Operational(row) = record else { return None };
-        match self {
+        let explanation = match self {
             Self::YsqlStorageWait { request } => {
                 let evidence = YsqlStorageWaitEvidence::from_original(source, row)?;
                 (&evidence.request == request.as_ref()).then(|| evidence.explanation())
@@ -26,7 +42,8 @@ impl ProviderIncident {
                 point.freshness_description()
             }
             _ => None,
-        }
+        }?;
+        Some(OriginalIncidentDetail { explanation, investigation: None })
     }
 
     pub fn title(&self) -> String {

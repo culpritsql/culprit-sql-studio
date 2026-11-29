@@ -93,7 +93,7 @@ impl Recipe {
     ) -> Result<TelemetryRecord> {
         match self {
             Self::Catalog(kind) => kind.decode(row, &meta.connection.database_name),
-            Self::Replication => native::replication::decode(row),
+            Self::Replication => native::replication::decode(row, meta.connection.flavor),
             Self::Operational(kind) => {
                 kind.decode(row, &meta.connection.database_name, meta.connection.flavor, meta.member.as_ref())
             }
