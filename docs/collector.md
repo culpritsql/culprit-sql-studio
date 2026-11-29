@@ -372,6 +372,12 @@ Two scheduled operational captures can establish new subscription apply errors, 
 
 A comparison requires the same physical server, process start, database, role, and statistics reset. The subscription OID must also match for subscription errors. A restricted reader can still collect the totals when PostgreSQL withholds the server identity. An unchanged total provides no evidence that replication resumed. These investigations use the scheduled operational queries and can be read back from the archive.
 
+### InnoDB redo and free-page waits
+
+Two complete operational captures can show how often InnoDB waited for redo-log buffer space or for a clean buffer-pool page. The incident cites both native readings and the interval on the reporting MySQL or MariaDB instance. Write rate, flush activity and storage latency help explain the waits. The counters alone measure neither elapsed wait time nor an individual database’s contribution.
+
+The collector reads the two named metrics in its existing `INFORMATION_SCHEMA.INNODB_METRICS` query. An interval requires matching native server identity, metric, enable time and reset time. A disabled instrument, missing reading, changed server or decrease in the counter interrupts comparison. The collector leaves server instrumentation settings under the operator’s control.
+
 ### Investigate a committed capture
 
 `collect evidence` opens only the selected warehouse and recovery profiles. It neither opens a source database nor
