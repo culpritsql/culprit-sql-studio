@@ -11,6 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlencode
 
 SQL = Path(__file__).resolve().parents[1] / "crates/providers/culprit-clickhouse/src/sql"
 
@@ -24,6 +25,17 @@ class Server:
             ["docker", "exec", self.container, "clickhouse-client", *options, "--query", statement],
             capture_output=True, text=True, timeout=30, check=check,
         )
+
+    def run_http(self, statement, *, check=True, **settings):
+        # Coordinate overlapping queries without native client startup time consuming the observed wait.
+        url = "http://127.0.0.1:8123/?" + urlencode({"wait_end_of_query": 1} | settings)
+        result = subprocess.run(
+            ["docker", "exec", self.container, "wget", "-O", "-", "--content-on-error", "--tries=1", "--timeout=25",
+             "--post-data", statement, url], capture_output=True, text=True, timeout=30,
+        )
+        if check and result.returncode:
+            raise RuntimeError(f"ClickHouse HTTP request failed: {result.stdout or result.stderr}")
+        return result
 
     def observe(self, source, **params):
         defaults = dict(culprit_id_pattern="^culprit-[0-9a-f]{32}$", endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128, profile_events="UserTimeMicroseconds,SelectedParts")
@@ -265,30 +277,90 @@ def verify_cpu_slot_contention(db):
     print(f"Native CPU-slot wait in microseconds: {matched}", flush=True)
 
 
-def verify_writer_lock_contention(db):
+def await_fixture_state(db, future, predicate, name):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if db.run_http(predicate).stdout.strip() == "1":
+            return
+        if future.done():
+            future.result()
+            raise AssertionError(f"{name} finished before the expected state")
+        time.sleep(0.1)
+    raise AssertionError(f"{name} never reached the expected state")
+
+
+def verify_packed_part_spill(db):
+    available = db.run("SELECT count() FROM system.merge_tree_settings WHERE name='max_bytes_to_buffer_for_packed_part'")
+    if available.stdout.strip() == "0":
+        return
+    db.run("CREATE TABLE orders.packed_output(n UInt64, k FixedString(32)) ENGINE=MergeTree ORDER BY n "
+           "SETTINGS min_bytes_for_full_part_storage=1099511627776, min_rows_for_full_part_storage=1000000000, "
+           "min_level_for_full_part_storage=100, max_bytes_to_buffer_for_packed_part=131072")
+    since = db.utc_now()
+    # Both input and output belong to orders. A numbers() table function would change the logged database roster.
+    db.run("INSERT INTO orders.packed_output SELECT n,k FROM orders.spill_input "
+           "WHERE (SELECT sleep(1.2) FROM orders.spill_input LIMIT 1)=0 SETTINGS max_threads=1",
+           "--database=orders", "--query_id=packed-part-insert")
+    event = "ExternalPackedPartWriterCompressedBytes"
+    rows = db.pressure_rows(since, {event: 64 << 20})
+    spill = next(row for row in rows if row["request"]["query_id"] == "packed-part-insert")
+    assert spill["event"] == event and spill["request"]["database"] == "orders" and int(spill["value"]) >= 64 << 20
+    print(f"Native packed-part temporary writes in bytes: {spill['value']}", flush=True)
+
+
+def verify_memory_overcommit_wait(db):
+    db.run("CREATE USER overcommit_reader")
+    db.run("GRANT SELECT ON orders.spill_input TO overcommit_reader")
+    # Both arrays fit individually. Holding the first array leaves too little headroom to build the second.
+    options = dict(database="orders", user="overcommit_reader", max_threads=1)
+    holder_query = ("SELECT sipHash64(values), sleepEachRow(2.9) "
+                    "FROM (SELECT groupArray(n) AS values FROM orders.spill_input) FORMAT Null")
+    since = db.utc_now()
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        holder = worker.submit(db.run_http, holder_query, **options, query_id="overcommit-holder",
+                               memory_overcommit_ratio_denominator=1, check=False)
+        await_fixture_state(db, holder, "SELECT count() FROM system.processes WHERE query_id='overcommit-holder' "
+                            "AND read_rows>=3500000 AND memory_usage>=28000000 AND elapsed>=0.25", "the memory holder")
+        waiter = db.run_http("SELECT count(), sipHash64(groupArray(n)) FROM orders.spill_input WHERE n < 1400000",
+                             **options, query_id="overcommit-waiter", memory_overcommit_ratio_denominator=0,
+                             max_memory_usage_for_user=62000000, memory_usage_overcommit_max_wait_microseconds=6000000)
+        assert waiter.stdout.split()[0] == "1400000"
+        released = holder.result()
+        if released.returncode and "MEMORY_LIMIT_EXCEEDED" not in released.stdout:
+            raise AssertionError(released.stdout or released.stderr)
+    rows = db.pressure_rows(since, {"MemoryOvercommitWaitTimeMicroseconds": 1_000_000})
+    wait = next(row for row in rows if row["request"]["query_id"] == "overcommit-waiter")
+    assert wait["request"]["database"] == "orders" and int(wait["value"]) >= 1_000_000, wait
+    print(f"Native overcommit wait in microseconds: {wait['value']}", flush=True)
+
+
+def verify_table_lock_contention(db):
     db.run("CREATE TABLE orders.lock_probe (n UInt64) ENGINE=Memory")
-    db.run("INSERT INTO orders.lock_probe SELECT n FROM orders.spill_input WHERE n<1600000")
+    db.run("INSERT INTO orders.lock_probe SELECT number FROM numbers(1600000)")
     since = db.utc_now()
     query = ("SELECT sum(reinterpretAsUInt64(SHA256(toString(n*96+i)))) FROM orders.lock_probe "
              "ARRAY JOIN range(96) AS i SETTINGS max_threads=1 FORMAT Null")
-    with ThreadPoolExecutor(max_workers=1) as worker:
-        reader = worker.submit(db.run, query, "--database=orders", "--query_id=lock-holder")
-        for _ in range(35):
-            active = db.run("SELECT count() FROM system.processes WHERE query_id='lock-holder' AND elapsed>=0.3")
-            if active.stdout.strip() == "1":
-                break
-            if reader.done():
-                reader.result()
-                raise AssertionError("the fixture reader finished before the conflicting write")
-            time.sleep(0.1)
-        else:
-            raise AssertionError("the fixture reader did not start")
-        db.run("TRUNCATE TABLE orders.lock_probe SYNC", "--database=orders", "--query_id=waiting-writer")
-        reader.result()
-    rows = db.pressure_rows(since, {"RWLockWritersWaitMilliseconds": 1000})
-    writer = next(row for row in rows if row["request"]["query_id"] == "waiting-writer")
-    assert writer["request"]["database"] == "orders" and int(writer["value"]) >= 1000, writer
-    print(f"Native write-lock wait in milliseconds: {writer['value']}", flush=True)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        holder = workers.submit(db.run_http, query, database="orders", query_id="lock-holder")
+        await_fixture_state(db, holder,
+                            "SELECT count() FROM system.processes WHERE query_id='lock-holder' AND elapsed>=0.3",
+                            "the initial reader")
+        writer = workers.submit(db.run_http, "TRUNCATE TABLE orders.lock_probe SYNC",
+                                database="orders", query_id="waiting-writer")
+        await_fixture_state(db, writer,
+                            "SELECT value > 0 FROM system.metrics WHERE metric='RWLockWaitingWriters'",
+                            "the queued writer")
+        # A fresh reader queues behind the writer. The empty table proves this read ran after the truncate.
+        reader = db.run_http("SELECT sum(n) FROM orders.lock_probe", database="orders", query_id="waiting-reader")
+        assert reader.stdout.strip() == "0"
+        writer.result()
+        holder.result()
+    expected = {"waiting-writer": "RWLockWritersWaitMilliseconds", "waiting-reader": "RWLockReadersWaitMilliseconds"}
+    rows = db.pressure_rows(since, dict.fromkeys(expected.values(), 1000))
+    observed = {row["request"]["query_id"]: int(row["value"]) for row in rows
+                if row["request"]["database"] == "orders" and expected.get(row["request"]["query_id"]) == row["event"]}
+    assert observed.keys() == expected.keys() and min(observed.values()) >= 1000, observed
+    print(f"Native table lock waits in milliseconds: {observed}", flush=True)
 
 
 def verify_distributed_regression(db):
@@ -402,7 +474,9 @@ def verify(image, provider_test, cli):
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)
-        verify_writer_lock_contention(db)
+        verify_packed_part_spill(db)
+        verify_memory_overcommit_wait(db)
+        verify_table_lock_contention(db)
         print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
 
 
