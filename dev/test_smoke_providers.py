@@ -1094,7 +1094,7 @@ class NativeSelection(unittest.TestCase):
     def test_postgres_selections_admit_only_requested_optional_modules(self):
         optional = {
             "telemetry::native_tests::replication::", "jobs::", "maintenance_waits::",
-            "metadata_queue::", "transaction_metadata::native_tests::", "short_blocker::",
+            "metadata_queue::", "transaction_metadata::native_tests::", "short_blocker::", "telemetry::native_tests::subscription::",
         }
         cases = [
             ("telemetry::native_tests::", None), ("native_tests::", None), ("", None),
@@ -1102,6 +1102,7 @@ class NativeSelection(unittest.TestCase):
             ("maintenance_waits::", "maintenance_waits::"),
             ("telemetry::native_tests::maintenance_waits::", "maintenance_waits::"),
             ("short_blocker::", "short_blocker::"),
+            ("telemetry::native_tests::subscription::", "telemetry::native_tests::subscription::"),
         ]
         for name in ("postgres", "timescale"):
             database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == name))
