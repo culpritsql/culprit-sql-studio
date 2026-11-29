@@ -621,6 +621,19 @@ impl DiagnosticEpisode {
             && match (&self.lifecycle, &self.recovery) {
                 (DiagnosticLifecycle::Resolved, Some(proof)) => {
                     proof.qualifies(&self.first)
+                        && match (self.signal.replication_pressure(), proof) {
+                            (Some(trigger), DiagnosticRecoveryProof::ReplicationGaugeReturned { point, .. }) => {
+                                trigger.gauge.accepts_identity(&point.reference.native_key)
+                                    && point
+                                        .value
+                                        .parse::<u64>()
+                                        .ok()
+                                        .zip(trigger.baseline.value.parse::<u64>().ok())
+                                        .is_some_and(|(now, baseline)| now <= baseline)
+                            }
+                            (Some(_), _) | (None, DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }) => false,
+                            _ => true,
+                        }
                         && self.scope.native_epoch.is_some()
                         && self.scope.partition.is_qualified()
                 }

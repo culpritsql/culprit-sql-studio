@@ -17,6 +17,7 @@ impl DiagnosticOriginalRow<'_> {
 /// A complete immutable input roster qualifies request generations once before any point is selected.
 /// The caller still authenticates the original manifest; this owner never opens a source or grants an action.
 pub struct DiagnosticOriginalEvidence {
+    parent: DiagnosticCaptureRef,
     source: CollectionDescription,
     cleared_boundary_source: Option<String>,
     healthy_subjects: std::collections::HashSet<NativeRecordIdentity>,
@@ -88,6 +89,7 @@ impl DiagnosticOriginalEvidence {
             conditions.insert(key, condition);
         }
         Ok(Self {
+            parent: input.clone(),
             source: source.clone(),
             cleared_boundary_source: (kind == DiagnosticSourceKind::Cleanup)
                 .then(|| cleared_boundary_source(source, rows))
@@ -174,46 +176,36 @@ impl DiagnosticOriginalEvidence {
             && observation == &episode.latest
             && group.references.get(1..).is_some_and(|expected| expected == peers)
     }
-    pub fn recovery_proof(
-        &self,
-        episode: &DiagnosticEpisode,
-        input: &DiagnosticCaptureRef,
-    ) -> Option<DiagnosticRecoveryProof> {
+    pub fn recovery_proof(&self, episode: &DiagnosticEpisode) -> Option<DiagnosticRecoveryProof> {
+        let DiagnosticSignal::OriginalObservation { condition, native_key } = &episode.signal else { return None };
         if !episode.original_scope_can_resolve(&self.source) {
             return None;
         }
-        if let Some(trigger) = episode.signal.replication_pressure() {
-            let point = self.pressure.as_ref()?.recovery(trigger)?;
-            let header = self.source.observation.snapshot()?;
-            let proof = DiagnosticRecoveryProof::ReplicationGaugeReturned {
-                capture: input.clone(),
-                observed_at: header.observed_until.clone(),
-                point: Box::new(point),
-            };
-            return proof.matches_source(episode, &self.source, input).then_some(proof);
-        }
-        self.can_resolve(episode).then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() })
+        let proof = match (condition, native_key) {
+            (
+                DiagnosticOriginalCondition::Provider { incident: ProviderIncident::ReplicationPressure { trigger } },
+                _,
+            ) => DiagnosticRecoveryProof::ReplicationGaugeReturned {
+                capture: self.parent.clone(),
+                observed_at: self.source.observation.snapshot()?.observed_until.clone(),
+                point: Box::new(self.pressure.as_ref()?.recovery(trigger)?),
+            },
+            (
+                DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
+                NativeRecordIdentity::Operational { source, .. },
+            ) if self.cleared_boundary_source.as_ref() == Some(source) => {
+                DiagnosticRecoveryProof::CompleteScope { capture: self.parent.clone() }
+            }
+            (DiagnosticOriginalCondition::Provider { .. }, _) if self.healthy_subjects.contains(native_key) => {
+                DiagnosticRecoveryProof::CompleteScope { capture: self.parent.clone() }
+            }
+            _ => return None,
+        };
+        proof.matches_source(episode, &self.source, &self.parent).then_some(proof)
     }
 
     pub fn can_resolve(&self, episode: &DiagnosticEpisode) -> bool {
-        let DiagnosticSignal::OriginalObservation { condition, native_key } = &episode.signal else {
-            return false;
-        };
-        episode.original_scope_can_resolve(&self.source)
-            && match (condition, native_key) {
-                (
-                    DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
-                    NativeRecordIdentity::Operational { source, .. },
-                ) => self.cleared_boundary_source.as_ref() == Some(source),
-                (
-                    DiagnosticOriginalCondition::Provider {
-                        incident: ProviderIncident::ReplicationPressure { trigger },
-                    },
-                    _,
-                ) => self.pressure.as_ref().is_some_and(|frame| frame.recovery(trigger).is_some()),
-                (DiagnosticOriginalCondition::Provider { .. }, _) => self.healthy_subjects.contains(native_key),
-                _ => false,
-            }
+        self.recovery_proof(episode).is_some()
     }
 }
 
@@ -238,12 +230,12 @@ pub fn observe_diagnostic_original(
 impl DiagnosticOriginalEvidence {
     pub fn observe(
         &self,
-        input: &DiagnosticCaptureRef,
         previous: Option<&DiagnosticCheckpoint>,
         historical: &[DiagnosticEpisode],
         analyzed_at: &str,
     ) -> Result<DiagnosticObservationUpdate> {
         let evidence = self;
+        let input = &self.parent;
         let source = &self.source;
         let scope = DiagnosticScope::from_source(source)?;
         if !input.is_valid()
@@ -331,7 +323,7 @@ impl DiagnosticOriginalEvidence {
                 continue;
             }
             let before = episode.clone();
-            if let Some(proof) = evidence.recovery_proof(episode, input) {
+            if let Some(proof) = evidence.recovery_proof(episode) {
                 episode.lifecycle = DiagnosticLifecycle::Resolved;
                 episode.recovery = Some(proof);
                 *episode = episode.recover_source_read_stages()?;

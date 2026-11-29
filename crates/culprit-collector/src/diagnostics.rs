@@ -575,7 +575,7 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 .collect::<Vec<_>>();
             let update = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows)?
                 .with_replication_history(input.checkpoint.as_ref(), &input.replication_predecessors)?
-                .observe(&input.parent, input.checkpoint.as_ref(), &input.historical_episodes, analyzed_at)?;
+                .observe(input.checkpoint.as_ref(), &input.historical_episodes, analyzed_at)?;
             (update.revisions, update.checkpoint)
         }
         _ => return Err(CollectionStop::InvalidPage.error()),

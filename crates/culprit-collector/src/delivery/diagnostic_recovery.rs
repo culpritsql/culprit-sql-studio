@@ -356,7 +356,7 @@ pub(super) async fn validate_staged(
         }
         if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
             let original = original_source_evidence(store, capture, &mut original_sources).await?;
-            if original.recovery_proof(&episode, proof.capture()).as_ref() != Some(proof) {
+            if original.recovery_proof(&episode).as_ref() != Some(proof) {
                 return Err(invalid());
             }
         }
