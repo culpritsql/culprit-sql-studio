@@ -89,6 +89,8 @@ Ordinary scans capture a lightweight 5-variable Galera readiness and flow-contro
 | Flow-control fraction | `wsrep_flow_control_paused` covers the interval since the last `FLUSH STATUS` (Culprit never runs `FLUSH STATUS` and excludes read-relative min/max/avg variables) |
 | Safety ceiling | Shared-instance scope; capped at 17 SQL statements total (including 3-point context verification), 17 allowlisted variables (`<= 32 KiB`), 1s statement timeout and 5s total budget ([Galera status reference](https://mariadb.com/docs/galera-cluster/reference/galera-cluster-status-variables)) |
 
+Two complete captures of the same synced member can explain writes rejected during certification and local transactions aborted by the applier. One transaction can contribute to both counts, so the incident shows them separately. Flow control has its own incident when the node records at least one new second paused and the increase covers at least 20% of the interval between the earliest and latest capture times. Both readings carry the member identity and original timestamps. Locating the member that requested the pause requires additional evidence.
+
 ## Verification
 
 Verified across **MariaDB 10.5.29, 10.6.28, 10.11 and 11.8**—exercising `performance_schema` on and off, `mysql.slow_log` + `userstat` fallback, `ANALYZE FORMAT=JSON` plans, `IGNORED` indexes, blocking chains, InnoDB deadlocks and `SHOW ANALYZE` live progress.

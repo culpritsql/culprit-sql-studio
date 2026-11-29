@@ -560,9 +560,9 @@ async fn authenticate_report_participants(
         if let Some(interval) = episode.signal.counter_interval() {
             let earlier = original_participant_id(store, manifest, interval.before(), originals).await?;
             let later = original_participant_id(store, manifest, interval.after(), originals).await?;
-            let frame =
-                |key: &str| originals.get(key).and_then(DiagnosticOriginalEvidence::counter_frame).ok_or_else(invalid);
-            if !frame(&later)?.authenticates(frame(&earlier)?, interval)? {
+            let later = originals.get(&later).ok_or_else(invalid)?;
+            let earlier = originals.get(&earlier).ok_or_else(invalid)?;
+            if !interval.authenticates(earlier, later)? {
                 return Err(invalid());
             }
         }

@@ -1,6 +1,8 @@
 //! Compare native queue gauges at two ordered observations. No rate, continuous ownership or query cause is inferred.
 use super::*;
 mod channels;
+mod member_history;
+pub use member_history::*;
 mod history;
 mod membership;
 mod pressure;

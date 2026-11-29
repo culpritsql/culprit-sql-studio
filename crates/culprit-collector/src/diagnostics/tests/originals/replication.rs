@@ -333,6 +333,7 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
     assert_eq!(harness.calls.counts(), [captures.len() as u32; 4]);
 }
 
+mod conflicts;
 mod error_intervals;
 mod innodb;
 mod mysql_admission;

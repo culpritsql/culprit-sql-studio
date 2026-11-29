@@ -101,7 +101,9 @@ impl DiagnosticOriginalEvidence {
                     .insert(key, OriginalGroup { signal: episode.signal.clone(), references: vec![reference.clone()] });
             }
         }
-        for trigger in frame.confirmed(predecessors)? {
+        let preceding = frame.preceding(predecessors)?;
+        let member_incidents = frame.member_incidents(preceding.first().copied());
+        for trigger in frame.confirmed_from(&preceding)? {
             let reference = trigger.confirmation.reference.clone();
             let condition = DiagnosticOriginalCondition::Provider {
                 incident: ProviderIncident::ReplicationPressure { trigger: Box::new(trigger) },
@@ -112,6 +114,7 @@ impl DiagnosticOriginalEvidence {
                 self.groups.insert(key, OriginalGroup { signal, references: vec![reference] });
             }
         }
+        self.add_counter_incidents(member_incidents)?;
         Ok(self)
     }
 
@@ -174,7 +177,7 @@ impl DiagnosticOriginalEvidence {
                 && peers.is_empty()
                 && observation == interval.after()
                 && DiagnosticScope::from_source(&self.source).is_ok_and(|scope| scope == episode.scope)
-                && self.counter_history.as_ref().is_some_and(|frame| frame.contains_after(interval));
+                && interval.matches_frame(self);
         }
         if let Some(trigger) = episode.signal.replication_pressure() {
             return episode.is_valid()

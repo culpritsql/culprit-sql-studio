@@ -157,10 +157,7 @@ impl MysqlGroupReplicationPoint {
         if !self.is_valid() {
             return Err(invalid());
         }
-        Ok(digest(
-            &serde_json::to_vec(&(self.source(), self.group_id(), self.channel(), self.member_id()))
-                .map_err(|_| invalid())?,
-        ))
+        mysql_group_point_key(self.source(), self.group_id(), self.channel(), self.member_id())
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let Ok(context) = group_replication_context(source) else { return false };
@@ -171,6 +168,10 @@ impl MysqlGroupReplicationPoint {
             && ObservationBounds::new(&context.observed_from, &context.observed_until)
                 .is_some_and(|bounds| bounds.contains(self.observed_at()))
     }
+}
+
+pub(super) fn mysql_group_point_key(source: &str, group: &str, channel: &str, member: &str) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(&(source, group, channel, member)).map_err(|_| invalid())?))
 }
 
 pub fn group_replication_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {

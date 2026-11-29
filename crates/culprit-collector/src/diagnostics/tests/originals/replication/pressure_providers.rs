@@ -7,7 +7,7 @@ fn timestamps(index: u32) -> (String, String) {
     (format!("2020-01-01T12:00:{:02}Z", index * 2), format!("2020-01-01T12:00:{:02}Z", index * 2 + 1))
 }
 
-fn galera(index: u32, queue: u64) -> Frame {
+pub(super) fn galera(index: u32, queue: u64) -> Frame {
     let (mut source, mut records) = galera_evidence(GaleraCase::Queued);
     let SourceObservation::Galera { snapshot, metadata } = &mut source.observation else { unreachable!() };
     (snapshot.observed_from, snapshot.observed_until) = timestamps(index);
@@ -21,7 +21,7 @@ fn galera(index: u32, queue: u64) -> Frame {
     Frame { source, records }
 }
 
-fn group(index: u32, queue: u64) -> Frame {
+pub(super) fn group(index: u32, queue: u64) -> Frame {
     let (mut source, mut records) = group_replication_evidence(GroupReplicationCase::Queued);
     let SourceObservation::GroupReplication { snapshot, metadata } = &mut source.observation else { unreachable!() };
     (snapshot.observed_from, snapshot.observed_until) = timestamps(index);

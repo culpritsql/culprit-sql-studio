@@ -2,14 +2,15 @@
 use super::*;
 
 #[derive(Clone, Debug)]
-pub struct ReplicationPressureFrame {
+pub struct ReplicationHistoryFrame {
     source: CollectionDescription,
     readings: ReplicationReadings,
+    local_counters: Option<Box<ReplicationMemberReading>>,
     references: Vec<DiagnosticEvidenceRef>,
     database_writable: Option<bool>,
 }
 
-impl ReplicationPressureFrame {
+impl ReplicationHistoryFrame {
     pub fn from_rows(
         source: &CollectionDescription,
         parent: &DiagnosticCaptureRef,
@@ -39,6 +40,7 @@ impl ReplicationPressureFrame {
         let readings = ReplicationReadings::from_records(source, rows.iter().map(|row| row.record))?;
         Ok(Some(Self {
             source: source.clone(),
+            local_counters: ReplicationMemberReading::in_capture(source, rows).map(Box::new),
             readings,
             references: rows.iter().map(|row| row.reference.clone()).collect(),
             database_writable: context.database_writable,
@@ -50,10 +52,53 @@ impl ReplicationPressureFrame {
     }
 
     pub fn confirmed(&self, predecessors: &[Self]) -> Result<Vec<ReplicationPressureTrigger>> {
-        let selection =
-            ReplicationHistory::select(&self.source, predecessors.iter().enumerate().map(|(i, p)| (i, &p.source)))?;
-        let [increase, baseline] = selection.preceding.as_slice() else { return Ok(vec![]) };
-        let (increase, baseline) = (&predecessors[*increase], &predecessors[*baseline]);
+        self.confirmed_from(&self.preceding(predecessors)?)
+    }
+
+    pub(super) fn preceding<'a>(&self, candidates: &'a [Self]) -> Result<Vec<&'a Self>> {
+        let history =
+            ReplicationHistory::select(&self.source, candidates.iter().enumerate().map(|(i, p)| (i, &p.source)))?;
+        Ok(history.preceding.into_iter().map(|i| &candidates[i]).collect())
+    }
+
+    fn interval_since(
+        &self,
+        before: &Self,
+        condition: ReplicationMemberCondition,
+    ) -> Option<ReplicationMemberInterval> {
+        ReplicationMemberInterval::between(
+            condition,
+            before.local_counters.as_deref()?,
+            self.local_counters.as_deref()?,
+        )
+    }
+
+    pub(super) fn member_incidents(&self, before: Option<&Self>) -> Vec<ProviderIncident> {
+        let Some(before) = before else { return vec![] };
+        ReplicationMemberCondition::ALL
+            .into_iter()
+            .filter_map(|condition| self.interval_since(before, condition))
+            .map(|interval| ProviderIncident::ReplicationMemberChange { interval: Box::new(interval) })
+            .collect()
+    }
+
+    pub(in crate::telemetry) fn contains_interval(&self, interval: &ReplicationMemberInterval) -> bool {
+        interval.is_valid() && self.local_counters.as_deref() == Some(&interval.after)
+    }
+
+    pub(in crate::telemetry) fn authenticates_interval(
+        &self,
+        before: &Self,
+        interval: &ReplicationMemberInterval,
+    ) -> Result<bool> {
+        let selection = ReplicationHistory::select(&self.source, [(0, &before.source)])?;
+        Ok(selection.preceding == [0] && self.interval_since(before, interval.condition).as_ref() == Some(interval))
+    }
+
+    pub(super) fn confirmed_from(&self, preceding: &[&Self]) -> Result<Vec<ReplicationPressureTrigger>> {
+        let [increase, baseline] = preceding else {
+            return Ok(vec![]);
+        };
         self.readings
             .confirmed(&baseline.readings, &increase.readings)
             .map(|change| {

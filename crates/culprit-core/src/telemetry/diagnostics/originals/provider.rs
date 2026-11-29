@@ -31,6 +31,9 @@ pub enum ProviderIncident {
     PostgresReplicationErrors {
         interval: Box<PostgresErrorInterval>,
     },
+    ReplicationMemberChange {
+        interval: Box<ReplicationMemberInterval>,
+    },
     ReplicationPressure {
         trigger: Box<ReplicationPressureTrigger>,
     },
@@ -83,6 +86,7 @@ pub enum ProviderIncident {
 impl ProviderIncident {
     pub(super) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
         match self {
+            Self::ReplicationMemberChange { interval } => Some(CounterIncidentInterval::ReplicationMember(interval)),
             Self::PostgresReplicationErrors { interval } => Some(CounterIncidentInterval::Postgres(interval)),
             Self::InnodbWaits { interval } => Some(CounterIncidentInterval::Innodb(interval)),
             Self::InnodbPurgeBacklog { crossing } => Some(CounterIncidentInterval::PurgeBacklog(crossing)),
@@ -119,6 +123,7 @@ impl ProviderIncident {
             }
             Self::ArchiveFailure { .. } => ProviderIncidentSource::PostgresArchiver,
             Self::Replication { problem } => problem.source(),
+            Self::ReplicationMemberChange { interval } => interval.source(),
             Self::ReplicationPressure { trigger } => trigger.gauge.incident_source(),
             Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => ProviderIncidentSource::YsqlOperational,
             Self::GaleraNonPrimary | Self::GaleraDisconnected => ProviderIncidentSource::GaleraComponent,
@@ -141,6 +146,7 @@ impl ProviderIncident {
             Self::PostgresReplicationErrors { interval } => interval.increase().is_some(),
             Self::ArchiveFailure { at, wal } => canonical_time(at).is_ok() && valid_key(wal),
             Self::Replication { problem } => problem.valid(),
+            Self::ReplicationMemberChange { interval } => interval.is_valid(),
             Self::ReplicationPressure { trigger } => trigger.is_valid(),
             Self::YsqlTermination { node, reason, ended_at } => {
                 *reason != TerminationReason::Other
@@ -179,6 +185,7 @@ impl ProviderIncident {
                 Self::ChecksumFailure { .. } => "pg_stat_database",
                 Self::PostgresCleanupHorizon { pin } => pin.native_source(),
                 Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } => INNODB_METRICS_SOURCE,
+                Self::ReplicationMemberChange { interval } => interval.native_source(),
                 Self::ConnectionRefusals { .. } => "global-status",
                 Self::PostgresReplicationErrors { interval } => interval.error.native_source(),
                 Self::ArchiveFailure { .. } => "pg_stat_archiver",

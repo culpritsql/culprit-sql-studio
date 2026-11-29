@@ -2,6 +2,7 @@ use super::*;
 impl ProviderIncident {
     pub fn recorded_details(&self) -> Vec<String> {
         match self {
+            Self::ReplicationMemberChange { interval } => interval.recorded_details(),
             Self::PostgresReplicationErrors { interval } => interval.conflict_details(),
             _ => Vec::new(),
         }
@@ -19,6 +20,7 @@ impl ProviderIncident {
             Self::InnodbWaits { interval } => interval.title(),
             Self::InnodbPurgeBacklog { crossing } => crossing.title(),
             Self::ConnectionRefusals { interval } => interval.title(),
+            Self::ReplicationMemberChange { interval } => interval.title(),
             Self::PostgresReplicationErrors { interval } => interval.title(),
             Self::TserverMemoryLimit { node } => crate::t!("incident.native.tserver.limit", node = node),
             Self::YsqlTermination { node, reason, ended_at } => match reason {
@@ -54,6 +56,7 @@ impl ProviderIncident {
             Self::InnodbWaits { interval } => interval.wait.guidance(),
             Self::InnodbPurgeBacklog { .. } => crate::t!("incident.innodb.purge.action"),
             Self::ConnectionRefusals { .. } => crate::t!("incident.mysql.connection_refusals.action"),
+            Self::ReplicationMemberChange { interval } => interval.guidance(),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::Replication { problem } => problem.guidance(),
             Self::ReplicationPressure { trigger } => trigger.gauge.verification().render(),
@@ -93,6 +96,7 @@ impl ProviderIncident {
             Self::InnodbWaits { interval } => interval.wait.verification(),
             Self::InnodbPurgeBacklog { .. } => crate::t!("incident.innodb.purge.verify"),
             Self::ConnectionRefusals { .. } => crate::t!("incident.mysql.connection_refusals.verify"),
+            Self::ReplicationMemberChange { interval } => interval.verification(),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
                 crate::t!("incident.native.group.verify")

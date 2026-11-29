@@ -2,12 +2,8 @@ use super::*;
 
 pub(super) fn samples(source: &CollectionDescription, row: &OperationalObservation) -> Vec<ReplicationGaugeSample> {
     match &row.fact {
-        OperationalFact::MysqlGroupReplication(point)
-            if point.fits_source(source)
-                && row.source == point.source()
-                && point.key().as_ref().ok() == Some(&row.key) =>
-        {
-            let MysqlGroupReplicationPoint::Statistics(stats) = point.as_ref() else { return vec![] };
+        OperationalFact::MysqlGroupReplication(point) => {
+            let Some(stats) = group_statistics(source, row, point) else { return vec![] };
             let Some(view) = stats.view_id.as_deref().filter(|v| !v.is_empty()) else { return vec![] };
             let binding = NativeIdentity::new(&stats.member_id)
                 .qualified("group", &stats.group_id)
@@ -22,21 +18,8 @@ pub(super) fn samples(source: &CollectionDescription, row: &OperationalObservati
                 ],
             )
         }
-        OperationalFact::MariadbGalera(point)
-            if point.fits_source(source)
-                && row.source == point.source()
-                && point.key().as_ref().ok() == Some(&row.key)
-                && point.ready == Some(true)
-                && point.connected == Some(true)
-                && point.component_status.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("Primary"))
-                && point.local_state.as_deref() == Some("4") =>
-        {
-            let (Some(node), Some(cluster)) = (&point.node_uuid, &point.cluster_state_uuid) else { return vec![] };
-            if ![node, cluster].iter().all(|id| {
-                super::super::replication::native_guid(id) && id.as_str() != "00000000-0000-0000-0000-000000000000"
-            }) {
-                return vec![];
-            }
+        OperationalFact::MariadbGalera(point) => {
+            let Some((node, cluster)) = galera_member(source, row, point) else { return vec![] };
             let binding = NativeIdentity::new(node).qualified("cluster", cluster);
             gauges(
                 &binding,
@@ -63,4 +46,38 @@ fn gauges(
             Some(ReplicationGaugeSample::new(gauge, binding, subject, value))
         })
         .collect()
+}
+
+pub(super) fn group_statistics<'a>(
+    source: &CollectionDescription,
+    row: &OperationalObservation,
+    point: &'a MysqlGroupReplicationPoint,
+) -> Option<&'a MysqlGroupStatistics> {
+    let MysqlGroupReplicationPoint::Statistics(stats) = point else { return None };
+    (point.fits_source(source) && row.source == point.source() && point.key().as_ref().ok() == Some(&row.key))
+        .then_some(stats)
+}
+
+pub(super) fn member_guid(id: &str) -> bool {
+    super::super::replication::native_guid(id) && id != "00000000-0000-0000-0000-000000000000"
+}
+
+pub(super) fn galera_member<'a>(
+    source: &CollectionDescription,
+    row: &OperationalObservation,
+    point: &'a MariadbGaleraPoint,
+) -> Option<(&'a str, &'a str)> {
+    if !point.fits_source(source)
+        || row.source != point.source()
+        || point.key().as_ref().ok() != Some(&row.key)
+        || point.ready != Some(true)
+        || point.connected != Some(true)
+        || !point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
+        || point.local_state.as_deref() != Some("4")
+    {
+        return None;
+    }
+    let node = point.node_uuid.as_deref()?;
+    let cluster = point.cluster_state_uuid.as_deref()?;
+    (member_guid(node) && member_guid(cluster)).then_some((node, cluster))
 }

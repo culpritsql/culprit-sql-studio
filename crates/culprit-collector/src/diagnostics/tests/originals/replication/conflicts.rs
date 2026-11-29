@@ -1,0 +1,127 @@
+use super::*;
+
+fn galera(index: u32, certified: u64, aborted: u64, node: &str) -> Frame {
+    let mut frame = pressure_providers::galera(index, 0);
+    let [TelemetryRecord::Operational(row)] = frame.records.as_mut_slice() else { unreachable!() };
+    let OperationalFact::MariadbGalera(point) = &mut row.fact else { unreachable!() };
+    point.node_uuid = Some(node.into());
+    point.certification_failures = Some(certified.to_string());
+    point.applier_aborts = Some(aborted.to_string());
+    frame
+}
+
+fn group(index: u32, conflicts: u64, rolled_back: u64, view: &str, local: bool) -> Frame {
+    let mut frame = pressure_providers::group(index, 0);
+    for record in &mut frame.records {
+        let TelemetryRecord::Operational(row) = record else { unreachable!() };
+        let OperationalFact::MysqlGroupReplication(point) = &mut row.fact else { unreachable!() };
+        if let MysqlGroupReplicationPoint::Statistics(stats) = point.as_mut() {
+            if !local {
+                stats.member_id = "aaaaaaaa-1111-4000-8000-000000000001".into();
+            }
+            stats.conflicts = Some(conflicts.to_string());
+            stats.local_rollback = Some(rolled_back.to_string());
+            stats.view_id = Some(view.into());
+            row.key = point.key().unwrap();
+        }
+    }
+    frame
+}
+
+async fn verify_intervals(frames: impl IntoIterator<Item = (Frame, Option<usize>)>) {
+    let mut history = sealed_history::SealedHistory::new().await;
+    let mut earlier = None;
+    for (frame, detail_count) in frames {
+        let capture = history.capture(frame).await;
+        let revisions = history.analyze_and_replay(&capture).await;
+        if let Some(details) = detail_count {
+            let [revision] = revisions.as_slice() else { panic!("expected one published member incident") };
+            let Some(CounterIncidentInterval::ReplicationMember(interval)) = revision.episode.signal.counter_interval()
+            else {
+                panic!("expected a write conflict interval")
+            };
+            assert_eq!(Some(&interval.before.reference.capture), earlier.as_ref());
+            assert_eq!(interval.after.reference.capture, capture);
+            assert!(revision.inputs.contains(&interval.before.reference));
+            assert_eq!(interval.recorded_details().len(), details);
+            assert!(!interval.title().is_empty());
+        } else {
+            assert!(revisions.is_empty(), "unexpected write conflict at {capture:?}");
+        }
+        earlier = Some(capture);
+    }
+}
+
+#[tokio::test]
+async fn galera_reports_overlapping_counters_once_and_authenticates_the_member() {
+    let node = "aaaaaaaa-1111-4000-8000-000000000001";
+    let other = "aaaaaaaa-1111-4000-8000-000000000002";
+    let base = 9_007_199_254_740_993;
+    verify_intervals([
+        (galera(0, base, 0, node), None),
+        (galera(1, base + 4, 4, node), Some(1)),
+        (galera(2, base + 4, 4, node), None),
+        (galera(3, base + 4, 5, node), Some(0)),
+        (galera(4, 1, 6, node), None),
+        (galera(5, 2, 7, other), None),
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn group_attributes_only_local_rollbacks_to_the_original_member_in_the_same_view() {
+    verify_intervals([
+        (group(0, 0, 0, "1:1", true), None),
+        (group(1, 3, 0, "1:1", true), None),
+        (group(2, 4, 1, "1:1", true), Some(0)),
+        (group(3, 4, 1, "1:1", true), None),
+        (group(4, 5, 3, "1:2", true), None),
+        (group(5, 6, 4, "1:2", false), None),
+        (group(6, 7, 5, "1:2", false), None),
+        (group(7, 8, 6, "1:2", true), None),
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_counts() {
+    const SECOND: u64 = 1_000_000_000;
+    let mut history = sealed_history::SealedHistory::new().await;
+    let mut previous_capture = None;
+    // Native SHOW takes up to one second here. Measure against the widest possible elapsed interval.
+    let frames: &[(u32, u64, u64, &[ReplicationMemberCondition])] = &[
+        (0, 0, 0, &[]),
+        (1, SECOND - 1, 0, &[]),
+        (2, 2 * SECOND, 1, &[ReplicationMemberCondition::FlowControl, ReplicationMemberCondition::WriteConflicts]),
+        (5, 3 * SECOND, 1, &[]), // one second out of seven falls below 20%
+        (6, 7 * SECOND, 1, &[]), // four paused seconds cannot fit in a three-second window
+        (7, 0, 1, &[]),
+        (8, SECOND, 1, &[ReplicationMemberCondition::FlowControl]),
+        (9, SECOND, 1, &[]),
+    ];
+    for &(index, paused, conflicts, expected) in frames {
+        let mut frame = galera(index, conflicts, 0, "aaaaaaaa-1111-4000-8000-000000000001");
+        let [TelemetryRecord::Operational(row)] = frame.records.as_mut_slice() else { unreachable!() };
+        let OperationalFact::MariadbGalera(point) = &mut row.fact else { unreachable!() };
+        point.paused_nanoseconds = Some(paused.to_string());
+        let parent = history.capture(frame).await;
+        let revisions = history.analyze_and_replay(&parent).await;
+        let actual: Vec<_> = revisions
+            .iter()
+            .map(|change| {
+                let Some(CounterIncidentInterval::ReplicationMember(interval)) =
+                    change.episode.signal.counter_interval()
+                else {
+                    panic!("expected member interval")
+                };
+                assert_eq!(Some(&interval.before.reference.capture), previous_capture.as_ref());
+                assert_eq!(interval.after.reference.capture, parent);
+                assert!(!interval.title().is_empty());
+                interval.condition
+            })
+            .collect();
+        assert_eq!(actual.len(), expected.len(), "at capture {index}");
+        assert!(expected.iter().all(|condition| actual.contains(condition)));
+        previous_capture = Some(parent);
+    }
+}

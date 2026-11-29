@@ -62,6 +62,7 @@ pub fn counter_history_namespace(source: &CollectionDescription) -> Option<&'sta
 
 #[derive(Clone, Copy)]
 pub enum CounterIncidentInterval<'a> {
+    ReplicationMember(&'a ReplicationMemberInterval),
     Postgres(&'a PostgresErrorInterval),
     Innodb(&'a InnodbWaitInterval),
     ConnectionRefusals(&'a MysqlConnectionRefusalInterval),
@@ -70,6 +71,7 @@ pub enum CounterIncidentInterval<'a> {
 impl<'a> CounterIncidentInterval<'a> {
     pub fn before(self) -> &'a DiagnosticEvidenceRef {
         match self {
+            Self::ReplicationMember(i) => &i.before.reference,
             Self::Postgres(i) => &i.before.reference,
             Self::Innodb(i) => &i.before.reference,
             Self::ConnectionRefusals(i) => &i.before.reference,
@@ -78,12 +80,39 @@ impl<'a> CounterIncidentInterval<'a> {
     }
     pub fn after(self) -> &'a DiagnosticEvidenceRef {
         match self {
+            Self::ReplicationMember(i) => &i.after.reference,
             Self::Postgres(i) => &i.after.reference,
             Self::Innodb(i) => &i.after.reference,
             Self::ConnectionRefusals(i) => &i.after.reference,
             Self::PurgeBacklog(i) => &i.after.reference,
         }
     }
+    pub fn authenticates(
+        self,
+        earlier: &DiagnosticOriginalEvidence,
+        later: &DiagnosticOriginalEvidence,
+    ) -> Result<bool> {
+        match self {
+            Self::ReplicationMember(interval) => match later.replication_frame().zip(earlier.replication_frame()) {
+                Some((after, before)) => after.authenticates_interval(before, interval),
+                None => Ok(false),
+            },
+            _ => match later.counter_frame().zip(earlier.counter_frame()) {
+                Some((after, before)) => after.authenticates(before, self),
+                None => Ok(false),
+            },
+        }
+    }
+
+    pub(in crate::telemetry) fn matches_frame(self, capture: &DiagnosticOriginalEvidence) -> bool {
+        match self {
+            Self::ReplicationMember(interval) => {
+                capture.replication_frame().is_some_and(|frame| frame.contains_interval(interval))
+            }
+            _ => capture.counter_frame().is_some_and(|frame| frame.contains_after(self)),
+        }
+    }
+
     pub(super) fn prerequisite_evidence(self) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> {
         let reset_clock = match self {
             Self::ConnectionRefusals(i) => Some(&i.seconds_since_flush.reference),
@@ -94,6 +123,7 @@ impl<'a> CounterIncidentInterval<'a> {
 
     pub(super) fn matches_after(self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         match self {
+            Self::ReplicationMember(i) => i.matches_after(source, row),
             Self::Postgres(i) => i.matches_after(source, row),
             Self::Innodb(i) => i.matches_after(source, row),
             Self::ConnectionRefusals(i) => i.matches_after(source, row),

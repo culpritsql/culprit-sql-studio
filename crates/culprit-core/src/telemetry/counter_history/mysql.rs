@@ -58,7 +58,7 @@ impl MysqlOperationalFrame {
             CounterIncidentInterval::Innodb(i) => Ok(self.innodb.authenticates(&before.innodb, i)),
             CounterIncidentInterval::PurgeBacklog(i) => Ok(self.purge_change(before).as_ref() == Some(i)),
             CounterIncidentInterval::ConnectionRefusals(i) => Ok(self.refusal_change(before).as_ref() == Some(i)),
-            CounterIncidentInterval::Postgres(_) => Ok(false),
+            _ => Ok(false),
         }
     }
 
@@ -69,7 +69,7 @@ impl MysqlOperationalFrame {
             CounterIncidentInterval::ConnectionRefusals(i) => {
                 self.admission.as_ref().is_some_and(|frame| frame.contains_after(i))
             }
-            CounterIncidentInterval::Postgres(_) => false,
+            _ => false,
         }
     }
 }

@@ -354,7 +354,11 @@ impl ObservationBounds {
 
     /// Compare the already validated interval without rounding native instants to a floating-point epoch.
     pub fn duration_at_most(&self, maximum: std::time::Duration) -> bool {
-        self.until.signed_duration_since(self.from).to_std().is_ok_and(|duration| duration <= maximum)
+        self.duration().is_some_and(|elapsed| elapsed <= maximum)
+    }
+
+    pub(super) fn duration(&self) -> Option<std::time::Duration> {
+        self.until.signed_duration_since(self.from).to_std().ok()
     }
 }
 
