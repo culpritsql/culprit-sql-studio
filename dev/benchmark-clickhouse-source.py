@@ -85,24 +85,28 @@ def verify_pressure(db, sql, params, count):
                and int(row["request"]["query_id"]) % 100 == 0 for row in rows)
 
 
+def reader_settings(db, catalogs):
+    bounds = db.run("SELECT toString(now64(6)-INTERVAL 15 MINUTE), toString(now64(6))").stdout.strip().split("\t")
+    params = ["--database=orders","--readonly=1","--max_threads=1","--max_memory_usage=134217728",
+              "--max_bytes_to_read=134217728","--max_rows_to_read=2000000","--max_execution_time=8",
+              "--param_endpoint_labels=", "--param_row_limit=129","--param_text_bytes=4096",
+              "--param_culprit_id_pattern=^culprit-[0-9a-f]{32}$", "--param_window_minutes=15",
+              "--param_slow_ms=1000", "--param_min_runs=5", "--param_factor=2", "--param_delta_ms=1000",
+              "--param_min_duration_ms=1000", "--param_pressure_events=" + ",".join(PRESSURE_MINIMA),
+              "--param_pressure_minima=" + ",".join(map(str, PRESSURE_MINIMA.values())),
+              f"--param_since={bounds[0]}", f"--param_until={bounds[1]}"]
+    return {
+        label: params + ["--param_profile_events=" + (EVENTS + "," + ",".join(PRESSURE_MINIMA)
+                          if "execution_pressure" in dict(readers) else EVENTS)]
+        for label, readers in catalogs.items()
+    }
+
+
 def benchmark(args):
     catalogs = {"before": catalog(args.baseline), "after": catalog(None)}
     with smoke["server"](args.image, False) as db:
         populate(db, args.rows, args.families)
-        bounds = db.run("SELECT toString(now64(6)-INTERVAL 15 MINUTE), toString(now64(6))").stdout.strip().split("\t")
-        params = ["--database=orders","--readonly=1","--max_threads=1","--max_memory_usage=134217728",
-                  "--max_bytes_to_read=134217728","--max_rows_to_read=2000000","--max_execution_time=8",
-                  "--param_endpoint_labels=", "--param_row_limit=129","--param_text_bytes=4096",
-                  "--param_culprit_id_pattern=^culprit-[0-9a-f]{32}$", "--param_window_minutes=15",
-                  "--param_slow_ms=1000", "--param_min_runs=5", "--param_factor=2", "--param_delta_ms=1000",
-                  "--param_min_duration_ms=1000", "--param_pressure_events=" + ",".join(PRESSURE_MINIMA),
-                  "--param_pressure_minima=" + ",".join(map(str, PRESSURE_MINIMA.values())),
-                  f"--param_since={bounds[0]}", f"--param_until={bounds[1]}"]
-        settings = {
-            label: params + ["--param_profile_events=" + (EVENTS + "," + ",".join(PRESSURE_MINIMA)
-                              if "execution_pressure" in dict(readers) else EVENTS)]
-            for label, readers in catalogs.items()
-        }
+        settings = reader_settings(db, catalogs)
         verify_rankings(db,dict(catalogs["after"])["workload"],settings["after"])
         verify_pressure(db, dict(catalogs["after"])["execution_pressure"], settings["after"], args.rows)
         for iteration in range(args.rounds + 1):
