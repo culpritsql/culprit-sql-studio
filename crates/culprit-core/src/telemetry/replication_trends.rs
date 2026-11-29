@@ -71,50 +71,36 @@ impl ReplicationGauge {
         }
     }
     pub fn change(self, subject: &str, before: u64, after: u64) -> crate::i18n::Message {
-        use crate::format::{bytes, digits, duration};
+        let before = self.format_value(before);
+        let after = self.format_value(after);
         match self {
-            Self::RetainedWal => crate::message!(
-                "incident.trend.slot",
-                name = subject,
-                before = bytes(before as f64),
-                after = bytes(after as f64)
-            ),
-            Self::SenderReplayBytes => crate::message!(
-                "incident.trend.sender",
-                name = subject,
-                before = bytes(before as f64),
-                after = bytes(after as f64)
-            ),
-            Self::ChannelLag => crate::message!(
-                "incident.trend.channel",
-                name = subject,
-                before = duration(before as f64 * 1000.),
-                after = duration(after as f64 * 1000.)
-            ),
-            Self::CertificationQueue => crate::message!(
-                "incident.trend.certification",
-                name = subject,
-                before = digits(before.to_string()),
-                after = digits(after.to_string())
-            ),
-            Self::ApplierQueue => crate::message!(
-                "incident.trend.applier",
-                name = subject,
-                before = digits(before.to_string()),
-                after = digits(after.to_string())
-            ),
-            Self::GaleraReceiveQueue => crate::message!(
-                "incident.trend.galera_receive",
-                name = subject,
-                before = digits(before.to_string()),
-                after = digits(after.to_string())
-            ),
-            Self::GaleraSendQueue => crate::message!(
-                "incident.trend.galera_send",
-                name = subject,
-                before = digits(before.to_string()),
-                after = digits(after.to_string())
-            ),
+            Self::RetainedWal => crate::message!("incident.trend.slot", name = subject, before = before, after = after),
+            Self::SenderReplayBytes => {
+                crate::message!("incident.trend.sender", name = subject, before = before, after = after)
+            }
+            Self::ChannelLag => {
+                crate::message!("incident.trend.channel", name = subject, before = before, after = after)
+            }
+            Self::CertificationQueue => {
+                crate::message!("incident.trend.certification", name = subject, before = before, after = after)
+            }
+            Self::ApplierQueue => {
+                crate::message!("incident.trend.applier", name = subject, before = before, after = after)
+            }
+            Self::GaleraReceiveQueue => {
+                crate::message!("incident.trend.galera_receive", name = subject, before = before, after = after)
+            }
+            Self::GaleraSendQueue => {
+                crate::message!("incident.trend.galera_send", name = subject, before = before, after = after)
+            }
+        }
+    }
+
+    pub fn format_value(self, value: u64) -> String {
+        match self {
+            Self::RetainedWal | Self::SenderReplayBytes => crate::format::bytes(value as f64),
+            Self::ChannelLag => crate::format::duration(value as f64 * 1000.),
+            _ => crate::format::digits(value.to_string()),
         }
     }
 }

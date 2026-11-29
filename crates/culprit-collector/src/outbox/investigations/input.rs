@@ -134,9 +134,6 @@ impl Files {
     }
 
     fn populate_original_history(&mut self, mut input: DiagnosticInput) -> Result<DiagnosticInput> {
-        if replication_trend_context(&input.source).is_some() {
-            input.replication_predecessors = self.replication_predecessors(&input.parent)?;
-        }
         input.historical_episodes =
             self.original_history_episodes(&input.source, &input.parent, &input.rows, input.original_history.as_ref())?;
         input.historical_episodes.retain(|episode| {
@@ -262,7 +259,11 @@ impl Files {
         Ok(DiagnosticInput {
             original_history,
             historical_episodes: vec![],
-            replication_predecessors: vec![],
+            replication_predecessors: if replication_trend_context(&source).is_some() {
+                self.replication_predecessors(&parent)?
+            } else {
+                vec![]
+            },
             parent: parent.clone(),
             source: source.clone(),
             investigation,

@@ -282,6 +282,14 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
     for (index, capture) in captures.iter().enumerate() {
         let input = harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
         assert_eq!(input.parent.capture, *capture);
+        assert!(replication_trend_context(&input.source).is_some(), "missing native read owner at {index}");
+        assert!(replication_scope_complete(&input.source), "incomplete channel at {index}");
+        assert_eq!(
+            ReplicationGaugeSample::from_record(&input.source, &input.rows[0].row.record).len(),
+            1,
+            "missing channel measurement at {index}"
+        );
+        assert_eq!(input.replication_predecessors.len(), index.min(2), "missing pinned measurements at {index}");
         if index == 6 {
             let result = analyze(&input, &ActivityPolicy::default(), "2020-01-01T12:01:00Z").unwrap();
             let [revision] = result.revisions.as_slice() else { panic!("expected one recovery") };
@@ -324,3 +332,5 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
     }
     assert_eq!(harness.calls.counts(), [captures.len() as u32; 4]);
 }
+
+mod pressure_providers;

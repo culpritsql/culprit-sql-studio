@@ -74,22 +74,6 @@ impl ReplicationPressureTrigger {
             .is_some_and(|(current, baseline)| self.gauge.observed_growth(baseline, current))
     }
 
-    pub fn recovered(&self, source: &CollectionDescription, record: &TelemetryRecord) -> bool {
-        self.reading(source, record)
-            .zip(self.baseline.value.parse::<u64>().ok())
-            .is_some_and(|(current, baseline)| current <= baseline)
-    }
-
-    pub fn matches_point(
-        &self,
-        point: &ReplicationPressurePoint,
-        source: &CollectionDescription,
-        record: &TelemetryRecord,
-    ) -> bool {
-        point.reference.validate_canonical_record(source, record).is_ok()
-            && self.reading(source, record).is_some_and(|value| value.to_string() == point.value)
-    }
-
     pub fn title(&self) -> String {
         let name =
             if self.subject.is_empty() { crate::t!("incident.native.channel.default") } else { self.subject.clone() };
