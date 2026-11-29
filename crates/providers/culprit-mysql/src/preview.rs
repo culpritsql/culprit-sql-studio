@@ -114,11 +114,13 @@ mod tests {
         let started = Instant::now();
         // Small cooperative waits keep cancellation observable on both servers regardless of CI CPU speed.
         // The aggregate also distinguishes a native timeout error from SLEEP's standalone interruption result.
-        let sql = "WITH RECURSIVE ticks(n) AS (
-            SELECT 0 UNION ALL SELECT n + 1 FROM ticks WHERE n < 400 AND SLEEP(0.05) = 0
-        ) SELECT SUM(n) AS culprit_preview_cancel_test FROM ticks";
+        let four_rows = "(SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3)";
+        let sql = format!(
+            "SELECT SUM(SLEEP(0.5 + (a.n + b.n) / 1000)) AS culprit_preview_cancel_test
+            FROM {four_rows} AS a CROSS JOIN {four_rows} AS b"
+        );
         let setup = format!("SELECT SLEEP({})", OPTIONAL_SETUP_DELAY.as_secs_f64());
-        let error = worker(connector.clone(), conn, control, sql, 1, &setup, canceled).await.unwrap_err();
+        let error = worker(connector.clone(), conn, control, &sql, 1, &setup, canceled).await.unwrap_err();
         drop(owner);
         assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
         assert_eq!(error.code, ErrorCode::Timeout);
