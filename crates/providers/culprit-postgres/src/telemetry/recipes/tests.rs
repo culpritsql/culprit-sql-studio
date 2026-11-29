@@ -83,9 +83,9 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
         assert_eq!(
             descriptor.version,
             match registration.route {
-                Route::Activity | Route::Jobs => 4,
+                Route::Activity => 4,
                 Route::Snapshot(Recipe::Statements) => 3,
-                Route::Blocking => 5,
+                Route::Blocking | Route::Jobs => 5,
                 Route::MaintenanceProgress
                 | Route::TransactionMetadata
                 | Route::CurrentRequestWork
@@ -95,7 +95,7 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
         );
         assert!(descriptor.accepts(&request));
         assert_eq!(REGISTRATIONS.iter().filter(|route| route.accepts(&request)).count(), 1);
-        let source = super::super::source(connector.clone(), &request).unwrap();
+        let source = super::super::source(connector.clone(), &request, &Default::default()).unwrap();
         assert_eq!(source.query_count(), 0, "{}", descriptor.id);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         drop(source);
@@ -121,7 +121,7 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
             budget: CollectionBudget::default(),
         };
         assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
-        assert_eq!(open(connector.clone(), &request).err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(open(connector.clone(), &request, &Default::default()).err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
     }
     let mut wrong_engine = subject(RecipeSubject::Shared(SharedResourceKind::Instance));
@@ -132,7 +132,7 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
         selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
         budget: CollectionBudget::default(),
     };
-    assert_eq!(open(connector, &request).err().unwrap().code, ErrorCode::Unsupported);
+    assert_eq!(open(connector, &request, &Default::default()).err().unwrap().code, ErrorCode::Unsupported);
     assert!(declarations().iter().all(|recipe| recipe.selector != RecipeSelector::FocusedPageWait));
 }
 
@@ -229,7 +229,7 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
         }
         assert_eq!(registration.descriptor().budget, bounded.budget);
-        assert_eq!(open(connector(), &request).unwrap().query_count(), 0);
+        assert_eq!(open(connector(), &request, &Default::default()).unwrap().query_count(), 0);
     }
 }
 
@@ -251,7 +251,7 @@ fn every_stricter_caller_dimension_survives_catalog_and_source_construction() {
     for registration in REGISTRATIONS {
         let request = request(registration, strict.clone());
         assert_eq!(registration.bounded_request(&request).budget, strict, "{}", registration.id);
-        assert_eq!(open(connector(), &request).unwrap().query_count(), 0);
+        assert_eq!(open(connector(), &request, &Default::default()).unwrap().query_count(), 0);
     }
 }
 
@@ -284,7 +284,7 @@ fn maintenance_progress_requires_an_original_focus_before_any_native_constructor
         budget: CollectionBudget::default(),
     };
     assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
-    let error = open(connector.clone(), &request).err().unwrap();
+    let error = open(connector.clone(), &request, &Default::default()).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
 }
@@ -295,13 +295,13 @@ fn current_work_cannot_construct_an_unfocused_foreign_or_changed_native_event() 
     let mut request = request(registration, CollectionBudget::default());
     let CollectionSelection::CurrentRequestWork { focus } = &mut request.selection else { panic!() };
     focus.original.key.request.as_mut().unwrap().generation = "2026-11-15T09:00:01Z".into();
-    assert!(open(connector(), &request).is_err());
+    assert!(open(connector(), &request, &Default::default()).is_err());
     request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestWork },
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_err());
-    assert!(open(connector(), &request).is_err());
+    assert!(open(connector(), &request, &Default::default()).is_err());
     assert_eq!(connector().source_shutdown(), SourceShutdown::Quiescent);
 }

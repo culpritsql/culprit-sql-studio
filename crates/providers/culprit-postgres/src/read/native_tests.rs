@@ -193,8 +193,11 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
     let (mut reader, result) = read.await.unwrap();
     assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
-    let provider =
-        crate::PostgresProvider { connector: connection.clone(), spec: culprit_core::ConnectionSpec::default() };
+    let provider = crate::PostgresProvider {
+        freshness: Default::default(),
+        connector: connection.clone(),
+        spec: culprit_core::ConnectionSpec::default(),
+    };
     assert_eq!(culprit_core::Provider::source_shutdown(&provider), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());
     assert_eq!(

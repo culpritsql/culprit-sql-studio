@@ -20,6 +20,7 @@ pub async fn snapshot(
     spec: &ConnectionSpec,
     connection: &str,
     options: &SnapshotOptions,
+    freshness: &crate::jobs::FreshnessObjectives,
 ) -> Result<Snapshot> {
     let started = Instant::now();
     let scope = ApplicationReadScope::new();
@@ -279,7 +280,7 @@ pub async fn snapshot(
     crate::signals::collect(&mut primary, &probe, &mut snapshot).await;
     crate::timescale::collect(&mut primary, &probe, &mut snapshot).await;
     if options.collect_native_failures {
-        crate::jobs::collect(connector, &mut snapshot, scope.clone()).await;
+        crate::jobs::collect(connector, &mut snapshot, scope.clone(), freshness).await;
     }
     snapshot.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     primary.finish(Ok(snapshot)).await

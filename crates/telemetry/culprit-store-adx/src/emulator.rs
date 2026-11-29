@@ -358,6 +358,8 @@ async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCa
         evidence::clickhouse_archive_capture(),
         evidence::galera_evidence(evidence::GaleraCase::NonPrimary),
         evidence::galera_evidence(evidence::GaleraCase::Disconnected),
+        evidence::ysql_storage_wait_evidence(),
+        evidence::jobs_evidence(evidence::JobsCase::MaterializationDeadline),
         evidence::group_replication_evidence(evidence::GroupReplicationCase::MemberError),
         evidence::group_replication_evidence(evidence::GroupReplicationCase::Unreachable),
     ];

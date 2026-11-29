@@ -20,7 +20,7 @@ pub struct DiagnosticOriginalEvidence {
     parent: DiagnosticCaptureRef,
     source: CollectionDescription,
     cleared_boundary_source: Option<String>,
-    healthy_subjects: std::collections::HashSet<NativeRecordIdentity>,
+    healthy_subjects: std::collections::HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
     pressure: Option<ReplicationPressureFrame>,
     counter_history: Option<CounterIncidentFrame>,
     groups: BTreeMap<String, OriginalGroup>,
@@ -41,7 +41,7 @@ impl DiagnosticOriginalEvidence {
             return Err(invalid());
         }
         let classifier = OriginalCaptureClassifier::new(kind, source, rows)?;
-        let mut healthy_subjects = std::collections::HashSet::new();
+        let mut healthy_subjects = std::collections::HashMap::new();
         let mut references = BTreeSet::new();
         let mut conditions = BTreeMap::new();
         let mut groups = BTreeMap::<String, OriginalGroup>::new();
@@ -50,7 +50,7 @@ impl DiagnosticOriginalEvidence {
             if let DiagnosticSourceKind::Provider(family) = kind
                 && family.observes_healthy(source, row.record)
             {
-                healthy_subjects.insert(row.reference.native_key.clone());
+                healthy_subjects.insert(row.reference.native_key.clone(), row.reference.clone());
             }
             let key = row.reference.key()?;
             if !references.insert(key.clone()) {
@@ -213,7 +213,14 @@ impl DiagnosticOriginalEvidence {
             ) if self.cleared_boundary_source.as_ref() == Some(source) => {
                 DiagnosticRecoveryProof::CompleteScope { capture: self.parent.clone() }
             }
-            (DiagnosticOriginalCondition::Provider { .. }, _) if self.healthy_subjects.contains(native_key) => {
+            (DiagnosticOriginalCondition::Provider { incident }, _) if incident.has_generation_bound_subject() => {
+                DiagnosticRecoveryProof::ObservedHealthySubject {
+                    observation: Box::new(self.healthy_subjects.get(native_key)?.clone()),
+                    capture: self.parent.clone(),
+                    observed_at: self.source.observation.snapshot()?.observed_until.clone(),
+                }
+            }
+            (DiagnosticOriginalCondition::Provider { .. }, _) if self.healthy_subjects.contains_key(native_key) => {
                 DiagnosticRecoveryProof::CompleteScope { capture: self.parent.clone() }
             }
             _ => return None,

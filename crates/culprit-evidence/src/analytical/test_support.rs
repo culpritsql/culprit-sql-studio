@@ -1106,7 +1106,7 @@ mod incident_history;
 pub use incident_history::{IncidentHistoryCase, assert_incident_history_capture, incident_history_evidence};
 
 mod diagnostic_originals;
-pub use diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence};
+pub use diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence, ysql_storage_wait_evidence};
 
 mod current_execution_profile;
 mod temporary_resources;

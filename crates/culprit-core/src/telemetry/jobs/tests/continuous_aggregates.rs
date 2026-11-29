@@ -90,3 +90,46 @@ fn invalid_native_position_or_coverage_is_rejected_without_an_invented_empty_cat
         StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), snapshot.records);
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![row]).is_err());
 }
+
+#[test]
+fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective() {
+    let (source, mut row) = fixture();
+    let SourceObservation::Jobs { metadata, .. } = &source.observation else { panic!() };
+    let OperationalFact::TimescaleContinuousAggregate(aggregate) = &mut row.fact else { panic!() };
+    aggregate.materialized_only = true;
+    let objective = TimescaleMaterializationObjective {
+        max_lag_minutes: 60,
+        materialization_id: 7,
+        server_started_at: "2020-01-01T00:00:00Z".into(),
+        extension: metadata.extension.as_ref().unwrap().key().unwrap(),
+    };
+    aggregate.materialization = Some(TimescaleMaterialization {
+        boundary: "2020-01-02T11:00:00.499999Z".into(),
+        objective: Some(objective.clone()),
+        pending: None,
+    });
+    let subject = aggregate.key().unwrap();
+    assert_eq!(aggregate.behind_objective(), Some(true));
+    aggregate.position = 2;
+    aggregate.materialization.as_mut().unwrap().boundary = "2020-01-02T11:00:00.500000Z".into();
+    assert_eq!(aggregate.behind_objective(), Some(false));
+    assert_eq!(aggregate.key().unwrap(), subject);
+    for replacement in [
+        TimescaleMaterializationObjective { max_lag_minutes: 120, ..objective.clone() },
+        TimescaleMaterializationObjective { materialization_id: 8, ..objective.clone() },
+        TimescaleMaterializationObjective { server_started_at: "2020-01-02T09:00:00Z".into(), ..objective.clone() },
+    ] {
+        aggregate.materialization.as_mut().unwrap().objective = Some(replacement);
+        assert_ne!(aggregate.key().unwrap(), subject);
+    }
+    aggregate.materialization.as_mut().unwrap().objective = Some(objective);
+    aggregate.materialized_only = false;
+    assert!(aggregate.behind_objective().is_none() && !aggregate.is_valid());
+    aggregate.materialized_only = true;
+    row.key = subject;
+    assert!(TimescaleContinuousAggregate::from_freshness_record(&source, &row).is_some());
+    let mut foreign = source.clone();
+    let SourceObservation::Jobs { metadata, .. } = &mut foreign.observation else { panic!() };
+    metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.32.0".into());
+    assert!(TimescaleContinuousAggregate::from_freshness_record(&foreign, &row).is_none());
+}

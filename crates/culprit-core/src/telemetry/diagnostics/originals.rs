@@ -403,6 +403,16 @@ pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
     scope.is_valid().then_some(scope).ok_or_else(invalid)
 }
 impl DiagnosticSignal {
+    pub(super) fn generation_bound_subject(&self) -> Option<&NativeRecordIdentity> {
+        match self {
+            Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, native_key }
+                if incident.has_generation_bound_subject() =>
+            {
+                Some(native_key)
+            }
+            _ => None,
+        }
+    }
     pub(crate) fn is_capture_point(&self) -> bool {
         self.is_task_point()
             || matches!(self, Self::OriginalObservation { condition, .. } if !condition.has_current_lifecycle())
@@ -573,7 +583,11 @@ impl DiagnosticEpisode {
             && source.observation.snapshot().is_some_and(|snapshot| {
                 snapshot.sources.iter().any(|coverage| {
                     coverage.source == *native_source
-                        && diagnostic_baseline_can_resolve(&self.scope, coverage.state, coverage.complete_scope)
+                        && (diagnostic_baseline_can_resolve(&self.scope, coverage.state, coverage.complete_scope)
+                            || self.signal.generation_bound_subject().is_some()
+                                && coverage.complete_scope
+                                && coverage.state == crate::SourceState::Collected
+                                && ObservationBounds::new(&self.last_seen_at, &snapshot.observed_from).is_some())
                         && coverage.error_code.is_none()
                         && coverage.stopped.is_none()
                 })

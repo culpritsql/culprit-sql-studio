@@ -67,6 +67,7 @@ pub fn component_version() -> culprit_core::ComponentVersion {
 }
 
 pub struct PostgresProvider {
+    freshness: jobs::FreshnessObjectives,
     connector: Connector,
     spec: ConnectionSpec,
 }
@@ -78,7 +79,11 @@ impl PostgresProvider {
         {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
-        Ok(PostgresProvider { connector: Connector::new(spec)?, spec: spec.clone() })
+        Ok(PostgresProvider {
+            freshness: jobs::FreshnessObjectives::from_connection(spec)?,
+            connector: Connector::new(spec)?,
+            spec: spec.clone(),
+        })
     }
 
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
@@ -305,7 +310,7 @@ impl Provider for PostgresProvider {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.connector.clone(), request)
+        telemetry::source(self.connector.clone(), request, &self.freshness)
     }
 
     async fn telemetry_resources(
@@ -332,7 +337,7 @@ impl Provider for PostgresProvider {
 
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
         options.require_default_workload_population()?;
-        collect::snapshot(&self.connector, &self.spec, connection, options).await
+        collect::snapshot(&self.connector, &self.spec, connection, options, &self.freshness).await
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {

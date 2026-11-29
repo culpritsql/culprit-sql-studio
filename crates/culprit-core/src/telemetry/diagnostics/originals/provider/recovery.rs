@@ -2,10 +2,15 @@
 use super::*;
 
 impl ProviderIncident {
+    /// This condition's original row key covers both the object incarnation and its configured objective.
+    pub(in crate::telemetry) fn has_generation_bound_subject(&self) -> bool {
+        matches!(self, Self::TimescaleMaterializationLate { .. })
+    }
     pub(in crate::telemetry) fn tracks_current_state(&self) -> bool {
         matches!(
             self,
             Self::ReplicationPressure { .. }
+                | Self::TimescaleMaterializationLate { .. }
                 | Self::ThreadPoolGroupStalled { .. }
                 | Self::GaleraNonPrimary
                 | Self::GaleraDisconnected
@@ -26,6 +31,11 @@ impl ProviderIncidentSource {
     ) -> bool {
         match record {
             TelemetryRecord::Operational(row) => match (self, &row.fact) {
+                (Self::TimescaleJobs, OperationalFact::TimescaleContinuousAggregate(_)) => {
+                    TimescaleContinuousAggregate::from_freshness_record(header, row)
+                        .and_then(|point| point.behind_objective())
+                        == Some(false)
+                }
                 (Self::MariaThreadPool, OperationalFact::CounterSet(_)) => {
                     MariadbThreadGroup::from_observation(header, row)
                         .is_some_and(|point| !point.stalled && point.queued == 0)

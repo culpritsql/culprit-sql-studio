@@ -21,6 +21,10 @@ pub(super) struct Discovery {
     pub window: TimescaleJobRunWindow,
 }
 impl Discovery {
+    pub fn extension_key(&self) -> Result<Option<String>> {
+        self.extension.as_ref().map(NativeIdentity::key).transpose()
+    }
+
     pub fn view(&self, kind: TimescaleJobViewKind) -> Option<&TimescaleJobViewCapability> {
         self.views.iter().find(|view| view.capability.kind == kind).map(|view| &view.capability)
     }

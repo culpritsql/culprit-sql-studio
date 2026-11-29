@@ -151,6 +151,8 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
         test_support::memory_failure_evidence(),
         test_support::galera_evidence(test_support::GaleraCase::NonPrimary),
         test_support::galera_evidence(test_support::GaleraCase::Disconnected),
+        test_support::ysql_storage_wait_evidence(),
+        test_support::jobs_evidence(test_support::JobsCase::MaterializationDeadline),
         test_support::group_replication_evidence(test_support::GroupReplicationCase::MemberError),
         test_support::group_replication_evidence(test_support::GroupReplicationCase::Unreachable),
     ]

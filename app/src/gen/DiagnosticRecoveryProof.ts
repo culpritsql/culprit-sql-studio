@@ -3,4 +3,4 @@ import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { ReplicationPressurePoint } from "./ReplicationPressurePoint";
 
-export type DiagnosticRecoveryProof = { "kind": "complete-scope", capture: DiagnosticCaptureRef, } | { "kind": "replication-gauge-returned", capture: DiagnosticCaptureRef, observed_at: string, point: ReplicationPressurePoint, } | { "kind": "focused-participant-gone", capture: DiagnosticCaptureRef, parent: DiagnosticEvidenceRef, };
+export type DiagnosticRecoveryProof = { "kind": "complete-scope", capture: DiagnosticCaptureRef, } | { "kind": "observed-healthy-subject", observation: DiagnosticEvidenceRef, capture: DiagnosticCaptureRef, observed_at: string, } | { "kind": "replication-gauge-returned", capture: DiagnosticCaptureRef, observed_at: string, point: ReplicationPressurePoint, } | { "kind": "focused-participant-gone", capture: DiagnosticCaptureRef, parent: DiagnosticEvidenceRef, };

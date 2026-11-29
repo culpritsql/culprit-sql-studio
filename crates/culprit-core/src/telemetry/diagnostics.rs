@@ -271,6 +271,11 @@ pub enum DiagnosticRecoveryProof {
     CompleteScope {
         capture: DiagnosticCaptureRef,
     },
+    ObservedHealthySubject {
+        observation: Box<DiagnosticEvidenceRef>,
+        capture: DiagnosticCaptureRef,
+        observed_at: String,
+    },
     ReplicationGaugeReturned {
         capture: DiagnosticCaptureRef,
         observed_at: String,
@@ -285,12 +290,14 @@ impl DiagnosticRecoveryProof {
     pub fn capture(&self) -> &DiagnosticCaptureRef {
         match self {
             Self::CompleteScope { capture }
+            | Self::ObservedHealthySubject { capture, .. }
             | Self::ReplicationGaugeReturned { capture, .. }
             | Self::FocusedParticipantGone { capture, .. } => capture,
         }
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
         match self {
+            Self::ObservedHealthySubject { observation, .. } => Some(observation),
             Self::ReplicationGaugeReturned { point, .. } => Some(&point.reference),
             _ => None,
         }
@@ -312,6 +319,11 @@ impl DiagnosticRecoveryProof {
             return false;
         }
         match self {
+            Self::ObservedHealthySubject { observation, observed_at, .. } => {
+                episode.signal.generation_bound_subject() == Some(&observation.native_key)
+                    && episode.original_scope_can_resolve(source)
+                    && source.observation.snapshot().is_some_and(|snapshot| &snapshot.observed_until == observed_at)
+            }
             Self::ReplicationGaugeReturned { observed_at, point, .. } => {
                 let Some(trigger) = episode.signal.replication_pressure() else { return false };
                 episode.original_scope_can_resolve(source)
@@ -323,7 +335,9 @@ impl DiagnosticRecoveryProof {
                     && trigger.gauge.accepts_identity(&point.reference.native_key)
             }
             Self::CompleteScope { .. } if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) => {
-                episode.signal.replication_pressure().is_none() && episode.original_scope_can_resolve(source)
+                episode.signal.generation_bound_subject().is_none()
+                    && episode.signal.replication_pressure().is_none()
+                    && episode.original_scope_can_resolve(source)
             }
             Self::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
@@ -382,6 +396,14 @@ impl DiagnosticRecoveryProof {
         self.capture().is_valid()
             && match self {
                 Self::CompleteScope { capture } => capture.source_scope_id == original.source_scope_id,
+                Self::ObservedHealthySubject { capture, observed_at, observation } => {
+                    capture.source_scope_id == original.source_scope_id
+                        && capture != &original.capture_ref()
+                        && observation.is_valid()
+                        && observation.capture_ref() == *capture
+                        && observation.native_key == original.native_key
+                        && canonical_time(observed_at).is_ok()
+                }
                 Self::ReplicationGaugeReturned { capture, observed_at, point } => {
                     capture.source_scope_id == original.source_scope_id
                         && canonical_time(observed_at).is_ok()
@@ -634,7 +656,17 @@ impl DiagnosticEpisode {
                             (Some(_), _) | (None, DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }) => false,
                             _ => true,
                         }
-                        && self.scope.native_epoch.is_some()
+                        && match (self.signal.generation_bound_subject(), proof) {
+                            (
+                                Some(subject),
+                                DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. },
+                            ) => {
+                                subject == &observation.native_key
+                                    && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
+                            }
+                            (Some(_), _) | (None, DiagnosticRecoveryProof::ObservedHealthySubject { .. }) => false,
+                            (None, _) => self.scope.native_epoch.is_some(),
+                        }
                         && self.scope.partition.is_qualified()
                 }
                 (DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain, None) => true,

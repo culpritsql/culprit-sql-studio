@@ -38,11 +38,12 @@ pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget
 }
 
-pub(crate) async fn capture<R: NativeRead>(
+pub(crate) async fn capture_with_objectives<R: NativeRead>(
     reader: &mut R,
     host: &str,
     port: u16,
     budget: &CollectionBudget,
+    freshness: &crate::jobs::FreshnessObjectives,
 ) -> Result<TimescaleJobsSnapshot> {
     budget.validate()?;
     let before = metadata::activity(reader, host, port).await?;
@@ -62,7 +63,11 @@ pub(crate) async fn capture<R: NativeRead>(
             &catalog,
             remaining,
             &mut observations,
-            materialization_catalog.is_some() && budget.max_queries >= MAX_JOBS_QUERIES,
+            continuous_aggregates::MaterializationRead {
+                available: materialization_catalog.is_some() && budget.max_queries >= MAX_JOBS_QUERIES,
+                objectives: freshness,
+                server_started_at: &before.started_at,
+            },
         )
         .await?,
     );
@@ -79,6 +84,7 @@ pub(crate) async fn capture<R: NativeRead>(
         for observation in &mut observations {
             if let OperationalFact::TimescaleContinuousAggregate(point) = &mut observation.fact {
                 point.materialization = None;
+                observation.key = point.key()?;
             }
         }
     }
@@ -193,5 +199,15 @@ fn exhausted(source: &str) -> StateSourceCoverage {
 }
 #[cfg(test)]
 pub(crate) mod test_support;
+#[cfg(test)]
+async fn capture<R: NativeRead>(
+    reader: &mut R,
+    host: &str,
+    port: u16,
+    budget: &CollectionBudget,
+) -> Result<TimescaleJobsSnapshot> {
+    capture_with_objectives(reader, host, port, budget, &Default::default()).await
+}
+
 #[cfg(test)]
 mod tests;

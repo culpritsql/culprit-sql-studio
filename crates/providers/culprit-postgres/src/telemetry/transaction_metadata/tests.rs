@@ -412,7 +412,7 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     assert_eq!(selected_recipes[0].id, "postgres.transaction-metadata");
     assert_eq!(selected_recipes[0].version, 2);
     assert!(matches!(selected_recipes[0].admission, RecipeAdmission::BuiltinSafety(_)));
-    let selected = super::super::source(connector, &request).unwrap();
+    let selected = super::super::source(connector, &request, &Default::default()).unwrap();
     assert_eq!(selected.query_count(), 0, "the catalog routes the same closed constructor without native work");
 }
 #[tokio::test]

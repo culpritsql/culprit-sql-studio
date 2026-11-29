@@ -15,6 +15,7 @@ pub enum JobsCase {
     Limited,
     AggregateConfiguration,
     AggregateNameMatchesCurrentJob,
+    MaterializationDeadline,
 }
 impl JobsCase {
     pub const ALL: &[Self] = &[
@@ -30,6 +31,7 @@ impl JobsCase {
         Self::Limited,
         Self::AggregateConfiguration,
         Self::AggregateNameMatchesCurrentJob,
+        Self::MaterializationDeadline,
     ];
 }
 pub fn jobs_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -66,10 +68,28 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
             rows.push(second);
         }
         JobsCase::AggregateConfiguration => rows.push(aggregate()),
+        JobsCase::MaterializationDeadline => {
+            let mut row = aggregate();
+            let OperationalFact::TimescaleContinuousAggregate(point) = &mut row.fact else { unreachable!() };
+            point.materialized_only = true;
+            point.materialization = Some(TimescaleMaterialization {
+                boundary: "2026-11-15T07:00:00Z".into(),
+                pending: None,
+                objective: Some(TimescaleMaterializationObjective {
+                    extension: metadata.extension.as_ref().unwrap().key().unwrap(),
+                    materialization_id: 2,
+                    server_started_at: "2026-10-31T12:00:00Z".into(),
+                    max_lag_minutes: 180,
+                }),
+            });
+            row.key = point.key().unwrap();
+            rows.push(row);
+        }
         JobsCase::AggregateNameMatchesCurrentJob => {
             let mut aggregate = aggregate();
             let OperationalFact::TimescaleContinuousAggregate(point) = &mut aggregate.fact else { unreachable!() };
             point.materialization = Some(TimescaleMaterialization {
+                objective: None,
                 boundary: "2026-11-15T10:00:00Z".into(),
                 pending: Some(TimescaleInvalidation {
                     from: "2026-11-14T01:00:00Z".into(),

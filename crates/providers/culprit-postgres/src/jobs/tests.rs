@@ -6,7 +6,11 @@ fn frozen(io: crate::progress::test_support::Reader) -> FrozenSource<Reader<crat
         selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
         budget: bounded_budget(&CollectionBudget::default()),
     };
-    FrozenSource::new(Reader { io, host: "fixture.invalid".into(), port: 9, verified: None }, &request).unwrap()
+    FrozenSource::new(
+        Reader { io, host: "fixture.invalid".into(), port: 9, verified: None, freshness: Default::default() },
+        &request,
+    )
+    .unwrap()
 }
 #[tokio::test]
 async fn frozen_pages_and_verification_reuse_the_original_job_read_and_close_once() {
@@ -34,8 +38,14 @@ async fn unconfirmed_close_never_publishes_positive_or_empty_job_evidence() {
             io.replies[2] = Ok(vec![]);
             io.replies[3] = Ok(vec![]);
         }
-        let (snapshot, coverage) =
-            collect_from(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await;
+        let (snapshot, coverage) = collect_from(
+            &mut io,
+            "fixture.invalid",
+            9,
+            &bounded_budget(&CollectionBudget::default()),
+            &Default::default(),
+        )
+        .await;
         assert!(snapshot.is_none());
         assert!(io.closed);
         assert!(coverage.outcomes().iter().all(|source| source.state == culprit_core::SourceState::Unavailable));
@@ -47,7 +57,8 @@ async fn source_failure_survives_shutdown_failure_without_a_success_or_reconnect
     io.unconfirmed = true;
     io.replies[2] = Err(CollectionStop::Cancelled.error());
     let (snapshot, coverage) =
-        collect_from(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await;
+        collect_from(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default()), &Default::default())
+            .await;
     assert!(snapshot.is_none());
     assert!(io.closed);
     assert_eq!(io.calls.len(), 3);

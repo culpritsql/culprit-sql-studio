@@ -8,10 +8,18 @@ use crate::{
 use culprit_core::{Coverage, Result, Snapshot, message, telemetry::*};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 
-pub(crate) async fn collect(connector: &Connector, snapshot: &mut Snapshot, scope: crate::read::ApplicationReadScope) {
+mod freshness;
+pub(crate) use freshness::FreshnessObjectives;
+
+pub(crate) async fn collect(
+    connector: &Connector,
+    snapshot: &mut Snapshot,
+    scope: crate::read::ApplicationReadScope,
+    freshness: &FreshnessObjectives,
+) {
     let budget = native::jobs::bounded_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone()).under_scope(scope);
-    let (captured, coverage) = collect_from(&mut reader, &connector.host, connector.port, &budget).await;
+    let (captured, coverage) = collect_from(&mut reader, &connector.host, connector.port, &budget, freshness).await;
     snapshot.operations.jobs = captured
         .map(|snapshot| Box::new(JobsSnapshot::Timescale { snapshot: Box::new(snapshot), read_complete: true }));
     coverage.append_to(snapshot);
@@ -21,8 +29,9 @@ async fn collect_from<R: NativeRead>(
     host: &str,
     port: u16,
     budget: &CollectionBudget,
+    freshness: &FreshnessObjectives,
 ) -> (Option<TimescaleJobsSnapshot>, Coverage) {
-    let result = native::jobs::capture(reader, host, port, budget).await;
+    let result = native::jobs::capture_with_objectives(reader, host, port, budget, freshness).await;
     let shutdown = reader.close().await;
     let mut coverage = Coverage::default();
     let captured = match result {
@@ -62,8 +71,13 @@ struct Reader<R = ReadSession> {
     host: String,
     port: u16,
     verified: Option<CollectionDescription>,
+    freshness: FreshnessObjectives,
 }
-pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(crate) fn source(
+    connector: Connector,
+    request: &CollectionRequest,
+    freshness: FreshnessObjectives,
+) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs }) {
@@ -76,13 +90,21 @@ pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Resul
         port: connector.port,
         io: ReadSession::new(connector, request.budget.clone()),
         verified: None,
+        freshness,
     };
     Ok(Box::new(FrozenSource::new(reader, &request)?))
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let captured = native::jobs::capture(&mut self.io, &self.host, self.port, &request.budget).await?;
+        let captured = native::jobs::capture_with_objectives(
+            &mut self.io,
+            &self.host,
+            self.port,
+            &request.budget,
+            &self.freshness,
+        )
+        .await?;
         let description = CollectionDescription {
             target: captured.context.target,
             partition: captured.context.partition,

@@ -22,6 +22,10 @@ impl TimescaleRelationLabel {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct TimescaleMaterialization {
+    /// Present only for a qualified view explicitly monitored by the operator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub objective: Option<TimescaleMaterializationObjective>,
     pub boundary: String,
     pub pending: Option<TimescaleInvalidation>,
 }
@@ -47,16 +51,17 @@ impl TimescaleMaterialization {
             // An open-ended range can cover future buckets that have never been materialized.
             _ => None,
         };
-        Ok(Self { boundary: time(watermark)?, pending })
+        Ok(Self { boundary: time(watermark)?, pending, objective: None })
     }
     fn is_valid(&self) -> bool {
         let Ok(boundary) = DateTime::parse_from_rfc3339(&self.boundary) else { return false };
-        self.pending.as_ref().is_none_or(|range| {
-            DateTime::parse_from_rfc3339(&range.from)
-                .ok()
-                .zip(DateTime::parse_from_rfc3339(&range.through).ok())
-                .is_some_and(|(from, through)| from <= through && through < boundary)
-        })
+        self.objective.as_ref().is_none_or(TimescaleMaterializationObjective::is_valid)
+            && self.pending.as_ref().is_none_or(|range| {
+                DateTime::parse_from_rfc3339(&range.from)
+                    .ok()
+                    .zip(DateTime::parse_from_rfc3339(&range.through).ok())
+                    .is_some_and(|(from, through)| from <= through && through < boundary)
+            })
     }
 }
 
@@ -84,6 +89,7 @@ impl TimescaleContinuousAggregate {
             && self.position <= MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS
             && canonical_time(&self.observed_at).is_ok()
             && self.materialization.as_ref().is_none_or(TimescaleMaterialization::is_valid)
+            && (self.objective().is_none() || self.behind_objective().is_some())
             && self.view.is_valid()
             && self.source_hypertable.is_valid()
             && self.materialization_hypertable.is_valid()
@@ -92,6 +98,11 @@ impl TimescaleContinuousAggregate {
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(invalid());
+        }
+        if let Some(objective) = self.objective() {
+            return serde_json::to_vec(&(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, &self.view, objective))
+                .map(|bytes| digest(&bytes))
+                .map_err(|_| invalid());
         }
         serde_json::to_vec(&(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, self.position, &self.view))
             .map(|bytes| digest(&bytes))

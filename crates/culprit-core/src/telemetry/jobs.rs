@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod points;
 pub use points::*;
+mod freshness;
+pub use freshness::*;
 mod continuous_aggregates;
 pub use continuous_aggregates::*;
 mod agent;
@@ -189,6 +191,9 @@ impl TimescaleJobsMetadata {
             OperationalFact::TimescaleContinuousAggregate(point) => {
                 row.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
                     && self.available(TimescaleJobViewKind::ContinuousAggregates)
+                    && point.objective().is_none_or(|objective| {
+                        self.extension.as_ref().and_then(|ext| ext.key().ok()).as_ref() == Some(&objective.extension)
+                    })
                     && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
             }
             _ => false,

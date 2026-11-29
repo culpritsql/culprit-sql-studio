@@ -288,3 +288,40 @@ fn history(
     assert!(source.partition_is_consistent());
     (source, rows)
 }
+
+pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let node = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let reading = YsqlStorageWaitEvidence {
+        request: YsqlStorageRequest {
+            node: node.into(),
+            database_oid: 16384,
+            query_id: "-42".into(),
+            request_id: "12345678-1111-2222-3333-444444444444".into(),
+            operation: YsqlStorageOperation::Write,
+        },
+        samples: ["2020-01-01T11:59:21Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
+        transaction_conflict: true,
+    };
+    let row = reading.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
+    let source = CollectionDescription {
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::Engine::Yugabyte,
+            "app",
+            "route.invalid",
+            5433,
+            None,
+        )
+        .into(),
+        partition: SourcePartition::Target,
+        source: format!("ysql-operational-{node}"),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::observed(YSQL_ASH_SOURCE.into(), 1, false)],
+        }),
+    };
+    (source, vec![TelemetryRecord::Operational(row)])
+}

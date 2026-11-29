@@ -64,6 +64,10 @@ pub enum ProviderIncident {
         reason: TerminationReason,
         ended_at: String,
     },
+    TimescaleMaterializationLate {
+        view: TimescaleRelationLabel,
+        max_lag_minutes: u32,
+    },
     TimescaleJobFailed {
         job: String,
         started_at: String,
@@ -136,7 +140,9 @@ impl ProviderIncident {
                 ProviderIncidentSource::YsqlOperational
             }
             Self::GaleraNonPrimary | Self::GaleraDisconnected => ProviderIncidentSource::GaleraComponent,
-            Self::TimescaleJobFailed { .. } => ProviderIncidentSource::TimescaleJobs,
+            Self::TimescaleMaterializationLate { .. } | Self::TimescaleJobFailed { .. } => {
+                ProviderIncidentSource::TimescaleJobs
+            }
             Self::AgentJobFailed { .. } => ProviderIncidentSource::AgentJobs,
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
                 ProviderIncidentSource::GroupMembership
@@ -165,6 +171,7 @@ impl ProviderIncident {
             Self::YsqlStorageWait { request } => request.is_valid(),
             Self::TserverMemoryLimit { node } => crate::engines::ysql_node_member(node).is_some(),
             Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
+            Self::TimescaleMaterializationLate { view, max_lag_minutes } => view.is_valid() && *max_lag_minutes > 0,
             Self::TimescaleJobFailed { job, started_at, finished_at, sql_state, extension, native_run_id } => {
                 positive(job).is_some()
                     && ObservationBounds::new(started_at, finished_at).is_some()
@@ -205,6 +212,7 @@ impl ProviderIncident {
                 Self::YsqlTermination { .. } => "yb_terminated_queries",
                 Self::TserverMemoryLimit { .. } => "yb_servers_metrics",
                 Self::GaleraNonPrimary | Self::GaleraDisconnected => MARIADB_GALERA_SOURCE,
+                Self::TimescaleMaterializationLate { .. } => TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
                 Self::TimescaleJobFailed { .. } => TIMESCALE_JOB_RUNS_SOURCE,
                 Self::AgentJobFailed { .. } => MSSQL_AGENT_HISTORY_SOURCE,
                 Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MYSQL_GROUP_MEMBERS_SOURCE,
@@ -239,6 +247,16 @@ impl ProviderIncident {
                 ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
                 OperationalFact::CounterSet(point),
             ) => Self::postgres_event(family, header, row, point)?,
+            (ProviderIncidentSource::TimescaleJobs, OperationalFact::TimescaleContinuousAggregate(_)) => {
+                let point = TimescaleContinuousAggregate::from_freshness_record(header, row)?;
+                if !point.behind_objective()? {
+                    return None;
+                }
+                Self::TimescaleMaterializationLate {
+                    view: point.view.clone(),
+                    max_lag_minutes: point.objective()?.max_lag_minutes,
+                }
+            }
             (ProviderIncidentSource::TimescaleJobs, OperationalFact::TimescaleJobRun(run)) => {
                 let SourceObservation::Jobs { metadata, snapshot } = &header.observation else { return None };
                 if !metadata.accepts(snapshot, row)

@@ -1,5 +1,5 @@
 LEFT JOIN LATERAL (
-    SELECT w.watermark, dirty.lowest_modified_value, dirty.greatest_modified_value
+    SELECT g.mat_hypertable_id, w.watermark, dirty.lowest_modified_value, dirty.greatest_modified_value
     FROM _timescaledb_catalog.continuous_agg g
     JOIN _timescaledb_catalog.continuous_aggs_watermark w ON w.mat_hypertable_id = g.mat_hypertable_id
     LEFT JOIN LATERAL (

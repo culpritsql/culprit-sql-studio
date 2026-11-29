@@ -1,12 +1,18 @@
 //! Read bounded aggregate configuration and qualified materialization metadata.
 use super::*;
 
+pub(super) struct MaterializationRead<'a> {
+    pub available: bool,
+    pub objectives: &'a crate::jobs::FreshnessObjectives,
+    pub server_started_at: &'a str,
+}
+
 pub(super) async fn read<R: QueryRead>(
     reader: &mut R,
     catalog: &Discovery,
     limit: u32,
     output: &mut Vec<OperationalObservation>,
-    with_materialization: bool,
+    materialization: MaterializationRead<'_>,
 ) -> Result<StateSourceCoverage> {
     let Some(view) = catalog.available(TimescaleJobViewKind::ContinuousAggregates) else {
         return Ok(
@@ -18,17 +24,17 @@ pub(super) async fn read<R: QueryRead>(
     }
     let config_sql = sql(view, limit + 1);
     let max_rows = limit as usize + 1;
-    let query = if with_materialization {
+    let query = if materialization.available {
         let join = include_str!("continuous_aggregates/materialization.sql");
         format!(
-            "SELECT cfg.*,frontier.watermark::text,frontier.lowest_modified_value::text,frontier.greatest_modified_value::text \
+            "SELECT cfg.*,frontier.mat_hypertable_id::text,frontier.watermark::text,frontier.lowest_modified_value::text,frontier.greatest_modified_value::text \
              FROM ({config_sql}) cfg {join} ORDER BY cfg.view_schema,cfg.view_name"
         )
     } else {
         config_sql.clone()
     };
     let result = match reader.query(&query, max_rows).await {
-        Err(error) if with_materialization && missing_catalog(&error) => reader.query(&config_sql, max_rows).await,
+        Err(error) if materialization.available && missing_catalog(&error) => reader.query(&config_sql, max_rows).await,
         result => result,
     };
     let mut rows = match result {
@@ -44,11 +50,24 @@ pub(super) async fn read<R: QueryRead>(
     };
     let truncated = rows.len() > limit as usize;
     rows.truncate(limit as usize);
+    let extension = catalog.extension_key()?;
     let points = rows
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            let point = decode(row, index as u32 + 1)?;
+            let mut point = decode(row, index as u32 + 1)?;
+            if point.materialized_only
+                && let Some(state) = point.materialization.as_mut()
+                && let Some(minutes) = materialization.objectives.for_view(&point.view)
+                && let Some(extension) = &extension
+            {
+                state.objective = Some(TimescaleMaterializationObjective {
+                    max_lag_minutes: minutes,
+                    extension: extension.clone(),
+                    server_started_at: materialization.server_started_at.into(),
+                    materialization_id: text(row, "mat_hypertable_id")?.parse().map_err(|_| invalid())?,
+                });
+            }
             Ok(OperationalObservation {
                 source: TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
                 key: point.key()?,

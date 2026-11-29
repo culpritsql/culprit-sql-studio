@@ -102,3 +102,14 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
         assert_eq!(answer.mechanism.unwrap().contains("2026-11-14T01:59:59Z"), matches_target);
     }
 }
+
+#[tokio::test]
+async fn a_materialization_deadline_replays_the_measured_boundary_and_objective_without_a_source_read() {
+    let (source, records) = jobs_evidence(JobsCase::MaterializationDeadline);
+    let report = archived_explanation(source, records).await;
+    let mechanism = report.mechanism.unwrap();
+    assert!(mechanism.contains("public.hourly readings"));
+    assert!(mechanism.contains("2026-11-15T07:00:00Z"));
+    assert!(mechanism.contains("180-minute"));
+    assert!(report.culprits.is_empty());
+}

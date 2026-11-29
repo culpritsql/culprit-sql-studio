@@ -75,7 +75,7 @@ impl SqlExecutor {
     pub fn with_connector(spec: &ConnectionSpec, connector: Connector) -> Self {
         let mut wire = spec.clone();
         wire.engine = Some(Engine::Postgres);
-        Self { inner: crate::PostgresProvider { connector, spec: wire } }
+        Self { inner: crate::PostgresProvider { freshness: Default::default(), connector, spec: wire } }
     }
 
     /// YSQL's distributed storage has no PostgreSQL heap pages. Do not enrich it with the heap-based catalog reader;

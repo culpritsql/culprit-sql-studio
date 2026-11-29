@@ -92,6 +92,10 @@ pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
 };
 
 impl EngineSpec for Postgres {
+    fn connection_option(&self, normalized: &str) -> Option<&'static str> {
+        (normalized == "culpritaggregatefreshness").then_some(crate::telemetry::TIMESCALE_FRESHNESS_OPTION)
+    }
+
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(EDITOR_CATALOG)
     }

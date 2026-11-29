@@ -63,6 +63,22 @@ When the role can read the extension’s materialization catalogs, Health also s
 
 A failed refresh policy links the range for its current, schema-qualified view when the same capture contains both original records. Studio and warehouse replay show the catalog observation time separately from the failed run.
 
+### Monitor a materialization deadline
+
+Set the PostgreSQL connection option `culprit_aggregate_freshness` to a JSON list of schema-qualified materialized-only views. This example requires the hourly readings rollup to cover time through at least two hours before the database observation.
+
+```json
+[{"schema":"public","view":"hourly_readings","max_lag_minutes":120}]
+```
+
+Pass it as a URL-encoded query parameter when saving the connection.
+
+```sh
+culprit conn add metrics --url 'postgres://reader@timescale.example.com/metrics?culprit_aggregate_freshness=%5B%7B%22schema%22%3A%22public%22%2C%22view%22%3A%22hourly_readings%22%2C%22max_lag_minutes%22%3A120%7D%5D'
+```
+
+Schedule the jobs collection for that connection. Each missed deadline opens an incident with the measured boundary and the database observation time. A later capture can verify recovery for the same view, materialization ID, extension installation, PostgreSQL process and configured deadline. Health shows the objective with the job evidence. Real-time views, missing watermarks and unsupported time axes leave the deadline unevaluated. Historical buckets can still have outstanding changes below a current watermark. [TimescaleDB watermark semantics](https://www.tigerdata.com/docs/build/tips-and-tricks/troubleshoot-continuous-aggregates)
+
 ## Schema and indexes
 
 Culprit queries `timescaledb_information.hypertables`, `dimensions` and `chunks`, together with `approximate_row_count()`, `hypertable_detailed_size()`, `chunks_detailed_size()` and `hypertable_index_size()` in the extension's schema:

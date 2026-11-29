@@ -9,12 +9,26 @@ impl ProviderIncident {
     }
 
     pub fn original_detail(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<String> {
-        let (Self::YsqlStorageWait { request }, TelemetryRecord::Operational(row)) = (self, record) else {
-            return None;
-        };
-        let evidence = YsqlStorageWaitEvidence::from_original(source, row)?;
-        (&evidence.request == request.as_ref()).then(|| evidence.explanation())
+        let TelemetryRecord::Operational(row) = record else { return None };
+        match self {
+            Self::YsqlStorageWait { request } => {
+                let evidence = YsqlStorageWaitEvidence::from_original(source, row)?;
+                (&evidence.request == request.as_ref()).then(|| evidence.explanation())
+            }
+            Self::TimescaleMaterializationLate { view, max_lag_minutes } => {
+                let point = TimescaleContinuousAggregate::from_freshness_record(source, row)?;
+                if &point.view != view
+                    || point.objective()?.max_lag_minutes != *max_lag_minutes
+                    || !point.behind_objective()?
+                {
+                    return None;
+                }
+                point.freshness_description()
+            }
+            _ => None,
+        }
     }
+
     pub fn title(&self) -> String {
         match self {
             Self::ThreadPoolGroupStalled { group } => {
@@ -44,6 +58,12 @@ impl ProviderIncident {
             Self::GaleraDisconnected => crate::t!("incident.native.galera.disconnected"),
             Self::GroupMemberUnreachable { member } => crate::t!("incident.native.group.unreachable", member = member),
             Self::AgentJobFailed { job, run } => crate::t!("incident.native.agent.failure", job = job, run = run),
+            Self::TimescaleMaterializationLate { view, max_lag_minutes } => crate::t!(
+                "incident.timescale.freshness.title",
+                schema = &view.schema,
+                view = &view.name,
+                minutes = crate::format::digits(max_lag_minutes.to_string())
+            ),
             Self::TimescaleJobFailed { job, finished_at, sql_state, .. } => match sql_state {
                 Some(code) => {
                     crate::t!("incident.native.timescale.failure_code", job = job, at = finished_at, code = code)
@@ -84,6 +104,7 @@ impl ProviderIncident {
             Self::GaleraNonPrimary | Self::GaleraDisconnected => crate::t!("incident.native.galera.next"),
             Self::GroupMemberUnreachable { .. } => crate::t!("incident.native.group.reachability"),
             Self::AgentJobFailed { .. } => crate::t!("incident.native.agent.next"),
+            Self::TimescaleMaterializationLate { .. } => crate::t!("incident.timescale.freshness.action"),
             Self::TimescaleJobFailed { .. } => crate::t!("incident.native.timescale.next"),
             Self::GroupMemberError { .. } => crate::t!("incident.native.group.next"),
         }
@@ -116,6 +137,7 @@ impl ProviderIncident {
                 crate::t!("incident.native.group.verify")
             }
             Self::GaleraNonPrimary | Self::GaleraDisconnected => crate::t!("incident.native.galera.verify"),
+            Self::TimescaleMaterializationLate { .. } => crate::t!("incident.timescale.freshness.verify"),
             Self::AgentJobFailed { .. } | Self::TimescaleJobFailed { .. } => crate::t!("incident.native.job.verify"),
             Self::YsqlStorageWait { .. } => crate::t!("incident.ysql.storage.verify"),
             Self::TserverMemoryLimit { .. } => crate::t!("incident.native.tserver.verify"),

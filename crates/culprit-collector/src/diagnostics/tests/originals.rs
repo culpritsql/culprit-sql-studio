@@ -712,22 +712,9 @@ mod thread_pool;
 
 #[test]
 fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conflict_evidence() {
-    let node = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    let source = ysql_source(node, YSQL_ASH_SOURCE);
-    let request = YsqlStorageRequest {
-        node: node.into(),
-        database_oid: 16384,
-        query_id: "-42".into(),
-        request_id: "12345678-1111-2222-3333-444444444444".into(),
-        operation: YsqlStorageOperation::Write,
-    };
-    let evidence = YsqlStorageWaitEvidence {
-        request,
-        samples: ["2020-01-01T11:59:21Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
-        transaction_conflict: true,
-    };
-    let row = evidence.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
-    let rows = [TelemetryRecord::Operational(row.clone())];
+    let (source, rows) = culprit_evidence::analytical::test_support::ysql_storage_wait_evidence();
+    let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
+    let evidence = YsqlStorageWaitEvidence::from_original(&source, row).unwrap();
     let first = observe(&source, &rows, None, "ysql-storage");
     let [episode] = &first.checkpoint.episodes[..] else { panic!("expected an incident for the request") };
     let DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } =
@@ -765,5 +752,56 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
         }
         invalid.key = point.key().unwrap();
         assert!(YsqlStorageWaitEvidence::from_original(&source, &invalid).is_none(), "{change}");
+    }
+}
+
+#[test]
+fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline() {
+    use culprit_evidence::analytical::test_support::{JobsCase, jobs_evidence};
+    let sample = |second: u32, boundary: &str, mat_id: u32, minutes: u32| {
+        let (mut source, mut rows) = jobs_evidence(JobsCase::AggregateConfiguration);
+        let SourceObservation::Jobs { snapshot, metadata } = &mut source.observation else { panic!() };
+        snapshot.observed_from = format!("2020-01-01T12:00:{second:02}Z");
+        snapshot.observed_until = format!("2020-01-01T12:00:{:02}Z", second + 1);
+        metadata.run_window.from = "2019-12-31T12:00:00Z".into();
+        metadata.run_window.until = snapshot.observed_from.clone();
+        let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { panic!() };
+        let OperationalFact::TimescaleContinuousAggregate(point) = &mut row.fact else { panic!() };
+        point.observed_at = snapshot.observed_from.clone();
+        point.materialized_only = true;
+        point.materialization = Some(TimescaleMaterialization {
+            boundary: boundary.into(),
+            pending: None,
+            objective: Some(TimescaleMaterializationObjective {
+                extension: metadata.extension.as_ref().unwrap().key().unwrap(),
+                materialization_id: mat_id,
+                server_started_at: "2019-12-30T00:00:00Z".into(),
+                max_lag_minutes: minutes,
+            }),
+        });
+        row.key = point.key().unwrap();
+        (source, rows)
+    };
+    let (source, rows) = sample(0, "2020-01-01T10:59:59Z", 7, 60);
+    let opened = observe(&source, &rows, None, "aggregate-deadline");
+    let [episode] = &opened.checkpoint.episodes[..] else { panic!("expected a single late aggregate") };
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
+    for (mat, minutes, expected) in [(8, 60, false), (7, 120, false), (7, 60, true)] {
+        let (later, rows) = sample(10, "2020-01-01T11:00:10Z", mat, minutes);
+        let update = observe(&later, &rows, Some(&opened.checkpoint), "aggregate-followup");
+        let resolved = update
+            .revisions
+            .iter()
+            .map(|revision| &revision.episode)
+            .find(|current| current.id == episode.id && current.lifecycle == DiagnosticLifecycle::Resolved);
+        assert_eq!(resolved.is_some(), expected);
+        if let Some(resolved) = resolved {
+            let proof = resolved.recovery.as_ref().unwrap();
+            assert_eq!(proof.observation().unwrap().native_key, rows[0].native_identity());
+            assert!(proof.matches_source(resolved, &later, proof.capture()));
+            let mut unverified = resolved.clone();
+            unverified.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: proof.capture().clone() });
+            assert!(!unverified.is_valid());
+        }
     }
 }

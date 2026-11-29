@@ -72,9 +72,14 @@ impl Route {
             _ => Err(unsupported()),
         }
     }
-    fn open(self, connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    fn open(
+        self,
+        connector: Connector,
+        request: &CollectionRequest,
+        freshness: &crate::jobs::FreshnessObjectives,
+    ) -> Result<Box<dyn TelemetrySource>> {
         match self {
-            Self::Jobs => crate::jobs::source(connector, request),
+            Self::Jobs => crate::jobs::source(connector, request, freshness.clone()),
             Self::Activity => activity::source(connector, request),
             Self::TransactionMetadata => transaction_metadata::source(connector, request),
             Self::ReadableSecondaryRecovery => readable_secondary_recovery::source(connector, request),
@@ -162,7 +167,7 @@ const REGISTRATIONS: &[Registration] = &[
     },
     Registration {
         id: "postgres.timescale-jobs",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         subject: RecipeSubject::Database,
         route: Route::Jobs,
@@ -252,7 +257,11 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity) -> Vec<Telemetr
         .collect()
 }
 
-pub(crate) fn open(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(crate) fn open(
+    connector: Connector,
+    request: &CollectionRequest,
+    freshness: &crate::jobs::FreshnessObjectives,
+) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     if matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine != culprit_core::Engine::Postgres)
     {
@@ -262,7 +271,7 @@ pub(crate) fn open(connector: Connector, request: &CollectionRequest) -> Result<
         REGISTRATIONS.iter().find(|registration| registration.accepts(request)).ok_or_else(unsupported)?;
     let bounded = registration.bounded_request(request);
     bounded.budget.validate()?;
-    registration.route.open(connector, &bounded)
+    registration.route.open(connector, &bounded, freshness)
 }
 
 fn unsupported() -> Error {

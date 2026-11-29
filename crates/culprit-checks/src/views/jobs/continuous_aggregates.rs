@@ -30,6 +30,9 @@ pub(super) fn entry(row: &OperationalObservation, point: &TimescaleContinuousAgg
             culprit_core::key!("view.jobs.continuous_aggregates.boundary"),
             &materialization.boundary,
         ));
+        if let Some(freshness) = point.freshness_description() {
+            metrics.push(Metric::said_text(culprit_core::key!("view.jobs.continuous_aggregates.objective"), freshness));
+        }
         if let Some(range) = &materialization.pending {
             metrics.push(Metric::said_text(
                 culprit_core::key!("view.jobs.continuous_aggregates.pending"),
