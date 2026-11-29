@@ -26,6 +26,23 @@ async fn native_subscription_apply_failure() {
     assert!(count("apply_error_count") >= 1);
     assert_eq!(count("confl_insert_exists"), count("apply_error_count"));
     assert_eq!(count("sync_error_count"), 0);
+    let before_errors = count("apply_error_count");
+    let before = evidence(&captured);
+    repeat_owned_apply_failure(&connection, before_errors).await;
+    let later = capture(&connection, request.clone(), &CollectionCancellation::default()).await;
+    let after = evidence(&later);
+    let intervals =
+        after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap()).unwrap();
+    let [interval] = intervals.as_slice() else { panic!("expected the repeated native apply failure") };
+    assert_eq!(interval.error, PostgresReplicationError::Apply);
+    assert_eq!(interval.subject, "orders_sub");
+    let total =
+        subscription(&later).counters.iter().find(|c| c.key == "apply_error_count").unwrap().value.integer().unwrap();
+    assert_eq!(interval.increase(), Some(total - before_errors));
+    assert_eq!(
+        (&interval.before.reference.capture, &interval.after.reference.capture),
+        (&captured.manifest.capture, &later.manifest.capture)
+    );
     let restricted = ConnectionSpec {
         user: Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap()),
         password: Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap()),
@@ -33,8 +50,16 @@ async fn native_subscription_apply_failure() {
     };
     let restricted_capture = capture(&restricted, request, &CollectionCancellation::default()).await;
     let restricted_set = subscription(&restricted_capture);
-    assert_eq!(restricted_set.counters, set.counters);
+    assert_eq!(restricted_set.counters, subscription(&later).counters);
     assert!(!restricted_set.properties.contains_key("counter_member"));
+    assert!(
+        evidence(&restricted_capture)
+            .postgres_error_frame()
+            .unwrap()
+            .changes_since(after.postgres_error_frame().unwrap())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 fn subscription(captured: &Captured) -> &NativeCounterSet {
@@ -49,4 +74,31 @@ fn subscription(captured: &Captured) -> &NativeCounterSet {
             .then_some(set)
         })
         .unwrap()
+}
+
+fn evidence(captured: &Captured) -> DiagnosticOriginalEvidence {
+    let references = (0..captured.records.len()).map(|i| captured.reference(i)).collect::<Vec<_>>();
+    let rows = references
+        .iter()
+        .zip(&captured.records)
+        .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
+        .collect::<Vec<_>>();
+    DiagnosticOriginalEvidence::new(captured.source(), &references[0].capture_ref(), &rows).unwrap()
+}
+
+// The fixture owns both the publication and this disabled subscription. Replaying its pending insert
+// makes PostgreSQL produce another real failure between independently sealed collector reads.
+async fn repeat_owned_apply_failure(spec: &ConnectionSpec, baseline: u64) {
+    use crate::connect::{Connector, INTERACTIVE};
+    let client = Connector::new(spec).unwrap().connect(INTERACTIVE).await.unwrap();
+    client.batch_execute("/* culprit */ ALTER SUBSCRIPTION orders_sub ENABLE").await.unwrap();
+    let outcome=tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let row=client.query_one("/* culprit */ SELECT apply_error_count FROM pg_catalog.pg_stat_subscription_stats WHERE subname='orders_sub'", &[]).await?;
+            if row.get::<_,i64>(0) > i64::try_from(baseline).unwrap() { return Ok::<(),tokio_postgres::Error>(()); }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }).await;
+    client.batch_execute("/* culprit */ ALTER SUBSCRIPTION orders_sub DISABLE").await.unwrap();
+    outcome.expect("the subscriber retried the pending insert within the fixture deadline").unwrap();
 }
