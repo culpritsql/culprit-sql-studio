@@ -22,7 +22,7 @@ pub struct DiagnosticOriginalEvidence {
     cleared_boundary_source: Option<String>,
     healthy_subjects: std::collections::HashSet<NativeRecordIdentity>,
     pressure: Option<ReplicationPressureFrame>,
-    postgres_errors: Option<PostgresErrorFrame>,
+    counter_history: Option<CounterIncidentFrame>,
     groups: BTreeMap<String, OriginalGroup>,
     conditions: BTreeMap<String, DiagnosticOriginalCondition>,
 }
@@ -97,7 +97,7 @@ impl DiagnosticOriginalEvidence {
                 .flatten(),
             healthy_subjects,
             pressure: ReplicationPressureFrame::from_verified(source, rows)?,
-            postgres_errors: PostgresErrorFrame::from_verified(source, rows)?,
+            counter_history: CounterIncidentFrame::from_verified(source, rows)?,
             groups,
             conditions,
         })
@@ -136,31 +136,34 @@ impl DiagnosticOriginalEvidence {
         Ok(self)
     }
 
-    pub fn with_postgres_error_history(mut self, before: Option<&PostgresErrorFrame>) -> Result<Self> {
-        if let Some((current, before)) = self.postgres_errors.as_ref().zip(before) {
-            for interval in current.changes_since(before)? {
-                let reference = interval.after.reference.clone();
-                let signal = DiagnosticSignal::OriginalObservation {
-                    native_key: reference.native_key.clone(),
-                    condition: DiagnosticOriginalCondition::Provider {
-                        incident: ProviderIncident::PostgresReplicationErrors { interval: Box::new(interval) },
-                    },
-                };
+    pub fn with_counter_history(mut self, before: Option<&CounterIncidentFrame>) -> Result<Self> {
+        if let Some((current, before)) = self.counter_history.as_ref().zip(before) {
+            for incident in current.changes_since(before)? {
+                let condition = DiagnosticOriginalCondition::Provider { incident };
+                let reference = condition.counter_interval().ok_or_else(invalid)?.after().clone();
+                let signal =
+                    DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
                 self.groups.insert(signal.key()?, OriginalGroup { signal, references: vec![reference] });
             }
         }
         Ok(self)
     }
     pub fn postgres_error_frame(&self) -> Option<&PostgresErrorFrame> {
-        self.postgres_errors.as_ref()
+        match self.counter_history.as_ref()? {
+            CounterIncidentFrame::Postgres(frame) => Some(frame),
+            _ => None,
+        }
+    }
+    pub fn counter_frame(&self) -> Option<&CounterIncidentFrame> {
+        self.counter_history.as_ref()
     }
     pub fn replication_frame(&self) -> Option<&ReplicationPressureFrame> {
         self.pressure.as_ref()
     }
 
     pub fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool> {
-        if let Some(interval) = episode.signal.postgres_error_interval() {
-            return Ok(interval.after.reference == episode.first
+        if let Some(interval) = episode.signal.counter_interval() {
+            return Ok(interval.after() == &episode.first
                 && self.groups.get(&episode.signal.key()?).is_some_and(|group| group.signal == episode.signal));
         }
         if let Some(trigger) = episode.signal.replication_pressure() {
@@ -175,7 +178,7 @@ impl DiagnosticOriginalEvidence {
         let scope = DiagnosticScope::from_source(&self.source)?;
         self.groups
             .values()
-            .filter(|group| group.signal.is_capture_point() && group.signal.postgres_error_interval().is_none())
+            .filter(|group| group.signal.is_capture_point() && group.signal.counter_interval().is_none())
             .map(|group| scope.original_group_key(&group.signal))
             .collect()
     }
@@ -186,12 +189,12 @@ impl DiagnosticOriginalEvidence {
         let Some(DiagnosticReport::OriginalObservation { observation, peers }) = &episode.report else {
             return false;
         };
-        if let Some(interval) = episode.signal.postgres_error_interval() {
+        if let Some(interval) = episode.signal.counter_interval() {
             return episode.is_valid()
                 && peers.is_empty()
-                && observation == &interval.after.reference
+                && observation == interval.after()
                 && DiagnosticScope::from_source(&self.source).is_ok_and(|scope| scope == episode.scope)
-                && self.postgres_errors.as_ref().is_some_and(|frame| frame.contains_after(interval));
+                && self.counter_history.as_ref().is_some_and(|frame| frame.contains_after(interval));
         }
         if let Some(trigger) = episode.signal.replication_pressure() {
             return episode.is_valid()

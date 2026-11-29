@@ -18,7 +18,14 @@ async fn scan_and_retained_collection_share_one_exact_native_decoder_without_per
         row("Connection_errors_select", Value::UInt(9_007_199_254_740_993)),
         row("Threads_connected", Value::UInt(1)),
     ];
-    let expected = rows.iter().map(|row| Kind::Status.decode(row, "irrelevant-database").unwrap()).collect::<Vec<_>>();
+    let expected = rows
+        .iter()
+        .map(|row| {
+            crate::native::operational::Kind::Status
+                .decode(row, "irrelevant-database", crate::connect::Flavor::Mysql)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
     let mut reader = Read::with(vec![Ok(rows)]).with_query_budget(1, 0);
     let actual = read(&mut reader).await.unwrap();
     assert_eq!(actual.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>(), expected);

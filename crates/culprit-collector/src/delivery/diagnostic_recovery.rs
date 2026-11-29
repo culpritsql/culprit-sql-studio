@@ -557,12 +557,11 @@ async fn authenticate_report_participants(
         if let Some(trigger) = episode.signal.replication_pressure() {
             replication_pressure::authenticate_opening(store, manifest, trigger, originals).await?;
         }
-        if let Some(interval) = episode.signal.postgres_error_interval() {
-            let earlier = original_participant_id(store, manifest, &interval.before.reference, originals).await?;
-            let later = original_participant_id(store, manifest, &interval.after.reference, originals).await?;
-            let frame = |key: &str| {
-                originals.get(key).and_then(DiagnosticOriginalEvidence::postgres_error_frame).ok_or_else(invalid)
-            };
+        if let Some(interval) = episode.signal.counter_interval() {
+            let earlier = original_participant_id(store, manifest, interval.before(), originals).await?;
+            let later = original_participant_id(store, manifest, interval.after(), originals).await?;
+            let frame =
+                |key: &str| originals.get(key).and_then(DiagnosticOriginalEvidence::counter_frame).ok_or_else(invalid);
             if !frame(&later)?.authenticates(frame(&earlier)?, interval)? {
                 return Err(invalid());
             }

@@ -206,11 +206,7 @@ fn member_projection(connection: &ConnectionContext, purpose: IdentityPurpose) -
     if !purpose.captures_owner(connection) {
         return "NULL";
     }
-    match connection.flavor {
-        Flavor::Mysql => "@@GLOBAL.server_uuid",
-        Flavor::Mariadb if super::local_context::has_mariadb_uid(&connection.version) => "@@GLOBAL.server_uid",
-        Flavor::Mariadb => "NULL",
-    }
+    super::instance::member_expression(connection.flavor, &connection.version)
 }
 
 /// Native connection/database identity and its own UTC clock, without inventing unqueried visibility facts.

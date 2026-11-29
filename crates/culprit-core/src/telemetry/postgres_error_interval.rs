@@ -65,26 +65,17 @@ pub struct PostgresErrorInterval {
 
 impl PostgresErrorInterval {
     pub fn increase(&self) -> Option<u64> {
-        let bounds = ObservationBounds::new(&self.before.observed_at, &self.after.observed_at)?;
-        if !bounds.has_positive_duration()
-            || !bounds.duration_at_most(std::time::Duration::from_secs(60 * MAX_REPLICATION_COMPARISON_MINUTES as u64))
-            || ObservationBounds::new(&self.reset_at, &self.before.observed_at).is_none()
-            || !valid_digest(&self.member)
+        if !valid_digest(&self.member)
             || !valid_key(&self.subject)
-            || self.before.reference.source_scope_id != self.after.reference.source_scope_id
-            || self.before.reference.capture == self.after.reference.capture
-            || self.before.reference.native_key != self.after.reference.native_key
-            || !matches!(&self.after.reference.native_key, NativeRecordIdentity::Operational {source,..} if source == self.error.native_source())
-            || ![&self.before, &self.after].iter().all(|p| {
-                p.reference.is_valid()
-                    && exact_counter(&p.value)
-                    && p.subscription_conflicts.values().all(|v| exact_counter(v))
-                    && (self.error == PostgresReplicationError::Apply || p.subscription_conflicts.is_empty())
+            || ObservationBounds::new(&self.reset_at, &self.before.observed_at).is_none()
+            || [&self.before, &self.after].iter().any(|p| {
+                !p.subscription_conflicts.values().all(|v| exact_counter(v))
+                    || self.error != PostgresReplicationError::Apply && !p.subscription_conflicts.is_empty()
             })
         {
             return None;
         }
-        self.after.value.parse::<u64>().ok()?.checked_sub(self.before.value.parse().ok()?).filter(|delta| *delta > 0)
+        self.after.endpoint().increase_from(&self.before.endpoint(), self.error.native_source())
     }
 }
 
@@ -122,8 +113,18 @@ impl PostgresErrorInterval {
                 until = &self.after.observed_at
             ),
             PostgresReplicationError::Recovery { .. } => {
-                crate::t!("incident.pg_recovery.verify", from = &self.before.observed_at, until = &self.after.observed_at)
+                crate::t!(
+                    "incident.pg_recovery.verify",
+                    from = &self.before.observed_at,
+                    until = &self.after.observed_at
+                )
             }
         }
+    }
+}
+
+impl PostgresErrorReading {
+    fn endpoint(&self) -> counter_history::CounterEndpoint<'_> {
+        counter_history::CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: &self.value }
     }
 }

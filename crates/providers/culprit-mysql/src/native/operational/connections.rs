@@ -1,14 +1,11 @@
 //! One bounded SHOW read reuses the retained operational decoder; unavailable variables are never invented.
-use super::{Kind, STATUS};
+use super::{STATUS, status_observation};
 use crate::{
     native::invalid,
     read::QueryRead,
     vars::{self, VariableSet},
 };
-use culprit_core::{
-    Result,
-    telemetry::{OperationalObservation, TelemetryRecord},
-};
+use culprit_core::{Result, telemetry::OperationalObservation};
 use std::collections::BTreeSet;
 
 /// Global instance counters, independent of Performance Schema consumers. FLUSH STATUS can reset these
@@ -27,10 +24,7 @@ pub(crate) async fn read(reader: &mut impl QueryRead) -> Result<Vec<OperationalO
             {
                 return Err(invalid());
             }
-            let TelemetryRecord::Operational(observation) = Kind::Status.decode(row, "")? else {
-                return Err(invalid());
-            };
-            Ok(observation)
+            status_observation(row)
         })
         .collect()
 }

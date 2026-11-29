@@ -110,6 +110,17 @@ pub enum DiagnosticOriginalCondition {
     },
 }
 impl DiagnosticOriginalCondition {
+    pub fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
+        match self {
+            Self::Provider { incident: ProviderIncident::PostgresReplicationErrors { interval } } => {
+                Some(CounterIncidentInterval::Postgres(interval))
+            }
+            Self::Provider { incident: ProviderIncident::InnodbWaits { interval } } => {
+                Some(CounterIncidentInterval::Innodb(interval))
+            }
+            _ => None,
+        }
+    }
     pub fn postgres_error_interval(&self) -> Option<&PostgresErrorInterval> {
         match self {
             Self::Provider { incident: ProviderIncident::PostgresReplicationErrors { interval } } => Some(interval),
@@ -432,7 +443,7 @@ impl DiagnosticEpisode {
         }
         match &self.signal {
             DiagnosticSignal::OriginalObservation { condition, .. }
-                if self.signal.is_capture_point() && condition.postgres_error_interval().is_none() =>
+                if self.signal.is_capture_point() && condition.counter_interval().is_none() =>
             {
                 self.scope.original_group_key(&self.signal).map(Some)
             }
@@ -443,8 +454,8 @@ impl DiagnosticEpisode {
         let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal else {
             return true;
         };
-        if let Some(interval) = condition.postgres_error_interval()
-            && (self.first != interval.after.reference || self.latest != self.first || self.peak.is_some())
+        if let Some(interval) = condition.counter_interval()
+            && (&self.first != interval.after() || self.latest != self.first || self.peak.is_some())
         {
             return false;
         }
@@ -525,7 +536,7 @@ impl DiagnosticEpisode {
         condition.accepts_identity(&row.native_identity())
             && (condition.groups_originals() || native_key == &row.native_identity())
             && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.key().ok() == self.scope.key().ok())
-            && if let Some(interval) = condition.postgres_error_interval() {
+            && if let Some(interval) = condition.counter_interval() {
                 interval.matches_after(source, row)
             } else {
                 match condition.replication_pressure() {

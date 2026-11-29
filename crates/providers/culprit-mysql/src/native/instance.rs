@@ -126,6 +126,14 @@ fn valid_uuid(uuid: &str) -> bool {
         })
 }
 
+pub(crate) fn member_expression(flavor: Flavor, version: &str) -> &'static str {
+    match flavor {
+        Flavor::Mysql => "@@GLOBAL.server_uuid",
+        Flavor::Mariadb if super::local_context::has_mariadb_uid(version) => "@@GLOBAL.server_uid",
+        Flavor::Mariadb => "NULL",
+    }
+}
+
 /// The existing native identifier availability policy, shared by discovery and local ownership.
 pub(crate) fn configuration_query(flavor: Flavor, version: &str) -> Option<&'static str> {
     match flavor {

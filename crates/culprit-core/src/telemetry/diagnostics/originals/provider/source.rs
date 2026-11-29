@@ -9,6 +9,7 @@ pub enum ProviderIncidentSource {
     PostgresArchiver,
     PostgresSlots,
     MysqlChannels,
+    MysqlOperational,
     AvailabilityGroups,
     YsqlOperational,
     GaleraComponent,
@@ -29,6 +30,7 @@ impl ProviderIncidentSource {
             }
             SourceObservation::Snapshot(_) if snapshot.dataset == SnapshotDataset::Operational => {
                 match source.source.as_str() {
+                    "mysql-global-status" => Self::MysqlOperational,
                     "postgres-operational-state" => Self::PostgresDatabase,
                     "postgres-instance-state" => Self::PostgresArchiver,
                     name if name.starts_with("ysql-operational-") => Self::YsqlOperational,
@@ -79,6 +81,7 @@ impl ProviderIncidentSource {
         let database_target = |engine| database(engine) && *partition == SourcePartition::Target;
         match self {
             Self::PostgresSequences => source == "postgres-sequences" && database_target(Engine::Postgres),
+            Self::MysqlOperational => source == "mysql-global-status" && database_target(Engine::Mysql),
             Self::MysqlAllocators => source == "mysql-information_schema.tables" && database_target(Engine::Mysql),
             Self::PostgresSlots => source == "postgres-replication" && database_on_instance(Engine::Postgres),
             Self::MysqlChannels => source == "mysql-replication-channels" && database_on_instance(Engine::Mysql),
@@ -105,7 +108,7 @@ impl ProviderIncidentSource {
             Self::PostgresSlots | Self::MysqlChannels | Self::AgentJobs | Self::PostgresArchiver => {
                 MeasurementScope::Server
             }
-            Self::GaleraComponent | Self::GroupMembership => MeasurementScope::Server,
+            Self::MysqlOperational | Self::GaleraComponent | Self::GroupMembership => MeasurementScope::Server,
         }
     }
     pub(in crate::telemetry::diagnostics::originals) fn fits_scope(self, scope: &DiagnosticScope) -> bool {

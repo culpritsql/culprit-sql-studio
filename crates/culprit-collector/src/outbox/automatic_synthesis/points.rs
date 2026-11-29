@@ -2,7 +2,7 @@
 use super::*;
 use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
-mod postgres_errors;
+mod counter_history;
 mod replication;
 mod selection;
 
@@ -218,8 +218,8 @@ pub(in crate::outbox) fn pin_diagnostic_history(
     from: &str,
     until: &str,
 ) -> Result<()> {
-    if postgres_error_history_source(source) {
-        return postgres_errors::pin_and_retain(tx, capture, source, from, until);
+    if counter_history_source(source) {
+        return counter_history::pin_and_retain(tx, capture, source, from, until);
     }
     let Some(context) = replication_trend_context(source) else { return Ok(()) };
     let selection = replication::select(tx, source, capture, &context)?;

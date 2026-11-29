@@ -8,6 +8,7 @@ impl ProviderIncident {
             Self::ArchiveFailure { at, wal } => crate::t!("incident.native.archive", at = at, wal = wal),
             Self::Replication { problem } => problem.title(),
             Self::ReplicationPressure { trigger } => trigger.title(),
+            Self::InnodbWaits { interval } => interval.title(),
             Self::PostgresReplicationErrors { interval } => interval.title(),
             Self::TserverMemoryLimit { node } => crate::t!("incident.native.tserver.limit", node = node),
             Self::YsqlTermination { node, reason, ended_at } => match reason {
@@ -39,6 +40,7 @@ impl ProviderIncident {
             }
             Self::ChecksumFailure { .. } => crate::t!("incident.native.checksum.next"),
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.next"),
+            Self::InnodbWaits { interval } => interval.wait.guidance(),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::Replication { problem } => problem.guidance(),
             Self::ReplicationPressure { trigger } => trigger.gauge.verification().render(),
@@ -74,6 +76,7 @@ impl ProviderIncident {
             }
             Self::ChecksumFailure { .. } => crate::t!("incident.native.checksum.verify"),
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.verify"),
+            Self::InnodbWaits { .. } => crate::t!("incident.innodb.wait.verify"),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
                 crate::t!("incident.native.group.verify")

@@ -72,7 +72,9 @@ impl Recipe {
             Self::Catalog(kind) => {
                 Ok(kind.query(meta.connection.flavor, &meta.connection.version, budget.max_snapshot_rows as usize + 1))
             }
-            Self::Operational(kind) => Ok(kind.query(meta.connection.flavor, budget.max_snapshot_rows as usize + 1)),
+            Self::Operational(kind) => {
+                Ok(kind.query(meta.connection.flavor, &meta.connection.version, budget.max_snapshot_rows as usize + 1))
+            }
             Self::Statements | Self::Definitions => layout.ok_or_else(native::invalid)?.query(
                 matches!(self, Self::Definitions),
                 budget.max_snapshot_rows as usize + 1,
@@ -91,7 +93,7 @@ impl Recipe {
         match self {
             Self::Catalog(kind) => kind.decode(row, &meta.connection.database_name),
             Self::Replication => native::replication::decode(row),
-            Self::Operational(kind) => kind.decode(row, &meta.connection.database_name),
+            Self::Operational(kind) => kind.decode(row, &meta.connection.database_name, meta.connection.flavor),
             Self::Statements => {
                 let sample = native::statements::counters(
                     row,

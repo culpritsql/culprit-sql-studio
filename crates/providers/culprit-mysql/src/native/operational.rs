@@ -5,6 +5,7 @@ use culprit_core::{MeasurementScope, ResetMarker, telemetry::*};
 use std::collections::BTreeMap;
 
 pub(crate) mod connections;
+mod innodb;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Kind {
@@ -36,17 +37,10 @@ impl Kind {
     pub(crate) fn database_scoped(self) -> bool {
         matches!(self, Self::Tables)
     }
-    pub(crate) fn query(self, flavor: Flavor, limit: usize) -> String {
+    pub(crate) fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
         match self {
             Self::Status => VariableSet::Status.query(&STATUS.iter().map(|spec| spec.name).collect::<Vec<_>>()),
-            Self::InnoDb => {
-                let enabled = if flavor == Flavor::Mariadb { "ENABLED=1" } else { "STATUS='enabled'" };
-                format!(
-                    "SELECT NAME AS name, COUNT AS value, TYPE AS native_type, CAST({enabled} AS CHAR) AS enabled
-                    FROM information_schema.INNODB_METRICS WHERE NAME IN
-                    ('lock_deadlocks','lock_timeouts','trx_rseg_history_len','log_waits') LIMIT {limit}"
-                )
-            }
+            Self::InnoDb => innodb::query(flavor, version, limit),
             Self::Waits => format!("{WAITS_QUERY} LIMIT {limit}"),
             Self::Files => format!("{FILES_QUERY} LIMIT {limit}"),
             Self::Tables => format!(
@@ -64,41 +58,13 @@ impl Kind {
             ),
         }
     }
-    pub(crate) fn decode(self, row: &Rec, database: &str) -> Result<TelemetryRecord> {
+    pub(crate) fn decode(self, row: &Rec, database: &str, flavor: Flavor) -> Result<TelemetryRecord> {
         let scope = if self.database_scoped() { MeasurementScope::Database } else { MeasurementScope::Server };
         let mut properties = BTreeMap::new();
         let mut counters = vec![];
         let id = match self {
-            Self::Status => {
-                let name = text(row, "variable_name")?;
-                let spec = STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(&name)).ok_or_else(invalid)?;
-                if let Some(value) = row.unsigned("value")? {
-                    counters.push(counter(spec.name, value, spec.unit, spec.nature, self.source(), scope));
-                }
-                name
-            }
-            Self::InnoDb => {
-                let name = text(row, "name")?;
-                let enabled = text(row, "enabled")?;
-                if !matches!(enabled.as_str(), "0" | "1") {
-                    return Err(invalid());
-                }
-                properties.insert("enabled".into(), enabled.clone());
-                properties.insert("native_type".into(), text(row, "native_type")?);
-                if enabled == "1" {
-                    let nature =
-                        if name == "trx_rseg_history_len" { CounterNature::Gauge } else { CounterNature::Cumulative };
-                    counters.push(counter(
-                        &name,
-                        integer(row, "value")?,
-                        CounterUnit::Count,
-                        nature,
-                        self.source(),
-                        scope,
-                    ));
-                }
-                name
-            }
+            Self::Status => return status_observation(row).map(TelemetryRecord::Operational),
+            Self::InnoDb => return innodb::observation(row, flavor).map(TelemetryRecord::Operational),
             Self::Waits => {
                 let event = text(row, "event")?;
                 let timed = row.native_text("timed")?;
@@ -187,18 +153,40 @@ impl Kind {
         if self.database_scoped() {
             identity = identity.qualified("schema", database);
         }
-        let set =
-            NativeCounterSet { ratios: Vec::new(), ratio_gaps: Vec::new(), identity, scope, counters, properties };
-        if !set.is_valid() {
-            return Err(invalid());
-        }
-        Ok(TelemetryRecord::Operational(OperationalObservation {
-            source: self.source().into(),
-            key: set.key()?,
-            fact: OperationalFact::CounterSet(Box::new(set)),
-        }))
+        observation(self, identity, scope, counters, properties).map(TelemetryRecord::Operational)
     }
 }
+
+fn status_observation(row: &Rec) -> Result<OperationalObservation> {
+    let name = text(row, "variable_name")?;
+    let spec = STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(&name)).ok_or_else(invalid)?;
+    let scope = MeasurementScope::Server;
+    let counters = row
+        .unsigned("value")?
+        .map(|value| counter(spec.name, value, spec.unit, spec.nature, Kind::Status.source(), scope))
+        .into_iter()
+        .collect();
+    observation(Kind::Status, NativeIdentity::new(name), scope, counters, BTreeMap::new())
+}
+
+fn observation(
+    kind: Kind,
+    identity: NativeIdentity,
+    scope: MeasurementScope,
+    counters: Vec<NativeCounterSample>,
+    properties: BTreeMap<String, String>,
+) -> Result<OperationalObservation> {
+    let set = NativeCounterSet { ratios: Vec::new(), ratio_gaps: Vec::new(), identity, scope, counters, properties };
+    if !set.is_valid() {
+        return Err(invalid());
+    }
+    Ok(OperationalObservation {
+        source: kind.source().into(),
+        key: set.key()?,
+        fact: OperationalFact::CounterSet(Box::new(set)),
+    })
+}
+
 fn counter(
     name: &str,
     value: u64,

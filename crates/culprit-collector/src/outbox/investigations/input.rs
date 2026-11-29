@@ -192,14 +192,14 @@ impl Files {
             .collect()
     }
 
-    fn postgres_error_predecessor(&mut self, parent: &DiagnosticCaptureRef) -> Result<Option<PostgresErrorFrame>> {
+    fn counter_history_predecessor(&mut self, parent: &DiagnosticCaptureRef) -> Result<Option<CounterIncidentFrame>> {
         self.pinned_predecessors(parent, 1)?
             .into_iter()
             .next()
             .map(|original| {
                 let evidence =
                     DiagnosticOriginalEvidence::new(&original.source, &original.parent, &original.original_rows())?;
-                evidence.postgres_error_frame().cloned().ok_or_else(integrity)
+                evidence.counter_frame().cloned().ok_or_else(integrity)
             })
             .transpose()
     }
@@ -283,8 +283,8 @@ impl Files {
         Ok(DiagnosticInput {
             original_history,
             historical_episodes: vec![],
-            postgres_error_predecessor: if postgres_error_history_source(&source) {
-                self.postgres_error_predecessor(&parent)?
+            counter_history_predecessor: if counter_history_source(&source) {
+                self.counter_history_predecessor(&parent)?
             } else {
                 None
             },

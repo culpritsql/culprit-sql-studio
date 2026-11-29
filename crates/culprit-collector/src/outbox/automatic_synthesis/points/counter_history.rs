@@ -8,10 +8,12 @@ pub(super) fn pin_and_retain(
     from: &str,
     until: &str,
 ) -> Result<()> {
-    let scope = crate::synthesis::synthesis_metadata_key(&("postgres-error-history-v1", &parent.source_scope_id))?;
+    let family =
+        if postgres_error_history_source(source) { "postgres-error-history-v1" } else { "native-counter-history-v1" };
+    let scope = crate::synthesis::synthesis_metadata_key(&(family, &parent.source_scope_id))?;
     let candidates = heads::select(tx, &scope)?;
     for hint in &candidates {
-        if !postgres_error_history_source(&hint.source)
+        if !counter_history_source(&hint.source)
             || hint.capture.source_scope_id != parent.source_scope_id
             || hint.source.source != source.source
             || hint.source.partition != source.partition
@@ -26,7 +28,7 @@ pub(super) fn pin_and_retain(
         .enumerate()
         .filter(|(_, hint)| hint.capture != *parent)
         .map(|(index, hint)| (index, &hint.source));
-    if let Some(index) = postgres_error_predecessor(source, headers)? {
+    if let Some(index) = counter_history_predecessor(source, headers)? {
         tx.execute(
             "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
             rusqlite::params![
