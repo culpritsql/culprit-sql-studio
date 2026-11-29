@@ -372,7 +372,14 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
 async fn original_source_reports_and_the_complete_cleanup_negative_use_the_existing_archive_authentication_and_recovery_owner()
  {
     use crate::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
-    for case in [Case::Memory, Case::Cleanup] {
+    let (mut cleanup_source, cleanup_records) = diagnostic_original_evidence(Case::CleanupEmpty);
+    source_at(&mut cleanup_source, 2);
+    for (initial, recovered) in [
+        (diagnostic_original_evidence(Case::Memory), None),
+        (diagnostic_original_evidence(Case::Cleanup), Some((cleanup_source, cleanup_records))),
+        replication::channel_lifecycle(),
+        replication::archiver_event(),
+    ] {
         let archive = tempfile::tempdir().unwrap();
         let contract = Contract::new(
             "pipeline".into(),
@@ -385,7 +392,7 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
         let owner = store.acquire().await.unwrap();
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
         harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
-        let (source, records) = diagnostic_original_evidence(case);
+        let (source, records) = initial;
         let native = harness.capture(Frame { source, records }).await;
         assert_eq!(harness.work(1).await, 1);
         super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &native).await;
@@ -400,9 +407,8 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
             .unwrap()
             .capture;
         super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &derived).await;
-        if case == Case::Cleanup {
-            let (mut source, records) = diagnostic_original_evidence(Case::CleanupEmpty);
-            source_at(&mut source, 2);
+        let expected_calls = if recovered.is_some() { [2; 4] } else { [1; 4] };
+        if let Some((source, records)) = recovered {
             let cleared = harness.capture(Frame { source, records }).await;
             assert_eq!(harness.work(1).await, 1);
             super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &cleared).await;
@@ -416,7 +422,6 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
         let restored =
             crate::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0]).await.unwrap();
         assert_eq!(restored.checkpoint(), &harness.checkpoint().await);
-        let expected_calls = if case == Case::Cleanup { [2, 2, 2, 2] } else { [1, 1, 1, 1] };
         assert_eq!(harness.calls.counts(), expected_calls);
         assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
     }
@@ -575,3 +580,126 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
 }
 
 mod history_reconciliation;
+mod replication;
+
+#[test]
+fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_node() {
+    let node = "0123456789abcdef0123456789abcdef";
+    let ended = "2020-01-01T11:59:59Z";
+    let reason = culprit_core::TerminationReason::TempFileLimit;
+    let source = ysql_source(node, "yb_terminated_queries");
+    let row_for = |emitter: &str, reason: culprit_core::TerminationReason| {
+        let id = serde_json::to_string(&("537", emitter, None::<String>, ended, reason)).unwrap();
+        let point = NativeCounterSet {
+            identity: NativeIdentity::new(id).qualified("node", node).qualified("database_oid", "16384"),
+            scope: culprit_core::MeasurementScope::Node,
+            counters: vec![],
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: [
+                ("ended-at".into(), ended.into()),
+                ("observation-kind".into(), "retained-record".into()),
+                ("query-id".into(), "537".into()),
+                ("reason".into(), serde_json::to_value(reason).unwrap().as_str().unwrap().into()),
+            ]
+            .into(),
+        };
+        TelemetryRecord::Operational(OperationalObservation {
+            key: point.key().unwrap(),
+            source: "yb_terminated_queries".into(),
+            fact: OperationalFact::CounterSet(Box::new(point)),
+        })
+    };
+    for reason in [reason, culprit_core::TerminationReason::Sigkill, culprit_core::TerminationReason::Sigsegv] {
+        let rows = [row_for(node, reason)];
+        let update = observe(&source, &rows, None, "ysql-retained");
+        assert_eq!(update.revisions.len(), 1);
+        let episode = &update.revisions[0].episode;
+        assert!(episode.original_observation_matches(&source, &rows[0]));
+        assert_eq!(episode.scope.measurement_scope, culprit_core::MeasurementScope::Node);
+        assert!(episode.recovery.is_none());
+        assert!(update.focuses.is_empty());
+        let mut later = source.clone();
+        source_at(&mut later, 2);
+        let repeat = observe(&later, &rows, Some(&update.checkpoint), "ysql-replay");
+        assert_eq!(repeat.revisions[0].episode.id, episode.id);
+    }
+    for record in [row_for("different", reason), row_for(node, culprit_core::TerminationReason::Other)] {
+        assert!(observe(&source, &[record], None, "ysql-quiet").revisions.is_empty());
+    }
+}
+
+fn ysql_source(node: &str, input: &str) -> CollectionDescription {
+    CollectionDescription {
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::Engine::Yugabyte,
+            "app",
+            "route.invalid",
+            5433,
+            None,
+        )
+        .into(),
+        partition: SourcePartition::Target,
+        source: format!("ysql-operational-{node}"),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::observed(input.into(), 1, false)],
+        }),
+    }
+}
+
+#[test]
+fn tserver_limit_requires_the_same_node_clock_and_numeric_root_tracker_limit() {
+    use culprit_core::MeasurementScope::Node;
+    let node = "0123456789abcdef0123456789abcdef";
+    let source = ysql_source(node, "yb_servers_metrics");
+    for (owner, used, limit, at, expected) in [
+        (node, 99, 100, "2020-01-01T12:00:01Z", false),
+        (node, 100, 100, "2020-01-01T12:00:01Z", true),
+        (node, 110, 100, "2020-01-01T12:00:01Z", true),
+        (node, 110, 0, "2020-01-01T12:00:01Z", false),
+        ("0123456789abcdef0123456789abcdea", 110, 100, "2020-01-01T12:00:01Z", true),
+        ("different", 110, 100, "2020-01-01T12:00:01Z", false),
+        (node, 110, 100, "2020-01-01T12:00:10Z", false),
+    ] {
+        let sample = NativeCounterSet {
+            identity: NativeIdentity::new(owner).qualified("node", owner),
+            scope: Node,
+            counters: vec![
+                NativeCounterSample::gauge(
+                    "tserver-root-tracked-bytes",
+                    used,
+                    CounterUnit::Bytes,
+                    Node,
+                    "yb_servers_metrics",
+                    "tracked",
+                ),
+                NativeCounterSample::gauge(
+                    "tserver-root-hard-limit",
+                    limit,
+                    CounterUnit::Bytes,
+                    Node,
+                    "yb_servers_metrics",
+                    "hard_limit",
+                ),
+            ],
+            properties: [
+                ("shared-host", "true"),
+                ("available", "true"),
+                ("observed-from", "2020-01-01T12:00:00Z"),
+                ("observed-until", at),
+            ]
+            .map(|(k, v)| (k.into(), v.into()))
+            .into(),
+            ratios: vec![],
+            ratio_gaps: vec![],
+        };
+        let row =
+            TelemetryRecord::Operational(OperationalObservation::from_counters("yb_servers_metrics", sample).unwrap());
+        assert_eq!(!observe(&source, &[row], None, "tserver-point").revisions.is_empty(), expected);
+    }
+}

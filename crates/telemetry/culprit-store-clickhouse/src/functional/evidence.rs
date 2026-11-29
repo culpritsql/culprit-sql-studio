@@ -149,6 +149,10 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
         test_support::retention_coverage_only_evidence(vec![CleanupHorizon::Data, CleanupHorizon::Catalog]),
         test_support::retention_coverage_only_evidence(vec![]),
         test_support::memory_failure_evidence(),
+        test_support::galera_evidence(test_support::GaleraCase::NonPrimary),
+        test_support::galera_evidence(test_support::GaleraCase::Disconnected),
+        test_support::group_replication_evidence(test_support::GroupReplicationCase::MemberError),
+        test_support::group_replication_evidence(test_support::GroupReplicationCase::Unreachable),
     ]
     .into_iter()
     .chain(test_support::native_failure_evidence_cases())
@@ -158,6 +162,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     .chain(test_support::task_space_evidence_cases())
     .chain(test_support::statement_work_evidence_cases())
     .chain(test_support::runtime_distribution_evidence_cases())
+    .chain(std::iter::once(test_support::clickhouse_archive_capture()))
     .enumerate()
     {
         let scenario = Scenario::new(

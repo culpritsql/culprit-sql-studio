@@ -11,7 +11,7 @@ PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND even
 WHERE event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
     AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart')
     AND is_initial_query = 1 AND databases = [currentDatabase()]
-    AND NOT startsWith(query, '/* culprit */')
+    AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
 ),
 families AS (
     WITH type = 'QueryFinish' AS successful,

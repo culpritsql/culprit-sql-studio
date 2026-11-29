@@ -22,8 +22,13 @@ impl SourceObservation {
 fn execution_is_valid(dataset: SnapshotDataset, from: &str, execution: &NativeReadContext) -> bool {
     matches!(
         dataset,
-        SnapshotDataset::Settings | SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions
-    ) && execution.has_qualified_local_owner()
+        SnapshotDataset::Settings
+            | SnapshotDataset::StatementCounters
+            | SnapshotDataset::StatementDefinitions
+            | SnapshotDataset::Replication
+    ) && (dataset != SnapshotDataset::Replication
+        || matches!(execution.target.engine(), crate::Engine::Mysql | crate::Engine::Postgres))
+        && execution.has_qualified_local_owner()
         && execution.target.database().is_some()
         && execution.database_writable.is_some()
         && matches!(&execution.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
@@ -75,7 +80,7 @@ pub(super) fn source_is_consistent(source: &CollectionDescription) -> Option<boo
                 source.partition == SourcePartition::Target
             }
         }
-        SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions => {
+        SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions | SnapshotDataset::Replication => {
             source.partition == execution.partition
         }
         _ => false,

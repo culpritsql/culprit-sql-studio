@@ -20,6 +20,7 @@ pub const LIVE: Source =
     Source { name: "system.processes", reads: key!("provider.clickhouse.live"), delivers: &[Capability::Sessions] };
 pub const VIEW_EVENTS: Source = source("system.query_views_log");
 pub const WORKER_EXECUTIONS: Source = source("system.query_log.workers");
+pub const EXECUTION_PRESSURE: Source = source(culprit_core::telemetry::CLICKHOUSE_PRESSURE_SOURCE);
 pub const DISTRIBUTED_REGRESSIONS: Source = source("system.query_log.distributed-regressions");
 pub const FAILURES: Source = source("system.query_log.exceptions");
 pub const PARTS: Source = source("system.parts");
@@ -49,6 +50,7 @@ pub const ALL: &[Source] = &[
     VIEW_EVENTS,
     WORKER_EXECUTIONS,
     DISTRIBUTED_REGRESSIONS,
+    EXECUTION_PRESSURE,
     FAILURES,
     PARTS,
     MERGES,

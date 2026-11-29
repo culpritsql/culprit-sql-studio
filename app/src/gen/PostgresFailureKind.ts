@@ -3,4 +3,4 @@
 /**
  * The condition reported by SQLSTATE. A native error condition does not identify the memory/resource consumer.
  */
-export type PostgresFailureKind = "allocation-failure" | "deadlock" | "query-canceled" | "insufficient-resources" | "disk-full" | "too-many-connections" | "configuration-limit" | "program-limit" | "lock-not-available" | "admin-shutdown" | "crash-shutdown" | "cannot-connect-now" | "database-dropped" | "idle-session-timeout" | "idle-transaction-timeout" | "transaction-timeout" | "unclassified";
+export type PostgresFailureKind = "sequence-limit" | "serialization-failure" | "data-corrupted" | "index-corrupted" | "allocation-failure" | "deadlock" | "query-canceled" | "insufficient-resources" | "disk-full" | "too-many-connections" | "configuration-limit" | "program-limit" | "lock-not-available" | "admin-shutdown" | "crash-shutdown" | "cannot-connect-now" | "database-dropped" | "idle-session-timeout" | "idle-transaction-timeout" | "transaction-timeout" | "unclassified";

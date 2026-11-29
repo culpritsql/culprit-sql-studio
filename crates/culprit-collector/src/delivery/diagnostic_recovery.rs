@@ -332,7 +332,9 @@ pub(super) async fn validate_staged(
             return Err(invalid());
         }
         let intent = native_intent(capture)?;
-        if matches!(capture.source.target, CollectionTarget::Shared(_)) {
+        if matches!(capture.source.target, CollectionTarget::Shared(_))
+            && !matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
+        {
             let recovered = load_diagnostic_input(store, &capture.range_id).await?;
             if recovered.range().manifest_digest() != capture.digest()? {
                 return Err(invalid());

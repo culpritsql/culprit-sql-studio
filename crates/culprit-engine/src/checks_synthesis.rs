@@ -15,6 +15,7 @@ mod finding_rows;
 mod job_executions;
 mod operational;
 mod output_budget;
+mod replication_trends;
 mod settings;
 mod statement_counters;
 use output_budget::OutputBudget;
@@ -23,7 +24,7 @@ mod incidents;
 mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
-pub(crate) const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-20");
+pub(crate) const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-22");
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_checks::Pipeline>,
@@ -119,6 +120,7 @@ impl ChecksSynthesizer {
         };
         let changes = changes::ComparisonPlan::select(primary, originals)?;
         let job_executions = job_executions::JobExecutionPlan::select(primary)?;
+        let replication = replication_trends::ReplicationComparison::select(originals)?;
         let catalog_issues = standalone_catalog.as_ref().map_or(catalogs.issues(), |c| c.issues.as_slice());
         for &issue in catalog_issues.iter().chain(&changes.issues) {
             if !description.context_issues.contains(&issue) {
@@ -132,6 +134,10 @@ impl ChecksSynthesizer {
         }
         if let Some(evaluation) = changes.evaluation() {
             description.change_evaluations.push(evaluation);
+            description.output_coverage.changes = DerivedOutputCoverage::Evaluated;
+        }
+        if let Some(comparison) = &replication {
+            description.change_evaluations.push(comparison.evaluation()?);
             description.output_coverage.changes = DerivedOutputCoverage::Evaluated;
         }
         if let Some(plan) = &job_executions {
@@ -180,6 +186,9 @@ impl ChecksSynthesizer {
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
         output.changes = changes.project(&description, &self.pipeline, &mut budget)?;
+        if let Some(comparison) = replication {
+            output.changes.extend(comparison.project(&description, &mut budget)?);
+        }
         if let Some(plan) = job_executions {
             output.changes.extend(plan.project(&description, &mut budget)?);
         }

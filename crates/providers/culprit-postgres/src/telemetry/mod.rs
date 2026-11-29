@@ -338,7 +338,17 @@ struct PostgresSnapshotReader<R = ReadSession> {
     generation: Option<u64>,
     profile: Option<culprit_read::SourceProfileGuard>,
 }
+// Opening and closing identity checks around the ordinary four-statement snapshot.
+const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
+
 impl<R: SnapshotIo> PostgresSnapshotReader<R> {
+    async fn snapshot_metadata(&mut self) -> Result<Metadata> {
+        if matches!(self.recipe, Recipe::Replication) {
+            metadata::activity(&mut self.io, &self.host, self.port).await
+        } else {
+            metadata::read(&mut self.io, &self.host, self.port).await
+        }
+    }
     fn verify_profile_native(&self, profile: &culprit_read::SourceProfileGuard, metadata: &Metadata) -> Result<()> {
         if metadata.version / 10_000 != 18 {
             return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
@@ -375,7 +385,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
     async fn describe(&mut self, request: &CollectionRequest) -> Result<CollectionDescription> {
         self.check_profile()?;
         let opening = self.io.connection_generation();
-        let meta = metadata::read(&mut self.io, &self.host, self.port).await?;
+        let meta = self.snapshot_metadata().await?;
         let acquisition = if let Some(profile) = &self.profile {
             self.verify_profile_native(profile, &meta)?;
             let generation = self
@@ -393,9 +403,11 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
             self.check_profile()?;
             profile.bind_native(&owner.read_context()?, self.io.connection_generation())?;
             Some(owner)
-        } else if matches!(self.recipe, Recipe::Statements | Recipe::Definitions)
-            && request.budget.max_queries >= 6
-            && native::statements::validate_guarded_counters(&meta, statement_profile::MAX_NATIVE_ENTRIES).is_ok()
+        } else if request.budget.max_queries >= OWNER_BRACKETED_SNAPSHOT_QUERIES
+            && (matches!(self.recipe, Recipe::Replication)
+                || matches!(self.recipe, Recipe::Statements | Recipe::Definitions)
+                    && native::statements::validate_guarded_counters(&meta, statement_profile::MAX_NATIVE_ENTRIES)
+                        .is_ok())
         {
             let generation = self.io.connection_generation().filter(|generation| *generation > 0);
             if let (Some(original), Some(current)) = (opening, generation)
@@ -438,7 +450,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
         }
         let execution = acquisition.as_ref().map(native::local_context::Context::read_context).transpose()?;
         let description = CollectionDescription {
-            partition: if matches!(self.recipe, Recipe::Statements | Recipe::Definitions) {
+            partition: if matches!(self.recipe, Recipe::Statements | Recipe::Definitions | Recipe::Replication) {
                 execution.as_ref().map_or(SourcePartition::Target, |execution| execution.partition.clone())
             } else if let Some(owner) = &instance {
                 SourcePartition::InstanceLocal { member: Some(owner.clone()), epoch: Some(meta.activity_epoch()) }
@@ -523,7 +535,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
     }
     async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
         self.check_profile()?;
-        let after = metadata::read(&mut self.io, &self.host, self.port).await?;
+        let after = self.snapshot_metadata().await?;
         let before = self.metadata.as_ref().ok_or_else(native::invalid)?;
         let same_metadata = if matches!(self.recipe, Recipe::Replication) {
             before.same_replication_source(&after)

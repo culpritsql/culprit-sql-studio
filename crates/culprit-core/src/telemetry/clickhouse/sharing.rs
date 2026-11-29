@@ -17,6 +17,10 @@ impl ClickHouseObservation {
                 mask(&mut row.disk, opaque);
                 &mut row.node
             }
+            Self::ExecutionPressure(row) => {
+                mask(&mut row.request.query_id, opaque);
+                &mut row.request.node
+            }
             Self::DistributedRegression(row) => {
                 mask(&mut row.example.0, opaque);
                 &mut row.node

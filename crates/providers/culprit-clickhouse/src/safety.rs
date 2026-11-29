@@ -35,6 +35,8 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             queries::VIEW_EVENTS,
             queries::WORKER_EXECUTIONS,
             queries::DISTRIBUTED_REGRESSIONS,
+            queries::EXECUTION_PRESSURE,
+            include_str!("../../../culprit-core/src/telemetry/clickhouse/execution_pressure.rs"),
             queries::FAILURES,
             queries::ACTIVE_PARTS,
             queries::MERGES,

@@ -21,6 +21,8 @@ fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     matches!(
         dataset,
         SnapshotDataset::Operational
+            | SnapshotDataset::GroupReplication
+            | SnapshotDataset::Galera
             | SnapshotDataset::DatabasePerformanceCounters
             | SnapshotDataset::Cleanup
             | SnapshotDataset::Replication
@@ -45,6 +47,9 @@ fn family(source: &CollectionDescription) -> Result<String> {
     crate::synthesis::synthesis_metadata_key(&("synthesis-native-point-family-v1", dataset, &source.source, sources))
 }
 fn native(source: &CollectionDescription) -> Option<NativeReadContext> {
+    if let Some(context) = replication_trend_context(source) {
+        return Some(context);
+    }
     let context = match source.observation.snapshot_acquisition_context() {
         Some(context) => context.clone(),
         None => SourceReadExecutionScope::context_from_source(source).ok()?,
@@ -93,6 +98,7 @@ enum Purpose {
     TransactionMetadata,
     CommitAndTransaction,
     StatementWorkload,
+    ReplicationTrend(SnapshotDataset),
 }
 impl Purpose {
     fn including(self, other: Self) -> Self {
@@ -113,19 +119,26 @@ struct Anchor {
 impl Anchor {
     fn accepts(&self, dataset: SnapshotDataset) -> bool {
         match self.purpose {
+            Purpose::ReplicationTrend(expected) => dataset == expected,
             Purpose::TransactionMetadata => dataset == SnapshotDataset::TransactionMetadata,
             Purpose::StatementWorkload => {
                 matches!(dataset, SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions)
             }
             Purpose::CommitPipeline => !matches!(
                 dataset,
-                SnapshotDataset::TransactionMetadata
+                SnapshotDataset::GroupReplication
+                    | SnapshotDataset::Galera
+                    | SnapshotDataset::TransactionMetadata
                     | SnapshotDataset::StatementCounters
                     | SnapshotDataset::StatementDefinitions
             ),
-            Purpose::CommitAndTransaction => {
-                !matches!(dataset, SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions)
-            }
+            Purpose::CommitAndTransaction => !matches!(
+                dataset,
+                SnapshotDataset::StatementCounters
+                    | SnapshotDataset::StatementDefinitions
+                    | SnapshotDataset::GroupReplication
+                    | SnapshotDataset::Galera
+            ),
         }
     }
 }
@@ -154,6 +167,15 @@ fn activity_purpose(source: &CollectionDescription, row: &TelemetryRecord) -> Op
     .then_some(Purpose::CommitPipeline)
 }
 fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
+    if let Some(context) = replication_trend_context(capture.source()) {
+        let dataset = dataset(capture.source()).ok_or_else(integrity)?;
+        return Ok(AnchorSelection::Ready(Box::new(Anchor {
+            at: instant(&context.observed_from).ok_or_else(integrity)?,
+            context,
+            purpose: Purpose::ReplicationTrend(dataset),
+            capture: capture.original().clone(),
+        })));
+    }
     if dataset(capture.source()) == Some(SnapshotDataset::TransactionMetadata) {
         let Some(context) = native(capture.source()) else {
             return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
@@ -240,6 +262,11 @@ fn near(point: &NativeReadContext, anchor: &Anchor) -> bool {
     let (Some(from), Some(until)) = (instant(&point.observed_from), instant(&point.observed_until)) else {
         return false;
     };
+    if let Purpose::ReplicationTrend(_) = anchor.purpose {
+        return point.target == anchor.context.target
+            && until < anchor.at
+            && anchor.at.signed_duration_since(until) <= chrono::Duration::minutes(MAX_REPLICATION_COMPARISON_MINUTES);
+    }
     if anchor.purpose == Purpose::StatementWorkload {
         return until <= anchor.at
             && anchor.at.signed_duration_since(until) <= chrono::Duration::seconds(MAX_STATEMENT_CONTEXT_SECONDS);

@@ -11,6 +11,8 @@ pub enum ClickHouseIncident {
     MemoryLimit,
     PartsLimit,
     ConcurrencyLimit,
+    TaskSchedulingFailure,
+    DeadlockAvoided,
     Timeout,
     DiskSpace,
     Keeper,
@@ -29,12 +31,24 @@ pub enum ClickHouseIncident {
     MaterializedViewFailure,
     SlowMaterializedView,
     DistributedQueryRegression,
+    ExternalSort,
+    ExternalAggregation,
+    ExternalJoin,
+    ExternalDistinct,
+    ExternalSet,
+    PackedPartWriterSpill,
+    MemoryOvercommitWait,
+    WorkerQueueWait,
+    CpuSlotWait,
+    ThreadPoolLockWait,
+    ReadWriteLockWait,
 }
 pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
     "system.query_log.exceptions",
     "system.mutations",
     "system.query_views_log",
     "system.query_log.distributed-regressions",
+    CLICKHOUSE_PRESSURE_SOURCE,
     "system.replicas",
     "system.replication_queue",
     "system.distribution_queue",
@@ -54,6 +68,7 @@ impl ClickHouseObservation {
                 (failure.request(), table)
             }
             Self::DistributedRegression(regression) => (regression.request(), None),
+            Self::ExecutionPressure(row) => (row.request.clone(), None),
             _ => return None,
         };
         let lookup = ClickHouseInvestigation { target: target.clone(), request, table };
@@ -77,6 +92,9 @@ impl ClickHouseObservation {
             .qualified("condition", serde_json::to_string(&incident).ok()?);
         match self {
             Self::DistributedRegression(row) => group = group.qualified("family", &row.family),
+            Self::ExecutionPressure(row) => {
+                group = group.qualified("family", &row.family).qualified("event", row.event.native_name())
+            }
             Self::Failure(row) => {
                 group = group.qualified("family", &row.family).qualified("exception", &row.exception_name);
             }
@@ -140,6 +158,9 @@ impl ClickHouseObservation {
                 duration = crate::format::duration(row.query_duration_ms as f64),
                 rows = crate::format::count(row.read_rows as f64)
             );
+        }
+        if let Self::ExecutionPressure(row) = self {
+            return row.summary();
         }
         if let Self::DistributedRegression(row) = self {
             return crate::t!(
@@ -206,6 +227,7 @@ impl ClickHouseObservation {
                 ClickHousePressureMetric::ReplicatedMergeQueue => GrowingMergeQueue,
             },
             Self::DistributedRegression(_) => DistributedQueryRegression,
+            Self::ExecutionPressure(row) => row.event.incident(),
             Self::Failure(row) => match row.exception_name.as_str() {
                 "TOO_MANY_ROWS" | "TOO_MANY_BYTES" | "QUOTA_EXCEEDED" | "TOO_SLOW" => QueryLimit,
                 "NO_ACTIVE_REPLICAS" | "TOO_FEW_LIVE_REPLICAS" | "ALL_REPLICAS_ARE_STALE" => ReplicaUnavailable,
@@ -214,6 +236,8 @@ impl ClickHouseObservation {
                 "MEMORY_LIMIT_EXCEEDED" | "MEMORY_LIMIT_EXCEEDED_FOR_USER" => MemoryLimit,
                 "TOO_MANY_PARTS" => PartsLimit,
                 "TOO_MANY_SIMULTANEOUS_QUERIES" | "TOO_MANY_SIMULTANEOUS_QUERIES_FOR_USER" => ConcurrencyLimit,
+                "CANNOT_SCHEDULE_TASK" => TaskSchedulingFailure,
+                "DEADLOCK_AVOIDED" => DeadlockAvoided,
                 "TIMEOUT_EXCEEDED" | "SOCKET_TIMEOUT" => Timeout,
                 "NOT_ENOUGH_SPACE" | "CANNOT_RESERVE" => DiskSpace,
                 "KEEPER_EXCEPTION" | "NO_ZOOKEEPER" => Keeper,
@@ -250,12 +274,25 @@ impl ClickHouseIncident {
         matches!(
             self,
             Self::DistributedQueryRegression
+                | Self::ExternalSort
+                | Self::ExternalAggregation
+                | Self::ExternalJoin
+                | Self::ExternalDistinct
+                | Self::ExternalSet
+                | Self::PackedPartWriterSpill
+                | Self::MemoryOvercommitWait
+                | Self::WorkerQueueWait
+                | Self::CpuSlotWait
+                | Self::ThreadPoolLockWait
+                | Self::ReadWriteLockWait
                 | Self::MemoryLimit
                 | Self::Timeout
                 | Self::PartsLimit
                 | Self::DiskSpace
                 | Self::QueryLimit
                 | Self::ConcurrencyLimit
+                | Self::TaskSchedulingFailure
+                | Self::DeadlockAvoided
                 | Self::ReplicaUnavailable
                 | Self::NetworkFailure
                 | Self::ReadOnlyWrite
@@ -269,9 +306,22 @@ impl ClickHouseIncident {
             Self::LowMemoryHeadroom => crate::t!("provider.clickhouse.pressure.memory.title"),
             Self::GrowingMergeQueue => crate::t!("provider.clickhouse.pressure.merges.title"),
             Self::DistributedQueryRegression => crate::t!("provider.clickhouse.incident.regression.title"),
+            Self::ExternalSort => crate::t!("provider.clickhouse.execution_pressure.sort.title"),
+            Self::ExternalAggregation => crate::t!("provider.clickhouse.execution_pressure.aggregation.title"),
+            Self::ExternalJoin => crate::t!("provider.clickhouse.execution_pressure.join.title"),
+            Self::ExternalDistinct => crate::t!("provider.clickhouse.execution_pressure.distinct.title"),
+            Self::ExternalSet => crate::t!("provider.clickhouse.execution_pressure.set.title"),
+            Self::PackedPartWriterSpill => crate::t!("provider.clickhouse.execution_pressure.packed_part.title"),
+            Self::MemoryOvercommitWait => crate::t!("provider.clickhouse.execution_pressure.memory_wait.title"),
+            Self::WorkerQueueWait => crate::t!("provider.clickhouse.execution_pressure.worker.title"),
+            Self::CpuSlotWait => crate::t!("provider.clickhouse.execution_pressure.cpu_slot.title"),
+            Self::ThreadPoolLockWait => crate::t!("provider.clickhouse.execution_pressure.pool_lock.title"),
+            Self::ReadWriteLockWait => crate::t!("provider.clickhouse.execution_pressure.rwlock.title"),
             Self::MemoryLimit => crate::t!("provider.clickhouse.incident.memorylimit.title"),
             Self::PartsLimit => crate::t!("provider.clickhouse.incident.partslimit.title"),
             Self::ConcurrencyLimit => crate::t!("provider.clickhouse.incident.concurrencylimit.title"),
+            Self::TaskSchedulingFailure => crate::t!("provider.clickhouse.incident.scheduling.title"),
+            Self::DeadlockAvoided => crate::t!("provider.clickhouse.incident.deadlock_avoided.title"),
             Self::Timeout => crate::t!("provider.clickhouse.incident.timeout.title"),
             Self::DiskSpace => crate::t!("provider.clickhouse.incident.diskspace.title"),
             Self::Keeper => crate::t!("provider.clickhouse.incident.keeper.title"),
@@ -297,9 +347,22 @@ impl ClickHouseIncident {
             Self::LowMemoryHeadroom => crate::t!("provider.clickhouse.pressure.memory.followup"),
             Self::GrowingMergeQueue => crate::t!("provider.clickhouse.pressure.merges.followup"),
             Self::DistributedQueryRegression => crate::t!("provider.clickhouse.incident.regression.followup"),
+            Self::ExternalSort => crate::t!("provider.clickhouse.execution_pressure.sort.followup"),
+            Self::ExternalAggregation => crate::t!("provider.clickhouse.execution_pressure.aggregation.followup"),
+            Self::ExternalJoin => crate::t!("provider.clickhouse.execution_pressure.join.followup"),
+            Self::ExternalDistinct => crate::t!("provider.clickhouse.execution_pressure.distinct.followup"),
+            Self::ExternalSet => crate::t!("provider.clickhouse.execution_pressure.set.followup"),
+            Self::PackedPartWriterSpill => crate::t!("provider.clickhouse.execution_pressure.packed_part.followup"),
+            Self::MemoryOvercommitWait => crate::t!("provider.clickhouse.execution_pressure.memory_wait.followup"),
+            Self::WorkerQueueWait => crate::t!("provider.clickhouse.execution_pressure.worker.followup"),
+            Self::CpuSlotWait => crate::t!("provider.clickhouse.execution_pressure.cpu_slot.followup"),
+            Self::ThreadPoolLockWait => crate::t!("provider.clickhouse.execution_pressure.pool_lock.followup"),
+            Self::ReadWriteLockWait => crate::t!("provider.clickhouse.execution_pressure.rwlock.followup"),
             Self::MemoryLimit => crate::t!("provider.clickhouse.incident.memorylimit.followup"),
             Self::PartsLimit => crate::t!("provider.clickhouse.incident.partslimit.followup"),
             Self::ConcurrencyLimit => crate::t!("provider.clickhouse.incident.concurrencylimit.followup"),
+            Self::TaskSchedulingFailure => crate::t!("provider.clickhouse.incident.scheduling.followup"),
+            Self::DeadlockAvoided => crate::t!("provider.clickhouse.incident.deadlock_avoided.followup"),
             Self::Timeout => crate::t!("provider.clickhouse.incident.timeout.followup"),
             Self::DiskSpace => crate::t!("provider.clickhouse.incident.diskspace.followup"),
             Self::Keeper => crate::t!("provider.clickhouse.incident.keeper.followup"),

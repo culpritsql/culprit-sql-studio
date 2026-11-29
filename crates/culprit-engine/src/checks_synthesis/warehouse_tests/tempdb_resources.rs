@@ -36,30 +36,6 @@ async fn seal(
     (warehouse, capture)
 }
 
-async fn hydrate(warehouse: &Warehouse, family: EvidenceFamily) -> EvidenceCapture {
-    let projection = warehouse.read(&[family]).await;
-    if projection.is_read_complete() {
-        return projection;
-    }
-    let bytes: u64 = warehouse
-        .range
-        .manifest()
-        .batches
-        .iter()
-        .filter(|batch| batch.stream == family.stream())
-        .map(|batch| batch.bytes)
-        .sum();
-    let objects =
-        warehouse.range.manifest().batches.iter().filter(|batch| batch.stream == family.stream()).count() as u32;
-    warehouse
-        .read_with_native_payloads(
-            &[family],
-            RecoveryPayloadBudget { max_objects: objects.max(1), max_bytes: bytes.max(1) },
-        )
-        .await
-        .unwrap()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TaskFollowupCase {
     InternalSortHashSpool,

@@ -188,3 +188,18 @@ fn enabled_missing_status_cannot_be_sealed_as_an_empty_or_complete_healthy_popul
     assert!(incomplete.is_valid());
     assert!(!incomplete.fits_source(&source()));
 }
+
+#[test]
+fn incident_verdict_requires_an_enabled_member_in_a_non_primary_component() {
+    let mut p = point();
+    let mut header = source();
+    assert!(DiagnosticOriginalCondition::from_record(&header, &record(p.clone())).is_none());
+    p.component_status = Some("non-Primary".into());
+    assert_eq!(
+        DiagnosticOriginalCondition::from_record(&header, &record(p.clone())),
+        Some(DiagnosticOriginalCondition::Provider { incident: ProviderIncident::GaleraNonPrimary })
+    );
+    let SourceObservation::Galera { metadata, .. } = &mut header.observation else { panic!() };
+    metadata.enabled = Some(false);
+    assert!(DiagnosticOriginalCondition::from_record(&header, &record(p)).is_none());
+}

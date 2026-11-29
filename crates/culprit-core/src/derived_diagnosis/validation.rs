@@ -248,7 +248,48 @@ impl DerivedChange {
         self.is_valid()
             && self.analysis_id == description.analysis_id
             && self.display == description.display
+            && self.matches_replication_evaluation(description)
             && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
+    }
+    fn matches_replication_evaluation(&self, description: &DerivedDiagnosisDescription) -> bool {
+        if self.change.kind != crate::EventKind::Replication {
+            return true;
+        }
+        let [previous, current] = self.inputs.as_slice() else { return false };
+        fn source(reference: &DiagnosticEvidenceRef) -> Option<&str> {
+            match &reference.native_key {
+                NativeRecordIdentity::Replication { source, .. } | NativeRecordIdentity::Operational { source, .. } => {
+                    Some(source)
+                }
+                _ => None,
+            }
+        }
+        self.change.source == crate::EventSource::Scans
+            && self.database.is_none()
+            && source(previous).is_some_and(|name| source(current) == Some(name))
+            && previous.stream == current.stream
+            && previous.capture != current.capture
+            && description.change_evaluations.iter().any(|evaluation| {
+                let DerivedChangeEvaluation::Replication {
+                    previous_input,
+                    current_input,
+                    observed_after,
+                    observed_until,
+                } = evaluation
+                else {
+                    return false;
+                };
+                self.change.after.as_ref() == Some(observed_after)
+                    && &self.change.at == observed_until
+                    && description
+                        .inputs
+                        .get(usize::from(*previous_input))
+                        .is_some_and(|input| input.capture == previous.capture_ref())
+                    && description
+                        .inputs
+                        .get(usize::from(*current_input))
+                        .is_some_and(|input| input.capture == current.capture_ref())
+            })
     }
 }
 impl DerivedDiagnosis {

@@ -36,6 +36,7 @@ pub enum QueryMeasure {
     Rows,
     Histograms,
     TemporaryWork,
+    ParallelWorkers,
     Waits(WaitClass),
 }
 
@@ -476,6 +477,9 @@ fn query(measure: QueryMeasure, s: &Snapshot) -> CheckEvidence {
                 QueryMeasure::LogBytes => costs(|c| c.log_bytes.is_some()),
                 QueryMeasure::Rows => q.rows_per_execution().is_some(),
                 QueryMeasure::Histograms => s.histograms.is_some(),
+                QueryMeasure::ParallelWorkers => {
+                    costs(|c| c.parallel_workers.as_ref().and_then(|w| w.counts()).is_some())
+                }
                 QueryMeasure::TemporaryWork => q.temporary_work.as_ref().is_some_and(|work| work.has_measurements()),
                 QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),
                 QueryMeasure::Plans => q.plan.is_some(),

@@ -9,7 +9,22 @@ import subprocess
 smoke = runpy.run_path(str(Path(__file__).with_name("smoke-clickhouse-source.py")))
 SQL = smoke["SQL"]
 COMMON = ["failures", "active_parts", "merges", "mutations", "replicas", "replication_queue", "distribution_queue", "async_inserts", "workload"]
-HEALTH = ["node_minutes", "activity_minutes", "disk_space", "part_minutes"]
+OPTIONAL_READS = ["node_minutes", "activity_minutes", "disk_space", "part_minutes", "view_events",
+                  "worker_executions", "distributed_regressions", "execution_pressure"]
+PRESSURE_MINIMA = {
+    "ExternalSortCompressedBytes": 64 << 20,
+    "ExternalAggregationCompressedBytes": 64 << 20,
+    "ExternalJoinCompressedBytes": 64 << 20,
+    "ExternalDistinctCompressedBytes": 64 << 20,
+    "ExternalSetCompressedBytes": 64 << 20,
+    "ExternalPackedPartWriterCompressedBytes": 64 << 20,
+    "MemoryOvercommitWaitTimeMicroseconds": 1_000_000,
+    "GlobalThreadPoolJobWaitTimeMicroseconds": 1_000_000,
+    "ConcurrencyControlWaitMicroseconds": 1_000_000,
+    "GlobalThreadPoolLockWaitMicroseconds": 1_000_000,
+    "RWLockReadersWaitMilliseconds": 1000,
+    "RWLockWritersWaitMilliseconds": 1000,
+}
 EVENTS = "UserTimeMicroseconds,SystemTimeMicroseconds,OSCPUWaitMicroseconds,OSIOWaitMicroseconds,SelectedParts,SelectedMarks,ExternalAggregationWritePart,ExternalSortWritePart,DiskReadElapsedMicroseconds,NetworkReceiveElapsedMicroseconds"
 
 
@@ -24,18 +39,26 @@ def populate(db, count, families):
         type,query,normalized_query_hash,databases,is_initial_query,query_id,query_duration_ms,read_rows,read_bytes,
         result_rows,memory_usage,tables,ProfileEvents)
         SELECT today(), now()-10, now64(6)-10, now64(6)-11, 'QueryFinish', concat('SELECT count() FROM events WHERE n=',toString(number)),
-        number%{families}, ['orders'], 1, toString(number), number%250, number%4000, number%40000,
-        1, (number%512)*1024, ['orders.events'], map('UserTimeMicroseconds',number%80000,'SystemTimeMicroseconds',number%4000,'SelectedMarks',number%32)
+        number%{families}, ['orders'], 1, toString(number), if(number%100=0,2000,number%250), number%4000, number%40000,
+        1, (number%512)*1024, ['orders.events'], map('UserTimeMicroseconds',number%80000,'SystemTimeMicroseconds',number%4000,
+        'SelectedMarks',number%32,'ExternalSortCompressedBytes',if(number%100=0,70000000,0))
         FROM numbers({count})""")
 
 
 def catalog(ref):
+    directory = "crates/providers/culprit-clickhouse/src/sql"
+    if ref:
+        names = subprocess.check_output(["git", "ls-tree", "--name-only", f"{ref}:{directory}"], text=True).splitlines()
+    else:
+        names = [path.name for path in SQL.glob("*.sql")]
+
     def read(name):
         path = SQL / f"{name}.sql"
         if not ref:
             return path.read_text()
-        return subprocess.check_output(["git", "show", f"{ref}:crates/providers/culprit-clickhouse/src/sql/{name}.sql"], text=True)
-    return [(name, read(name).replace("system.query_log", "bench.query_log")) for name in COMMON + ([] if ref else HEALTH)]
+        return subprocess.check_output(["git", "show", f"{ref}:{directory}/{name}.sql"], text=True)
+    readers = COMMON + [name for name in OPTIONAL_READS if f"{name}.sql" in names]
+    return [(name, read(name).replace("system.query_log", "bench.query_log")) for name in readers]
 
 
 def verify_rankings(db, sql, params):
@@ -55,6 +78,13 @@ def verify_rankings(db, sql, params):
         raise AssertionError(f"Independent family rankings returned {winners}")
 
 
+def verify_pressure(db, sql, params, count):
+    rows = [json.loads(line) for line in db.run(sql + " FORMAT JSONEachRow", *params).stdout.splitlines()]
+    assert len(rows) == min(129, (count + 99) // 100)
+    assert all(row["event"] == "ExternalSortCompressedBytes" and int(row["value"]) == 70_000_000
+               and int(row["request"]["query_id"]) % 100 == 0 for row in rows)
+
+
 def benchmark(args):
     catalogs = {"before": catalog(args.baseline), "after": catalog(None)}
     with smoke["server"](args.image, False) as db:
@@ -62,14 +92,24 @@ def benchmark(args):
         bounds = db.run("SELECT toString(now64(6)-INTERVAL 15 MINUTE), toString(now64(6))").stdout.strip().split("\t")
         params = ["--database=orders","--readonly=1","--max_threads=1","--max_memory_usage=134217728",
                   "--max_bytes_to_read=134217728","--max_rows_to_read=2000000","--max_execution_time=8",
-                  "--param_endpoint_labels=", "--param_row_limit=129","--param_text_bytes=4096",f"--param_profile_events={EVENTS}",
+                  "--param_endpoint_labels=", "--param_row_limit=129","--param_text_bytes=4096",
+                  "--param_culprit_id_pattern=^culprit-[0-9a-f]{32}$", "--param_window_minutes=15",
+                  "--param_slow_ms=1000", "--param_min_runs=5", "--param_factor=2", "--param_delta_ms=1000",
+                  "--param_min_duration_ms=1000", "--param_pressure_events=" + ",".join(PRESSURE_MINIMA),
+                  "--param_pressure_minima=" + ",".join(map(str, PRESSURE_MINIMA.values())),
                   f"--param_since={bounds[0]}", f"--param_until={bounds[1]}"]
-        verify_rankings(db,dict(catalogs["after"])["workload"],params)
+        settings = {
+            label: params + ["--param_profile_events=" + (EVENTS + "," + ",".join(PRESSURE_MINIMA)
+                              if "execution_pressure" in dict(readers) else EVENTS)]
+            for label, readers in catalogs.items()
+        }
+        verify_rankings(db,dict(catalogs["after"])["workload"],settings["after"])
+        verify_pressure(db, dict(catalogs["after"])["execution_pressure"], settings["after"], args.rows)
         for iteration in range(args.rounds + 1):
             for label in (["before","after"] if iteration % 2 else ["after","before"]):
                 for name, sql in catalogs[label]:
                     identity = f"chbench/{label}/{iteration}/{name}"
-                    result=db.run(sql+" FORMAT JSON", *params, "--query_id="+identity, check=False)
+                    result=db.run(sql+" FORMAT JSON", *settings[label], "--query_id="+identity, check=False)
                     if result.returncode:
                         raise RuntimeError(identity + ": " + result.stderr)
         db.run("SYSTEM FLUSH LOGS")
@@ -83,6 +123,12 @@ def benchmark(args):
           GROUP BY variant ORDER BY variant FORMAT JSONEachRow"""
         for row in db.run(query).stdout.splitlines():
             print(json.dumps(json.loads(row)), flush=True)
+        pressure = """SELECT count() AS passes, quantileExact(0.95)(query_duration_ms) AS pressure_p95_ms,
+          round(avg(ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'])/1000,2) AS mean_cpu_ms,
+          round(avg(read_bytes)) AS mean_bytes_read, max(memory_usage) AS max_memory_bytes
+          FROM system.query_log WHERE type='QueryFinish' AND startsWith(query_id,'chbench/after/')
+          AND splitByChar('/',query_id)[3]!='0' AND splitByChar('/',query_id)[4]='execution_pressure' FORMAT JSONEachRow"""
+        print(db.run(pressure).stdout.strip(), flush=True)
 
 
 if __name__ == "__main__":

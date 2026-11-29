@@ -15,6 +15,7 @@ use crate::support::*;
 mod chatty_query;
 mod heavy_query;
 mod logged_errors;
+mod parallel_worker_shortfall;
 mod parameter_sensitive;
 mod plan_insights;
 mod plan_regression;
@@ -29,6 +30,7 @@ mod words;
 
 pub use chatty_query::*;
 pub use heavy_query::*;
+pub use parallel_worker_shortfall::*;
 pub use parameter_sensitive::*;
 pub use plan_insights::*;
 pub use plan_regression::*;
@@ -49,6 +51,7 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
     &RegressionCheck,
     &UnstableQueryCheck,
     &ParameterSensitiveCheck,
+    &ParallelWorkerShortfallCheck,
     &TempSpillCheck,
 ];
 

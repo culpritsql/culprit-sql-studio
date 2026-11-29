@@ -65,6 +65,6 @@ impl ClickHouseExecution {
                 "ExceptionBeforeStart" | "ExceptionWhileProcessing" => self.exception_code > 0,
                 _ => false,
             }
-            && self.profile.keys().all(|name| CLICKHOUSE_PROFILE_EVENTS.contains(&name.as_str()))
+            && super::validation::valid_profile(&self.profile)
     }
 }

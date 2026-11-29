@@ -284,6 +284,16 @@
   },
   {
     "category": "queries",
+    "description": "Compares the parallel workers a statement requested with the workers PostgreSQL actually launched.",
+    "engines": [
+      "postgres"
+    ],
+    "id": "parallel-worker-shortfall",
+    "requires": [],
+    "title": "Parallel workers available to a query"
+  },
+  {
+    "category": "queries",
     "description": "Recorded temporary I/O, internal table creation and space use, without inferring elapsed cost or a memory shortage.",
     "engines": [
       "mssql",

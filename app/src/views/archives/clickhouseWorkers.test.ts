@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ClickHouseWorkerExecution } from "../../gen/ClickHouseWorkerExecution";
 import type { StateSourceCoverage } from "../../gen/StateSourceCoverage";
 import type { ClickHouseRequestIdentity } from "../../gen/ClickHouseRequestIdentity";
-import { workerEvidence } from "./clickhouseWorkers";
+import { coordinatorExecutions, workerEvidence } from "./clickhouseWorkers";
 
 const original: ClickHouseRequestIdentity = {
   node: "coordinator",
@@ -67,4 +67,24 @@ test("a completed empty sample is distinguishable from a missing or unreadable w
       .coverage,
   ).toBe("unavailable");
   expect(workerEvidence([], original, true).coverage).toBe("unavailable");
+});
+
+test("multiple pressure counters point to the same coordinator execution while a reused query ID stays separate", () => {
+  const pressure = {
+    request: original, family: "22", query_duration_ms: 2000n, value: 2000n,
+    event: "RWLockReadersWaitMilliseconds" as const,
+  };
+  const another = { ...original, started_us: 1200n, ended_us: 2300n };
+  const coordinators = coordinatorExecutions([{
+    read_complete: true,
+    sources: [],
+    observations: [
+      { kind: "execution-pressure", observation: pressure },
+      { kind: "execution-pressure", observation: { ...pressure, event: "RWLockWritersWaitMilliseconds" } },
+      { kind: "execution-pressure", observation: { ...pressure, request: another } },
+    ],
+  }]);
+  expect(coordinators).toHaveLength(2);
+  expect(coordinators).toContainEqual(original);
+  expect(coordinators).toContainEqual(another);
 });

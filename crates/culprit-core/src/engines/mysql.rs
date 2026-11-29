@@ -46,6 +46,34 @@ fn index_hiding(server: &ServerInfo) -> Option<&'static str> {
     }
 }
 
+/// Performance Schema names encode their instrument class in the path. A lock protecting a redo
+/// structure measures synchronization, even when its object name contains "redo".
+fn wait_instrument(event: &str) -> Option<(crate::telemetry::WaitClass, &'static str)> {
+    use crate::telemetry::WaitClass;
+    let path = event.to_ascii_lowercase();
+    let (class, category) = if path.starts_with("wait/synch/") {
+        (WaitClass::Latch, "Latch")
+    } else if path.starts_with("wait/lock/") {
+        (WaitClass::Lock, "Lock")
+    } else if path.starts_with("wait/io/file/innodb/innodb_log_file")
+        || path.starts_with("wait/io/file/innodb/innodb_redo")
+    {
+        (WaitClass::Log, "Log")
+    } else if path.starts_with("wait/io/file/") {
+        (WaitClass::Io, "IO")
+    } else if path.starts_with("wait/io/table/") {
+        (WaitClass::Io, "Table IO")
+    } else if path.starts_with("wait/io/socket/") {
+        (WaitClass::Network, "Network")
+    } else {
+        return None;
+    };
+    Some((class, category))
+}
+pub fn wait_category(event: &str) -> &'static str {
+    wait_instrument(event).map_or("Other", |(_, category)| category)
+}
+
 impl EngineSpec for Mysql {
     fn commit_counter_kind(
         &self,
@@ -61,21 +89,7 @@ impl EngineSpec for Mysql {
     }
 
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        use crate::telemetry::WaitClass;
-        let lower = native_type.to_ascii_lowercase();
-        if lower.starts_with("wait/lock/") {
-            Some(WaitClass::Lock)
-        } else if lower.starts_with("wait/io/file/innodb/innodb_log_file") || lower.contains("redo") {
-            Some(WaitClass::Log)
-        } else if lower.starts_with("wait/io/file/") || lower.starts_with("wait/io/table/") {
-            Some(WaitClass::Io)
-        } else if lower.starts_with("wait/io/socket/") {
-            Some(WaitClass::Network)
-        } else if lower.starts_with("wait/synch/") {
-            Some(WaitClass::Latch)
-        } else {
-            None
-        }
+        wait_instrument(native_type).map(|(class, _)| class)
     }
 
     fn session_id_format(&self) -> SessionIdFormat {

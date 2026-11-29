@@ -32,6 +32,9 @@ struct HttpSession {
     id: String,
     established: AtomicBool,
 }
+// Parameter binding can make ClickHouse rewrite the query text and discard its leading comment.
+const OWN_QUERY_ID_PATTERN: &str = "^culprit-[0-9a-f]{32}$";
+
 fn request_id() -> Result<String> {
     let mut bytes = [0u8; 16];
     SystemRandom::new().fill(&mut bytes).map_err(|_| invalid_response())?;
@@ -251,7 +254,7 @@ impl Client {
             QueryOutput::PruningPlan => {
                 request.query("use_query_condition_cache", "0").query("use_skip_indexes_on_data_read", "0")
             }
-            QueryOutput::Native => request,
+            QueryOutput::Native => request.query("param_culprit_id_pattern", OWN_QUERY_ID_PATTERN),
         };
         for (key, value) in params {
             request = request.query(format!("param_{key}"), value);

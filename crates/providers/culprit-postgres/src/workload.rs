@@ -43,6 +43,18 @@ fn query_stat(row: &crate::rows::Row) -> Result<QueryStat> {
             counters.push(StatementCounter { key, unit, total });
         }
     }
+    for (name, key) in [
+        ("parallel_workers_to_launch", culprit_core::telemetry::PG_WORKERS_REQUESTED),
+        ("parallel_workers_launched", culprit_core::telemetry::PG_WORKERS_LAUNCHED),
+    ] {
+        if let Some(total) = row.text(name) {
+            counters.push(StatementCounter {
+                key: RuntimeMetricKey::Native(key.into()),
+                unit: RuntimeMetricUnit::Count,
+                total: MeasurementValue::Integer(total),
+            });
+        }
+    }
     let distribution = RuntimeMetric {
         key: RuntimeMetricKey::Duration,
         unit: RuntimeMetricUnit::Milliseconds,
@@ -77,10 +89,10 @@ pub(crate) async fn collect_workload(
     probe: &Probe,
     options: &SnapshotOptions,
 ) -> Result<Option<CollectedWorkload>> {
-    let StatementsAccess::Usable { relation, info } = &probe.statements else {
+    let StatementsAccess::Usable { relation, info, parallel_workers } = &probe.statements else {
         return Ok(None);
     };
-    let base = statements_base(relation, probe.version_num);
+    let base = statements_base(relation, probe.version_num, *parallel_workers);
     match collect_with_base(client, probe, options, &base, info.as_deref()).await {
         // An extension left on its pre-13 column names after pg_upgrade.
         Err(e) if e.code == culprit_core::ErrorCode::InvalidInput && probe.version_num >= 130_000 => {
@@ -464,7 +476,7 @@ mod tests {
 
     #[test]
     fn one_row_per_native_entry_keeps_roles_and_lifetimes_separate() {
-        let base = statements_base("public.pg_stat_statements", 160_000);
+        let base = statements_base("public.pg_stat_statements", 160_000, false);
         assert!(base.contains("GROUP BY queryid, userid, dbid, toplevel"), "{base}");
         assert!(base.contains("sum(calls) AS calls") && base.contains("sum(total_exec_time) AS total_ms"));
         assert!(base.contains("max(max_exec_time) AS max_ms") && base.contains("min(min_exec_time) AS min_ms"));
@@ -481,11 +493,11 @@ mod tests {
             "{base}"
         );
         assert!(!base.contains("regrole"), "{base}");
-        let old = statements_base("public.pg_stat_statements", 120_000);
+        let old = statements_base("public.pg_stat_statements", 120_000, false);
         assert!(
             old.contains("sum(total_time)") && !old.contains("toplevel") && old.contains("NULL::text AS stats_since")
         );
-        let recent = statements_base("s.pg_stat_statements", 170_000);
+        let recent = statements_base("s.pg_stat_statements", 170_000, false);
         assert!(recent.contains("GROUP BY queryid, userid, dbid, toplevel, stats_since"));
         assert!(recent.contains("bool_and(minmax_stats_since = stats_since)"));
         assert!(!recent.contains("AS first_seen"));

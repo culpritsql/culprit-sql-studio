@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -25,13 +26,22 @@ class Server:
         )
 
     def observe(self, source, **params):
-        defaults = dict(endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128, profile_events="UserTimeMicroseconds,SelectedParts")
+        defaults = dict(culprit_id_pattern="^culprit-[0-9a-f]{32}$", endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128, profile_events="UserTimeMicroseconds,SelectedParts")
         sql = (SQL / f"{source}.sql").read_text()
         args = [f"--param_{key}={value}" for key, value in (defaults | params).items()]
         reply = self.run(sql + " FORMAT JSONEachRow", "--database=orders", *args, check=False)
         if reply.returncode:
             raise AssertionError(f"{source}: {reply.stderr}")
         return [json.loads(row) for row in reply.stdout.splitlines()]
+
+    def utc_now(self):
+        return self.run("SELECT toString(now64(6, 'UTC'))").stdout.strip()
+
+    def pressure_rows(self, since, minima):
+        self.run("SYSTEM FLUSH LOGS")
+        return self.observe("execution_pressure", since=since, until=self.utc_now(), window_minutes=15,
+                            min_duration_ms=1000, pressure_events=",".join(minima),
+                            pressure_minima=",".join(map(str, minima.values())))
 
 
 @contextmanager
@@ -173,6 +183,114 @@ def record_faults(db):
     raise AssertionError("the test mutation did not record a failed part")
 
 
+def verify_execution_spills(db):
+    db.run("CREATE TABLE orders.spill_input ENGINE=MergeTree ORDER BY n AS "
+           "SELECT number AS n, SHA256(toString(number)) AS k FROM numbers(3500000)")
+    workloads = {
+        "aggregation": ("ExternalAggregationCompressedBytes",
+                        "SELECT sleep(1.1), sum(length(k) + c) FROM (SELECT k, count() AS c FROM orders.spill_input GROUP BY k)",
+                        "max_bytes_before_external_group_by=2097152"),
+        "sort": ("ExternalSortCompressedBytes",
+                 "SELECT sleep(1.1), sum(rn*n) FROM (SELECT n, row_number() OVER (ORDER BY k) AS rn FROM orders.spill_input)",
+                 "max_bytes_before_external_sort=2097152,max_bytes_ratio_before_external_sort=0"),
+        "join": ("ExternalJoinCompressedBytes",
+                 "SELECT sleep(1.1), sum(length(l.k)*r.n) FROM orders.spill_input l INNER JOIN orders.spill_input r ON l.k=r.k",
+                 "join_algorithm='grace_hash',grace_hash_join_initial_buckets=32"),
+    }
+    settings = db.run("SELECT name FROM system.settings WHERE name IN "
+                      "('max_bytes_before_external_distinct','max_bytes_before_external_set')").stdout.splitlines()
+    if "max_bytes_before_external_distinct" in settings:
+        workloads["distinct"] = ("ExternalDistinctCompressedBytes",
+                                 "SELECT sleep(1.1), sum(length(k)) FROM (SELECT DISTINCT k FROM orders.spill_input)",
+                                 "max_bytes_before_external_distinct=2097152,max_bytes_ratio_before_external_distinct=0")
+    if "max_bytes_before_external_set" in settings:
+        workloads["set"] = ("ExternalSetCompressedBytes",
+                            "SELECT sleep(1.1), count() FROM orders.spill_input WHERE k IN "
+                            "(SELECT k FROM orders.spill_input WHERE n%3!=0)",
+                            "max_bytes_before_external_set=2097152,max_bytes_ratio_before_external_set=0")
+    for label, (_, query, tuning) in workloads.items():
+        db.run(f"{query} SETTINGS {tuning},max_threads=1 FORMAT Null",
+               "--database=orders", f"--query_id=observed-{label}-spill")
+    threshold = 64 * 1024 * 1024
+    rows = db.pressure_rows(db.since, {event: threshold for event, _, _ in workloads.values()})
+    by_execution = {(row["request"]["query_id"], row["event"]): row for row in rows}
+    for label, (event, _, _) in workloads.items():
+        row = by_execution[(f"observed-{label}-spill", event)]
+        request = row["request"]
+        assert request["database"] == "orders" and int(request["started_us"]) < int(request["ended_us"]), row
+        assert int(row["value"]) >= threshold, row
+        print(f"{label} spill: {row['value']} compressed bytes", flush=True)
+
+
+def report_pressure_read_cost(db):
+    db.run("SYSTEM FLUSH LOGS")
+    metrics = db.run(
+        "SELECT query_duration_ms, read_rows, read_bytes, result_rows, memory_usage, startsWith(query, '/* culprit */') AS marker, startsWith(query_id, 'culprit-') AS owned_id "
+        "FROM system.query_log WHERE type='QueryFinish' AND is_initial_query "
+        "AND initial_user='source_reader' "
+        "AND positionCaseInsensitive(query, 'minima') > 0 ORDER BY event_time_microseconds FORMAT JSONEachRow"
+    )
+    samples = [json.loads(line) for line in metrics.stdout.splitlines()]
+    assert len(samples) >= 2, db.run(
+        "SELECT type, initial_user, query_id, left(query, 170) FROM system.query_log "
+        "WHERE positionCaseInsensitive(query, 'minima') > 0 LIMIT 12"
+    ).stdout
+    assert all(int(sample["owned_id"]) for sample in samples), samples
+    print(f"Native execution-pressure reads: {json.dumps(samples)}", flush=True)
+
+
+def verify_cpu_slot_contention(db):
+    if db.run("EXISTS TABLE system.server_settings").stdout.strip() != "1":
+        return
+    preemption = db.run("SELECT count() FROM system.server_settings WHERE name='cpu_slot_preemption' "
+                        "AND lower(value) IN ('1','true')")
+    if preemption.stdout.strip() != "1":
+        return
+    db.run("CREATE RESOURCE fixture_cpu (MASTER THREAD, WORKER THREAD)")
+    db.run("CREATE WORKLOAD all_work")
+    db.run("CREATE WORKLOAD default IN all_work")
+    db.run("CREATE WORKLOAD one_slot IN all_work SETTINGS max_concurrent_threads=1")
+    query = ("SELECT sum(reinterpretAsUInt64(SHA256(toString(n*96+i)))) FROM orders.spill_input "
+             "ARRAY JOIN range(96) AS i WHERE n<1200000 "
+             "SETTINGS workload='one_slot',use_concurrency_control=1,max_threads=1 FORMAT Null")
+    identifiers = {"first-slot-request", "second-slot-request"}
+    since = db.utc_now()
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        clients = [workers.submit(db.run, query, "--database=orders", f"--query_id={key}") for key in identifiers]
+        for client in clients:
+            client.result()
+    rows = db.pressure_rows(since, {"ConcurrencyControlWaitMicroseconds": 1_000_000})
+    matched = {row["request"]["query_id"]: int(row["value"]) for row in rows}
+    assert matched.keys() == identifiers and min(matched.values()) >= 1_000_000, rows
+    print(f"Native CPU-slot wait in microseconds: {matched}", flush=True)
+
+
+def verify_writer_lock_contention(db):
+    db.run("CREATE TABLE orders.lock_probe (n UInt64) ENGINE=Memory")
+    db.run("INSERT INTO orders.lock_probe SELECT n FROM orders.spill_input WHERE n<1600000")
+    since = db.utc_now()
+    query = ("SELECT sum(reinterpretAsUInt64(SHA256(toString(n*96+i)))) FROM orders.lock_probe "
+             "ARRAY JOIN range(96) AS i SETTINGS max_threads=1 FORMAT Null")
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        reader = worker.submit(db.run, query, "--database=orders", "--query_id=lock-holder")
+        for _ in range(35):
+            active = db.run("SELECT count() FROM system.processes WHERE query_id='lock-holder' AND elapsed>=0.3")
+            if active.stdout.strip() == "1":
+                break
+            if reader.done():
+                reader.result()
+                raise AssertionError("the fixture reader finished before the conflicting write")
+            time.sleep(0.1)
+        else:
+            raise AssertionError("the fixture reader did not start")
+        db.run("TRUNCATE TABLE orders.lock_probe SYNC", "--database=orders", "--query_id=waiting-writer")
+        reader.result()
+    rows = db.pressure_rows(since, {"RWLockWritersWaitMilliseconds": 1000})
+    writer = next(row for row in rows if row["request"]["query_id"] == "waiting-writer")
+    assert writer["request"]["database"] == "orders" and int(writer["value"]) >= 1000, writer
+    print(f"Native write-lock wait in milliseconds: {writer['value']}", flush=True)
+
+
 def verify_distributed_regression(db):
     db.run("CREATE TABLE orders.distributed_events AS orders.events ENGINE=Distributed('default', 'orders', 'events')")
     def batch(delay):
@@ -214,6 +332,11 @@ def verify(image, provider_test, cli):
             db.run(f"SELECT sum(n) FROM orders.events WHERE n > {value}", "--log_comment=checkout")
         db.run("SELECT countIf(toString(n) = 'fixture-private-value') FROM orders.events")
         db.run("/* culprit */ SELECT avg(n) FROM orders.events", "--query_id=probe-self")
+        # Some servers drop the leading comment when expanding typed parameters. The reserved
+        # native ID must still exclude our read, while a similarly prefixed application ID survives.
+        probe = "SELECT max(n * n) AS marker_regression FROM orders.events WHERE n > {cutoff:UInt64}"
+        db.run("/* culprit */ " + probe, "--param_cutoff=1", "--query_id=culprit-" + "a" * 32)
+        db.run(probe, "--param_cutoff=1", "--query_id=culprit-customer-job")
         db.run("CREATE TABLE orders.async_events(n UInt64) ENGINE=MergeTree ORDER BY n")
         db.run("INSERT INTO orders.async_events SETTINGS async_insert=1,wait_for_async_insert=1 VALUES (2)")
         record_faults(db)
@@ -235,6 +358,7 @@ def verify(image, provider_test, cli):
         parts = db.observe("active_parts")
         assert any(row["table"] == "events" and int(row["active_parts"]) == 3 for row in parts)
         queries = db.observe("workload")
+        assert sum(int(q["executions"]) for q in queries if "marker_regression" in q["sample_sql"]) == 1, queries
         assert any(int(q["executions"]) == 2 and "SELECT sum(n)" in q["sample_sql"] for q in queries)
         assert all("/* culprit */" not in q["sample_sql"] for q in queries)
         family = next(row for row in queries if "SELECT sum(n)" in row["sample_sql"])
@@ -259,6 +383,7 @@ def verify(image, provider_test, cli):
         assert not db.observe("execution", **(focus | {"query_id": "not-the-request"}))
         actual = db.observe("part_history", table="events", node=rejection["node"])
         assert sum(row["event"] == "NewPart" for row in actual) == 3
+        verify_execution_spills(db)
         if provider_test or cli:
             password = uuid.uuid4().hex
             db.run(f"CREATE USER source_reader IDENTIFIED BY '{password}'")
@@ -274,8 +399,11 @@ def verify(image, provider_test, cli):
                 verify_cli(cli,port,password,db)
             if provider_test:
                 subprocess.run([provider_test, "--ignored", "--exact", "tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                report_pressure_read_cost(db)
         verify_distributed_regression(db)
-        print(f"{image}: native workload, bounded follow-up, materialized view failure, worker chain and distributed regression passed", flush=True)
+        verify_cpu_slot_contention(db)
+        verify_writer_lock_contention(db)
+        print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
 
 
 if __name__ == "__main__":

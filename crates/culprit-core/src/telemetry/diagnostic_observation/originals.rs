@@ -19,6 +19,7 @@ impl DiagnosticOriginalRow<'_> {
 pub struct DiagnosticOriginalEvidence {
     source: CollectionDescription,
     cleared_boundary_source: Option<String>,
+    healthy_subjects: std::collections::HashSet<NativeRecordIdentity>,
     groups: BTreeMap<String, OriginalGroup>,
     conditions: BTreeMap<String, DiagnosticOriginalCondition>,
 }
@@ -32,7 +33,7 @@ impl DiagnosticOriginalEvidence {
         input: &DiagnosticCaptureRef,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Self> {
-        diagnostic_original_source_kind(source).ok_or_else(invalid)?;
+        let kind = diagnostic_original_source_kind(source).ok_or_else(invalid)?;
         if source.observation.snapshot().is_some_and(|snapshot| rows.len() != snapshot.records as usize) {
             return Err(invalid());
         }
@@ -46,11 +47,17 @@ impl DiagnosticOriginalEvidence {
         }))?;
         let inserts =
             ClickHouseInsertFailures::from_capture(rows.iter().filter_map(|row| row.record.clickhouse_observation()));
+        let mut healthy_subjects = std::collections::HashSet::new();
         let mut references = BTreeSet::new();
         let mut conditions = BTreeMap::new();
         let mut groups = BTreeMap::<String, OriginalGroup>::new();
         for row in rows {
             row.verify(source, input)?;
+            if let DiagnosticSourceKind::Provider(family) = kind
+                && family.observes_healthy(source, row.record)
+            {
+                healthy_subjects.insert(row.reference.native_key.clone());
+            }
             let key = row.reference.key()?;
             if !references.insert(key.clone()) {
                 return Err(invalid());
@@ -60,7 +67,7 @@ impl DiagnosticOriginalEvidence {
             {
                 continue;
             }
-            let Some(condition) = DiagnosticOriginalCondition::from_record(source, row.record) else {
+            let Some(condition) = DiagnosticOriginalCondition::from_qualified_record(kind, source, row.record) else {
                 continue;
             };
             if matches!(&condition, DiagnosticOriginalCondition::MssqlTemporarySpace { request, .. }
@@ -81,7 +88,10 @@ impl DiagnosticOriginalEvidence {
         }
         Ok(Self {
             source: source.clone(),
-            cleared_boundary_source: cleared_boundary_source(source, rows),
+            cleared_boundary_source: (kind == DiagnosticSourceKind::Cleanup)
+                .then(|| cleared_boundary_source(source, rows))
+                .flatten(),
+            healthy_subjects,
             groups,
             conditions,
         })
@@ -111,13 +121,18 @@ impl DiagnosticOriginalEvidence {
             && group.references.get(1..).is_some_and(|expected| expected == peers)
     }
     pub fn can_resolve(&self, episode: &DiagnosticEpisode) -> bool {
-        let DiagnosticSignal::OriginalObservation {
-            native_key: NativeRecordIdentity::Operational { source, .. }, ..
-        } = &episode.signal
-        else {
+        let DiagnosticSignal::OriginalObservation { condition, native_key } = &episode.signal else {
             return false;
         };
-        episode.original_scope_can_resolve(&self.source) && self.cleared_boundary_source.as_ref() == Some(source)
+        episode.original_scope_can_resolve(&self.source)
+            && match (condition, native_key) {
+                (
+                    DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
+                    NativeRecordIdentity::Operational { source, .. },
+                ) => self.cleared_boundary_source.as_ref() == Some(source),
+                (DiagnosticOriginalCondition::Provider { .. }, _) => self.healthy_subjects.contains(native_key),
+                _ => false,
+            }
     }
 }
 
@@ -131,7 +146,6 @@ pub fn observe_diagnostic_original(
     historical: &[DiagnosticEpisode],
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
-    let kind = diagnostic_original_source_kind(source).ok_or_else(invalid)?;
     let evidence = DiagnosticOriginalEvidence::new(source, input, rows)?;
     let scope = DiagnosticScope::from_source(source)?;
     if !input.is_valid()
@@ -217,7 +231,7 @@ pub fn observe_diagnostic_original(
             continue;
         }
         let before = episode.clone();
-        if kind == DiagnosticSourceKind::Cleanup && evidence.can_resolve(episode) {
+        if evidence.can_resolve(episode) {
             episode.lifecycle = DiagnosticLifecycle::Resolved;
             episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.clone() });
             *episode = episode.recover_source_read_stages()?;

@@ -241,3 +241,27 @@ fn sharing_withholds_immutable_agent_identities_and_retains_one_repeatable_expli
     };
     assert_eq!(original.as_ref(), &before);
 }
+
+#[test]
+fn only_a_failed_job_summary_opens_an_agent_incident() {
+    let read = read();
+    let source = description(&read);
+    let original = read.observations.last().unwrap();
+    let OperationalFact::MssqlAgentHistory(run) = &original.fact else { panic!() };
+    for (step, status, expected) in [("1", 0, false), ("0", 0, true), ("0", 1, false), ("0", 2, false), ("0", 4, false)]
+    {
+        let mut run = run.clone();
+        run.step_id = step.into();
+        run.run_status = status;
+        let row = TelemetryRecord::Operational(OperationalObservation {
+            source: MSSQL_AGENT_HISTORY_SOURCE.into(),
+            key: run.key().unwrap(),
+            fact: OperationalFact::MssqlAgentHistory(run),
+        });
+        assert_eq!(
+            DiagnosticOriginalCondition::from_record(&source, &row).is_some(),
+            expected,
+            "step {step} status {status}"
+        );
+    }
+}

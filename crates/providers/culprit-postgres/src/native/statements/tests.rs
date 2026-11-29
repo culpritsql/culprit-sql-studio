@@ -168,7 +168,7 @@ fn extension_columns_qualify_timers_independently_of_server_version() {
 
 #[test]
 fn scan_adds_native_columns_to_the_existing_database_aggregate_without_extra_reads_or_sorts() {
-    let sql = statements_base("public.pg_stat_statements", 150_000);
+    let sql = statements_base("public.pg_stat_statements", 150_000, false);
     assert_eq!(sql.matches("FROM public.pg_stat_statements").count(), 1);
     assert!(sql.contains("sum(temp_blks_read)::text AS temp_blks_read"));
     assert!(sql.contains("sum(temp_blks_written)::text AS temp_blks_written"));

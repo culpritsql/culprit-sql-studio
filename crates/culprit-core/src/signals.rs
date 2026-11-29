@@ -35,6 +35,9 @@ pub struct CompileHistory {
 pub struct QueryCosts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub parallel_workers: Option<crate::telemetry::ParallelWorkerCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub clickhouse: Option<Box<crate::telemetry::ClickHouseQueryResources>>,
     /// Runs that ended in an error (SQL Server Query Store "exception"; MySQL/MariaDB statements that raised errors).
     pub failed: Option<f64>,

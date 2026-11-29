@@ -21,7 +21,9 @@ mod timescale;
 mod yugabyte;
 
 pub use mssql::QueryStoreReadMode;
-pub use mysql::activity_statement_identity as mysql_activity_statement_identity;
+pub use mysql::{
+    activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
+};
 pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
 pub use presentation::{EvidencePresentation, StatisticsFreshness};
 pub use products::{DatabaseProduct, ProductFacts, ProductSpec};

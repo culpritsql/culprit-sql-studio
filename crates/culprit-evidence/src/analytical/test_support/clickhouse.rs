@@ -133,3 +133,34 @@ pub fn clickhouse_incident_capture() -> (CollectionDescription, Vec<TelemetryRec
     }));
     (source, records)
 }
+
+/// Preserve the exact event, value, execution and family through warehouse publication and replay.
+pub fn clickhouse_archive_capture() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, mut records) = clickhouse_incident_capture();
+    let request = ClickHouseRequestIdentity {
+        node: "node-a".into(),
+        database: "sales".into(),
+        query_id: "slow-select".into(),
+        started_us: 1735732770000000,
+        ended_us: 1735732772000000,
+    };
+    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let count = u32::try_from(ClickHousePressureEvent::ALL.len()).unwrap();
+    header.sources.push(StateSourceCoverage::collected(CLICKHOUSE_PRESSURE_SOURCE.into(), count));
+    header.records += count;
+    for &event in ClickHousePressureEvent::ALL {
+        let point = ClickHouseObservation::ExecutionPressure(ClickHouseExecutionPressure {
+            request: request.clone(),
+            family: "4529".into(),
+            query_duration_ms: 2000,
+            event,
+            value: event.minimum() + 1,
+        });
+        records.push(TelemetryRecord::Operational(OperationalObservation {
+            source: point.source_name().into(),
+            key: point.identity().key().unwrap(),
+            fact: OperationalFact::ClickHouse(Box::new(point)),
+        }));
+    }
+    (source, records)
+}

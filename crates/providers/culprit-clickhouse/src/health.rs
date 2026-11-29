@@ -17,6 +17,7 @@ pub enum Read {
     ViewEvents,
     Workers,
     DistributedRegressions,
+    ExecutionPressure,
     Failures,
     Parts,
     Merges,
@@ -43,6 +44,7 @@ impl Read {
         Self::ViewEvents,
         Self::Workers,
         Self::DistributedRegressions,
+        Self::ExecutionPressure,
     ];
     pub fn source(self) -> &'static Source {
         match self {
@@ -53,6 +55,7 @@ impl Read {
             Self::ViewEvents => &sources::VIEW_EVENTS,
             Self::Workers => &sources::WORKER_EXECUTIONS,
             Self::DistributedRegressions => &sources::DISTRIBUTED_REGRESSIONS,
+            Self::ExecutionPressure => &sources::EXECUTION_PRESSURE,
             Self::Failures => &sources::FAILURES,
             Self::Parts => &sources::PARTS,
             Self::Merges => &sources::MERGES,
@@ -83,6 +86,10 @@ impl Read {
                 collect(client, queries::VIEW_EVENTS, params, Fact::ViewEvent).await?
             }
             Self::Workers => collect(client, queries::WORKER_EXECUTIONS, params, Fact::WorkerExecution).await?,
+            Self::ExecutionPressure => {
+                params.extend(queries::execution_pressure_parameters());
+                collect(client, queries::EXECUTION_PRESSURE, params, Fact::ExecutionPressure).await?
+            }
             Self::DistributedRegressions => {
                 use culprit_core::telemetry::{
                     CLICKHOUSE_REGRESSION_DELTA_MS, CLICKHOUSE_REGRESSION_FACTOR, CLICKHOUSE_REGRESSION_MIN_RUNS,

@@ -147,7 +147,13 @@ fn entry(
         followup_recipe_version: revision.investigation.as_ref().map(|event| event.intent.recipe_version),
         issue: episode.issue.clone(),
         reasons,
-        next_step: if episode
+        next_step: if let DiagnosticSignal::OriginalObservation {
+            condition: DiagnosticOriginalCondition::Provider { incident },
+            ..
+        } = &episode.signal
+        {
+            incident.next_step(episode.lifecycle)
+        } else if episode
             .source_reads
             .get(SourceReadQuestion::TemporarySpaceContributors)
             .is_some_and(|stage| matches!(stage.state, SourceReadStageState::Answered { .. }))
@@ -344,6 +350,9 @@ fn question_label(signal: &DiagnosticSignal) -> String {
         return t!("view.tempdb_question.question");
     }
     let kind = match signal {
+        DiagnosticSignal::OriginalObservation {
+            condition: DiagnosticOriginalCondition::Provider { incident }, ..
+        } => return incident.title(),
         DiagnosticSignal::OriginalObservation {
             condition: DiagnosticOriginalCondition::ClickHouse { incident, .. },
             ..

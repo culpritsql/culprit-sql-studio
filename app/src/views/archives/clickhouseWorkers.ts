@@ -21,6 +21,8 @@ function requestsFor(row: ClickHouseObservation): ClickHouseRequestIdentity[] {
     }
     case "failure":
       return [row.observation];
+    case "execution-pressure":
+      return [row.observation.request];
     case "execution":
       return [row.observation.focus];
     case "query-family":

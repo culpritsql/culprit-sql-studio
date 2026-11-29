@@ -12,6 +12,10 @@ const MAX_GRAPH_BYTES: usize = 256 * 1024;
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum PostgresFailureKind {
+    SequenceLimit,
+    SerializationFailure,
+    DataCorrupted,
+    IndexCorrupted,
     AllocationFailure,
     Deadlock,
     QueryCanceled,
@@ -33,6 +37,10 @@ pub enum PostgresFailureKind {
 impl PostgresFailureKind {
     pub fn from_sql_state(code: &str) -> Self {
         match code {
+            "2200H" => Self::SequenceLimit,
+            "40001" => Self::SerializationFailure,
+            "XX001" => Self::DataCorrupted,
+            "XX002" => Self::IndexCorrupted,
             "53200" => Self::AllocationFailure,
             "40P01" => Self::Deadlock,
             "57014" => Self::QueryCanceled,

@@ -121,7 +121,18 @@ culprit collect outbox init ./outbox
 culprit collect once analytics --collection operational --outbox ./outbox
 ```
 
-A fleet target scheduled for operational collection can automatically investigate a recorded query failure or distributed family regression. The collector reports this follow-up as `clickhouse.recorded-execution`. It uses the original database incarnation, node, query ID and microsecond timestamps to look up the run. The capture links back to that incident. It includes the terminal query record, up to five minutes of retained execution samples and, when one table can be identified, recent part events. An expired execution retains its original incident and an explicit outcome. Missing optional logs have independent coverage.
+A fleet target scheduled for operational collection can automatically investigate a recorded query failure, a distributed family regression or a successful execution with substantial temporary writes or internal waits. The collector reports this follow-up as `clickhouse.recorded-execution`. It uses the original database incarnation, node, query ID and microsecond timestamps to look up the run. The capture links back to that incident. It includes the terminal query record, up to five minutes of retained execution samples and, when one table can be identified, recent part events. An expired execution retains its original incident and an explicit outcome. Missing optional logs have independent coverage.
+
+For a successful initial query lasting at least one second, Studio can show which operation wrote temporary data or what the execution waited for. The operational reader looks back 15 minutes on the connected node and considers executions attributed to the selected database.
+
+| Evidence on one execution | Threshold | What to inspect |
+| --- | --- | --- |
+| Compressed temporary writes during sort, aggregation, join, DISTINCT, IN-set construction or packed part writes | 64 MiB for one operation | Compare input size, grouping or join keys, or insert batch size with a faster execution of that family. |
+| Worker queue or CPU-slot wait | 1 second of recorded wait | Check overlapping workload and scheduling policy on the same node. |
+| Memory-overcommit wait | 1 second of recorded wait | Check node memory headroom and the limits in effect during the execution. |
+| Global thread-pool lock or heavy read/write lock wait | 1 second of recorded wait | Check the lock mode and concurrent operations. Identifying a holder, object or physical page requires separate evidence. |
+
+The incident retains the query family, execution, counter, unit and node. Wait time can accumulate across threads. Coverage depends on the server version and enabled profiling. A terminal scheduling failure or deadlock-avoidance exception opens an investigation from its own error record. Culprit excludes its reads using the reserved query ID format and SQL marker, including when the server rewrites parameterized SQL. [ClickHouse query log](https://clickhouse.com/docs/operations/system-tables/query_log) · [Native counter definitions](https://github.com/ClickHouse/ClickHouse/blob/26.11/src/Common/ProfileEvents.cpp)
 
 A fleet target with an **Activity** schedule can also investigate a query while it is running. After the long-running threshold (60 seconds by default), `clickhouse.current-request-work` reads `system.processes` again for that user and query ID. The original and follow-up samples retain elapsed time, rows and bytes read and written, and available memory and CPU counters. Culprit checks the database, server and overlap with the originally observed execution before attaching the second sample. A missing row means the reader could no longer see that request. Other users’ queries require native visibility on the connected node.
 
@@ -152,7 +163,7 @@ Sealed ClickHouse captures publish to either **Azure Data Explorer (ADX)** or a 
 
 To measure SQL collection overhead, run `python3 dev/benchmark-clickhouse-source.py --baseline REVISION` with the Git revision you want to compare. It alternates both query sets on the same disposable node and synthetic query log, enforces the provider's query limits, and checks independent ranking winners. The reported latency sums serial server execution times. Network, outbox and warehouse delivery have separate costs.
 
-`dev/smoke-clickhouse-source.py` boots a disposable ClickHouse container and verifies query-family aggregation, `TOO_MANY_PARTS` insert refusals, failed mutations, malformed asynchronous inserts and memory/group-by limit exceptions (`--provider-test` also exercises the HTTP provider, archive recipe, focused lookup, read-only editor and plan parser; pass `--image` to test specific ClickHouse versions).
+`dev/smoke-clickhouse-source.py` boots a disposable ClickHouse container and verifies query-family aggregation, `TOO_MANY_PARTS` insert refusals, failed mutations, malformed asynchronous inserts, memory/group-by limit exceptions and spills from deliberately disk-backed queries, two concurrent queries sharing one CPU slot and a write waiting for a table lock (`--provider-test` also exercises the HTTP provider, archive recipe, focused lookup, read-only editor and plan parser; pass `--image` to test specific ClickHouse versions).
 
 - Disposable smoke suite: [`dev/smoke-clickhouse-source.py`](../../dev/smoke-clickhouse-source.py)
 - Declared ClickHouse sources: [`culprit-clickhouse/src/sources.rs`](../../crates/providers/culprit-clickhouse/src/sources.rs)

@@ -82,9 +82,17 @@ pub(crate) async fn activity<R: QueryRead>(reader: &mut R, connector: &Connector
 pub(crate) async fn settings<R: QueryRead>(reader: &mut R, connector: &Connector) -> Result<Metadata> {
     read_identity(reader, connector, IdentityPurpose::Settings).await
 }
+pub(crate) async fn replication<R: QueryRead>(
+    reader: &mut R,
+    connector: &Connector,
+    held_start: Option<u64>,
+) -> Result<Metadata> {
+    read_identity(reader, connector, IdentityPurpose::Replication { held_start }).await
+}
 #[derive(Clone, Copy)]
 enum IdentityPurpose {
     Snapshot,
+    Replication { held_start: Option<u64> },
     Activity,
     Settings,
 }
@@ -92,6 +100,10 @@ impl IdentityPurpose {
     fn captures_owner(self, connection: &ConnectionContext) -> bool {
         match self {
             Self::Snapshot => false,
+            Self::Replication { .. } => match connection.flavor {
+                Flavor::Mysql => true,
+                Flavor::Mariadb => super::local_context::has_mariadb_uid(&connection.version),
+            },
             Self::Activity => connection.performance_schema,
             // Both products retain the existing global-status clock while instrumentation is disabled.
             // No statement consumer, instrumentation or workload source is enabled by this read.
@@ -105,23 +117,31 @@ async fn read_identity<R: QueryRead>(
     purpose: IdentityPurpose,
 ) -> Result<Metadata> {
     let connection = connection_context(reader, connector).await?;
-    let started_second = if purpose.captures_owner(&connection) {
-        // The native process clock is independent of resets of digest/table/status counters.
-        Some(process_started_second(reader, connection.flavor).await?)
-    } else {
-        None
+    // SHOW GLOBAL STATUS is available to a channel monitor without a Performance Schema table grant.
+    // Read uptime once on the held transport. Its UTC bounds must give a single possible start second.
+    let startup = match purpose {
+        _ if !purpose.captures_owner(&connection) => StartupClock::Unavailable,
+        IdentityPurpose::Replication { held_start: Some(start) } => StartupClock::Known(start),
+        IdentityPurpose::Replication { held_start: None } => StartupClock::observe_uptime(reader).await?,
+        _ => StartupClock::Known(process_started_second(reader, connection.flavor).await?),
     };
     let grantee = grantee(&connection.login)?;
     // Direct global/schema privileges are sufficient proof. Role-only grants remain unverified rather than
     // interpreting server-specific role expansion or silently claiming an inventory is database-wide.
     let member = member_projection(&connection, purpose);
+    let clock_projection = if matches!(startup, StartupClock::BetweenBounds { .. }) {
+        ", UNIX_TIMESTAMP() AS observed_second"
+    } else {
+        ""
+    };
     let visibility = one(reader, &format!("SELECT
         (EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='SELECT')
           OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE=? AND TABLE_SCHEMA=? AND PRIVILEGE_TYPE='SELECT')) AS database_wide,
         EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='PROCESS') AS process_wide,
-        {member} AS native_member"),
+        {member} AS native_member{clock_projection}"),
         vec![Value::from(grantee.clone()),Value::from(grantee.clone()),Value::from(connection.database_name.clone()),Value::from(grantee)]).await?;
-    let member = if purpose.captures_owner(&connection) {
+    let started_second = startup.resolve(&connection, &visibility)?;
+    let member = if started_second.is_some() {
         visibility
             .native_text("native_member")?
             .map(|value| super::instance::resource(connection.flavor, &value))
@@ -133,9 +153,48 @@ async fn read_identity<R: QueryRead>(
         connection,
         database_wide: flag(&visibility, "database_wide")?,
         process_wide: flag(&visibility, "process_wide")?,
-        started_second,
+        started_second: if matches!(purpose, IdentityPurpose::Replication { .. }) && member.is_none() {
+            None
+        } else {
+            started_second
+        },
         member,
     })
+}
+
+enum StartupClock {
+    Unavailable,
+    Known(u64),
+    BetweenBounds { uptime: u64 },
+}
+impl StartupClock {
+    async fn observe_uptime<R: QueryRead>(reader: &mut R) -> Result<Self> {
+        let row = match one(reader, "SHOW GLOBAL STATUS LIKE 'Uptime'", vec![]).await {
+            Ok(row) => row,
+            Err(error) if error.code == culprit_core::ErrorCode::PermissionDenied && error.detail.is_none() => {
+                return Ok(Self::Unavailable);
+            }
+            Err(error) => return Err(error),
+        };
+        if text(&row, "variable_name")? != "Uptime" {
+            return Err(invalid());
+        }
+        Ok(Self::BetweenBounds { uptime: integer(&row, "value")? })
+    }
+    fn resolve(self, connection: &ConnectionContext, visibility: &Rec) -> Result<Option<u64>> {
+        match self {
+            Self::Unavailable => Ok(None),
+            Self::Known(start) => Ok(Some(start)),
+            Self::BetweenBounds { uptime } => {
+                let before = culprit_core::format::epoch_seconds(&connection.at)
+                    .filter(|at| *at >= 0.0)
+                    .ok_or_else(invalid)?
+                    .floor() as u64;
+                let after = integer(visibility, "observed_second")?;
+                Ok((before == after).then(|| before.checked_sub(uptime)).flatten())
+            }
+        }
+    }
 }
 
 pub(crate) fn grantee(login: &str) -> Result<String> {
@@ -211,4 +270,19 @@ pub(crate) async fn process_started_second<R: QueryRead>(reader: &mut R, flavor:
     )
     .await?;
     integer(&clock, "observed_second")?.checked_sub(integer(&clock, "uptime")?).ok_or_else(invalid)
+}
+
+#[cfg(test)]
+mod replication_clock_tests {
+    use super::*;
+    use crate::read::test_support::Read;
+    use culprit_core::{Error, ErrorCode};
+    #[tokio::test]
+    async fn denied_uptime_leaves_the_raw_channel_read_available_while_budget_stops_propagate() {
+        let mut denied = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "denied"))]);
+        assert!(matches!(StartupClock::observe_uptime(&mut denied).await, Ok(StartupClock::Unavailable)));
+        let exhausted = CollectionStop::QueryLimit.error();
+        let mut limited = Read::with(vec![Err(exhausted.clone())]);
+        assert_eq!(StartupClock::observe_uptime(&mut limited).await.err().unwrap().detail, exhausted.detail);
+    }
 }

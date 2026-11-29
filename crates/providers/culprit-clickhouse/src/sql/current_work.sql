@@ -6,7 +6,7 @@ SELECT hostName() AS node, user, query_id, current_database AS database,
        ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'], NULL) AS cpu_us
 FROM system.processes
 WHERE is_initial_query = 1 AND current_database = currentDatabase() AND query_id != queryID()
-    AND NOT startsWith(query, '/* culprit */')
+    AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
     AND ({focused:UInt8} = 0 OR (user = {owner:String} AND query_id = {request:String}))
 ORDER BY elapsed DESC, user, query_id
 LIMIT {row_limit:UInt32}

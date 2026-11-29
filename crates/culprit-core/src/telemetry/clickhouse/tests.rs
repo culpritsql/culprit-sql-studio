@@ -23,6 +23,8 @@ fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
         ("TOO_MANY_PARTS", Some(PartsLimit)),
         ("TOO_MANY_SIMULTANEOUS_QUERIES", Some(ConcurrencyLimit)),
         ("SOCKET_TIMEOUT", Some(Timeout)),
+        ("CANNOT_SCHEDULE_TASK", Some(TaskSchedulingFailure)),
+        ("DEADLOCK_AVOIDED", Some(DeadlockAvoided)),
         ("NOT_ENOUGH_SPACE", Some(DiskSpace)),
         ("KEEPER_EXCEPTION", Some(Keeper)),
         ("QUOTA_EXCEEDED", Some(QueryLimit)),
@@ -230,4 +232,65 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
     assert_eq!(DiagnosticScope::from_source(&source).unwrap().measurement_scope, crate::MeasurementScope::Node);
     source.partition = SourcePartition::Target;
     assert!(warnings.iter().all(|point| !point.fits_source(&source)));
+}
+
+#[test]
+fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_wait_mode() {
+    use ClickHouseIncident as Incident;
+    use ClickHousePressureEvent as Event;
+    let failure = failed_insert();
+    let request = failure.request();
+    let mut target = crate::DatabaseIdentity::server(
+        crate::Engine::Clickhouse,
+        &request.database,
+        "example.org",
+        8443,
+        Some(request.node.clone()),
+    );
+    target.incarnation = Some("test-incarnation".into());
+    let mut subjects = std::collections::BTreeSet::new();
+    let cases = [
+        (Event::ExternalAggregationCompressedBytes, Incident::ExternalAggregation, 64 << 20),
+        (Event::ExternalSortCompressedBytes, Incident::ExternalSort, 64 << 20),
+        (Event::ExternalJoinCompressedBytes, Incident::ExternalJoin, 64 << 20),
+        (Event::ExternalDistinctCompressedBytes, Incident::ExternalDistinct, 64 << 20),
+        (Event::ExternalSetCompressedBytes, Incident::ExternalSet, 64 << 20),
+        (Event::ExternalPackedPartWriterCompressedBytes, Incident::PackedPartWriterSpill, 64 << 20),
+        (Event::MemoryOvercommitWaitTimeMicroseconds, Incident::MemoryOvercommitWait, 1_000_000),
+        (Event::ConcurrencyControlWaitMicroseconds, Incident::CpuSlotWait, 1_000_000),
+        (Event::GlobalThreadPoolJobWaitTimeMicroseconds, Incident::WorkerQueueWait, 1_000_000),
+        (Event::GlobalThreadPoolLockWaitMicroseconds, Incident::ThreadPoolLockWait, 1_000_000),
+        (Event::RWLockReadersWaitMilliseconds, Incident::ReadWriteLockWait, 1000),
+        (Event::RWLockWritersWaitMilliseconds, Incident::ReadWriteLockWait, 1000),
+    ];
+    assert_eq!(cases.len(), Event::ALL.len());
+    for (event, incident, value) in cases {
+        assert_eq!(serde_json::to_value(event).unwrap(), event.native_name());
+        let row = ClickHouseExecutionPressure {
+            request: request.clone(),
+            family: "42".into(),
+            query_duration_ms: 1000,
+            event,
+            value,
+        };
+        let point = ClickHouseObservation::ExecutionPressure(row.clone());
+        assert_eq!(point.incident(), Some(incident));
+        assert!(incident.has_execution_lookup());
+        let lookup = point.execution_lookup(&target).unwrap();
+        assert_eq!(lookup.request, request);
+        assert!(lookup.table.is_none());
+        assert!(subjects.insert(point.incident_subject().unwrap()));
+        assert!(point.summary().contains(event.native_name()));
+        for below in [
+            ClickHouseExecutionPressure { value: value - 1, ..row.clone() },
+            ClickHouseExecutionPressure { query_duration_ms: 999, ..row.clone() },
+        ] {
+            assert_eq!(ClickHouseObservation::ExecutionPressure(below).incident(), None);
+        }
+        let mut next = row;
+        next.request.query_id.push_str("-next");
+        let next = ClickHouseObservation::ExecutionPressure(next);
+        assert_eq!(next.incident_subject(), point.incident_subject());
+        assert_ne!(next.identity(), point.identity());
+    }
 }

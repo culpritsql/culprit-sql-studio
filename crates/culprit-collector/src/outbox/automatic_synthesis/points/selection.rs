@@ -32,6 +32,13 @@ pub(super) fn select(conn: &Connection, anchor: &Anchor) -> Result<PointSelectio
         if !owner_matches(&context, &anchor.context) {
             return Err(integrity());
         }
+        if matches!(anchor.purpose, Purpose::ReplicationTrend(_))
+            && context.target == anchor.context.target
+            && instant(&context.observed_from).is_some_and(|t| t <= anchor.at)
+            && instant(&context.observed_until).is_some_and(|t| t >= anchor.at)
+        {
+            return Ok(PointSelection { hints: vec![], issues: vec![SynthesisContextIssue::AmbiguousPointContext] });
+        }
         if !near(&context, anchor) {
             outside_window = true;
             continue;

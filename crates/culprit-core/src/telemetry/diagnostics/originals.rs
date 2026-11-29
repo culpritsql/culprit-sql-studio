@@ -1,5 +1,7 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
 use super::*;
+mod provider;
+pub use provider::*;
 mod qualification;
 pub use qualification::*;
 
@@ -7,6 +9,7 @@ pub use qualification::*;
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum DiagnosticSourceKind {
+    Provider(ProviderIncidentSource),
     ClickHouseOperational,
     MemoryFailures,
     NativeFailures,
@@ -25,6 +28,11 @@ impl DiagnosticSourceKind {
                 | TelemetryCollection::DeadlockHistory
                 | TelemetryCollection::Snapshot(
                     SnapshotDataset::Operational
+                        | SnapshotDataset::Sequences
+                        | SnapshotDataset::Replication
+                        | SnapshotDataset::Jobs
+                        | SnapshotDataset::Galera
+                        | SnapshotDataset::GroupReplication
                         | SnapshotDataset::Cleanup
                         | SnapshotDataset::TaskSpace
                         | SnapshotDataset::MemoryFailures
@@ -66,6 +74,9 @@ impl DiagnosticPopulation {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum DiagnosticOriginalCondition {
+    Provider {
+        incident: ProviderIncident,
+    },
     ClickHouse {
         incident: ClickHouseIncident,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,6 +112,7 @@ pub enum DiagnosticOriginalCondition {
 impl DiagnosticOriginalCondition {
     fn source_kind(&self) -> DiagnosticSourceKind {
         match self {
+            Self::Provider { incident } => DiagnosticSourceKind::Provider(incident.source()),
             Self::MssqlOutOfMemory => DiagnosticSourceKind::MemoryFailures,
             Self::MssqlWorkerQueue => DiagnosticSourceKind::WorkerQueues,
             Self::ClickHouse { .. } => DiagnosticSourceKind::ClickHouseOperational,
@@ -134,6 +146,7 @@ impl DiagnosticOriginalCondition {
                     && cohort.is_valid()
                     && cohort.qualifiers.get("execution_type") == Some(&execution_type.to_string())
             }
+            Self::Provider { incident } => incident.valid(),
             Self::ClickHouse { subject, .. } => subject.as_deref().is_none_or(valid_digest),
             Self::MssqlOutOfMemory
             | Self::MssqlWorkerQueue
@@ -148,6 +161,7 @@ impl DiagnosticOriginalCondition {
             return false;
         }
         match (self, key) {
+            (Self::Provider { incident }, key) => incident.accepts_identity(key),
             (Self::MssqlQueryHistory { plan, cohort, .. }, NativeRecordIdentity::Runtime(native)) => {
                 let mut expected = cohort.qualifiers.clone();
                 expected.insert("plan_id".into(), plan.id.clone());
@@ -169,16 +183,32 @@ impl DiagnosticOriginalCondition {
         }
     }
     pub(super) fn groups_originals(&self) -> bool {
-        matches!(self, Self::MssqlQueryHistory { .. } | Self::ClickHouse { subject: Some(_), .. })
+        matches!(
+            self,
+            Self::MssqlQueryHistory { .. }
+                | Self::ClickHouse { subject: Some(_), .. }
+                | Self::Provider { incident: ProviderIncident::TimescaleJobFailed { .. } }
+        )
     }
     pub(super) fn has_current_lifecycle(&self) -> bool {
         matches!(self, Self::MssqlCleanupBoundary { .. })
+            || matches!(self,Self::Provider{incident} if incident.tracks_current_state())
     }
     /// This classification is shared by the observer and authenticated journal validation.
     /// It cannot grant source admission or restore an unavailable body.
     pub fn from_record(source: &CollectionDescription, record: &TelemetryRecord) -> Option<Self> {
         let source_kind = diagnostic_original_source_kind(source)?;
+        Self::from_qualified_record(source_kind, source, record)
+    }
+    pub(crate) fn from_qualified_record(
+        source_kind: DiagnosticSourceKind,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<Self> {
         let condition = match (source_kind, record) {
+            (DiagnosticSourceKind::Provider(input), record) => {
+                Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
+            }
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
                 let OperationalFact::ClickHouse(point) = &row.fact else { return None };
                 if !point.fits_source(source)
@@ -325,6 +355,7 @@ pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
         source: source.source.clone(),
         population: DiagnosticPopulation::Source { source: kind, range: source.observation.range()?.canonical()? },
         measurement_scope: match (&source.target, kind) {
+            (_, DiagnosticSourceKind::Provider(input)) => input.measurement(),
             (_, DiagnosticSourceKind::ClickHouseOperational) => source.target.measurement_scope(),
             (CollectionTarget::Database(_), DiagnosticSourceKind::NativeFailures | DiagnosticSourceKind::Deadlocks) => {
                 crate::MeasurementScope::Database
@@ -362,8 +393,17 @@ impl DiagnosticEpisode {
         if matches!(settled.signal, DiagnosticSignal::OriginalObservation { .. })
             && settled.analysis == DiagnosticAnalysisStatus::Pending
         {
-            settled.analysis = DiagnosticAnalysisStatus::Unresolved;
-            settled.issue = Some(DiagnosticAnalysisIssue::Unsupported);
+            if matches!(
+                settled.signal,
+                DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { .. }, .. }
+            ) && matches!(settled.report, Some(DiagnosticReport::OriginalObservation { .. }))
+            {
+                settled.analysis = DiagnosticAnalysisStatus::Analyzed;
+                settled.issue = None;
+            } else {
+                settled.analysis = DiagnosticAnalysisStatus::Unresolved;
+                settled.issue = Some(DiagnosticAnalysisIssue::Unsupported);
+            }
         }
         if !settled.is_valid() {
             return Err(invalid());
@@ -387,6 +427,7 @@ impl DiagnosticEpisode {
         };
         matches!(&self.scope.population, DiagnosticPopulation::Source { source, .. } if *source == condition.source_kind())
             && match (&self.scope.target, &self.scope.partition, condition.source_kind()) {
+                (_, _, DiagnosticSourceKind::Provider(input)) => input.fits_scope(&self.scope),
                 (
                     CollectionTarget::Shared(node),
                     SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
@@ -472,10 +513,14 @@ pub fn diagnostic_original_observed_until(source: &CollectionDescription) -> Opt
 }
 impl DiagnosticEpisode {
     pub(crate) fn original_scope_can_resolve(&self, source: &CollectionDescription) -> bool {
-        let DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
-            native_key: NativeRecordIdentity::Operational { source: native_source, .. },
-        } = &self.signal
+        let DiagnosticSignal::OriginalObservation { condition, native_key } = &self.signal else {
+            return false;
+        };
+        if !condition.has_current_lifecycle() {
+            return false;
+        }
+        let (NativeRecordIdentity::Operational { source: native_source, .. }
+        | NativeRecordIdentity::Replication { source: native_source, .. }) = native_key
         else {
             return false;
         };

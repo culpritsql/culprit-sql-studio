@@ -1,0 +1,218 @@
+//! Positive provider verdicts from a sealed source. Classification never opens a connection.
+mod postgres;
+mod recovery;
+mod replication;
+mod sequences;
+mod ysql;
+use super::*;
+use crate::{Engine, MeasurementScope, TerminationReason};
+pub use replication::ReplicationIncident;
+
+mod source;
+pub use source::ProviderIncidentSource;
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export)]
+pub enum ProviderIncident {
+    SequenceBoundary {
+        sequence: String,
+    },
+    AutoIncrementBoundary {
+        column: String,
+    },
+    ChecksumFailure {
+        at: String,
+    },
+    ArchiveFailure {
+        at: String,
+        wal: String,
+    },
+    Replication {
+        problem: ReplicationIncident,
+    },
+    TserverMemoryLimit {
+        node: String,
+    },
+    YsqlTermination {
+        node: String,
+        reason: TerminationReason,
+        ended_at: String,
+    },
+    TimescaleJobFailed {
+        job: String,
+        started_at: String,
+        finished_at: String,
+        sql_state: Option<String>,
+        extension: String,
+        native_run_id: Option<String>,
+    },
+    AgentJobFailed {
+        job: String,
+        run: String,
+    },
+    GaleraNonPrimary,
+    GaleraDisconnected,
+    GroupMemberUnreachable {
+        member: String,
+    },
+    GroupMemberError {
+        member: String,
+    },
+}
+
+impl ProviderIncident {
+    pub(super) fn source(&self) -> ProviderIncidentSource {
+        match self {
+            Self::SequenceBoundary { .. } => ProviderIncidentSource::PostgresSequences,
+            Self::AutoIncrementBoundary { .. } => ProviderIncidentSource::MysqlAllocators,
+            Self::ChecksumFailure { .. } => ProviderIncidentSource::PostgresDatabase,
+            Self::ArchiveFailure { .. } => ProviderIncidentSource::PostgresArchiver,
+            Self::Replication { problem } => problem.source(),
+            Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => ProviderIncidentSource::YsqlOperational,
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => ProviderIncidentSource::GaleraComponent,
+            Self::TimescaleJobFailed { .. } => ProviderIncidentSource::TimescaleJobs,
+            Self::AgentJobFailed { .. } => ProviderIncidentSource::AgentJobs,
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
+                ProviderIncidentSource::GroupMembership
+            }
+        }
+    }
+    pub(super) fn valid(&self) -> bool {
+        match self {
+            Self::SequenceBoundary { sequence } => valid_key(sequence),
+            Self::AutoIncrementBoundary { column } => valid_key(column),
+            Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
+            Self::ArchiveFailure { at, wal } => canonical_time(at).is_ok() && valid_key(wal),
+            Self::Replication { problem } => problem.valid(),
+            Self::YsqlTermination { node, reason, ended_at } => {
+                *reason != TerminationReason::Other
+                    && crate::engines::ysql_node_member(node).is_some()
+                    && canonical_time(ended_at).is_ok()
+            }
+            Self::TserverMemoryLimit { node } => crate::engines::ysql_node_member(node).is_some(),
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
+            Self::TimescaleJobFailed { job, started_at, finished_at, sql_state, extension, native_run_id } => {
+                positive(job).is_some()
+                    && ObservationBounds::new(started_at, finished_at).is_some()
+                    && native_run_id.as_deref().is_none_or(|id| id.parse::<u64>().is_ok_and(|n| n.to_string() == id))
+                    && valid_digest(extension)
+                    && sql_state
+                        .as_deref()
+                        .is_none_or(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+            }
+            Self::AgentJobFailed { job, run } => {
+                crate::telemetry::replication::native_guid(job) && positive(run).is_some()
+            }
+            Self::GroupMemberError { member } | Self::GroupMemberUnreachable { member } => valid_key(member),
+        }
+    }
+    pub(super) fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        if let Self::Replication { problem } = self {
+            return matches!(identity, NativeRecordIdentity::Replication { source,.. } if source==problem.native_source());
+        }
+        let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
+        source
+            == match self {
+                Self::SequenceBoundary { .. } => "pg_sequences",
+                Self::AutoIncrementBoundary { .. } => "information_schema.tables",
+                Self::ChecksumFailure { .. } => "pg_stat_database",
+                Self::ArchiveFailure { .. } => "pg_stat_archiver",
+                Self::Replication { .. } => return false,
+                Self::YsqlTermination { .. } => "yb_terminated_queries",
+                Self::TserverMemoryLimit { .. } => "yb_servers_metrics",
+                Self::GaleraNonPrimary | Self::GaleraDisconnected => MARIADB_GALERA_SOURCE,
+                Self::TimescaleJobFailed { .. } => TIMESCALE_JOB_RUNS_SOURCE,
+                Self::AgentJobFailed { .. } => MSSQL_AGENT_HISTORY_SOURCE,
+                Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MYSQL_GROUP_MEMBERS_SOURCE,
+            }
+    }
+    pub(super) fn from_record(
+        family: ProviderIncidentSource,
+        header: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<Self> {
+        if let TelemetryRecord::Replication(row) = record {
+            let problem = ReplicationIncident::from_record(family, header, row)?;
+            return problem.valid().then_some(Self::Replication { problem });
+        }
+        let TelemetryRecord::Operational(row) = record else { return None };
+        if !header.observation.snapshot()?.accepts(record.stream(), &row.source) {
+            return None;
+        }
+        let incident = match (family, &row.fact) {
+            (
+                ProviderIncidentSource::PostgresSequences | ProviderIncidentSource::MysqlAllocators,
+                OperationalFact::CatalogCounters(point),
+            ) => sequences::boundary(family, header, row, point)?,
+            (
+                ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
+                OperationalFact::CounterSet(point),
+            ) => Self::postgres_event(family, header, row, point)?,
+            (ProviderIncidentSource::TimescaleJobs, OperationalFact::TimescaleJobRun(run)) => {
+                let SourceObservation::Jobs { metadata, snapshot } = &header.observation else { return None };
+                if !metadata.accepts(snapshot, row)
+                    || row.key != run.key().ok()?
+                    || run.succeeded != Some(false)
+                    || ObservationBounds::new(run.finished_at.as_deref()?, &run.observed_at).is_none()
+                {
+                    return None;
+                }
+                Self::TimescaleJobFailed {
+                    job: run.job_id.clone(),
+                    started_at: run.started_at.clone(),
+                    finished_at: run.finished_at.clone()?,
+                    sql_state: run.sql_state.clone(),
+                    native_run_id: run.native_run_id.clone(),
+                    extension: metadata.extension.as_ref()?.key().ok()?,
+                }
+            }
+            (ProviderIncidentSource::AgentJobs, OperationalFact::MssqlAgentHistory(run)) => {
+                let SourceObservation::MssqlAgentJobs { metadata, snapshot } = &header.observation else { return None };
+                if !metadata.accepts(snapshot, row)
+                    || row.key != run.key().ok()?
+                    || run.step_id != "0"
+                    || run.run_status != 0
+                {
+                    return None;
+                }
+                Self::AgentJobFailed { job: run.job_id.clone(), run: run.instance_id.clone() }
+            }
+            (ProviderIncidentSource::YsqlOperational, OperationalFact::CounterSet(point))
+                if row.source == "yb_servers_metrics" && point.key().ok()? == row.key =>
+            {
+                Self::tracked_memory_limit(header, point)?
+            }
+            (ProviderIncidentSource::YsqlOperational, OperationalFact::CounterSet(point))
+                if row.source == "yb_terminated_queries" && point.key().ok()? == row.key =>
+            {
+                Self::termination(header, point)?
+            }
+            (ProviderIncidentSource::GaleraComponent, OperationalFact::MariadbGalera(point))
+                if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) =>
+            {
+                let status = point.component_status.as_deref()?;
+                if status.eq_ignore_ascii_case("non-primary") {
+                    Self::GaleraNonPrimary
+                } else if status.eq_ignore_ascii_case("disconnected") && point.connected == Some(false) {
+                    Self::GaleraDisconnected
+                } else {
+                    return None;
+                }
+            }
+            (ProviderIncidentSource::GroupMembership, OperationalFact::MysqlGroupReplication(point))
+                if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) =>
+            {
+                let MysqlGroupReplicationPoint::Member(member) = point.as_ref() else { return None };
+                match member.state.as_str() {
+                    "ERROR" => Self::GroupMemberError { member: member.member_id.clone() },
+                    "UNREACHABLE" => Self::GroupMemberUnreachable { member: member.member_id.clone() },
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        incident.valid().then_some(incident)
+    }
+}
+
+mod presentation;

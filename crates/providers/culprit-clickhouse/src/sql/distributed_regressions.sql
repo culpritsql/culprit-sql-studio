@@ -10,11 +10,11 @@ SELECT hostName() AS node, currentDatabase() AS database, toString(normalized_qu
         tuple(query_duration_ms,event_time_microseconds,query_id),event_time_microseconds >= boundary) AS example
 FROM system.query_log
 PREWHERE event_date BETWEEN toDate(lower, timezone()) AND toDate(upper, timezone())
-WHERE event_time_microseconds >= lower AND event_time_microseconds < upper
+    AND event_time_microseconds >= lower AND event_time_microseconds < upper
     AND is_initial_query = 1 AND type = 'QueryFinish' AND databases = [currentDatabase()]
-    AND NOT startsWith(query, '/* culprit */')
     AND (hasAny(used_table_functions, ['remote','remoteSecure','cluster','clusterAllReplicas'])
         OR hasAny(tables, (SELECT groupArray(concat(database, '.', name)) FROM system.tables WHERE database = currentDatabase() AND engine = 'Distributed')))
+WHERE NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
 GROUP BY normalized_query_hash
 HAVING earlier_runs >= {min_runs:UInt64} AND recent_runs >= {min_runs:UInt64}
     AND recent_ms / recent_runs >= greatest(earlier_ms / earlier_runs * {factor:Float64}, earlier_ms / earlier_runs + {delta_ms:UInt64})

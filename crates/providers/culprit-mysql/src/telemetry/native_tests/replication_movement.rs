@@ -92,8 +92,19 @@ async fn observe(
     );
     let captured = capture::read_capture(manifest, &budget, output);
     let source = captured.manifest.description.as_ref().expect("original native source");
-    assert_eq!(source.partition, SourcePartition::Target);
+    let context = NativeReadContext::from_snapshot(source).unwrap();
+    assert_eq!(context.has_qualified_local_owner(), source.observation.snapshot_acquisition_context().is_some());
     assert_eq!(source.continuity, SourceContinuity::Unverified);
+    if source.observation.snapshot_acquisition_context().is_some() {
+        assert!(replication_trend_context(source).is_some());
+        assert!(
+            captured
+                .records
+                .iter()
+                .flat_map(|row| ReplicationGaugeSample::from_record(source, &row.record))
+                .any(|sample| sample.gauge == ReplicationGauge::ChannelLag && sample.subject == topology.channel)
+        );
+    }
     let samples = super::replication::capture::samples(&captured.records);
     assert_eq!(samples.len(), 1, "one exact owned channel; never select a first channel");
     let point = samples[0];

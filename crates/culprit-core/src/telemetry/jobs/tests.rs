@@ -343,3 +343,26 @@ fn configuration_function_labels_are_required_nullable_and_do_not_supply_a_new_j
         assert!(!invalid.is_valid());
     }
 }
+
+#[test]
+fn failed_job_incident_is_stable_across_retained_row_positions_and_requires_a_completed_failure() {
+    fn signal(run: TimescaleJobRun) -> Option<DiagnosticSignal> {
+        let row = row(run);
+        let source = source(std::slice::from_ref(&row));
+        let record = TelemetryRecord::Operational(row);
+        let condition = DiagnosticOriginalCondition::from_record(&source, &record)?;
+        Some(DiagnosticSignal::OriginalObservation { condition, native_key: record.native_identity() })
+    }
+    let mut run = run();
+    assert!(signal(run.clone()).is_none());
+    run.succeeded = Some(false);
+    run.finished_at = Some("2020-01-02T11:01:00Z".into());
+    let original = signal(run.clone()).unwrap();
+    run.position = 2;
+    assert_eq!(original.key().unwrap(), signal(run.clone()).unwrap().key().unwrap());
+    run.succeeded = Some(true);
+    assert!(signal(run.clone()).is_none());
+    run.succeeded = Some(false);
+    run.finished_at = Some("2020-01-03T11:01:00Z".into());
+    assert!(signal(run).is_none());
+}

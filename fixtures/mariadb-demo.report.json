@@ -894,7 +894,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.3"
+      "version": "0.6.4"
     },
     "baselines": [],
     "collection": null,
@@ -922,6 +922,7 @@
         "regression",
         "unstable-query",
         "parameter-sensitive",
+        "parallel-worker-shortfall",
         "temp-spill",
         "clickhouse-health",
         "stale-stats",
@@ -1019,7 +1020,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.2"
+      "version": "0.6.3"
     }
   },
   "refinement": [

@@ -112,6 +112,12 @@
       "title": "Recorded query runtime differences"
     },
     {
+      "check": "parallel-worker-shortfall",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Parallel workers available to a query"
+    },
+    {
       "assessed_queries": [
         "-6927356924371546951",
         "3152047327284928468",
@@ -471,7 +477,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.3"
+      "version": "0.6.4"
     },
     "baselines": [],
     "collection": null,
@@ -499,6 +505,7 @@
         "regression",
         "unstable-query",
         "parameter-sensitive",
+        "parallel-worker-shortfall",
         "temp-spill",
         "clickhouse-health",
         "stale-stats",
@@ -596,7 +603,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.2"
+      "version": "0.6.3"
     }
   },
   "refinement": [

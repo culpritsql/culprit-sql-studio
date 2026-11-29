@@ -174,3 +174,37 @@ fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_h
         shared.operations.group_replication
     );
 }
+
+#[test]
+fn membership_failures_require_a_native_adverse_state_in_the_observed_group() {
+    let mut header = source();
+    let SourceObservation::GroupReplication { snapshot, .. } = &mut header.observation else { panic!() };
+    snapshot.sources = vec![
+        StateSourceCoverage::collected(MYSQL_GROUP_MEMBERS_SOURCE.into(), 1),
+        StateSourceCoverage::collected(MYSQL_GROUP_STATISTICS_SOURCE.into(), 0),
+    ];
+    for (group, state, expected) in [
+        ("group-native", "ERROR", true),
+        ("group-native", "UNREACHABLE", true),
+        ("foreign", "UNREACHABLE", false),
+        ("group-native", "RECOVERING", false),
+        ("group-native", "ONLINE", false),
+        ("foreign", "ERROR", false),
+    ] {
+        let member = MysqlGroupMember {
+            group_id: group.into(),
+            member_id: "remote-member".into(),
+            channel: "group_replication_applier".into(),
+            observed_at: "2020-01-01T00:00:00.5Z".into(),
+            state: state.into(),
+            role: None,
+            version: None,
+        };
+        let evidence = row(MysqlGroupReplicationPoint::Member(Box::new(member)));
+        assert_eq!(
+            DiagnosticOriginalCondition::from_record(&header, &evidence).is_some(),
+            expected,
+            "{state} in {group}"
+        );
+    }
+}

@@ -187,6 +187,26 @@ pub(super) fn postgres_explanation(
     pattern: Option<DeadlockPattern>,
 ) -> (String, String, String) {
     match kind {
+        PostgresFailureKind::SequenceLimit => (
+            t!("view.native_failures.postgres.sequence.title"),
+            t!("view.native_failures.postgres.sequence.explanation"),
+            t!("view.native_failures.postgres.sequence.investigation"),
+        ),
+        PostgresFailureKind::SerializationFailure => (
+            t!("view.native_failures.postgres.serialization.title"),
+            t!("view.native_failures.postgres.serialization.explanation"),
+            t!("view.native_failures.postgres.serialization.investigation"),
+        ),
+        PostgresFailureKind::DataCorrupted => (
+            t!("view.native_failures.postgres.data_corrupted.title"),
+            t!("view.native_failures.postgres.data_corrupted.explanation"),
+            t!("view.native_failures.postgres.data_corrupted.investigation"),
+        ),
+        PostgresFailureKind::IndexCorrupted => (
+            t!("view.native_failures.postgres.index_corrupted.title"),
+            t!("view.native_failures.postgres.index_corrupted.explanation"),
+            t!("view.native_failures.postgres.index_corrupted.investigation"),
+        ),
         PostgresFailureKind::AllocationFailure => (
             t!("view.native_failures.cause.allocation.title"),
             t!("view.native_failures.cause.allocation.explanation"),

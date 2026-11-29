@@ -31,6 +31,7 @@ impl ClickHouseObservation {
                 .qualified("from", &row.from)
                 .qualified("until", &row.until),
             Self::Execution(row) => row.focus.identity(),
+            Self::ExecutionPressure(row) => row.request.identity().qualified("profile_event", row.event.native_name()),
             Self::DistributedRegression(row) => NativeIdentity::new("clickhouse-distributed-regression-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -142,6 +143,7 @@ impl ClickHouseObservation {
                 }
                 Self::PartEvent(row) => row.occurred_us > 0 && valid_key(&row.event),
                 Self::DistributedRegression(row) => row.is_valid(),
+                Self::ExecutionPressure(row) => row.is_valid(),
                 Self::Execution(row) => row.is_valid(),
                 Self::ViewEvent(row) => row.is_valid(),
                 Self::QuerySample(row) => row.sampled_us > 0 && row.peak_memory_usage >= row.memory_usage,
@@ -237,6 +239,13 @@ impl ClickHouseObservation {
                 (SourceObservation::Snapshot(_), Self::Execution(_) | Self::PartEvent(_) | Self::QuerySample(_)) => {
                     false
                 }
+                (SourceObservation::Snapshot(header), Self::ExecutionPressure(row)) => {
+                    DateTime::parse_from_rfc3339(&header.observed_from).is_ok_and(|clock| {
+                        let upper = clock.timestamp_micros();
+                        let lower = upper.saturating_sub(CLICKHOUSE_PRESSURE_WINDOW_MINUTES * 60_000_000);
+                        (lower..upper).contains(&row.request.ended_us)
+                    })
+                }
                 (SourceObservation::Snapshot(header), Self::DistributedRegression(row)) => {
                     DateTime::parse_from_rfc3339(&header.observed_from)
                         .is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
@@ -265,6 +274,6 @@ impl ClickHouseObservation {
     }
 }
 
-fn valid_profile(profile: &std::collections::BTreeMap<String, u64>) -> bool {
-    profile.keys().all(|name| CLICKHOUSE_PROFILE_EVENTS.contains(&name.as_str()))
+pub(super) fn valid_profile(profile: &std::collections::BTreeMap<String, u64>) -> bool {
+    profile.keys().all(|name| clickhouse_profile_events().any(|allowed| allowed == name))
 }

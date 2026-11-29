@@ -2,6 +2,7 @@
 mod page_latches;
 mod parameter_sensitivity;
 mod relational_inputs;
+mod replication_growth;
 mod tempdb_resources;
 use super::test_support::CaptureFinding;
 use super::*;
@@ -155,6 +156,30 @@ impl Warehouse {
             self.objects.native_payloads.load(Ordering::SeqCst),
         )
     }
+}
+
+async fn hydrate(warehouse: &Warehouse, family: EvidenceFamily) -> EvidenceCapture {
+    let projection = warehouse.read(&[family]).await;
+    if projection.is_read_complete() {
+        return projection;
+    }
+    let bytes: u64 = warehouse
+        .range
+        .manifest()
+        .batches
+        .iter()
+        .filter(|batch| batch.stream == family.stream())
+        .map(|batch| batch.bytes)
+        .sum();
+    let objects =
+        warehouse.range.manifest().batches.iter().filter(|batch| batch.stream == family.stream()).count() as u32;
+    warehouse
+        .read_with_native_payloads(
+            &[family],
+            RecoveryPayloadBudget { max_objects: objects.max(1), max_bytes: bytes.max(1) },
+        )
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -396,4 +421,43 @@ async fn materialized_gold_is_not_promoted_to_an_original_native_analysis_input(
     let error = policy(false).synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(warehouse.work(), before);
+}
+
+#[tokio::test]
+async fn archived_membership_failures_explain_the_native_verdict_and_recovery_without_query_attribution() {
+    use culprit_evidence::original_projection::OriginalProjection;
+    use test_support::{GaleraCase, GroupReplicationCase, galera_evidence, group_replication_evidence};
+
+    for (source, rows) in [
+        galera_evidence(GaleraCase::NonPrimary),
+        galera_evidence(GaleraCase::Disconnected),
+        group_replication_evidence(GroupReplicationCase::MemberError),
+        group_replication_evidence(GroupReplicationCase::Unreachable),
+    ] {
+        let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, false).await;
+        let capture = hydrate(&warehouse, EvidenceFamily::OperationalSamples).await;
+        let original = capture.verified_original().unwrap();
+        let references =
+            (0..original.records().len()).map(|index| original.reference(index).unwrap()).collect::<Vec<_>>();
+        let rows = references
+            .iter()
+            .zip(original.records())
+            .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.row().record })
+            .collect::<Vec<_>>();
+        let update =
+            observe_diagnostic_original(original.source(), original.original(), &rows, None, &[], RECORDED_AT).unwrap();
+        assert_eq!(update.revisions.len(), 1);
+        let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
+        let DiagnosticSignal::OriginalObservation {
+            condition: DiagnosticOriginalCondition::Provider { incident }, ..
+        } = &episode.signal
+        else {
+            panic!("expected a native provider failure")
+        };
+        let report = explanations::for_episode(&[&original], &episode).unwrap();
+        assert_eq!(report.mechanism, Some(incident.title()));
+        assert_eq!(report.action, Some(incident.guidance()));
+        assert_eq!(report.verify, Some(incident.verification()));
+        assert!(report.culprits.is_empty());
+    }
 }

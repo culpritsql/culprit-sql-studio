@@ -276,6 +276,14 @@ impl Fixture {
         &mut self,
         specification: &ConnectionSpec,
     ) -> (CollectionManifest, Vec<ExportedRecord>) {
+        self.capture_with_budget(specification, budget()).await
+    }
+    pub(super) async fn capture_with_budget(
+        &mut self,
+        specification: &ConnectionSpec,
+        limits: CollectionBudget,
+    ) -> (CollectionManifest, Vec<ExportedRecord>) {
+        let expected_queries = if limits.max_queries >= 6 { 6 } else { 4 };
         self.providers.push(crate::PostgresProvider::new(specification).unwrap());
         let provider = self.providers.last().unwrap();
         let directory = tempfile::tempdir().unwrap();
@@ -283,7 +291,7 @@ impl Fixture {
         let result = collect_once(
             &SourceGate::default(),
             &Factory(provider),
-            request(),
+            CollectionRequest { budget: limits, ..request() },
             &output,
             &CollectionCancellation::default(),
         )
@@ -291,7 +299,7 @@ impl Fixture {
         assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
         let manifest = result.unwrap();
         assert_eq!(manifest.status, CollectionStatus::Complete);
-        assert_eq!(manifest.source_queries, 4, "setup, original metadata, one native relation, final metadata");
+        assert_eq!(manifest.source_queries, expected_queries, "one native relation plus acquisition metadata");
         let metrics = manifest.read_metrics.as_ref().unwrap();
         assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
         assert_eq!(metrics.active_tasks, 0);

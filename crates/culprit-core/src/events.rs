@@ -40,6 +40,8 @@ pub enum EventKind {
     Throttle,
     /// One retained native job execution record with a qualified UTC clock, never query causality.
     JobExecution,
+    /// Two owner-qualified native observations of replica lag or backlog.
+    Replication,
     /// A timestamp reported by an explicitly selected event XML artifact, without native feed/owner authentication.
     NativeEvent,
 }
@@ -58,6 +60,7 @@ impl EventKind {
             EventKind::Statistics => "statistics",
             EventKind::Throttle => "throttle",
             EventKind::JobExecution => "job-execution",
+            EventKind::Replication => "replication",
             EventKind::NativeEvent => "native-event",
         }
     }
@@ -495,6 +498,7 @@ fn around_then(events: &[ChangeEvent]) -> Option<String> {
         counted(EventKind::StatsReset, key!("core.events.around.stats_reset")),
         counted(EventKind::Statistics, key!("core.events.around.statistics")),
         counted(EventKind::Throttle, key!("core.events.around.throttle")),
+        counted(EventKind::Replication, key!("core.events.around.replication")),
         counted(EventKind::JobExecution, key!("core.events.around.job_execution")),
         counted(EventKind::NativeEvent, key!("core.events.around.native_event")),
     ]

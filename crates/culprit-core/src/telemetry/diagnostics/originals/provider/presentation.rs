@@ -1,0 +1,81 @@
+use super::*;
+impl ProviderIncident {
+    pub fn title(&self) -> String {
+        match self {
+            Self::SequenceBoundary { sequence } => crate::t!("incident.native.sequence.boundary", name = sequence),
+            Self::AutoIncrementBoundary { column } => crate::t!("incident.native.auto.boundary", name = column),
+            Self::ChecksumFailure { at } => crate::t!("incident.native.checksum", at = at),
+            Self::ArchiveFailure { at, wal } => crate::t!("incident.native.archive", at = at, wal = wal),
+            Self::Replication { problem } => problem.title(),
+            Self::TserverMemoryLimit { node } => crate::t!("incident.native.tserver.limit", node = node),
+            Self::YsqlTermination { node, reason, ended_at } => match reason {
+                TerminationReason::TempFileLimit => crate::t!("incident.native.ysql.temp", node = node, at = ended_at),
+                TerminationReason::Sigkill => crate::t!("incident.native.ysql.kill", node = node, at = ended_at),
+                TerminationReason::Sigsegv => crate::t!("incident.native.ysql.crash", node = node, at = ended_at),
+                TerminationReason::Other => crate::t!("incident.native.ysql.other", node = node, at = ended_at),
+            },
+            Self::GaleraNonPrimary => crate::t!("incident.native.galera.non_primary"),
+            Self::GaleraDisconnected => crate::t!("incident.native.galera.disconnected"),
+            Self::GroupMemberUnreachable { member } => crate::t!("incident.native.group.unreachable", member = member),
+            Self::AgentJobFailed { job, run } => crate::t!("incident.native.agent.failure", job = job, run = run),
+            Self::TimescaleJobFailed { job, finished_at, sql_state, .. } => match sql_state {
+                Some(code) => {
+                    crate::t!("incident.native.timescale.failure_code", job = job, at = finished_at, code = code)
+                }
+                None => crate::t!("incident.native.timescale.failure", job = job, at = finished_at),
+            },
+            Self::GroupMemberError { member } => crate::t!("incident.native.group.error", member = member),
+        }
+    }
+    pub fn next_step(&self, lifecycle: DiagnosticLifecycle) -> String {
+        if lifecycle == DiagnosticLifecycle::Resolved { self.verification() } else { self.guidance() }
+    }
+    pub fn guidance(&self) -> String {
+        match self {
+            Self::SequenceBoundary { .. } | Self::AutoIncrementBoundary { .. } => {
+                crate::t!("incident.native.sequence.next")
+            }
+            Self::ChecksumFailure { .. } => crate::t!("incident.native.checksum.next"),
+            Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.next"),
+            Self::Replication { problem } => problem.guidance(),
+            Self::TserverMemoryLimit { .. } => crate::t!("incident.native.tserver.next"),
+            Self::YsqlTermination { reason: TerminationReason::TempFileLimit, .. } => {
+                crate::t!("incident.native.ysql.temp.next")
+            }
+            Self::YsqlTermination { reason: TerminationReason::Sigsegv, .. } => {
+                crate::t!("incident.native.ysql.crash.next")
+            }
+            Self::YsqlTermination { .. } => crate::t!("incident.native.ysql.kill.next"),
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => crate::t!("incident.native.galera.next"),
+            Self::GroupMemberUnreachable { .. } => crate::t!("incident.native.group.reachability"),
+            Self::AgentJobFailed { .. } => crate::t!("incident.native.agent.next"),
+            Self::TimescaleJobFailed { .. } => crate::t!("incident.native.timescale.next"),
+            Self::GroupMemberError { .. } => crate::t!("incident.native.group.next"),
+        }
+    }
+    pub fn verification(&self) -> String {
+        match self {
+            Self::SequenceBoundary { .. } | Self::AutoIncrementBoundary { .. } => {
+                crate::t!("incident.native.sequence.verify")
+            }
+            Self::Replication { problem: ReplicationIncident::ChannelStopped { .. } } => {
+                crate::t!("incident.native.channel.verify")
+            }
+            Self::Replication { problem: ReplicationIncident::MovementSuspended { .. } } => {
+                crate::t!("incident.native.ag.verify")
+            }
+            Self::Replication { problem: ReplicationIncident::SlotLost { .. } } => {
+                crate::t!("incident.native.slot.verify")
+            }
+            Self::ChecksumFailure { .. } => crate::t!("incident.native.checksum.verify"),
+            Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.verify"),
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
+                crate::t!("incident.native.group.verify")
+            }
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => crate::t!("incident.native.galera.verify"),
+            Self::AgentJobFailed { .. } | Self::TimescaleJobFailed { .. } => crate::t!("incident.native.job.verify"),
+            Self::TserverMemoryLimit { .. } => crate::t!("incident.native.tserver.verify"),
+            Self::YsqlTermination { .. } => crate::t!("incident.native.ysql.verify"),
+        }
+    }
+}

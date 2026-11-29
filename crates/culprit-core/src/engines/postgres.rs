@@ -37,6 +37,8 @@ pub(super) fn postgres_wait_class(
         if upper.contains("WAL") { Some(WaitClass::Log) } else { Some(WaitClass::Io) }
     } else if upper.starts_with("LWLOCK:") {
         if upper.contains("WAL") { Some(WaitClass::Log) } else { Some(WaitClass::Latch) }
+    } else if upper.starts_with("BUFFERPIN:") {
+        Some(WaitClass::Latch)
     } else if upper.starts_with("CLIENT:") {
         Some(WaitClass::Network)
     } else if upper.starts_with("IPC:") {

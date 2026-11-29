@@ -8,5 +8,6 @@ WHERE event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_mic
     AND view_type = 'Materialized'
     AND view_name IN (SELECT concat(database, '.', name) FROM system.tables WHERE database = currentDatabase() AND engine = 'MaterializedView')
     AND (status IN ('ExceptionBeforeStart','ExceptionWhileProcessing') OR (status = 'QueryFinish' AND view_duration_ms >= {slow_ms:UInt64}))
+    AND NOT match(initial_query_id, {culprit_id_pattern:String})
 ORDER BY exception_code != 0 DESC, view_duration_ms DESC, event_time_microseconds DESC, initial_query_id, view_name
 LIMIT {row_limit:UInt32}

@@ -171,7 +171,9 @@ impl Harness {
             SourceObservation::PageTaskHolders { focus, .. } => {
                 CollectionSelection::PageTaskHolders { focus: focus.clone() }
             }
-            SourceObservation::Snapshot(snapshot) => CollectionSelection::Snapshot { dataset: snapshot.dataset },
+            observation if observation.snapshot().is_some() => {
+                CollectionSelection::Snapshot { dataset: observation.snapshot().unwrap().dataset }
+            }
             SourceObservation::QueryHistory(history) => CollectionSelection::QueryHistory {
                 from: history.interval.from.clone(),
                 until: history.interval.until.clone(),

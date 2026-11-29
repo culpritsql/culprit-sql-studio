@@ -461,6 +461,13 @@ impl DiagnosticSignal {
                 ..
             } => digest_value(&("diagnostic-original-history-population-v1", condition)),
             Self::OriginalObservation {
+                condition:
+                    condition @ DiagnosticOriginalCondition::Provider {
+                        incident: ProviderIncident::TimescaleJobFailed { .. },
+                    },
+                ..
+            } => digest_value(&("diagnostic-timescale-run-v1", condition)),
+            Self::OriginalObservation {
                 condition: condition @ DiagnosticOriginalCondition::ClickHouse { subject: Some(_), .. },
                 ..
             } => digest_value(&("diagnostic-clickhouse-subject-v1", condition)),
@@ -931,6 +938,7 @@ impl DiagnosticReport {
                 Self::OriginalObservation { .. } => matches!(
                     self.evidence().native_key,
                     NativeRecordIdentity::Operational { .. }
+                        | NativeRecordIdentity::Replication { .. }
                         | NativeRecordIdentity::Runtime(_)
                         | NativeRecordIdentity::Deadlock { .. }
                 ),

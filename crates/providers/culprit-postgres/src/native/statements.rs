@@ -15,6 +15,7 @@ pub(crate) struct Layout {
     pub toplevel: bool,
     temp_read_time: bool,
     temp_write_time: bool,
+    parallel_workers: bool,
 }
 impl Layout {
     pub fn for_version(version: u32) -> Self {
@@ -32,6 +33,7 @@ impl Layout {
             toplevel: version >= 140_000,
             temp_read_time: version >= 150_000,
             temp_write_time: version >= 150_000,
+            parallel_workers: false,
         }
     }
     pub fn legacy() -> Self {
@@ -46,6 +48,7 @@ impl Layout {
             toplevel: false,
             temp_read_time: false,
             temp_write_time: false,
+            parallel_workers: false,
         }
     }
     pub fn detect(catalog: &StatementCatalog, version: u32) -> Result<Self> {
@@ -550,7 +553,7 @@ pub(crate) fn aggregated_base(relation: &str, c: &Layout) -> String {
                 sqrt(greatest(sum(calls * ({stddev} ^ 2 + {mean} ^ 2)) / nullif(sum(calls), 0)::float8
                               - (sum({total}) / nullif(sum(calls), 0)::float8) ^ 2, 0)) AS stddev_ms,
                 sum(rows) AS rows, sum(shared_blks_hit + shared_blks_read) AS reads, sum(shared_blks_read) AS phys,
-                {temporary}, sum({io}) AS io_ms, count(*) AS entries,
+                {temporary}{workers}, sum({io}) AS io_ms, count(*) AS entries,
                 (array_agg(query ORDER BY {total} DESC)
                    FILTER (WHERE pg_get_userbyid(userid) = session_user AND current_user = session_user))[1] AS own_query
          FROM {relation}
@@ -567,6 +570,9 @@ pub(crate) fn aggregated_base(relation: &str, c: &Layout) -> String {
         stddev = c.stddev,
         io = c.io,
         temporary = temporary_projection(c),
+        workers = if c.parallel_workers {
+            ", sum(parallel_workers_to_launch)::text AS parallel_workers_to_launch, sum(parallel_workers_launched)::text AS parallel_workers_launched"
+        } else { "" },
     )
 }
 
@@ -604,8 +610,10 @@ pub(crate) fn scan_identity_group(layout: &Layout) -> String {
     keys.join(", ")
 }
 
-pub(crate) fn statements_base(relation: &str, version_num: u32) -> String {
-    aggregated_base(relation, &Layout::for_version(version_num))
+pub(crate) fn statements_base(relation: &str, version_num: u32, parallel_workers: bool) -> String {
+    let mut layout = Layout::for_version(version_num);
+    layout.parallel_workers = parallel_workers;
+    aggregated_base(relation, &layout)
 }
 pub(crate) fn statements_base_legacy(relation: &str) -> String {
     aggregated_base(relation, &Layout::legacy())

@@ -8,8 +8,8 @@ SELECT hostName() AS node, currentDatabase() AS database, query_id, initial_quer
     mapFilter((k, v) -> has(splitByChar(',', {profile_events:String}), k), ProfileEvents) AS profile
 FROM system.query_log
 PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({until:DateTime64(6, 'UTC')}, timezone())
-WHERE event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
+    AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
     AND type IN ('ExceptionWhileProcessing', 'ExceptionBeforeStart') AND is_initial_query = 1
-    AND databases = [currentDatabase()] AND NOT startsWith(query, '/* culprit */')
+WHERE databases = [currentDatabase()] AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
 ORDER BY event_time_microseconds DESC, query_id, query_start_time_microseconds
 LIMIT {row_limit:UInt32}

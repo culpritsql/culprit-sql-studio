@@ -39,6 +39,8 @@ unstable-query    Unstable queries
                   ClickHouse, SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite · Queries whose duration swings wildly between runs with the same plan, a sign of parameter sensitivity or blocking.
 parameter-sensitive  Recorded query runtime differences
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Different plan averages or a long runtime tail identify statements worth investigating. They do not establish input-dependent plan reuse; the cause requires further evidence.
+parallel-worker-shortfall  Parallel workers available to a query
+                  PostgreSQL · Compares the parallel workers a statement requested with the workers PostgreSQL actually launched.
 temp-spill        Temporary resource work
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Recorded temporary I/O, internal table creation and space use, without inferring elapsed cost or a memory shortage.
 clickhouse-health  ClickHouse operational failures
@@ -325,6 +327,7 @@ ClickHouse
   system.query_views_log    ClickHouse system table measurements · adds detail
   system.query_log.workers  ClickHouse system table measurements · adds detail
   system.query_log.distributed-regressions ClickHouse system table measurements · adds detail
+  system.query_log.execution-pressure ClickHouse system table measurements · adds detail
   system.query_log.exceptions ClickHouse system table measurements · adds detail
   system.parts              ClickHouse system table measurements · adds detail
   system.merges             ClickHouse system table measurements · adds detail

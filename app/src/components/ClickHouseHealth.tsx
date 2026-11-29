@@ -18,6 +18,7 @@ const sources = {
   "disk-space": "system.disks",
   "view-event": "system.query_views_log",
   "distributed-regression": "system.query_log.distributed-regressions",
+  "execution-pressure": "system.query_log.execution-pressure",
   "worker-execution": "system.query_log.workers",
   "query-sample": "system.query_metric_log",
   failure: "system.query_log.exceptions",
@@ -42,6 +43,7 @@ function recordLabel(point: ClickHouseObservation): string {
     case "disk-space": return point.observation.disk;
     case "failure": return `${point.observation.exception_name} · ${point.observation.query_id}`;
     case "worker-execution": case "query-sample": return point.observation.query_id;
+    case "execution-pressure": return `${point.observation.event} · ${point.observation.request.query_id}`;
     case "distributed-regression": return point.observation.family;
     case "view-event": return point.observation.view_name;
     case "execution": return point.observation.focus.query_id;
@@ -73,6 +75,7 @@ export function SourceRecords({ rows, target }: { rows: ClickHouseObservation[];
             <dt><code>{name}</code></dt><dd style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{fieldValue(value)}</dd>
           </div>)}
         </dl>}
+        {point.kind === "execution-pressure" && <CollectorSelection request={point.observation.request} target={target} />}
         {point.kind === "failure" && <CollectorSelection request={point.observation} tables={point.observation.tables} target={target} />}
       </details>)}
     {rows.length > pageSize && <div className="actions">

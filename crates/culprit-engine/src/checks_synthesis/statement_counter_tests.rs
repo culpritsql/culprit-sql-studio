@@ -518,7 +518,7 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
 
     let app_id = identity_for("201", "41", true, "2020-01-01T08:00:00Z");
     let restricted_id = identity_for("202", "42", true, "2020-01-01T08:00:00Z");
-    let earlier_records = vec![
+    let mut earlier_records = vec![
         counter_row(app_id.clone(), "2020-01-01T10:00:00.500Z", 10, 1_000.0, 100, 10, 10),
         counter_row(restricted_id.clone(), "2020-01-01T10:00:00.500Z", 10, 1_000.0, 100, 10, 10),
     ];
@@ -536,7 +536,7 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
     snapshot.observed_until = "2020-01-01T12:00:01Z".into();
     execution.observed_from = snapshot.observed_from.clone();
     execution.observed_until = snapshot.observed_until.clone();
-    let later_records = vec![
+    let mut later_records = vec![
         counter_row(app_id.clone(), "2020-01-01T12:00:00.500Z", 20, 2_000.0, 200, 20, 20),
         counter_row(restricted_id.clone(), "2020-01-01T12:00:00.500Z", 110, 100_000.0, 200, 20, 110),
     ];
@@ -559,6 +559,19 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
         ],
     );
 
+    // The app requested 8 additional workers and launched 3 in this exact two-scan interval.
+    // The earlier lifetime already had a shortfall. Only its growth belongs to the new finding.
+    for (record, requested, launched) in [(&mut earlier_records[0], 20, 12), (&mut later_records[0], 28, 15)] {
+        let TelemetryRecord::Operational(row) = record else { unreachable!() };
+        let OperationalFact::StatementCounters(sample) = &mut row.fact else { unreachable!() };
+        for (key, value) in [(PG_WORKERS_REQUESTED, requested), (PG_WORKERS_LAUNCHED, launched)] {
+            sample.totals.push(StatementCounter {
+                key: RuntimeMetricKey::Native(key.into()),
+                unit: RuntimeMetricUnit::Count,
+                total: MeasurementValue::Integer(value.to_string()),
+            });
+        }
+    }
     let earlier = seal_stream(
         earlier_source,
         earlier_records,
@@ -587,6 +600,17 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
     let output = project_with_context(&later, &[&defs, &earlier]);
     output.validate().unwrap();
     assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+    let workers = output
+        .findings
+        .iter()
+        .find(|row| row.finding.check == "parallel-worker-shortfall")
+        .expect("guarded interval shortfall");
+    assert_eq!(workers.inputs.len(), 3);
+    assert!(
+        workers.finding.summary.contains("requested 8") && workers.finding.summary.contains("launched 3"),
+        "{}",
+        workers.finding.summary
+    );
     assert!(
         !output.findings.iter().any(|finding| finding.finding.check == "heavy-query"),
         "restricted statement cost remains in the denominator so a 1% query is not flagged as 100% heavy"

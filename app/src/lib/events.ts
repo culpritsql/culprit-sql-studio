@@ -37,6 +37,7 @@ export const KIND_LABEL: Record<EventKind, string> = {
   get statistics() {
     return t("ui.events.kind.statistics");
   },
+  get replication() { return t("ui.events.kind.replication"); },
   get "job-execution"() { return t("ui.events.kind.job_execution"); },
   get "native-event"() { return t("ui.events.kind.native_event"); },
   get throttle() {

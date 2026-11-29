@@ -114,6 +114,9 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         }
         return source.partition_is_consistent().then_some(DiagnosticSourceKind::Deadlocks).ok_or(Issue::InvalidSource);
     }
+    if let Some(input) = ProviderIncidentSource::classify(source) {
+        return Ok(DiagnosticSourceKind::Provider(input));
+    }
     let snapshot = source.observation.snapshot().ok_or(Issue::UnsupportedSource)?;
     let kind = match snapshot.dataset {
         SnapshotDataset::Operational

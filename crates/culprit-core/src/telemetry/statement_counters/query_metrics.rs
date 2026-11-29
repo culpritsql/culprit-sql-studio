@@ -10,6 +10,7 @@ mod tests;
 /// This transient projection is not a replacement for the original counters and their independent reset markers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatementQueryMetrics {
+    pub parallel_workers: Option<ParallelWorkerCounts>,
     pub executions: f64,
     pub total_time_ms: f64,
     pub mean_time_ms: f64,
@@ -76,6 +77,7 @@ impl StatementQueryMetrics {
             })
         };
         Ok(Some(Self {
+            parallel_workers: ParallelWorkerCounts::from_postgres_counters(counters),
             executions,
             total_time_ms,
             mean_time_ms,
@@ -124,7 +126,9 @@ impl StatementQueryMetrics {
             waits_coverage: None,
             trend: None,
             spread: self.min_time_ms.map(|min_ms| Spread { min_ms: Some(min_ms), ..Default::default() }),
-            costs: None,
+            costs: self
+                .parallel_workers
+                .map(|workers| crate::QueryCosts { parallel_workers: Some(workers), ..Default::default() }),
             rows_affected: None,
             plan_id: None,
         }

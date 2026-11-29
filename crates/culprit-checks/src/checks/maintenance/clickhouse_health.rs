@@ -45,6 +45,13 @@ fn cases(snapshot: &Snapshot) -> Vec<Case<'_>> {
         let group =
             cases.entry(key.clone()).or_insert(Case { point, incident, key, observations: 0, failed_elapsed_ms: 0 });
         group.observations += 1;
+        if let (ClickHouseObservation::ExecutionPressure(candidate), ClickHouseObservation::ExecutionPressure(selected)) =
+            (point, group.point)
+            && (candidate.value, candidate.request.ended_us, &candidate.request.query_id)
+                > (selected.value, selected.request.ended_us, &selected.request.query_id)
+        {
+            group.point = point;
+        }
         if let ClickHouseObservation::Failure(failure) = point {
             group.failed_elapsed_ms = group.failed_elapsed_ms.saturating_add(failure.query_duration_ms);
             if matches!(group.point, ClickHouseObservation::Failure(previous) if failure.ended_us > previous.ended_us) {
@@ -62,6 +69,7 @@ fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
     let (kind, subject_name) = match case.point {
         ClickHouseObservation::Failure(row) => (SubjectKind::Query, row.family.clone()),
         ClickHouseObservation::DistributedRegression(row) => (SubjectKind::Query, row.family.clone()),
+        ClickHouseObservation::ExecutionPressure(row) => (SubjectKind::Query, row.family.clone()),
         ClickHouseObservation::ViewEvent(row) => (SubjectKind::Table, row.view_name.clone()),
         _ => (SubjectKind::Table, format!("{database}.{}", label("table"))),
     };

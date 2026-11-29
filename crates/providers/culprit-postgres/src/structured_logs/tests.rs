@@ -46,6 +46,10 @@ fn csv_record_for(value: &Value, format: LogFormat) -> String {
 #[test]
 fn native_codes_drive_condition_meaning_in_both_formats_without_reading_english_prose() {
     for (code, kind) in [
+        ("2200H", PostgresFailureKind::SequenceLimit),
+        ("40001", PostgresFailureKind::SerializationFailure),
+        ("XX001", PostgresFailureKind::DataCorrupted),
+        ("XX002", PostgresFailureKind::IndexCorrupted),
         ("53200", PostgresFailureKind::AllocationFailure),
         ("40P01", PostgresFailureKind::Deadlock),
         ("57014", PostgresFailureKind::QueryCanceled),

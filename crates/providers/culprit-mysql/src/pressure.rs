@@ -16,29 +16,7 @@ use crate::sources;
 
 const PICOS_PER_MS: f64 = 1e9;
 
-/// The shared category for a performance_schema wait event.
-pub fn category(event: &str) -> &'static str {
-    let e = event.to_ascii_lowercase();
-    if e.starts_with("wait/io/file/innodb/innodb_log_file") || e.starts_with("wait/io/file/innodb/innodb_redo") {
-        return "Log";
-    }
-    if e.starts_with("wait/io/file") {
-        return "IO";
-    }
-    if e.starts_with("wait/io/table") {
-        return "Table IO";
-    }
-    if e.starts_with("wait/io/socket") {
-        return "Network";
-    }
-    if e.starts_with("wait/lock") {
-        return "Lock";
-    }
-    if e.starts_with("wait/synch") {
-        return "Latch";
-    }
-    "Other"
-}
+pub use culprit_core::engines::mysql_wait_category as category;
 
 /// Event name → (wait ms, count) from performance_schema's server-wide wait totals.
 /// Wait totals since startup. `wait/io/table/sql/handler` is left out: it times row reads inside the storage engine,

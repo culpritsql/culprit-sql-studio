@@ -36,7 +36,7 @@ pub struct Probe {
 }
 
 pub enum StatementsAccess {
-    Usable { relation: String, info: Option<String> },
+    Usable { relation: String, info: Option<String>, parallel_workers: bool },
     NotInstalled,
     NotLoaded(String),
     Failed(String),
@@ -196,6 +196,11 @@ pub async fn probe(client: &mut impl QueryRead, spec_host: &str) -> Result<Probe
                   OR pg_has_role(current_user, 'pg_read_all_stats', 'USAGE') AS privileged,
                 (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
                   WHERE e.extname = 'pg_stat_statements') AS pgss_schema,
+                (SELECT count(*) = 2 FROM pg_catalog.pg_extension e
+                   JOIN pg_catalog.pg_class c ON c.relnamespace = e.extnamespace AND c.relname = 'pg_stat_statements'
+                   JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+                   WHERE e.extname = 'pg_stat_statements' AND NOT a.attisdropped
+                     AND a.attname IN ('parallel_workers_to_launch', 'parallel_workers_launched')) AS pgss_workers,
                 (SELECT string_agg(DISTINCT split_part(name, '.', 1), ',') FROM pg_settings
                   WHERE name ~ '^(rds|azure|cloudsql|alloydb|neon)\\.') AS cloud_settings,
                 EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'aurora_version') AS aurora,
@@ -234,12 +239,17 @@ pub async fn probe(client: &mut impl QueryRead, spec_host: &str) -> Result<Probe
         elevated: row.flag("elevated"),
     };
     if let Some(schema) = row.text("pgss_schema") {
-        probe.statements = statements_access(client, &schema, version_num).await;
+        probe.statements = statements_access(client, &schema, version_num, row.flag("pgss_workers")).await;
     }
     Ok(probe)
 }
 
-async fn statements_access(client: &mut impl QueryRead, schema: &str, version_num: u32) -> StatementsAccess {
+async fn statements_access(
+    client: &mut impl QueryRead,
+    schema: &str,
+    version_num: u32,
+    parallel_workers: bool,
+) -> StatementsAccess {
     let relation = format!("{}.pg_stat_statements", quote_ident(schema));
     if let Err(e) = client.query_with_state(&format!("SELECT 1 FROM {relation} LIMIT 1"), 1).await {
         return statement_access_failure(e);
@@ -252,7 +262,7 @@ async fn statements_access(client: &mut impl QueryRead, schema: &str, version_nu
             info = row.text("reset");
         }
     }
-    StatementsAccess::Usable { relation, info }
+    StatementsAccess::Usable { relation, info, parallel_workers }
 }
 
 fn statement_access_failure(failure: crate::read::NativeReadFailure) -> StatementsAccess {
@@ -439,7 +449,11 @@ mod tests {
                 Some("GRANT pg_read_all_stats TO \"Monitor\";".into())
             )
         );
-        let mut old = probe(StatementsAccess::Usable { relation: "public.pg_stat_statements".into(), info: None });
+        let mut old = probe(StatementsAccess::Usable {
+            relation: "public.pg_stat_statements".into(),
+            info: None,
+            parallel_workers: false,
+        });
         old.version_num = 110_022;
         old.version = "11.22".into();
         let upgrade = (

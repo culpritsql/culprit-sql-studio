@@ -25,6 +25,9 @@ culprit conn add shop-priv --env prod --ssh ubuntu@bastion.example.com --url 'po
 - **TLS & credentials**: Passwords stay in the OS keychain; AWS IAM (`--auth aws-iam`) and Microsoft Entra ID (`--auth entra`) mint short-lived tokens per session. Managed cloud posture (RDS parameters, CloudWatch metrics, unencrypted session checks via `pg_stat_ssl`) enriches health views when cloud access is configured.
 - **Engine routing**: [TimescaleDB](timescale.md) uses this provider and is detected automatically when the `timescaledb` extension is installed. [YugabyteDB](yugabyte.md) uses its own dedicated provider (`--engine yugabyte`); connecting to YugabyteDB with the PostgreSQL provider stops cleanly before calling heap storage APIs.
 
+When the installed `pg_stat_statements` view exposes both parallel-worker columns, the workload scan records the workers a statement requested and launched. A shortfall appears on the statement's finding. In the archive, compatible counter snapshots and the matching statement definition can localize that shortfall to an interval. These are statement totals. Individual execution delays and the reason other workers were unavailable require separate evidence. [PostgreSQL statement statistics](https://www.postgresql.org/docs/current/pgstatstatements.html)
+
+
 ## Permissions and setup
 
 Grant PostgreSQL's built-in `pg_read_all_stats` role (or `pg_monitor`) so Culprit can read query texts across roles and inspect session/storage statistics without superuser access:

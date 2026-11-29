@@ -94,6 +94,20 @@ async fn real_streaming_sender_receiver_and_slot_share_native_identity_across_sc
             );
 
             let (manifest, records) = fixture.capture(&primary_spec).await;
+            let description = manifest.description.as_ref().unwrap();
+            if description.observation.snapshot_acquisition_context().is_some() {
+                assert!(replication_trend_context(description).is_some());
+                let gauges = records
+                    .iter()
+                    .flat_map(|row| ReplicationGaugeSample::from_record(description, &row.record))
+                    .collect::<Vec<_>>();
+                assert!(
+                    gauges
+                        .iter()
+                        .any(|sample| sample.gauge == ReplicationGauge::RetainedWal && &sample.subject == slot_name)
+                );
+                assert!(gauges.iter().any(|sample| sample.gauge == ReplicationGauge::SenderReplayBytes));
+            }
             let captured =
                 ReplicationSnapshot::from_source(manifest.description.as_ref().unwrap(), rows(&records)).unwrap();
             let captured_sender = sender_for(&captured, &fixture.application);
@@ -160,6 +174,36 @@ async fn an_idle_replayed_commit_gets_older_without_becoming_a_replay_latency_me
                     .lag_seconds,
                 None
             );
+        }
+        .boxed_local()
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke supervisor's disposable primary and standby"]
+async fn incident_owner_cost_on_a_replication_slot() {
+    run_case(|fixture| {
+        async move {
+            let spec = fixture.primary_spec.clone();
+            for round in 0..6 {
+                for candidate in [round % 2 == 0, round % 2 != 0] {
+                    let mut limits = budget();
+                    if candidate {
+                        limits.max_queries = 6;
+                    }
+                    let (manifest, rows) = fixture.capture_with_budget(&spec, limits).await;
+                    let header = &manifest.description.as_ref().unwrap().observation;
+                    assert_eq!(header.snapshot_acquisition_context().is_some(), candidate);
+                    assert!(rows.iter().any(|row| matches!(&row.record,
+                        TelemetryRecord::Replication(observation) if observation.source == "pg_replication_slots")));
+                    let templates = &manifest.read_metrics.as_ref().unwrap().templates;
+                    let elapsed = templates.iter().map(|m| m.client_elapsed_ms).sum::<f64>();
+                    let charged = templates.iter().map(|m| m.charged_value_bytes.parse::<u64>().unwrap()).sum::<u64>();
+                    let decoded = templates.iter().map(|m| m.rows_decoded.parse::<u64>().unwrap()).sum::<u64>();
+                    eprintln!("slot-owner-cost candidate={candidate} queries={} rows={decoded} charged_bytes={charged} client_ms={elapsed:.3}", manifest.source_queries);
+                }
+            }
         }
         .boxed_local()
     })

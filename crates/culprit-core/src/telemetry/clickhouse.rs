@@ -1,5 +1,7 @@
 //! Node-local ClickHouse system table records. Source queries omit raw SQL, users and free-form errors.
 use super::*;
+mod execution_pressure;
+pub use execution_pressure::*;
 mod execution_context;
 pub use execution_context::*;
 mod async_failures;
@@ -19,7 +21,14 @@ mod sharing;
 mod tests;
 pub use incident::*;
 
-/// Only these per-execution counters are exported, when ClickHouse actually records them.
+/// Additional pressure counters are governed by the same policy that interprets them.
+pub fn clickhouse_profile_events() -> impl Iterator<Item = &'static str> {
+    CLICKHOUSE_PROFILE_EVENTS
+        .iter()
+        .copied()
+        .chain(ClickHousePressureEvent::ALL.iter().map(|event| event.native_name()))
+}
+
 pub const CLICKHOUSE_PROFILE_EVENTS: &[&str] = &[
     "UserTimeMicroseconds",
     "SystemTimeMicroseconds",
@@ -46,6 +55,7 @@ pub enum ClickHouseObservation {
     ViewEvent(ClickHouseViewEvent),
     WorkerExecution(ClickHouseWorkerExecution),
     DistributedRegression(ClickHouseDistributedRegression),
+    ExecutionPressure(ClickHouseExecutionPressure),
     Failure(ClickHouseFailure),
     Execution(ClickHouseExecution),
     PartEvent(ClickHousePartEvent),
@@ -197,6 +207,7 @@ impl ClickHouseObservation {
             Self::QuerySample(_) => "system.query_metric_log",
             Self::ViewEvent(_) => "system.query_views_log",
             Self::DistributedRegression(_) => "system.query_log.distributed-regressions",
+            Self::ExecutionPressure(_) => CLICKHOUSE_PRESSURE_SOURCE,
             Self::WorkerExecution(_) => "system.query_log.workers",
             Self::Parts(_) => "system.parts",
             Self::Merge(_) => "system.merges",

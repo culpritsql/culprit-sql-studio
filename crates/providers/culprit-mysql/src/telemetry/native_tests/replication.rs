@@ -35,7 +35,7 @@ async fn minimal_monitor_captures_multiple_real_channels_with_native_clocks_and_
     let captured = capture::collect(&fixture, Login::Monitor, budget()).await;
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     let source = captured.manifest.description.as_ref().unwrap();
-    assert_eq!(source.partition, SourcePartition::Target, "SHOW does not acquire a physical process generation");
+    let acquired = source.observation.snapshot_acquisition_context();
     assert_eq!(source.continuity, SourceContinuity::Unverified);
     let frame = source.observation.snapshot().unwrap();
     assert_eq!(frame.dataset, SnapshotDataset::Replication);
@@ -68,11 +68,12 @@ async fn minimal_monitor_captures_multiple_real_channels_with_native_clocks_and_
     assert_eq!(context.target, source.target);
     assert_eq!(context.partition, source.partition);
     assert!(context.partition.is_qualified(), "logical Target qualifies its declared source namespace");
-    assert_eq!(context.partition, SourcePartition::Target, "no process epoch was acquired by SHOW");
-    assert!(
-        !context.has_qualified_local_owner(),
-        "logical source qualification does not manufacture a physical member"
-    );
+    assert_eq!(context.has_qualified_local_owner(), acquired.is_some());
+    if let Some(owner) = acquired {
+        assert_eq!(context.partition, owner.partition);
+    } else {
+        assert_eq!(context.partition, SourcePartition::Target);
+    }
     assert_eq!(source.continuity, SourceContinuity::Unverified);
     assert_eq!(context.database_writable, None, "snapshot replay cannot add an unrecorded role");
     eprintln!(
@@ -299,4 +300,33 @@ pub(super) fn counter<'a>(sample: &'a NativeReplicationSample, key: &str) -> Opt
         MeasurementValue::Integer(value) => value.as_str(),
         MeasurementValue::Real(_) => panic!("SHOW native integers must remain exact integers"),
     })
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke supervisor's disposable two-channel replica"]
+async fn incident_owner_cost_on_a_minimal_monitor() {
+    let fixture = Fixture::open().await;
+    let mut qualified_count = 0;
+    for round in 0..6 {
+        for candidate in [round % 2 == 0, round % 2 != 0] {
+            let mut cap = budget();
+            cap.max_queries = if candidate { 32 } else { 16 };
+            let capture = capture::collect(&fixture, Login::Monitor, cap).await;
+            assert_eq!(capture.manifest.status, CollectionStatus::Complete);
+            let source = capture.manifest.description.as_ref().unwrap();
+            let qualified = source.observation.snapshot_acquisition_context().is_some();
+            qualified_count += usize::from(qualified);
+            assert!(candidate || !qualified);
+            assert_eq!(source.observation.snapshot().unwrap().records, 2);
+            let metrics = &capture.manifest.read_metrics.as_ref().unwrap().templates;
+            let elapsed = metrics.iter().map(|m| m.client_elapsed_ms).sum::<f64>();
+            let charged = metrics.iter().map(|m| m.charged_value_bytes.parse::<u64>().unwrap()).sum::<u64>();
+            let rows = metrics.iter().map(|m| m.rows_decoded.parse::<u64>().unwrap()).sum::<u64>();
+            eprintln!(
+                "channel-owner-cost product={:?} candidate={candidate} qualified={qualified} queries={} rows={rows} charged_bytes={charged} client_ms={elapsed:.3}",
+                fixture.native.flavor, capture.manifest.source_queries
+            );
+        }
+    }
+    assert!(qualified_count > 0, "the monitoring account must produce a verified incident input");
 }

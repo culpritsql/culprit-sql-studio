@@ -9,6 +9,7 @@ pub(crate) const WORKLOAD: &str = include_str!("sql/workload.sql");
 pub(crate) const VIEW_EVENTS: &str = include_str!("sql/view_events.sql");
 pub(crate) const WORKER_EXECUTIONS: &str = include_str!("sql/worker_executions.sql");
 pub(crate) const QUERY_SAMPLES: &str = include_str!("sql/query_samples.sql");
+pub(crate) const EXECUTION_PRESSURE: &str = include_str!("sql/execution_pressure.sql");
 pub(crate) const DISTRIBUTED_REGRESSIONS: &str = include_str!("sql/distributed_regressions.sql");
 pub(crate) const LIVE: &str = include_str!("sql/live.sql");
 pub(crate) const FAILURES: &str = include_str!("sql/failures.sql");
@@ -25,5 +26,18 @@ pub(crate) const COLUMNS: &str = include_str!("sql/columns.sql");
 pub(crate) const DISTRIBUTION_QUEUE: &str = include_str!("sql/distribution_queue.sql");
 
 pub(crate) fn profile_events() -> (&'static str, String) {
-    ("profile_events", culprit_core::telemetry::CLICKHOUSE_PROFILE_EVENTS.join(","))
+    ("profile_events", culprit_core::telemetry::clickhouse_profile_events().collect::<Vec<_>>().join(","))
+}
+
+pub(crate) fn execution_pressure_parameters() -> crate::client::Parameters {
+    use culprit_core::telemetry::{
+        CLICKHOUSE_PRESSURE_WINDOW_MINUTES, ClickHousePressureEvent, MIN_PRESSURE_EXECUTION_MS,
+    };
+    let events = ClickHousePressureEvent::ALL;
+    vec![
+        ("pressure_events", events.iter().map(|event| event.native_name()).collect::<Vec<_>>().join(",")),
+        ("pressure_minima", events.iter().map(|event| event.minimum().to_string()).collect::<Vec<_>>().join(",")),
+        ("min_duration_ms", MIN_PRESSURE_EXECUTION_MS.to_string()),
+        ("window_minutes", CLICKHOUSE_PRESSURE_WINDOW_MINUTES.to_string()),
+    ]
 }

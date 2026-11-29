@@ -1,5 +1,8 @@
 use super::*;
-use culprit_evidence::analytical::{evidence::EvidenceFamily, test_support::clickhouse_failure_with_family};
+use culprit_evidence::analytical::{
+    evidence::{EvidenceCapture, EvidenceFamily},
+    test_support::{clickhouse_archive_capture, clickhouse_failure_with_family},
+};
 
 #[tokio::test]
 async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row() {
@@ -18,14 +21,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     verify_incident_journal(&capture);
-    let pipeline = std::sync::Arc::new(culprit_checks::Pipeline::builtin());
-    let synth = culprit_engine::ChecksSynthesizer::new(pipeline, "clickhouse-test").unwrap();
-    let display = culprit_core::DerivedDisplayContext {
-        connection_alias: "sales".into(),
-        environment: None,
-        database_name: Some("sales".into()),
-    };
-    let diagnosis = synth.synthesize_captures(&capture, &[], "2025-01-01T12:02:00Z", &display).unwrap();
+    let diagnosis = synthesize(&capture);
     let retained = diagnosis
         .findings
         .iter()
@@ -43,7 +39,46 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     );
 }
 
-fn verify_incident_journal(capture: &culprit_evidence::analytical::evidence::EvidenceCapture) {
+#[tokio::test]
+async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
+    use culprit_evidence::original_projection::OriginalProjection;
+    let (source, records) = clickhouse_archive_capture();
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+    let diagnosis = synthesize(&capture);
+    let original = capture.verified_original().unwrap();
+    let mut verified = 0;
+    for (position, stored) in original.records().iter().enumerate() {
+        let Some(ClickHouseObservation::ExecutionPressure(pressure)) = stored.row().record.clickhouse_observation()
+        else {
+            continue;
+        };
+        let reference = original.reference(position).unwrap();
+        let finding = diagnosis
+            .findings
+            .iter()
+            .find(|finding| finding.inputs.as_slice() == std::slice::from_ref(&reference))
+            .expect("archived pressure finding must cite its own native record");
+        assert!(finding.finding.summary.contains(pressure.event.native_name()));
+        assert!(finding.finding.summary.contains(&pressure.request.query_id));
+        assert!(finding.finding.fix.is_some());
+        verified += 1;
+    }
+    assert_eq!(verified, ClickHousePressureEvent::ALL.len());
+}
+
+fn synthesize(capture: &EvidenceCapture) -> culprit_core::DerivedDiagnosis {
+    let pipeline = std::sync::Arc::new(culprit_checks::Pipeline::builtin());
+    let synth = culprit_engine::ChecksSynthesizer::new(pipeline, "clickhouse-test").unwrap();
+    let display = culprit_core::DerivedDisplayContext {
+        connection_alias: "sales".into(),
+        environment: None,
+        database_name: Some("sales".into()),
+    };
+    synth.synthesize_captures(capture, &[], "2025-01-01T12:02:00Z", &display).unwrap()
+}
+
+fn verify_incident_journal(capture: &EvidenceCapture) {
     use culprit_evidence::original_projection::OriginalProjection;
     let original = capture.verified_original().unwrap();
     let references = (0..original.records().len()).map(|index| original.reference(index).unwrap()).collect::<Vec<_>>();

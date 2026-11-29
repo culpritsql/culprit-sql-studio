@@ -98,7 +98,20 @@ fn from_report(originals: &[&dyn OriginalProjection], episode: &DiagnosticEpisod
         DiagnosticReport::PageWait { .. } => page(original, position),
         DiagnosticReport::PageWaitWriters { .. } => writers(original, position),
         DiagnosticReport::PageTaskHolders { .. } => holders(original, position),
-        DiagnosticReport::OriginalObservation { .. } => original_observation(original, position),
+        DiagnosticReport::OriginalObservation { .. } => {
+            if let DiagnosticSignal::OriginalObservation {
+                condition: DiagnosticOriginalCondition::Provider { incident },
+                ..
+            } = &episode.signal
+            {
+                return Ok(Explanation::words(
+                    &incident.title(),
+                    &incident.next_step(episode.lifecycle),
+                    &incident.verification(),
+                ));
+            }
+            original_observation(original, position)
+        }
     }
 }
 fn native_rows(original: &dyn OriginalProjection) -> Result<CapturedOperationalRead> {

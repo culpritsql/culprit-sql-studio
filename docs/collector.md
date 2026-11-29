@@ -23,6 +23,10 @@ Generation/deployment is explicit; warehouse helpers contain no diagnostic rules
 The collector runs the existing pure analysis engine on sealed captures and sends its answers through the same
 verified delivery path as the original telemetry. This local analysis adds no database queries.
 
+For ClickHouse, the operational schedule can trigger `clickhouse.recorded-execution` when a successful slow query spills a sort, aggregation or join to temporary storage, or records a material worker, CPU-slot or internal lock wait. The follow-up reads the same node and terminal query record. A scheduling failure or deadlock-avoidance exception also qualifies. [ClickHouse evidence and thresholds](providers/clickhouse.md#background-telemetry-and-focused-investigations)
+
+Two complete replication captures within an hour can show growth in retained PostgreSQL WAL or sender replay distance, an undelayed MySQL or MariaDB channel's lag, MySQL Group Replication queues, or Galera node queues. Culprit retains both row references and their acquisition times in the archived change. Coverage, owner, process lifetime and native subject must agree. The change identifies the affected replication component. SQL attribution requires additional evidence.
+
 | Table | Contents |
 |---|---|
 | `CulpritIncidentsV1` | Recorded incident updates, victim summary, affected and culprit queries, candidates, mechanism, developer action and verification |

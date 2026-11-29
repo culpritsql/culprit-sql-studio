@@ -62,6 +62,9 @@ async fn disposable_http_source() {
         ClickHouseIncident::QueryLimit,
         ClickHouseIncident::MutationFailure,
         ClickHouseIncident::AsyncInsertFailure,
+        ClickHouseIncident::ExternalAggregation,
+        ClickHouseIncident::ExternalJoin,
+        ClickHouseIncident::ExternalSort,
     ] {
         assert!(snapshot.operations.clickhouse.iter().any(|point| point.incident() == Some(incident)), "{incident:?}");
     }
@@ -112,6 +115,7 @@ async fn disposable_http_source() {
     let mut cursor = None;
     let mut failures = 0;
     let mut saw_redacted_sample = false;
+    let mut spill_request = None;
     loop {
         match source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap() {
             CollectionRead::Page { records, next_cursor } => {
@@ -138,6 +142,17 @@ async fn disposable_http_source() {
                             })
                         ));
                     }
+                    if let Some(ClickHouseObservation::ExecutionPressure(pressure)) = record.clickhouse_observation()
+                        && pressure.request.query_id == "observed-aggregation-spill"
+                        && pressure.event == ClickHousePressureEvent::ExternalAggregationCompressedBytes
+                    {
+                        let condition = DiagnosticOriginalCondition::from_record(&description, &record).unwrap();
+                        assert_eq!(
+                            condition.recorded_execution_selector(),
+                            Some(RecipeSelector::ClickHouseInvestigation)
+                        );
+                        spill_request = Some(pressure.request.clone());
+                    }
                     if matches!(record,TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::ClickHouse(ref fact),..}) if matches!(fact.as_ref(),ClickHouseObservation::Failure(_)))
                     {
                         failures += 1;
@@ -155,6 +170,28 @@ async fn disposable_http_source() {
     assert!(saw_redacted_sample);
     assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified | SourceCompletion::Snapshot(_)));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let pressure_focus = ClickHouseInvestigation {
+        target: snapshot.identity.clone().unwrap(),
+        request: spill_request.expect("scheduled baseline must retain the spill execution"),
+        table: None,
+    };
+    let mut focused = provider
+        .telemetry_source(&CollectionRequest {
+            selection: CollectionSelection::ClickHouseInvestigation { focus: Box::new(pressure_focus.clone()) },
+            ..request.clone()
+        })
+        .unwrap();
+    focused.describe().await.unwrap();
+    let CollectionRead::Page { records, .. } =
+        focused.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!("expected native execution evidence")
+    };
+    assert!(records.iter().filter_map(TelemetryRecord::clickhouse_observation).any(|point| matches!(point,
+        ClickHouseObservation::Execution(row) if row.focus == pressure_focus.request
+            && row.profile.get("ExternalAggregationCompressedBytes").is_some_and(|bytes| *bytes >= 64 << 20))));
+    focused.finish().await.unwrap();
+    assert_eq!(focused.close().await, SourceShutdown::Quiescent);
     let mut retired = provider.telemetry_source_for_safety(&request, &admission).unwrap();
     active.store(false, std::sync::atomic::Ordering::Release);
     assert!(provider.telemetry_source_for_safety(&request, &admission).is_err());

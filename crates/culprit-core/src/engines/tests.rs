@@ -805,3 +805,21 @@ fn every_engine_declares_the_same_source_free_default_port_for_native_clients_an
         }
     }
 }
+
+#[test]
+fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
+    use crate::telemetry::WaitClass;
+    let mysql = crate::Engine::Mysql.spec();
+    for (name, expected, category) in [
+        ("wait/synch/mutex/innodb/redo_log_mutex", Some(WaitClass::Latch), "Latch"),
+        ("wait/synch/rwlock/innodb/buf_block_lock", Some(WaitClass::Latch), "Latch"),
+        ("wait/io/file/innodb/innodb_log_file", Some(WaitClass::Log), "Log"),
+        ("wait/io/file/innodb/innodb_data_file", Some(WaitClass::Io), "IO"),
+        ("other/redo", None, "Other"),
+    ] {
+        assert_eq!(mysql.native_wait_class(name), expected);
+        assert_eq!(mysql_wait_category(name), category);
+    }
+    assert_eq!(crate::Engine::Postgres.spec().native_wait_class("BufferPin: BufferPin"), Some(WaitClass::Latch));
+    assert_eq!(crate::Engine::Postgres.spec().commit_wait_stage("BufferPin: BufferPin"), None);
+}

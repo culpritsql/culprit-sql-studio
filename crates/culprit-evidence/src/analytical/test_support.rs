@@ -14,7 +14,9 @@ mod backup_history;
 pub use backup_history::{BackupHistoryCase, assert_backup_history_capture, backup_history_evidence};
 mod cdc;
 mod clickhouse;
-pub use clickhouse::{clickhouse_failure, clickhouse_failure_with_family, clickhouse_incident_capture};
+pub use clickhouse::{
+    clickhouse_archive_capture, clickhouse_failure, clickhouse_failure_with_family, clickhouse_incident_capture,
+};
 mod change_capture;
 pub use change_capture::multiple_errors as change_capture_multiple_errors;
 mod change_feed;

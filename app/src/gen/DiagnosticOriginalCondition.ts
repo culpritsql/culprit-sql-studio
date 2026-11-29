@@ -3,8 +3,9 @@ import type { ActivityKey } from "./ActivityKey";
 import type { ClickHouseIncident } from "./ClickHouseIncident";
 import type { NativeActivityIdentity } from "./NativeActivityIdentity";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { ProviderIncident } from "./ProviderIncident";
 
 /**
  * Native failure records and historical counts remain captured observations, not current/global incident counts.
  */
-export type DiagnosticOriginalCondition = { "kind": "click-house", incident: ClickHouseIncident, subject?: string, } | { "kind": "mssql-out-of-memory" } | { "kind": "mssql-worker-queue" } | { "kind": "mysql-error" } | { "kind": "postgres-failure" } | { "kind": "mssql-extended-event" } | { "kind": "deadlock-event" } | { "kind": "mssql-cleanup-boundary", session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "mssql-temporary-space", request: ActivityKey, statement_identity: NativeIdentity, } | { "kind": "mssql-query-history", execution_type: number, query: NativeIdentity, plan: NativeIdentity, cohort: NativeIdentity, };
+export type DiagnosticOriginalCondition = { "kind": "provider", incident: ProviderIncident, } | { "kind": "click-house", incident: ClickHouseIncident, subject?: string, } | { "kind": "mssql-out-of-memory" } | { "kind": "mssql-worker-queue" } | { "kind": "mysql-error" } | { "kind": "postgres-failure" } | { "kind": "mssql-extended-event" } | { "kind": "deadlock-event" } | { "kind": "mssql-cleanup-boundary", session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "mssql-temporary-space", request: ActivityKey, statement_identity: NativeIdentity, } | { "kind": "mssql-query-history", execution_type: number, query: NativeIdentity, plan: NativeIdentity, cohort: NativeIdentity, };
