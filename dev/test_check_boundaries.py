@@ -16,6 +16,19 @@ SPEC.loader.exec_module(BOUNDARIES)
 
 
 class DependencyBoundaryTests(unittest.TestCase):
+    def test_every_source_provider_is_discovered_and_excluded_from_shared_consumers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ["culprit-first", "culprit-new"]:
+                manifest = root / "crates/providers" / name / "Cargo.toml"
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text(f'[package]\nname = "{name}"\n')
+            self.assertEqual(BOUNDARIES.source_packages(root), {"culprit-first", "culprit-new"})
+        rules = BOUNDARIES.default_rules()
+        self.assertIn("culprit-clickhouse", BOUNDARIES.SOURCES)
+        for consumer in ("culprit-core", "culprit-checks", "culprit-collector", "culprit-evidence", *BOUNDARIES.STORES):
+            self.assertLessEqual(BOUNDARIES.SOURCES, rules[consumer], consumer)
+
     def test_resolved_queries_separate_defaults_explicit_features_and_read_only_adapters(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-engine v0.5.6\nculprit-read v0.5.6\n")
         with patch.object(BOUNDARIES.subprocess, "run", return_value=reply) as run:

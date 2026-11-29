@@ -10,7 +10,14 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = {"culprit-mssql", "culprit-postgres", "culprit-mysql", "culprit-yugabyte", "culprit-sqlite"}
+def source_packages(root):
+    manifests = sorted((root / "crates/providers").glob("*/Cargo.toml"))
+    if not manifests:
+        raise RuntimeError("no source-provider manifests found")
+    return {tomllib.loads(path.read_text())["package"]["name"] for path in manifests}
+
+
+SOURCES = source_packages(ROOT)
 STORES = {"culprit-store-adx", "culprit-store-clickhouse"}
 AUTHENTICATION = {"culprit-auth-azure", "culprit-auth-aws"}
 RECOVERY = {"culprit-blob-azure", "culprit-blob-s3"}

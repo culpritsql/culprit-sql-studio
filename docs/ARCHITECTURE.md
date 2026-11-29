@@ -176,6 +176,8 @@ page size. Cumulative statement totals are current point facts with reset eviden
 unknown resets never authorize a delta. Destination schemas preserve these contracts without provider-specific field
 interpretation. Provider extensions that retain native engine structures remain explicitly named.
 
+For an incident, the native evidence contract owns identity, counter continuity, attribution and the details an operator can inspect. Scheduling, storage and replay consume evidence references and scope. A shared screen consumes measurements, labels and actions through its view contract. Adding an incident on existing evidence should require changes in the provider rule and its tests. If the change also needs an engine branch in the scheduler, archive store or shared screen, identify the missing contract and test it with a second provider. Keep source-specific detail available for drill-down and preserve existing persisted identities when moving a rule.
+
 `CollectionDescription.partition` separates a source-owned target namespace from an instance-local observation.
 The provider supplies a native member and process/counter generation; routing intent, replica role and observation
 time establish neither. Latest local heads include the member, while exact native identities include its generation.
