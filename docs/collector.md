@@ -85,6 +85,12 @@ The view keeps affected queries, evidenced culprits, candidates, database-report
 separate. Coverage details start folded. Missing or incomplete evidence remains explicit. Reads use the same
 bounded evidence service as CLI and MCP and never fall back to a production connection.
 
+### Sustained replication pressure
+
+Culprit compares three consecutive scheduled replication captures from the same native owner. It opens one incident for the affected PostgreSQL slot or sender, MySQL or MariaDB channel, Group Replication member queue, or Galera member queue when both later measurements exceed the baseline by at least 64 MiB of WAL, 30 seconds of unconfigured channel lag, or 100 queued transactions, respectively. A plateau above that threshold keeps the incident active. Each comparison requires complete coverage, consistent roles and nonoverlapping capture windows at most an hour apart.
+
+Incident history links to the original measurements. A complete reading at or below the original baseline on the same subject records recovery with its native time, value and receipt. Partial captures, changed upstreams, and intermediate values leave recovery uncertain. The incident worker reads the collector outbox and needs no additional database queries.
+
 ## Collector connection history
 
 Scheduled baseline collection also retains **Culprit's own configured-connection attempts** in the

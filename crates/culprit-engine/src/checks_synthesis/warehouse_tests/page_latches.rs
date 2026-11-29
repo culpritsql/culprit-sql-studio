@@ -60,13 +60,11 @@ async fn hydrate(warehouse: &Warehouse, family: EvidenceFamily) -> EvidenceCaptu
 
 async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCapture {
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:05Z").unwrap().unwrap();
-    let parent = match &revision.episode.recovery {
-        Some(
-            DiagnosticRecoveryProof::CompleteScope { capture }
-            | DiagnosticRecoveryProof::FocusedParticipantGone { capture, .. },
-        ) => capture.clone(),
-        None => revision.episode.latest.capture_ref(),
-    };
+    let parent = revision
+        .episode
+        .recovery
+        .as_ref()
+        .map_or_else(|| revision.episode.latest.capture_ref(), |proof| proof.capture().clone());
     let mut checkpoint = DiagnosticCheckpointPart {
         id: String::new(),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,

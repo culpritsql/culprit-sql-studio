@@ -66,7 +66,9 @@ impl DiagnosticRevision {
                 }
             }
         }
-        for reference in next.signal.references() {
+        for reference in
+            next.signal.references().chain(next.recovery.as_ref().and_then(DiagnosticRecoveryProof::observation))
+        {
             if !inputs.contains(reference) {
                 inputs.push(reference.clone());
             }

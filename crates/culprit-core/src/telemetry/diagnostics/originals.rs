@@ -110,6 +110,13 @@ pub enum DiagnosticOriginalCondition {
     },
 }
 impl DiagnosticOriginalCondition {
+    pub fn replication_pressure(&self) -> Option<&ReplicationPressureTrigger> {
+        match self {
+            Self::Provider { incident: ProviderIncident::ReplicationPressure { trigger } } => Some(trigger),
+            _ => None,
+        }
+    }
+
     fn source_kind(&self) -> DiagnosticSourceKind {
         match self {
             Self::Provider { incident } => DiagnosticSourceKind::Provider(incident.source()),
@@ -187,7 +194,10 @@ impl DiagnosticOriginalCondition {
             self,
             Self::MssqlQueryHistory { .. }
                 | Self::ClickHouse { subject: Some(_), .. }
-                | Self::Provider { incident: ProviderIncident::TimescaleJobFailed { .. } }
+                | Self::Provider {
+                    incident: ProviderIncident::TimescaleJobFailed { .. }
+                        | ProviderIncident::ReplicationPressure { .. }
+                }
         )
     }
     pub(super) fn has_current_lifecycle(&self) -> bool {
@@ -425,6 +435,11 @@ impl DiagnosticEpisode {
         let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal else {
             return true;
         };
+        if let Some(trigger) = condition.replication_pressure()
+            && (self.first != trigger.confirmation.reference || self.peak.is_some())
+        {
+            return false;
+        }
         matches!(&self.scope.population, DiagnosticPopulation::Source { source, .. } if *source == condition.source_kind())
             && match (&self.scope.target, &self.scope.partition, condition.source_kind()) {
                 (_, _, DiagnosticSourceKind::Provider(input)) => input.fits_scope(&self.scope),
@@ -497,7 +512,10 @@ impl DiagnosticEpisode {
         condition.accepts_identity(&row.native_identity())
             && (condition.groups_originals() || native_key == &row.native_identity())
             && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.key().ok() == self.scope.key().ok())
-            && DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition)
+            && match condition.replication_pressure() {
+                Some(trigger) => trigger.persists(source, row),
+                None => DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition),
+            }
     }
 }
 

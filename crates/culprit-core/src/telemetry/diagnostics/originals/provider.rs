@@ -14,6 +14,9 @@ pub use source::ProviderIncidentSource;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum ProviderIncident {
+    ReplicationPressure {
+        trigger: Box<ReplicationPressureTrigger>,
+    },
     SequenceBoundary {
         sequence: String,
     },
@@ -68,6 +71,7 @@ impl ProviderIncident {
             Self::ChecksumFailure { .. } => ProviderIncidentSource::PostgresDatabase,
             Self::ArchiveFailure { .. } => ProviderIncidentSource::PostgresArchiver,
             Self::Replication { problem } => problem.source(),
+            Self::ReplicationPressure { trigger } => trigger.gauge.incident_source(),
             Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => ProviderIncidentSource::YsqlOperational,
             Self::GaleraNonPrimary | Self::GaleraDisconnected => ProviderIncidentSource::GaleraComponent,
             Self::TimescaleJobFailed { .. } => ProviderIncidentSource::TimescaleJobs,
@@ -84,6 +88,7 @@ impl ProviderIncident {
             Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
             Self::ArchiveFailure { at, wal } => canonical_time(at).is_ok() && valid_key(wal),
             Self::Replication { problem } => problem.valid(),
+            Self::ReplicationPressure { trigger } => trigger.is_valid(),
             Self::YsqlTermination { node, reason, ended_at } => {
                 *reason != TerminationReason::Other
                     && crate::engines::ysql_node_member(node).is_some()
@@ -107,6 +112,9 @@ impl ProviderIncident {
         }
     }
     pub(super) fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        if let Self::ReplicationPressure { trigger } = self {
+            return trigger.gauge.accepts_identity(identity);
+        }
         if let Self::Replication { problem } = self {
             return matches!(identity, NativeRecordIdentity::Replication { source,.. } if source==problem.native_source());
         }
@@ -117,7 +125,7 @@ impl ProviderIncident {
                 Self::AutoIncrementBoundary { .. } => "information_schema.tables",
                 Self::ChecksumFailure { .. } => "pg_stat_database",
                 Self::ArchiveFailure { .. } => "pg_stat_archiver",
-                Self::Replication { .. } => return false,
+                Self::Replication { .. } | Self::ReplicationPressure { .. } => return false,
                 Self::YsqlTermination { .. } => "yb_terminated_queries",
                 Self::TserverMemoryLimit { .. } => "yb_servers_metrics",
                 Self::GaleraNonPrimary | Self::GaleraDisconnected => MARIADB_GALERA_SOURCE,

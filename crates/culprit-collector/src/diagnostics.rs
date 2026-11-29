@@ -573,14 +573,9 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 .iter()
                 .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
                 .collect::<Vec<_>>();
-            let update = observe_diagnostic_original(
-                &input.source,
-                &input.parent,
-                &rows,
-                input.checkpoint.as_ref(),
-                &input.historical_episodes,
-                analyzed_at,
-            )?;
+            let update = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows)?
+                .with_replication_history(input.checkpoint.as_ref(), &input.replication_predecessors)?
+                .observe(input.checkpoint.as_ref(), &input.historical_episodes, analyzed_at)?;
             (update.revisions, update.checkpoint)
         }
         _ => return Err(CollectionStop::InvalidPage.error()),

@@ -7,6 +7,7 @@ impl ProviderIncident {
             Self::ChecksumFailure { at } => crate::t!("incident.native.checksum", at = at),
             Self::ArchiveFailure { at, wal } => crate::t!("incident.native.archive", at = at, wal = wal),
             Self::Replication { problem } => problem.title(),
+            Self::ReplicationPressure { trigger } => trigger.title(),
             Self::TserverMemoryLimit { node } => crate::t!("incident.native.tserver.limit", node = node),
             Self::YsqlTermination { node, reason, ended_at } => match reason {
                 TerminationReason::TempFileLimit => crate::t!("incident.native.ysql.temp", node = node, at = ended_at),
@@ -38,6 +39,7 @@ impl ProviderIncident {
             Self::ChecksumFailure { .. } => crate::t!("incident.native.checksum.next"),
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.next"),
             Self::Replication { problem } => problem.guidance(),
+            Self::ReplicationPressure { trigger } => trigger.gauge.verification().render(),
             Self::TserverMemoryLimit { .. } => crate::t!("incident.native.tserver.next"),
             Self::YsqlTermination { reason: TerminationReason::TempFileLimit, .. } => {
                 crate::t!("incident.native.ysql.temp.next")
@@ -58,6 +60,7 @@ impl ProviderIncident {
             Self::SequenceBoundary { .. } | Self::AutoIncrementBoundary { .. } => {
                 crate::t!("incident.native.sequence.verify")
             }
+            Self::ReplicationPressure { trigger } => trigger.gauge.verification().render(),
             Self::Replication { problem: ReplicationIncident::ChannelStopped { .. } } => {
                 crate::t!("incident.native.channel.verify")
             }

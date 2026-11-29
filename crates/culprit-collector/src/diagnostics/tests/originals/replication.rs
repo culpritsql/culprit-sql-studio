@@ -222,3 +222,115 @@ fn dated_postgres_integrity_and_archive_failures_require_consistent_counters_and
         }
     }
 }
+
+fn delayed_channel(second: u32, lag: u64, upstream: &str) -> Frame {
+    let mut record = channel("orders", "Yes", 0);
+    let TelemetryRecord::Replication(row) = &mut record else { unreachable!() };
+    let ReplicationFact::Native(point) = &mut row.fact else { unreachable!() };
+    let mut data = point.measurements.clone();
+    data.properties.insert("source_host".into(), upstream.into());
+    for (key, name, value, unit) in [
+        ("configured-delay", "sql_delay", 0, CounterUnit::Seconds),
+        ("source-port", "source_port", 3306, CounterUnit::Count),
+        ("source-server-id", "source_server_id", 13, CounterUnit::Count),
+        ("lag-seconds", "seconds_behind_source", lag, CounterUnit::Seconds),
+    ] {
+        data.counters.push(NativeCounterSample::gauge(
+            key,
+            value,
+            unit,
+            MeasurementScope::Server,
+            "replication-channels",
+            name,
+        ));
+    }
+    **point = NativeReplicationSample::new(data).unwrap();
+    Frame {
+        source: source(Engine::Mysql, "mysql-replication-channels", "replication-channels", second, 1),
+        records: vec![record],
+    }
+}
+
+#[tokio::test]
+async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_recovery() {
+    use crate::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    let directory = tempfile::tempdir().unwrap();
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), "file:replication-pressure".into(), digest(b"schema"))
+            .unwrap();
+    let store = FileRecoveryStore::create(&directory.path().join("recovery"), contract.clone()).unwrap();
+    let owner = store.acquire().await.unwrap();
+    let mut harness = Harness::with_recovery_store(Some(store.id())).await;
+    harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+
+    // Seal the whole backlog before diagnostics starts. Later captures must not evict a queued input's prerequisites.
+    let mut captures = Vec::new();
+    for (second, lag, upstream) in [
+        (0, 5, "primary"),
+        (2, 40, "primary"),
+        (4, 40, "primary"),
+        (6, 42, "primary"),
+        (8, 0, "other"),
+        (10, 20, "primary"),
+        (12, 4, "primary"),
+    ] {
+        let capture = harness.capture(delayed_channel(second, lag, upstream)).await;
+        super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &capture).await;
+        captures.push(capture);
+    }
+    let mut incident = None;
+    for (index, capture) in captures.iter().enumerate() {
+        let input = harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+        assert_eq!(input.parent.capture, *capture);
+        assert!(replication_trend_context(&input.source).is_some(), "missing native read owner at {index}");
+        assert!(replication_scope_complete(&input.source), "incomplete channel at {index}");
+        assert_eq!(
+            ReplicationGaugeSample::from_record(&input.source, &input.rows[0].row.record).len(),
+            1,
+            "missing channel measurement at {index}"
+        );
+        assert_eq!(input.replication_predecessors.len(), index.min(2), "missing pinned measurements at {index}");
+        if index == 6 {
+            let result = analyze(&input, &ActivityPolicy::default(), "2020-01-01T12:01:00Z").unwrap();
+            let [revision] = result.revisions.as_slice() else { panic!("expected one recovery") };
+            let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. }) =
+                &revision.episode.recovery
+            else {
+                panic!("missing recovery receipt")
+            };
+            assert_eq!((&point.value, &point.reference.capture), (&"4".to_string(), capture));
+            assert_eq!(observed_at, "2020-01-01T12:00:13Z");
+            assert!(revision.inputs.contains(&point.reference));
+            assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
+        }
+        assert_eq!(harness.work(1).await, 1);
+        let derived = harness.outbox.status(64,None).await.unwrap().entries.into_iter()
+            .find(|entry| matches!(&entry.request.selection, CollectionSelection::Diagnostics {parent,..} if parent.capture == *capture)).unwrap().capture;
+        super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &derived).await;
+        let checkpoint = harness.checkpoint().await;
+        match index {
+            0 | 1 | 6 => assert!(checkpoint.episodes.is_empty(), "premature or lingering incident at {index}"),
+            _ => {
+                let [episode] = checkpoint.episodes.as_slice() else { panic!("expected a single incident at {index}") };
+                let trigger = episode.signal.replication_pressure().unwrap();
+                assert_eq!(trigger.subject, "orders");
+                assert_eq!(
+                    trigger.points().map(|point| &point.reference.capture),
+                    [&captures[0], &captures[1], &captures[2]]
+                );
+                assert_eq!(
+                    episode.lifecycle,
+                    if index < 4 { DiagnosticLifecycle::Active } else { DiagnosticLifecycle::Uncertain }
+                );
+                assert_eq!(incident.get_or_insert_with(|| episode.id.clone()), &episode.id);
+            }
+        }
+        let heads = store.diagnostic_heads(None, 10).await.unwrap();
+        let restored =
+            crate::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &heads.heads[0]).await.unwrap();
+        assert_eq!(restored.checkpoint(), &checkpoint);
+    }
+    assert_eq!(harness.calls.counts(), [captures.len() as u32; 4]);
+}
+
+mod pressure_providers;

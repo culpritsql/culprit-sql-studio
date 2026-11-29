@@ -63,7 +63,12 @@ pub(super) fn retain(
         params![pin_owner(&key), original.capture.observation_id],
     )
     .map_err(storage)?;
-    trim(tx, Some((scope, family)), MAX_SYNTHESIS_RETAINED_VERSIONS)?;
+    let family_limit = if replication_trend_context(source).is_some() {
+        REPLICATION_PRESSURE_CAPTURE_COUNT
+    } else {
+        MAX_SYNTHESIS_RETAINED_VERSIONS
+    };
+    trim(tx, Some((scope, family)), family_limit)?;
     trim(tx, None, MAX_SYNTHESIS_RETAINED_HEADS)
 }
 fn trim(tx: &Transaction<'_>, selected: Option<(&str, &str)>, keep: u32) -> Result<()> {

@@ -179,6 +179,10 @@ fn evidence_links(
         link(t!("view.incident_history.evidence.first"), &episode.first, &availability),
         link(t!("view.incident_history.evidence.latest"), &episode.latest, &availability),
     ];
+    if let Some(trigger) = episode.signal.replication_pressure() {
+        evidence.push(link(t!("incident.trend.evidence.baseline"), &trigger.baseline.reference, &availability));
+        evidence.push(link(t!("incident.trend.evidence.increase"), &trigger.increase.reference, &availability));
+    }
     if let Some(peak) = &episode.peak {
         evidence.push(link(t!("view.incident_history.evidence.peak"), peak, &availability));
     }
@@ -186,7 +190,7 @@ fn evidence_links(
         evidence.push(IncidentHistoryEvidence {
             label: t!("view.incident_history.evidence.recovery"),
             capture: proof.capture().clone(),
-            reference: None,
+            reference: proof.observation().cloned(),
             availability: availability.clone(),
         });
     }
@@ -221,6 +225,14 @@ fn evidence_links(
 fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -> Vec<String> {
     let episode = &revision.episode;
     let mut reasons = Vec::new();
+    if let Some(trigger) = episode.signal.replication_pressure() {
+        reasons.push(t!("incident.trend.sustained"));
+        if let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, point, .. }) = &episode.recovery
+            && let Ok(value) = point.value.parse()
+        {
+            reasons.push(t!("incident.trend.recovered", at = observed_at, value = trigger.gauge.format_value(value)));
+        }
+    }
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }
