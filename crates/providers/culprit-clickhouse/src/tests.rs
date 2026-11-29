@@ -30,6 +30,7 @@ async fn disposable_http_source() {
     let provider = ClickHouseProvider::new(&spec, Default::default()).unwrap();
     assert_eq!(provider.probe().await.unwrap().database, "orders");
     let snapshot = provider.snapshot("test", &SnapshotOptions::default()).await.unwrap();
+    verify_sampled_plans(&provider, &restricted, &snapshot).await;
     assert!(
         snapshot
             .workload
@@ -282,6 +283,34 @@ async fn disposable_http_source() {
     assert_eq!(focused.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(focused.query_count(), 5);
     assert_eq!(focused.close().await, SourceShutdown::Quiescent);
+}
+
+async fn verify_sampled_plans(provider: &ClickHouseProvider, restricted: &ClickHouseProvider, snapshot: &Snapshot) {
+    let expected = match std::env::var("CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => panic!("the fixture must identify whether the server supports logged plans"),
+    };
+    let target = snapshot.identity.as_ref().unwrap();
+    let queries = &snapshot.workload.as_ref().unwrap().queries;
+    let query = queries.iter().find(|q| q.executions == 2.0 && q.text.contains("SELECT sum(n)")).unwrap();
+    let plan = provider.sampled_execution_plan(target, query).await.unwrap();
+    assert_eq!(plan.is_some(), expected);
+    if let Some(plan) = plan {
+        assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
+        assert!(plan.nodes().iter().any(|node| node.act_rows.is_some_and(|n| n > 0.)));
+        let period = plan.facts.recorded_execution.unwrap();
+        let examples = &query.costs.as_ref().unwrap().clickhouse.as_ref().unwrap().examples;
+        assert!(examples.iter().any(|e| {
+            let at = |micros| crate::identity::instant(chrono::DateTime::from_timestamp_micros(micros).unwrap());
+            period.start == at(e.focus.started_us) && period.end == at(e.focus.ended_us)
+        }));
+    }
+    let unlogged =
+        queries.iter().find(|q| q.text.contains("countIf") && q.text.contains("fixture-private-value")).unwrap();
+    assert!(provider.sampled_execution_plan(target, unlogged).await.unwrap().is_none());
+    assert!(restricted.sampled_execution_plan(target, query).await.unwrap().is_none());
+    assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
 }
 
 /// Dropping the consumer cannot authorize the next read until the native request actually returns.

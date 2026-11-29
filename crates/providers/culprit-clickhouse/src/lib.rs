@@ -7,6 +7,7 @@ mod health;
 mod identity;
 mod live;
 mod queries;
+mod recorded_plans;
 mod safety;
 pub use safety::{telemetry_profile_selectors, verify_builtin_safety};
 pub mod sources;
@@ -116,6 +117,13 @@ impl Provider for ClickHouseProvider {
     }
     async fn live(&self) -> Result<LiveState> {
         live::read(&self.client).await
+    }
+    async fn sampled_execution_plan(
+        &self,
+        target: &culprit_core::DatabaseIdentity,
+        query: &culprit_core::QueryStat,
+    ) -> Result<Option<Plan>> {
+        recorded_plans::sample(self, target, query).await
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         execution::explain(&self.client, sql, mode).await

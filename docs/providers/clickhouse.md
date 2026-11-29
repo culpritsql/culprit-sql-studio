@@ -64,8 +64,8 @@ GRANT SELECT ON system.query_metric_log TO culprit_reader;
 | Distributed queries | Counted once at the initiating node; `read_rows` counts ClickHouse rows read and elapsed duration can include remote shard work |
 | Timelines & comparison | Time-bucketed execution and latency series plus two-period comparisons across logged initial requests |
 | SQL sample redaction | Bounded SQL samples pass through Culprit's SQL literal redactor before export; oversized statements retain their exact counters with an explicit truncation note |
-| Execution plans | Runs `EXPLAIN PLAN json=1, indexes=1` in Studio, CLI and the read-only editor (and imports ClickHouse plan JSON in [explain.culpritsql.com](https://explain.culpritsql.com)) to visualize physical pipeline steps |
-| Unavailable plan metrics | ClickHouse `EXPLAIN PLAN` does not emit relational optimizer cost numbers, actual per-operator timings or retained historical plans |
+| Recorded execution plans | The connected query detail reads a native plan from `system.query_log.query_plan` when the original execution logged one. Operator rows and step times appear when the server recorded those measurements. |
+| Estimated plans | `EXPLAIN PLAN json=1, indexes=1` shows the steps and index pruning ClickHouse expects for a readable query under the current schema and settings. The portable viewer also imports ClickHouse plan JSON. |
 
 ## Live activity and waits
 
@@ -102,7 +102,9 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 
 In **Queries**, choose **Rank by** to find families by total elapsed time, CPU, bytes read, largest recorded execution memory, or p95 duration among successful executions. Each metric contributes candidates within the configured family cap. The denominator for elapsed time and executions covers all qualifying logged families. CPU totals require recorded CPU counters on every execution in that family. The p95 is a t-digest estimate and its successful sample count is shown beside it.
 
-In a connected workspace, the **Plan** tab requests the current estimated plan for a readable SELECT sample. It describes the access path with the current schema, settings and reader permissions. The **History** tab shows retained plan variants when a provider supplies them. ClickHouse query-log families have no retained execution plan in these captures.
+In a connected workspace, open **Plan** to inspect a sample execution. Culprit checks the slowest and largest successful requests saved for the family, starting with the slowest. A recorded plan belongs to the execution whose timestamps appear with it. **Actual** includes measurements from that execution. **Compiled** shows the recorded steps when the server omitted runtime statistics.
+
+This lookup requires a readable `system.query_log.query_plan` and a plan logged for the original request. Culprit reads at most two samples and accepts plans up to 256 KiB each. When neither sample supplies a plan, a readable SELECT can still show a current estimate. Opening the tab never enables plan logging or reruns the sampled statement.
 
 Open a family and inspect its slowest or largest successful execution. Each example retains its exact node, query ID, start and end times, memory, row and byte counts, and allowlisted profile events. Studio opens this evidence directly from the report. **Copy collector selection** requests a fresh exact-ID lookup while the log is available. The archive window’s native workload view can open the captured examples after the source log expires. Overlapping family captures keep their own window and population.
 
