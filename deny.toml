@@ -12,8 +12,6 @@ all-features = true
 yanked = "deny"
 unsound = "all"
 ignore = [
-    { id = "RUSTSEC-2024-0429", reason = "glib 0.18 (unsound VariantStrIter, fixed in 0.20): Tauri's GTK3 stack on Linux pins it" },
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error (unmaintained): a build-time macro dependency of glib 0.18 in Tauri's GTK3 stack" },
     { id = "RUSTSEC-2026-0370", reason = "zvariant (unmaintained): keyring's Linux Secret Service backend, through zbus" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names (unmaintained): keyring's Linux Secret Service backend, through zbus" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive (unmaintained): keyring's Linux Secret Service backend, through zbus" },
