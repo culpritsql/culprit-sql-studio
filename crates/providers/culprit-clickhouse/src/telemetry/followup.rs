@@ -37,6 +37,7 @@ impl Reader {
     pub(super) async fn followup(
         &mut self,
         focus: &ClickHouseInvestigation,
+        owner: &Identity,
         target: &DatabaseIdentity,
         budget: &CollectionBudget,
     ) -> Result<Captured> {
@@ -77,7 +78,7 @@ impl Reader {
             tables: row.tables.clone(),
             endpoint: row.endpoint,
             focus: request.clone(),
-            family: row.family,
+            family: row.family.clone(),
             outcome: row.outcome,
             exception_code: row.exception_code,
             query_duration_ms: row.query_duration_ms,
@@ -126,6 +127,9 @@ impl Reader {
                 self.read_part_retention(&mut out, focus, table, budget).await?;
             }
         }
+        if let Some(earlier) = &focus.earlier_request {
+            self.read_plan_comparison(&mut out, owner, focus, earlier, &row.family, budget).await?;
+        }
         Ok(out)
     }
 }
@@ -139,6 +143,45 @@ struct ContextRead {
 }
 
 impl Reader {
+    async fn read_plan_comparison(
+        &mut self,
+        out: &mut Captured,
+        owner: &Identity,
+        focus: &ClickHouseInvestigation,
+        earlier: &ClickHouseRequestIdentity,
+        family: &str,
+        budget: &CollectionBudget,
+    ) -> Result<()> {
+        let source = CLICKHOUSE_PLAN_COMPARISON_SOURCE;
+        // Preserve the execution and its samples when an old or tighter budget is used.
+        let stop = if budget.max_queries < required_queries(focus) + 2 {
+            Some(CollectionStop::QueryLimit)
+        } else if out.records.len() >= budget.max_snapshot_rows as usize {
+            Some(CollectionStop::RowLimit)
+        } else {
+            None
+        };
+        if let Some(stop) = stop {
+            out.skipped(source, stop);
+            return Ok(());
+        }
+        self.queries += 1;
+        match crate::recorded_plans::comparison(
+            &self.client,
+            owner,
+            family,
+            earlier,
+            &focus.request,
+            budget.max_plan_bytes,
+        )
+        .await
+        {
+            Ok(Some(comparison)) => out.add(source, vec![ClickHouseObservation::PlanComparison(comparison)], true),
+            Ok(None) => out.add(source, vec![], false),
+            Err(error) => out.unavailable(&self.client, source, error),
+        }
+    }
+
     async fn read_part_retention(
         &mut self,
         out: &mut Captured,

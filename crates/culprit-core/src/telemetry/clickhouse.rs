@@ -13,8 +13,10 @@ pub use pressure::*;
 pub use worker_pool::*;
 mod incident;
 mod performance;
+mod plan_comparison;
 pub use health::*;
 pub use performance::*;
+pub use plan_comparison::*;
 mod validation;
 mod workload;
 pub use workload::ClickHousePopulation;
@@ -63,6 +65,7 @@ pub enum ClickHouseObservation {
     Execution(ClickHouseExecution),
     PartEvent(ClickHousePartEvent),
     PartRetention(ClickHousePartRetention),
+    PlanComparison(ClickHousePlanComparison),
     QueryFamily(ClickHouseQueryFamily),
     Parts(ClickHouseParts),
     Merge(ClickHouseMerge),
@@ -231,6 +234,7 @@ observation_sources! {
     Execution => "system.query_log.execution",
     PartEvent => "system.part_log",
     PartRetention => CLICKHOUSE_PART_RETENTION_SOURCE,
+    PlanComparison => CLICKHOUSE_PLAN_COMPARISON_SOURCE,
     QueryFamily => "system.query_log.families",
     Failure => "system.query_log.exceptions",
     QuerySample => "system.query_metric_log",
@@ -368,6 +372,10 @@ pub struct ClickHouseInvestigation {
     pub request: ClickHouseRequestIdentity,
     /// Part activity is independent context. The source accepts a table only when the original exception named it.
     pub table: Option<String>,
+    /// The original coordinator request from the earlier half of a recorded regression.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub earlier_request: Option<ClickHouseRequestIdentity>,
 }
 impl ClickHouseInvestigation {
     pub fn key(&self) -> Result<String> {
@@ -380,6 +388,10 @@ impl ClickHouseInvestigation {
             && matches!(&self.target.location, crate::DatabaseLocation::Server {instance:Some(node),..} if node==&self.request.node)
             && self.request.is_valid()
             && self.table.as_deref().is_none_or(valid_key)
+            && self
+                .earlier_request
+                .as_ref()
+                .is_none_or(|prior| self.table.is_none() && prior.precedes_for_plan_comparison(&self.request))
     }
 }
 

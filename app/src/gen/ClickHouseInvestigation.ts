@@ -6,4 +6,8 @@ export type ClickHouseInvestigation = { target: DatabaseIdentity, request: Click
 /**
  * Part activity is independent context. The source accepts a table only when the original exception named it.
  */
-table: string | null, };
+table: string | null, 
+/**
+ * The original coordinator request from the earlier half of a recorded regression.
+ */
+earlier_request?: ClickHouseRequestIdentity, };

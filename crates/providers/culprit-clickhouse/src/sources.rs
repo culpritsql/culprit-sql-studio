@@ -31,6 +31,7 @@ pub const REPLICATION_QUEUE: Source = source("system.replication_queue");
 pub const DISTRIBUTION_QUEUE: Source = source("system.distribution_queue");
 pub const EXECUTION: Source = source("system.query_log.execution");
 pub const QUERY_METRICS: Source = source("system.query_metric_log");
+pub const PLAN_COMPARISON: Source = source(culprit_core::telemetry::CLICKHOUSE_PLAN_COMPARISON_SOURCE);
 pub const PART_RETENTION: Source = source(culprit_core::telemetry::CLICKHOUSE_PART_RETENTION_SOURCE);
 pub const PART_HISTORY: Source = source("system.part_log");
 pub const ASYNC_INSERTS: Source = source("system.asynchronous_insert_log");
@@ -66,4 +67,5 @@ pub const ALL: &[Source] = &[
     QUERY_METRICS,
     PART_HISTORY,
     PART_RETENTION,
+    PLAN_COMPARISON,
 ];

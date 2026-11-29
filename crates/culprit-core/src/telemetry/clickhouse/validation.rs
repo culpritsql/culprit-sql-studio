@@ -57,6 +57,15 @@ impl ClickHouseObservation {
                 .qualified("query_id", &row.query_id)
                 .qualified("started_us", row.started_us.to_string())
                 .qualified("ended_us", row.ended_us.to_string()),
+            Self::PlanComparison(row) => NativeIdentity::new("clickhouse-recorded-plan-comparison-v1")
+                .qualified("node", &row.recent.node)
+                .qualified("database", &row.recent.database)
+                .qualified("recent_id", &row.recent.query_id)
+                .qualified("recent_start", row.recent.started_us.to_string())
+                .qualified("recent_end", row.recent.ended_us.to_string())
+                .qualified("earlier_id", &row.earlier.query_id)
+                .qualified("earlier_start", row.earlier.started_us.to_string())
+                .qualified("earlier_end", row.earlier.ended_us.to_string()),
             Self::PartRetention(row) => NativeIdentity::new("clickhouse-part-retention-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -151,6 +160,7 @@ impl ClickHouseObservation {
                         && row.family.parse::<u64>().is_ok()
                         && ObservationBounds::new(&row.from, &row.until).is_some()
                 }
+                Self::PlanComparison(row) => row.is_valid(),
                 Self::PartRetention(row) => {
                     valid_key(&row.part_name)
                         && valid_key(&row.removal_state)
@@ -242,6 +252,11 @@ impl ClickHouseObservation {
                 (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::Execution(row)) => {
                     &focus.target == target && focus.request == row.focus
                 }
+                (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::PlanComparison(row)) => {
+                    &focus.target == target
+                        && focus.request == row.recent
+                        && focus.earlier_request.as_ref() == Some(&row.earlier)
+                }
                 (SourceObservation::ClickHouseInvestigation { focus, snapshot }, Self::PartRetention(row)) => {
                     &focus.target == target
                         && focus.table.as_ref() == Some(&row.table)
@@ -263,7 +278,11 @@ impl ClickHouseObservation {
                 }
                 (
                     SourceObservation::Snapshot(_),
-                    Self::Execution(_) | Self::PartEvent(_) | Self::PartRetention(_) | Self::QuerySample(_),
+                    Self::Execution(_)
+                    | Self::PartEvent(_)
+                    | Self::PartRetention(_)
+                    | Self::PlanComparison(_)
+                    | Self::QuerySample(_),
                 ) => false,
                 (SourceObservation::Snapshot(header), Self::ExecutionPressure(row)) => {
                     DateTime::parse_from_rfc3339(&header.observed_from).is_ok_and(|clock| {

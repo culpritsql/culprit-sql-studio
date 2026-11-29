@@ -1,6 +1,7 @@
 import type { WindowClickHouseCapture } from "../gen/WindowClickHouseCapture";
 import { bytes, count, when } from "../lib/format";
 import { t } from "../lib/i18n";
+import { RecordedPlanComparison } from "./ClickHouseRecordedPlanComparison";
 import { PartRetentionTable } from "./ClickHousePartRetention";
 
 export function ClickHouseExecutionHistory({ capture }: { capture: WindowClickHouseCapture }) {
@@ -9,6 +10,8 @@ export function ClickHouseExecutionHistory({ capture }: { capture: WindowClickHo
   const samples = capture.observations
     .flatMap(row => (row.kind === "query-sample" ? [row.observation] : []))
     .sort((a, b) => Number(a.sampled_us) - Number(b.sampled_us));
+  const comparison = capture.observations.find(row => row.kind === "plan-comparison");
+  const planSource = capture.sources.find(source => source.source === "system.query_log.plan-comparison");
   const retainedParts = capture.observations.flatMap(row => row.kind === "part-retention" ? [row.observation] : []);
   const metric = capture.sources.find(source => source.source === "system.query_metric_log");
   return (
@@ -46,6 +49,8 @@ export function ClickHouseExecutionHistory({ capture }: { capture: WindowClickHo
         <p>{metric?.state === "empty" ? t("ui.clickhouse.no_samples") : t("ui.clickhouse.unavailable_samples")}</p>
       )}
       <PartRetentionTable parts={retainedParts} />
+      {comparison?.kind === "plan-comparison" ? <RecordedPlanComparison comparison={comparison.observation} /> :
+        planSource && <p>{t("ui.clickhouse.plan_comparison.missing")}</p>}
       {capture.sources
         .filter(source => source.state === "partial" || source.state === "unavailable")
         .map(source => (

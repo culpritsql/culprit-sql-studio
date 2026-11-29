@@ -20,6 +20,7 @@ function recordLabel(point: ClickHouseObservation): string {
     case "node-minute": case "activity-minute": return `${point.observation.node} · ${when(new Date(Number(point.observation.minute) * 1000).toISOString()).short}`;
     case "worker-pool-window": return point.observation.node;
     case "node-pressure": return point.observation.node;
+    case "plan-comparison": return point.observation.family;
     case "part-retention": return point.observation.part_name;
     case "disk-space": return point.observation.disk;
     case "failure": return `${point.observation.exception_name} · ${point.observation.query_id}`;

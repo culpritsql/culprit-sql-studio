@@ -1,12 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import { assertNoNativeArchiveWork, installArchiveApi, openArchives, selectArchive } from "./archives";
 
-test("an archived coordinator opens recorded memory and searches only its selected worker member", async ({
-  page,
-}) => {
+type Investigation = "held-parts" | "regression";
+
+async function openInvestigation(page: Page, investigation: Investigation) {
   await installArchiveApi(page);
-  await page.evaluate(async () => {
+  await page.evaluate(async investigation => {
     const path = "/src/lib/api.ts";
     const client = await ((await import(path)) as typeof import("../src/lib/api")).api();
     const resources = client.warehouseResources;
@@ -66,10 +66,10 @@ test("an archived coordinator opens recorded memory and searches only its select
               kind: "execution",
               observation: {
                 focus,
-                tables: [],
+                tables: investigation === "held-parts" ? ["orders-alpha.events"] : [],
                 family: "12",
-                outcome: "QueryFinish",
-                exception_code: 0,
+                outcome: investigation === "held-parts" ? "ExceptionWhileProcessing" : "QueryFinish",
+                exception_code: investigation === "held-parts" ? 252 : 0,
                 query_duration_ms: 1n,
                 read_rows: 10n,
                 read_bytes: 100n,
@@ -79,12 +79,21 @@ test("an archived coordinator opens recorded memory and searches only its select
                 profile: {},
               },
             },
-            {
+            investigation === "held-parts" ? {
               kind: "part-retention",
               observation: {
                 node: focus.node, database: focus.database, table: "events", part_name: "all_20_20_0",
                 bytes_on_disk: 3641596n, attempted_s: 1795341600, observed_us: 1795341606000000n,
                 removal_state: "Part ownership is not unique",
+              },
+            } : {
+              kind: "plan-comparison",
+              observation: {
+                family: "12",
+                earlier: { ...focus, query_id: "earlier-coordinator", started_us: 10n, ended_us: 50n },
+                recent: focus,
+                earlier_shape: { fingerprint: "a".repeat(64), steps: 3, joins: 0, sorts: 0, aggregates: 1 },
+                recent_shape: { fingerprint: "b".repeat(64), steps: 4, joins: 0, sorts: 1, aggregates: 1 },
               },
             },
             {
@@ -122,7 +131,7 @@ test("an archived coordinator opens recorded memory and searches only its select
       };
       return report;
     };
-  });
+  }, investigation);
   await openArchives(page);
   await selectArchive(page);
   await page
@@ -134,6 +143,11 @@ test("an archived coordinator opens recorded memory and searches only its select
   await archive.getByLabel(english["ui.window.until"], { exact: true }).fill("2026-11-22T11:00");
   await archive.getByRole("button", { name: english["ui.window.workload"], exact: true }).click();
   await archive.locator(".operational-card summary").filter({ hasText: "2026-11-22T09:00" }).click();
+  return archive;
+}
+
+test("an archived coordinator opens recorded memory and searches only its selected worker member", async ({ page }) => {
+  const archive = await openInvestigation(page, "held-parts");
   await expect(archive.getByRole("heading", { name: english["ui.clickhouse.execution_history"] })).toBeVisible();
   await expect(archive.getByRole("columnheader", { name: english["ui.clickhouse.sample_memory"] })).toBeVisible();
   await expect(archive.getByRole("row", { name: /all_20_20_0.*Part ownership is not unique/ })).toBeVisible();
@@ -143,5 +157,14 @@ test("an archived coordinator opens recorded memory and searches only its select
   await archive.getByLabel("worker-node", { exact: true }).check();
   await search.click();
   await expect(archive.getByText("worker-42", { exact: true })).toBeVisible();
+  await assertNoNativeArchiveWork(page);
+});
+
+
+test("a distributed regression shows the recorded operator changes for its two coordinator requests", async ({ page }) => {
+  const archive = await openInvestigation(page, "regression");
+  await expect(archive.getByText(english["ui.clickhouse.plan_comparison.changed"])).toBeVisible();
+  await expect(archive.getByRole("row", { name: /Earlier.*earlier-coordinator/ })).toBeVisible();
+  await expect(archive.getByRole("row", { name: /Recent.*coordinator-query/ })).toBeVisible();
   await assertNoNativeArchiveWork(page);
 });

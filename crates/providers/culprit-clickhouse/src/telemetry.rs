@@ -22,7 +22,7 @@ const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(SnapshotDa
 pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
     let mut baseline = RecipeDescriptor {
         id: "clickhouse.operational".into(),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         selector: RecipeSelector::Collection(COLLECTION),
         subjects: vec![RecipeSubject::Database],
@@ -34,7 +34,7 @@ pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
     };
     let mut followup = RecipeDescriptor {
         id: "clickhouse.recorded-execution".into(),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::ClickHouseInvestigation,
         budget: CollectionBudget {
@@ -176,7 +176,7 @@ impl ObservationReader for Reader {
         let window = Window::ending(started, HISTORY_MINUTES)?;
         let Captured { records, sources } = match &request.selection {
             CollectionSelection::ClickHouseInvestigation { focus } => {
-                self.followup(focus, &target, &request.budget).await?
+                self.followup(focus, &owner, &target, &request.budget).await?
             }
             _ => self.baseline(&owner, &window, &request.budget).await?,
         };

@@ -174,6 +174,7 @@ async fn disposable_http_source() {
     let pressure_focus = ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: spill_request.expect("scheduled baseline must retain the spill execution"),
+        earlier_request: None,
         table: None,
     };
     let mut focused = provider
@@ -206,6 +207,7 @@ async fn disposable_http_source() {
         focus: Box::new(ClickHouseInvestigation {
             target: snapshot.identity.clone().unwrap(),
             request: sample.focus.clone(),
+            earlier_request: None,
             table: None,
         }),
     };
@@ -233,6 +235,7 @@ async fn disposable_http_source() {
     let focus = ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: failure.request(),
+        earlier_request: None,
         table: Some("events".into()),
     };
     let request = CollectionRequest {

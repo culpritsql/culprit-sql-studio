@@ -11,7 +11,7 @@ const OWNER_AND_COLUMN: &str = concat!(
     include_str!("sql/identity.sql"),
     ") AS owner"
 );
-const TERMINAL_PLANS: &str = include_str!("sql/recorded_plans.sql");
+pub(crate) const TERMINAL_PLANS: &str = include_str!("sql/recorded_plans.sql");
 
 #[derive(Deserialize)]
 struct PlanSource {
@@ -33,8 +33,8 @@ impl TerminalPlan {
     fn matches(&self, request: &ClickHouseRequestIdentity) -> bool {
         self.query_id == request.query_id && self.started_us == request.started_us && self.ended_us == request.ended_us
     }
-    fn plan(&self) -> Result<Option<Plan>> {
-        if self.plan_bytes > u64::from(MAX_SAMPLE_PLAN_BYTES) {
+    fn plan(&self, max_bytes: u32) -> Result<Option<Plan>> {
+        if self.plan_bytes > u64::from(max_bytes) {
             return if self.payload.is_empty() { Ok(None) } else { Err(invalid_response()) };
         }
         if self.plan_bytes != self.payload.len() as u64 {
@@ -92,29 +92,67 @@ async fn read(
 ) -> Result<Option<Plan>> {
     let first = &examples[0].focus;
     let second = &examples.last().ok_or_else(invalid_response)?.focus;
-    let Some(rows) = optional_rows::<TerminalPlan>(
-        client,
-        TERMINAL_PLANS,
-        vec![
-            ("from", parameter(clock(first.ended_us.min(second.ended_us))?)),
-            ("until", parameter(clock(first.ended_us.max(second.ended_us))?)),
-            ("first_id", first.query_id.clone()),
-            ("first_start", parameter(clock(first.started_us)?)),
-            ("first_end", parameter(clock(first.ended_us)?)),
-            ("second_id", second.query_id.clone()),
-            ("second_start", parameter(clock(second.started_us)?)),
-            ("second_end", parameter(clock(second.ended_us)?)),
-            ("max_bytes", MAX_SAMPLE_PLAN_BYTES.to_string()),
-            ("server", owner.server_uuid.clone()),
-            ("node", owner.node.clone()),
-            ("family", family.into()),
-        ],
-    )
-    .await?
-    else {
-        return Ok(None);
-    };
+    let params = parameters(owner, family, first, second, MAX_SAMPLE_PLAN_BYTES)?;
+    let Some(rows) = optional_rows::<TerminalPlan>(client, TERMINAL_PLANS, params).await? else { return Ok(None) };
     select(&rows, examples)
+}
+
+fn parameters(
+    owner: &Identity,
+    family: &str,
+    first: &ClickHouseRequestIdentity,
+    second: &ClickHouseRequestIdentity,
+    max_bytes: u32,
+) -> Result<crate::client::Parameters> {
+    Ok(vec![
+        ("from", parameter(clock(first.ended_us.min(second.ended_us))?)),
+        ("until", parameter(clock(first.ended_us.max(second.ended_us))?)),
+        ("first_id", first.query_id.clone()),
+        ("first_start", parameter(clock(first.started_us)?)),
+        ("first_end", parameter(clock(first.ended_us)?)),
+        ("second_id", second.query_id.clone()),
+        ("second_start", parameter(clock(second.started_us)?)),
+        ("second_end", parameter(clock(second.ended_us)?)),
+        ("max_bytes", max_bytes.to_string()),
+        ("server", owner.server_uuid.clone()),
+        ("node", owner.node.clone()),
+        ("family", family.into()),
+    ])
+}
+
+/// Both terminal rows must match their original clocks and the same normalized family.
+/// Query text, descriptions, object names and the raw plan never enter the archived comparison.
+pub(super) async fn comparison(
+    client: &crate::client::Client,
+    owner: &Identity,
+    family: &str,
+    earlier: &ClickHouseRequestIdentity,
+    recent: &ClickHouseRequestIdentity,
+    byte_budget: u32,
+) -> Result<Option<ClickHousePlanComparison>> {
+    let max_bytes = MAX_SAMPLE_PLAN_BYTES.min(byte_budget / 2);
+    let rows: Vec<TerminalPlan> =
+        client.rows(TERMINAL_PLANS, parameters(owner, family, earlier, recent, max_bytes)?).await?;
+    if rows.len() > 2 || rows.iter().any(|row| !row.matches(earlier) && !row.matches(recent)) {
+        return Err(invalid_response());
+    }
+    let shape = |request| -> Result<Option<ClickHouseOperatorShape>> {
+        let mut hits = rows.iter().filter(|row| row.matches(request));
+        let Some(row) = hits.next() else { return Ok(None) };
+        if hits.next().is_some() {
+            return Err(invalid_response());
+        }
+        let plan = row.plan(max_bytes).map_err(|_| invalid_response())?;
+        Ok(plan.as_ref().and_then(culprit_plans::clickhouse::recorded_operator_shape))
+    };
+    let (Some(earlier_shape), Some(recent_shape)) = (shape(earlier)?, shape(recent)?) else { return Ok(None) };
+    Ok(Some(ClickHousePlanComparison {
+        family: family.into(),
+        earlier: earlier.clone(),
+        recent: recent.clone(),
+        earlier_shape,
+        recent_shape,
+    }))
 }
 
 // Column visibility and permission to read the column can be granted independently.
@@ -146,7 +184,7 @@ fn select(rows: &[TerminalPlan], examples: &[&ClickHouseExecution]) -> Result<Op
         if hits.next().is_some() {
             return Err(invalid_response());
         }
-        if let Some(mut plan) = row.plan()? {
+        if let Some(mut plan) = row.plan(MAX_SAMPLE_PLAN_BYTES)? {
             plan.facts.recorded_execution = Some(culprit_core::changes::Period {
                 start: instant(clock(sample.focus.started_us)?),
                 end: instant(clock(sample.focus.ended_us)?),

@@ -24,6 +24,9 @@ impl ClickHouseObservation {
             }
             Self::DistributedRegression(row) => {
                 mask(&mut row.example.0, opaque);
+                if let Some((id, ..)) = &mut row.earlier_example {
+                    mask(id, opaque);
+                }
                 &mut row.node
             }
             Self::QuerySample(row) => {
@@ -48,6 +51,12 @@ impl ClickHouseObservation {
                 row.endpoint = None;
                 mask(&mut row.focus.query_id, opaque);
                 &mut row.focus.node
+            }
+            Self::PlanComparison(row) => {
+                mask(&mut row.earlier.node, opaque);
+                mask(&mut row.earlier.query_id, opaque);
+                mask(&mut row.recent.query_id, opaque);
+                &mut row.recent.node
             }
             Self::PartRetention(row) => {
                 mask(&mut row.part_name, opaque);

@@ -3,7 +3,7 @@ mod recorded;
 use culprit_core::{Engine, Error, NodeKind, Plan, PlanKind, PlanNode, Result, message};
 use serde_json::Value;
 
-const MAX_NODES: u32 = 4096;
+use culprit_core::telemetry::{CLICKHOUSE_MAX_PLAN_NODES as MAX_NODES, ClickHouseOperatorShape};
 
 fn invalid() -> Error {
     Error::invalid(message!("provider.clickhouse.plan"))
@@ -143,4 +143,32 @@ fn pruning_steps(node: &Value) -> culprit_core::Properties {
         }
     }
     properties
+}
+
+/// Native node type and child order describe structure. Per-run IDs and statistics do not.
+pub fn recorded_operator_shape(plan: &Plan) -> Option<ClickHouseOperatorShape> {
+    if plan.engine != Engine::Clickhouse {
+        return None;
+    }
+    let mut shape = ClickHouseOperatorShape { fingerprint: String::new(), steps: 0, joins: 0, sorts: 0, aggregates: 0 };
+    let mut encoded = Vec::new();
+    let mut pending = vec![&plan.root];
+    while let Some(node) = pending.pop() {
+        if shape.steps >= MAX_NODES || node.op.is_empty() {
+            return None;
+        }
+        shape.steps += 1;
+        match node.kind {
+            NodeKind::Join => shape.joins += 1,
+            NodeKind::Sort => shape.sorts += 1,
+            NodeKind::Aggregate => shape.aggregates += 1,
+            _ => {}
+        }
+        encoded.extend_from_slice(&u32::try_from(node.op.len()).ok()?.to_be_bytes());
+        encoded.extend_from_slice(node.op.as_bytes());
+        encoded.extend_from_slice(&u32::try_from(node.children.len()).ok()?.to_be_bytes());
+        pending.extend(node.children.iter().rev());
+    }
+    shape.fingerprint = culprit_core::telemetry::digest(&encoded);
+    Some(shape)
 }

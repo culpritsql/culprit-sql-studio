@@ -28,6 +28,8 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
             queries::EXECUTION,
             queries::PART_HISTORY,
             queries::PART_RETENTION,
+            crate::recorded_plans::TERMINAL_PLANS,
+            include_str!("recorded_plans.rs"),
             queries::IDENTITY,
             queries::NODE_MINUTES,
             queries::WORKER_POOL_WINDOW,

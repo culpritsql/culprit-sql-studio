@@ -58,7 +58,7 @@ pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
 const REPLICA_DELAY_SECONDS: u64 = 300;
 impl ClickHouseObservation {
     pub(crate) fn execution_lookup(&self, target: &crate::DatabaseIdentity) -> Option<ClickHouseInvestigation> {
-        let (request, table) = match self {
+        let (request, table, earlier_request) = match self {
             Self::Failure(failure) => {
                 let table = match failure.tables.as_slice() {
                     [table] if failure.total_tables == 1 => {
@@ -66,13 +66,13 @@ impl ClickHouseObservation {
                     }
                     _ => None,
                 };
-                (failure.request(), table)
+                (failure.request(), table, None)
             }
-            Self::DistributedRegression(regression) => (regression.request(), None),
-            Self::ExecutionPressure(row) => (row.request.clone(), None),
+            Self::DistributedRegression(regression) => (regression.request(), None, regression.earlier_request()),
+            Self::ExecutionPressure(row) => (row.request.clone(), None, None),
             _ => return None,
         };
-        let lookup = ClickHouseInvestigation { target: target.clone(), request, table };
+        let lookup = ClickHouseInvestigation { target: target.clone(), request, table, earlier_request };
         lookup.is_valid().then_some(lookup)
     }
 

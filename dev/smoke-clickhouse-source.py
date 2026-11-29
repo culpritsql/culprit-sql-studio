@@ -108,6 +108,43 @@ def verify_cli(cli, port, password, db):
         verify_fleet_pair(run, workspace, {"kind": "snapshot", "dataset": "operational"}, "clickhouse.recorded-execution")
         verify_live_followup(db, password, run, workspace)
         verify_node_capture(run, workspace)
+        if db.run("SELECT count() FROM system.columns WHERE database='system' AND table='query_log' "
+                  "AND name='query_plan' AND type='JSON'").stdout.strip() == "1":
+            verify_archived_plan_pair(db, run, workspace, json.loads(capture)["description"]["target"]["identity"])
+
+
+def verify_archived_plan_pair(db, run, workspace, target):
+    db.run("CREATE TABLE orders.plan_pair(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.run("INSERT INTO orders.plan_pair SELECT number FROM numbers(100000)")
+    for query_id, ordered, logged in [("plan-before", 1, 1), ("plan-after", 0, 1), ("plan-absent", 0, 0)]:
+        db.run("SELECT n, count() FROM orders.plan_pair GROUP BY n LIMIT 4", "--database=orders",
+               f"--optimize_aggregation_in_order={ordered}", f"--log_query_plans={logged}", f"--query_id={query_id}")
+    db.run("SYSTEM FLUSH LOGS")
+    terminals = db.run("SELECT query_id, toUnixTimestamp64Micro(query_start_time_microseconds) AS started_us, "
+                       "toUnixTimestamp64Micro(event_time_microseconds) AS ended_us FROM system.query_log "
+                       "WHERE query_id IN ('plan-before','plan-after','plan-absent') AND is_initial_query "
+                       "AND type='QueryFinish' SETTINGS output_format_json_quote_64bit_integers=0 FORMAT JSONEachRow")
+    requests = {}
+    for line in terminals.stdout.splitlines():
+        row = json.loads(line)
+        requests[row["query_id"]] = row | {"node": target["location"]["instance"], "database": target["database"]}
+
+    def followup(recent):
+        focus = {"target": target, "table": None, "request": requests[recent], "earlier_request": requests["plan-before"]}
+        selection = workspace / "plan-pair.json"
+        selection.write_text(json.dumps({"kind": "click-house-investigation", "focus": focus}))
+        capture = json.loads(run("collect", "once", "source", "--selection", str(selection), "--outbox", str(workspace / "outbox")))
+        original = workspace / "outbox" / "captures" / capture["capture"]["observation_id"] / "operations.ndjson"
+        facts = [json.loads(line)["record"]["data"]["fact"]["data"] for line in original.read_text().splitlines()]
+        assert any(f["kind"] == "execution" and f["observation"]["focus"] == requests[recent] for f in facts), facts
+        return [f["observation"] for f in facts if f["kind"] == "plan-comparison"]
+
+    pair, = followup("plan-after")
+    assert pair["earlier"] == requests["plan-before"] and pair["recent"] == requests["plan-after"], pair
+    assert pair["earlier_shape"]["fingerprint"] != pair["recent_shape"]["fingerprint"], pair
+    assert pair["earlier_shape"]["sorts"] < pair["recent_shape"]["sorts"], pair
+    assert not followup("plan-absent")
+    print("Sealed two native terminal plans with a changed sort and retained the execution with a missing plan.", flush=True)
 
 
 def verify_fleet_pair(run, workspace, collection, expected):
@@ -403,7 +440,8 @@ def verify_distributed_regression(db):
     batch(1.2)
     db.run("SYSTEM FLUSH LOGS")
     rows = db.observe("distributed_regressions", until=upper, min_runs=5, factor=2, delta_ms=1000)
-    assert any(int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["example"][0] for row in rows), rows
+    assert any(int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["earlier_example"][0] != row["example"][0]
+               and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2]) for row in rows), rows
 
 
 def record_investigation_inputs(db):

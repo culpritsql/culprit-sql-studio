@@ -124,7 +124,7 @@ pub const CLICKHOUSE_REGRESSION_MIN_RUNS: u64 = 5;
 pub const CLICKHOUSE_REGRESSION_FACTOR: f64 = 2.;
 pub const CLICKHOUSE_REGRESSION_DELTA_MS: u64 = 1000;
 
-/// Adjacent equal windows of successful coordinator executions, with one exact recent example.
+/// Adjacent equal windows of successful coordinator executions, with exact terminal examples when retained.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct ClickHouseDistributedRegression {
@@ -139,16 +139,25 @@ pub struct ClickHouseDistributedRegression {
     pub earlier_ms: u64,
     pub recent_ms: u64,
     pub example: (String, i64, i64),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub earlier_example: Option<(String, i64, i64)>,
 }
 impl ClickHouseDistributedRegression {
-    pub fn request(&self) -> ClickHouseRequestIdentity {
+    fn witness(&self, (query_id, started_us, ended_us): &(String, i64, i64)) -> ClickHouseRequestIdentity {
         ClickHouseRequestIdentity {
             node: self.node.clone(),
             database: self.database.clone(),
-            query_id: self.example.0.clone(),
-            started_us: self.example.1,
-            ended_us: self.example.2,
+            query_id: query_id.clone(),
+            started_us: *started_us,
+            ended_us: *ended_us,
         }
+    }
+    pub fn request(&self) -> ClickHouseRequestIdentity {
+        self.witness(&self.example)
+    }
+    pub fn earlier_request(&self) -> Option<ClickHouseRequestIdentity> {
+        self.earlier_example.as_ref().map(|example| self.witness(example))
     }
     pub(super) fn is_valid(&self) -> bool {
         const WINDOW_US: i64 = 15 * 60 * 1_000_000;
@@ -158,6 +167,9 @@ impl ClickHouseDistributedRegression {
             && self.boundary_us.checked_sub(self.from_us) == Some(WINDOW_US)
             && self.until_us.checked_sub(self.boundary_us) == Some(WINDOW_US)
             && (self.boundary_us..self.until_us).contains(&self.example.2)
+            && self
+                .earlier_request()
+                .is_none_or(|prior| prior.is_valid() && (self.from_us..self.boundary_us).contains(&prior.ended_us))
             && self.earlier_runs >= CLICKHOUSE_REGRESSION_MIN_RUNS
             && self.recent_runs >= CLICKHOUSE_REGRESSION_MIN_RUNS
             && {

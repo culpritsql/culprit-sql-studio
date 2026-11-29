@@ -8,6 +8,7 @@
   "execution": "system.query_log.execution",
   "part-event": "system.part_log",
   "part-retention": "system.parts.removal",
+  "plan-comparison": "system.query_log.plan-comparison",
   "query-family": "system.query_log.families",
   "failure": "system.query_log.exceptions",
   "query-sample": "system.query_metric_log",

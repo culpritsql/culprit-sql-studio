@@ -93,6 +93,25 @@ mod tests {
     }
 
     #[test]
+    fn archived_operator_shape_compares_topology_without_recording_runtime_values_or_expressions() {
+        let shape = |native: &Value| {
+            let plan = crate::parse_plan(&native.to_string()).unwrap();
+            crate::clickhouse::recorded_operator_shape(&plan).unwrap()
+        };
+        let mut native = recorded();
+        let baseline = shape(&native);
+        assert_eq!((baseline.steps, baseline.aggregates, baseline.sorts), (2, 1, 0));
+        native["Nodes"][0]["Description"] = json!("sensitive predicate");
+        native["Nodes"][1]["Statistics"]["Time"]["StepTimeNs"] = json!(88);
+        native["Nodes"].as_array_mut().unwrap().reverse();
+        assert_eq!(shape(&native), baseline);
+        native["Nodes"][0]["NodeType"] = json!("Sorting");
+        let slower = shape(&native);
+        assert_ne!(slower.fingerprint, baseline.fingerprint);
+        assert_eq!((slower.steps, slower.aggregates, slower.sorts), (2, 0, 1));
+    }
+
+    #[test]
     fn imports_the_recorded_shape_and_each_steps_own_measurements() {
         let source = recorded().to_string();
         let plan = crate::parse_plan(&source).unwrap();

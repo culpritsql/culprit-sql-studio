@@ -76,8 +76,12 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         Some(failure.node.clone()),
     );
     target.incarnation = Some("dc394046-b438-420d-bf2d-dece80b81270".into());
-    let scope =
-        ClickHouseInvestigation { target: target.clone(), request: failure.request(), table: Some("events".into()) };
+    let scope = ClickHouseInvestigation {
+        target: target.clone(),
+        request: failure.request(),
+        table: Some("events".into()),
+        earlier_request: None,
+    };
     let ended = chrono::DateTime::from_timestamp_micros(failure.ended_us).unwrap();
     let window = StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
