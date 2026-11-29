@@ -144,6 +144,7 @@ async fn capture_with_profile<R: NativeRead>(
     let mut membership = FocusedRequestMembership::NotObserved;
     let mut status = BlockingClosureStatus::NotRead;
     let mut request_end = BlockingRequestState::NotRead;
+    let mut maintenance_progress = None;
     if current.is_some_and(|row| same_request(row, focus)) {
         membership = FocusedRequestMembership::Observed;
         if current.is_some_and(|row| row.waiting_on_lock == Some(true)) {
@@ -173,7 +174,13 @@ async fn capture_with_profile<R: NativeRead>(
         let end = actor(reader, &before, pid, &request.budget).await?;
         request_end = match visible_actor(&end)? {
             None => BlockingRequestState::Missing,
-            Some(row) if same_request(row, focus) => BlockingRequestState::SameStatement,
+            Some(row) if same_request(row, focus) => {
+                if binding == FocusedRequestBinding::Matched {
+                    maintenance_progress =
+                        crate::progress::read_wait(reader, &before.database_oid, focus, row, &request.budget).await?;
+                }
+                BlockingRequestState::SameStatement
+            }
             Some(_) => BlockingRequestState::Changed,
         };
     }
@@ -192,6 +199,7 @@ async fn capture_with_profile<R: NativeRead>(
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
     let result = ActivityBlockingFocusResult {
+        maintenance_progress,
         focus: focus.as_ref().clone(),
         binding,
         membership,

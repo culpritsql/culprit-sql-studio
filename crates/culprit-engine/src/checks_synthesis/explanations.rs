@@ -450,6 +450,13 @@ pub(super) fn blocking(original: &dyn OriginalProjection) -> Result<Explanation>
     if !specialized && let Some(blocking) = &report.blocking {
         enrich_blocking_root_cause(original, &report.context, &rows, blocking, &mut explanation);
     }
+    if let Some(progress) = &report.maintenance_progress {
+        explanation.merge_followup(Explanation::words(
+            &progress.explanation,
+            &progress.investigation,
+            &progress.verify,
+        ));
+    }
     explanation.culprits = actors.culprits;
     explanation.candidates = actors.candidates;
     explanation.limitations = report.limitations;

@@ -86,7 +86,7 @@ impl ProviderIncident {
             Self::ChecksumFailure { .. } => crate::t!("incident.native.checksum.verify"),
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.verify"),
             Self::PostgresCleanupHorizon { .. } => crate::t!("incident.pg_cleanup.verify"),
-            Self::InnodbWaits { .. } => crate::t!("incident.innodb.wait.verify"),
+            Self::InnodbWaits { interval } => interval.wait.verification(),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
                 crate::t!("incident.native.group.verify")

@@ -146,8 +146,8 @@ fn participant_candidate(capture: &Captured) -> ActivityRequestFocus {
     }
 }
 
-async fn maintenance(outbox: &mut Outbox, focus: &ActivityRequestFocus) -> Captured {
-    let native = fixture::native_progress(&[
+fn waiting_index() -> Row {
+    fixture::native_progress(&[
         ("command", Some("CREATE INDEX CONCURRENTLY")),
         ("phase", Some("waiting for writers before build")),
         ("index_oid", Some("16421")),
@@ -158,8 +158,11 @@ async fn maintenance(outbox: &mut Outbox, focus: &ActivityRequestFocus) -> Captu
         ("lockers_total", Some("1")),
         ("lockers_done", Some("0")),
         ("current_locker_pid", Some("43")),
-    ]);
-    let mut reader = fixture::progress_reader(180_000, 0, Some(native));
+    ])
+}
+
+async fn maintenance(outbox: &mut Outbox, focus: &ActivityRequestFocus) -> Captured {
+    let mut reader = fixture::progress_reader(180_000, 0, Some(waiting_index()));
     reader.replies[2] = Ok(vec![maintenance_actor(true)]);
     reader.replies[4] = Ok(vec![maintenance_actor(true)]);
     collected(
@@ -210,6 +213,7 @@ fn blocking_reader(owner_pid: &str, owner_backend: &str) -> NativeReader {
     reader.replies[5] = Ok(vec![lock_point("virtualxid", "ShareLock", &[(owner_pid, true)])]);
     reader.replies[6] = Ok(vec![statement()]);
     reader.replies[7] = Ok(vec![maintenance_actor(true)]);
+    reader.replies.insert(8, Ok(vec![waiting_index()]));
     reader
 }
 async fn blocking(outbox: &mut Outbox, focus: ActivityRequestFocus, owner: &str, backend: &str) -> Captured {
@@ -281,6 +285,11 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
     assert!(result.has_complete_owner_context(&frame), "the original native acquisition already qualified its owner");
     let report = culprit_checks::focused_blocking::explain(&current.source, &rows, true).unwrap();
     assert_eq!(report.original, focus.parent);
+    let entry = report.maintenance_progress.as_ref().unwrap();
+    let wait = entry.wait.as_ref().unwrap();
+    assert_eq!(wait.phase, PostgresIndexWaitPhase::WritersBeforeBuild);
+    assert_eq!(wait.unresolved_locker_pid.as_deref(), Some("43"));
+    assert_eq!(entry.actor, focus.original.key);
     assert_eq!(report.binding, FocusedRequestBinding::Matched);
     assert_eq!(report.context.partition, original.source.partition);
     assert_eq!(report.native_rows, current.rows.len() as u32);
@@ -293,6 +302,25 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
     );
     assert_eq!(native_progress(&progress).postgres_index_wait().unwrap().unresolved_locker_pid.as_deref(), Some("43"));
     assert_eq!((progress.rows[0].clone(), progress.references[0].clone()), historical);
+}
+
+#[tokio::test]
+async fn supplemental_progress_must_belong_to_the_selected_request_database_and_observation_window() {
+    let (_directory, mut outbox) = outbox();
+    let original = original(&mut outbox, true).await;
+    let current = blocking(&mut outbox, participant(&original), "44", NEW_OWNER_BACKEND).await;
+    let SourceObservation::FocusedBlocking { result, snapshot } = &current.source.observation else { panic!() };
+    assert!(result.is_valid_header(snapshot));
+    for corrupt in [
+        |point: &mut MaintenanceProgressObservation| point.database_oid = "9999".into(),
+        |point: &mut MaintenanceProgressObservation| point.statement = None,
+        |point: &mut MaintenanceProgressObservation| point.actor.session.id = "999".into(),
+        |point: &mut MaintenanceProgressObservation| point.observed_at = "2000-01-01T00:00:00Z".into(),
+    ] {
+        let mut candidate = result.clone();
+        corrupt(candidate.maintenance_progress.as_deref_mut().unwrap());
+        assert!(!candidate.is_valid_header(snapshot));
+    }
 }
 
 #[tokio::test]
@@ -429,9 +457,9 @@ async fn independent_blocker_membership_and_source_guards_still_control_admissio
                 reader.replies[4] = Ok(vec![fixture::row(&[("observed_at", Some(AT)), ("pid", None)])]);
                 reader.replies[5] = Ok(vec![lock_point("virtualxid", "ShareLock", &[("43", false)])]);
             }
-            "member" => reader.replies[9] = Ok(vec![fixture::member("127.0.0.2")]),
-            "role" => reader.replies[8] = Ok(vec![fixture::metadata_with("t", PROCESS)]),
-            "process" => reader.replies[8] = Ok(vec![fixture::metadata_with("f", "2026-11-14T01:00:00Z")]),
+            "member" => reader.replies[10] = Ok(vec![fixture::member("127.0.0.2")]),
+            "role" => reader.replies[9] = Ok(vec![fixture::metadata_with("t", PROCESS)]),
+            "process" => reader.replies[9] = Ok(vec![fixture::metadata_with("f", "2026-11-14T01:00:00Z")]),
             "cancel" => reader.replies[4] = Err(CollectionStop::Cancelled.error()),
             _ => reader.query_limit = Some(4),
         }
@@ -455,11 +483,39 @@ async fn independent_blocker_membership_and_source_guards_still_control_admissio
             };
             assert_eq!(CollectionStop::from_error(&result.err().unwrap()), expected, "{failure}");
         }
-        assert!(reader.calls.len() <= 10);
+        assert!(reader.calls.len() <= 11);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(
             native_progress(&progress).postgres_index_wait().unwrap().unresolved_locker_pid.as_deref(),
             Some("43")
         );
+    }
+}
+
+#[tokio::test]
+async fn absent_or_denied_progress_and_a_tight_budget_preserve_the_observed_blockers() {
+    let (_directory, mut outbox) = outbox();
+    let original = original(&mut outbox, true).await;
+    let focus = participant(&original);
+    for (budget, response) in [
+        (11, Some(Ok(vec![]))),
+        (11, Some(Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source"))))),
+        (10, None),
+    ] {
+        let mut request = request(focus.clone());
+        request.budget.max_queries = budget;
+        let mut reader = blocking_reader("43", BACKEND);
+        reader.replies.remove(8);
+        if let Some(response) = response {
+            reader.replies.insert(8, response);
+        }
+        let output = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
+        let SourceObservation::FocusedBlocking { result, .. } = &output.description.observation else { panic!() };
+        assert!(result.maintenance_progress.is_none());
+        assert_eq!(result.binding, FocusedRequestBinding::Matched);
+        assert_eq!(result.closure.status, BlockingClosureStatus::Observed);
+        assert_eq!(output.records.len(), 2);
+        assert_eq!(reader.queries(), budget);
+        assert!(reader.replies.is_empty());
     }
 }

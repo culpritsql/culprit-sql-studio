@@ -28,6 +28,15 @@ pub(in crate::telemetry::native_tests) async fn original(
 ) -> Box<Capture> {
     let temporary = tempfile::tempdir().unwrap();
     let mut outbox = Box::new(Outbox::create(&temporary.path().join("outbox"), OutboxLimits::default()).unwrap());
+    acquire(&mut outbox, provider, request, binding).await
+}
+
+pub(super) async fn acquire(
+    outbox: &mut Outbox,
+    provider: crate::MysqlProvider,
+    request: CollectionRequest,
+    binding: &str,
+) -> Box<Capture> {
     let mut lease = Box::new(Box::pin(outbox.reserve(binding, &request)).await.unwrap());
     let output = lease.directory().to_path_buf();
     let identity = lease.identity().clone();
@@ -95,4 +104,19 @@ pub(in crate::telemetry) fn read_capture(
         manifest.read_metrics.as_ref().is_some_and(|metrics| metrics.is_valid() && !metrics.has_unconfirmed_work())
     );
     Capture { manifest, records }
+}
+
+impl Capture {
+    pub(super) async fn original_evidence(&self, outbox: &Outbox) -> DiagnosticOriginalEvidence {
+        let input = outbox
+            .diagnostic_input(&self.manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
+            .await
+            .unwrap();
+        let rows = input
+            .rows
+            .iter()
+            .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
+            .collect::<Vec<_>>();
+        DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows).unwrap()
+    }
 }

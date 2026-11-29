@@ -17,6 +17,7 @@ mod owned_fixture;
 mod replication;
 mod retained_activity;
 mod short_blocker;
+mod standby_errors;
 mod subscription;
 
 #[test]

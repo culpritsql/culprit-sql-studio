@@ -42,6 +42,14 @@ pub struct PostgresIndexBuildWait {
 }
 
 impl MaintenanceProgressObservation {
+    pub(in crate::telemetry) fn matches_waiter(&self, focus: &ActivityRequestFocus) -> bool {
+        self.work.engine() == focus.target.engine()
+            && self.actor == focus.original.key
+            && self.statement.as_ref() == Some(&focus.statement_identity)
+            && PostgresSessionContext::client_database_oid(&focus.original) == Some(&self.database_oid)
+            && self.postgres_index_wait().is_some()
+    }
+
     /// Classifies an original native point; it grants no lock-owner, duration or completion authority.
     pub fn postgres_index_wait(&self) -> Option<PostgresIndexBuildWait> {
         if !self.is_valid() {

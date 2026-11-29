@@ -10,6 +10,7 @@ pub const INNODB_METRICS_SOURCE: &str = "information_schema.innodb_metrics";
 pub enum InnodbWait {
     RedoLogBuffer,
     FreeBufferPage,
+    LockTimeout,
 }
 
 impl InnodbWait {
@@ -17,15 +18,33 @@ impl InnodbWait {
         match self {
             Self::RedoLogBuffer => "log_waits",
             Self::FreeBufferPage => "buffer_pool_wait_free",
+            Self::LockTimeout => "lock_timeouts",
         }
     }
-    fn from_metric(name: &str) -> Option<Self> {
-        [Self::RedoLogBuffer, Self::FreeBufferPage].into_iter().find(|w| w.metric() == name)
+    pub fn from_metric(name: &str) -> Option<Self> {
+        [Self::RedoLogBuffer, Self::FreeBufferPage, Self::LockTimeout].into_iter().find(|w| w.metric() == name)
     }
+    fn accepts_definition(self, product: Option<&str>, native_type: Option<&str>) -> bool {
+        match self {
+            Self::RedoLogBuffer | Self::FreeBufferPage => native_type == Some("status_counter"),
+            Self::LockTimeout => {
+                matches!((product, native_type), (Some("MySQL"), Some("counter")) | (Some("MariaDB"), Some("value")))
+            }
+        }
+    }
+
+    pub fn verification(self) -> String {
+        match self {
+            Self::LockTimeout => crate::t!("incident.innodb.wait.lock_timeout.verify"),
+            Self::RedoLogBuffer | Self::FreeBufferPage => crate::t!("incident.innodb.wait.verify"),
+        }
+    }
+
     pub fn guidance(self) -> String {
         match self {
             Self::RedoLogBuffer => crate::t!("incident.innodb.wait.redo.action"),
             Self::FreeBufferPage => crate::t!("incident.innodb.wait.free_page.action"),
+            Self::LockTimeout => crate::t!("incident.innodb.wait.lock_timeout.action"),
         }
     }
 }
@@ -94,6 +113,13 @@ impl InnodbWaitInterval {
                 from = &self.before.observed_at,
                 until = &self.after.observed_at
             ),
+            InnodbWait::LockTimeout => crate::t!(
+                "incident.innodb.wait.lock_timeout",
+                n = n,
+                count = count,
+                from = &self.before.observed_at,
+                until = &self.after.observed_at
+            ),
             InnodbWait::FreeBufferPage => crate::t!(
                 "incident.innodb.wait.free_page",
                 n = n,
@@ -120,11 +146,16 @@ fn read(source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> Opti
         || observation.key != set.key().ok()?
         || !set.identity.qualifiers.is_empty()
         || set.properties.get("enabled")? != "1"
-        || set.properties.get("native_type")? != "status_counter"
     {
         return None;
     }
     let wait = InnodbWait::from_metric(&set.identity.id)?;
+    if !wait.accepts_definition(
+        set.properties.get("product").map(String::as_str),
+        set.properties.get("native_type").map(String::as_str),
+    ) {
+        return None;
+    }
     let header = source.observation.snapshot()?;
     if !header.sources.iter().any(|c| {
         c.source == INNODB_METRICS_SOURCE
@@ -217,5 +248,27 @@ impl InnodbWaitFrame {
 impl InnodbWaitReading {
     fn endpoint(&self) -> CounterEndpoint<'_> {
         CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: &self.value }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::InnodbWait;
+
+    #[test]
+    fn timeout_intervals_require_the_counter_definition_of_the_reporting_product() {
+        let wait = InnodbWait::LockTimeout;
+        for (product, definition, accepted) in [
+            (Some("MySQL"), Some("counter"), true),
+            (Some("MariaDB"), Some("value"), true),
+            (Some("MySQL"), Some("value"), false),
+            (Some("MariaDB"), Some("counter"), false),
+            (Some("MariaDB"), None, false),
+            (None, Some("counter"), false),
+            (Some("unknown"), Some("value"), false),
+        ] {
+            assert_eq!(wait.accepts_definition(product, definition), accepted);
+        }
+        assert!(InnodbWait::RedoLogBuffer.accepts_definition(None, Some("status_counter")));
     }
 }

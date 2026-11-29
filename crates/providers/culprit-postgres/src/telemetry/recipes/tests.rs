@@ -85,7 +85,7 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
             match registration.route {
                 Route::Activity => 4,
                 Route::Jobs | Route::Snapshot(Recipe::Statements) => 3,
-                Route::Blocking => 4,
+                Route::Blocking => 5,
                 Route::MaintenanceProgress
                 | Route::TransactionMetadata
                 | Route::CurrentRequestWork

@@ -81,6 +81,11 @@ pub(crate) fn blocking(report: &BlockingReport) -> String {
                     .collect::<Vec<_>>();
                 super::super::append_brief_details(text, chains.iter().map(String::as_str), OBSERVATION_DETAIL_CHARS);
             }
+            if let Some(progress) = &report.maintenance_progress {
+                for words in [&progress.explanation, &progress.investigation, &progress.verify] {
+                    line(text, words);
+                }
+            }
             metadata_queue(text, &report.metadata_queue);
             output_retention(text, &report.output_retention);
             for limitation in &report.limitations {

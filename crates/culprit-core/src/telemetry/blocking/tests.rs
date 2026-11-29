@@ -60,6 +60,7 @@ pub(crate) fn fixture(
     ];
     let rows = vec![waiter, owner];
     let result = ActivityBlockingFocusResult {
+        maintenance_progress: None,
         focus,
         binding: if qualified_parent {
             FocusedRequestBinding::Matched

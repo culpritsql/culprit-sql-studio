@@ -333,6 +333,7 @@ fn freeze(
         coverage,
     };
     let result = ActivityBlockingFocusResult {
+        maintenance_progress: None,
         focus: focus.clone(),
         binding: observed.binding,
         membership: observed.membership,

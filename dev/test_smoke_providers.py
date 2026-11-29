@@ -357,10 +357,12 @@ class ReadableSecondaryOwnership(unittest.TestCase):
         topology = smoke.PostgresReadableRecovery(primary, standby, smoke.OWNER_LABEL)
         topology.verify()
         calls = primary.test.call_args_list
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0].args, ("culprit-engine", "collector_service::monitoring::native_tests::readable_secondary::"))
         self.assertEqual(calls[0].kwargs["test_features"],
                          ("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure"))
+        self.assertEqual(calls[1].args, ("culprit-postgres", "telemetry::native_tests::standby_errors::"))
+        self.assertEqual(calls[1].kwargs["test_features"], ())
         self.assertTrue(all(call.kwargs["library"] for call in calls))
         for call in calls:
             environment = call.kwargs["environment"]
@@ -1094,6 +1096,7 @@ class NativeSelection(unittest.TestCase):
     def test_postgres_selections_admit_only_requested_optional_modules(self):
         optional = {
             "telemetry::native_tests::replication::", "jobs::", "maintenance_waits::",
+            "telemetry::native_tests::standby_errors::",
             "metadata_queue::", "transaction_metadata::native_tests::", "short_blocker::", "telemetry::native_tests::subscription::", "telemetry::native_tests::cleanup::",
         }
         cases = [
@@ -1102,6 +1105,7 @@ class NativeSelection(unittest.TestCase):
             ("maintenance_waits::", "maintenance_waits::"),
             ("telemetry::native_tests::maintenance_waits::", "maintenance_waits::"),
             ("short_blocker::", "short_blocker::"),
+            ("telemetry::native_tests::standby_errors::", "telemetry::native_tests::standby_errors::"),
             ("telemetry::native_tests::subscription::", "telemetry::native_tests::subscription::"),
             ("telemetry::native_tests::cleanup::", "telemetry::native_tests::cleanup::"),
         ]

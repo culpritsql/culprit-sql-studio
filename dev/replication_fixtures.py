@@ -152,6 +152,7 @@ class PostgresReadableRecovery(PostgresReplication):
         }
         tests = selected_tests or [
             ("culprit-engine", "collector_service::monitoring::native_tests::readable_secondary::"),
+            ("culprit-postgres", "telemetry::native_tests::standby_errors::"),
         ]
         for crate, selection in tests:
             self.primary.test(crate, selection, library=True, environment=environment,

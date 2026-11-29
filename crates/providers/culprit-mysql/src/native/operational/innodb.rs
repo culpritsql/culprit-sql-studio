@@ -2,8 +2,6 @@
 use super::*;
 use crate::native::instance;
 
-const WAIT_METRICS: [&str; 2] = ["buffer_pool_wait_free", "log_waits"];
-
 pub(super) fn query(flavor: Flavor, version: &str, limit: usize) -> String {
     let enabled = match flavor {
         Flavor::Mysql => "STATUS='enabled'",
@@ -30,7 +28,8 @@ pub(super) fn observation(row: &Rec, flavor: Flavor) -> Result<OperationalObserv
         "1" => {
             let kind = if name == "trx_rseg_history_len" { CounterNature::Gauge } else { CounterNature::Cumulative };
             let mut counters = vec![metric(&name, integer(row, "value")?, kind)];
-            if WAIT_METRICS.contains(&name.as_str()) {
+            if InnodbWait::from_metric(&name).is_some() {
+                properties.insert("product".into(), flavor.name().into());
                 retain_wait_window(row, flavor, &mut counters, &mut properties)?;
             }
             counters

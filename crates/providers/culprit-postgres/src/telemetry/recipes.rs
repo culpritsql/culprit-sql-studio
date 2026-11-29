@@ -190,7 +190,7 @@ const REGISTRATIONS: &[Registration] = &[
     },
     Registration {
         id: "postgres.blocking",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         subject: RecipeSubject::Database,
         route: Route::Blocking,

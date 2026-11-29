@@ -21,6 +21,10 @@ pub struct BlockingReport {
     pub relationships: Vec<BlockingObservation>,
     pub blocking: Option<Box<Blocking>>,
     pub maintenance: Option<Box<MaintenanceReport>>,
+    /// Progress for the original waiter, independently timed from the observed edges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub maintenance_progress: Option<Box<crate::MaintenanceProgressEntry>>,
     pub metadata_queue: MetadataQueueReport,
     pub output_retention: OutputBlockingReport,
     pub title: String,

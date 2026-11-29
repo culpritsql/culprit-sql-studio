@@ -14,6 +14,7 @@ mod analyze;
 mod cluster;
 mod copy;
 mod index;
+pub(crate) use index::read_wait;
 mod maintenance;
 mod reader;
 mod selected;

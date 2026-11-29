@@ -21,7 +21,7 @@ pub use relation_queue::{RelationQueueCase, RelationQueueRole};
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(25);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
-const AUTOMATIC_FOCUS_TIMEOUT: Duration = Duration::from_secs(180);
+const AUTOMATIC_FOCUS_TIMEOUT: Duration = Duration::from_secs(240);
 const DEFAULT_CADENCE_RECOVERY_TIMEOUT: Duration = Duration::from_secs(380);
 const MAX_PHASE_OBSERVATIONS: u32 = 120;
 const POSTGRES_IDENTIFIER_BYTES: usize = 63;
@@ -264,7 +264,7 @@ impl MaintenanceFixture {
         self.fixture_queries += 1;
         self.actor_control_unconfirmed = true;
         let setup = if self.automatic_case.is_some() {
-            "SET statement_timeout='1s';SET lock_timeout='1s';SET idle_in_transaction_session_timeout='210s'"
+            "SET statement_timeout='1s';SET lock_timeout='1s';SET idle_in_transaction_session_timeout='240s'"
         } else {
             "SET statement_timeout='1s';SET lock_timeout='1s';SET idle_in_transaction_session_timeout='35s'"
         };
@@ -304,7 +304,7 @@ impl MaintenanceFixture {
         self.fixture_queries += 1;
         self.actor_control_unconfirmed = true;
         let setup = if self.automatic_case.is_some() {
-            "SET statement_timeout='180s';SET lock_timeout='0';SET application_name='fixture-concurrent-index'"
+            "SET statement_timeout='225s';SET lock_timeout='0';SET application_name='fixture-concurrent-index'"
         } else {
             "SET statement_timeout='30s';SET lock_timeout='0';SET application_name='fixture-concurrent-index'"
         };

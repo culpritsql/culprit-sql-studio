@@ -14,6 +14,13 @@ pub struct PostgresSessionContext {
     pub backend_type: Option<String>,
 }
 impl PostgresSessionContext {
+    pub fn client_database_oid(actor: &ActivityObservation) -> Option<&str> {
+        let SessionNativeContext::Postgres(session) = actor.session_context.as_deref()?.native.as_deref()? else {
+            return None;
+        };
+        if session.is_client_backend() { session.database_oid.as_deref() } else { None }
+    }
+
     pub fn lifecycle(idle: bool) -> SessionLifecycle {
         if idle { SessionLifecycle::Idle } else { SessionLifecycle::Running }
     }

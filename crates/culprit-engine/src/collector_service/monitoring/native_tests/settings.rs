@@ -3,7 +3,7 @@ use super::*;
 
 const CONNECTION: &str = "owned-builtin-pg-settings";
 const EXPECTED_VALUE_ENV: &str = "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM";
-const SOURCE_CAPTURES: usize = 2;
+const BASELINE_QUERY_CAP: u32 = 6 * BASELINES.len() as u32;
 
 #[tokio::test]
 #[ignore = "requires nonce-owned PG18 startup autovacuum=off (or explicit healthy on), genuine policy promotion and private safety receipts"]
@@ -21,11 +21,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let mut enrolled = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect::<Vec<_>>();
     enrolled.sort_unstable();
-    assert_eq!(
-        enrolled,
-        ["postgres.activity", "postgres.settings"],
-        "actual promoted normal catalog, no filtered test registration"
-    );
+    assert_eq!(enrolled, BASELINES, "actual promoted normal catalog, no filtered test registration");
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
@@ -41,16 +37,16 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     eprintln!("owned settings phase=normal-source-intake");
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        for _ in 0..SOURCE_CAPTURES {
+        for _ in BASELINES {
             step(&mut runner, &fixture.cancellation, &mut events).await;
         }
     }
     let mut schedules = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
     schedules.sort_unstable();
-    assert_eq!(schedules, ["postgres.activity", "postgres.settings"]);
+    assert_eq!(schedules, BASELINES);
     assert!(
         started.elapsed() >= Duration::from_secs(culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
-        "the two normal baselines pay their real shared-resource cooldown"
+        "the normal baselines pay their shared-resource cooldown"
     );
     let selected = events.iter().find(|event| event.schedule == "postgres.settings").unwrap().capture.as_ref().unwrap();
     let mut native_queries = 0_u32;
@@ -68,7 +64,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         );
         native_queries = native_queries.checked_add(manifest.source_queries).unwrap();
     }
-    assert!(native_queries <= 12);
+    assert!(native_queries <= BASELINE_QUERY_CAP);
     // The existing raw archive owns its original30s allowance only after the real source cadence is paid.
     eprintln!("owned settings phase=canonical-original-and-gold");
     let mut archive = archive::NativeArchive::create(&directory, &fixture.cancellation).await.unwrap();
@@ -141,7 +137,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         &serde_json::json!({
             "normal_enrollment":true, "server_startup_autovacuum":expected,
             "expected_positive_exercised":expected=="off", "native_source_capture_count":events.len(),
-            "native_source_queries_including_setup":native_queries, "native_source_query_cap":12,
+            "native_source_queries_including_setup":native_queries, "native_source_query_cap":BASELINE_QUERY_CAP,
             "settings_source_cap":6, "stored_output_native_queries":0,
             "canonical_original":original.original, "published_gold_findings":findings.len(),
             "settings_assessment_retained":assessed_settings,

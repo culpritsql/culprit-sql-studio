@@ -90,6 +90,7 @@ OPTIONAL_NATIVE_MODULES = {
     "culprit-postgres": (
         "telemetry::native_tests::replication::", "jobs::", "maintenance_waits::", "metadata_queue::", "short_blocker::",
         "transaction_metadata::native_tests::", "telemetry::native_tests::subscription::", "telemetry::native_tests::cleanup::",
+        "telemetry::native_tests::standby_errors::",
     ),
     "culprit-mysql": (
         "telemetry::native_tests::replication::", "telemetry::native_tests::replication_movement::",

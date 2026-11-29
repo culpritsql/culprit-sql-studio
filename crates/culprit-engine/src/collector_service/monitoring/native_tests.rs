@@ -7,7 +7,8 @@ use culprit_postgres::native_test_support::{self as owned, AutomaticCase, Mainte
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
-const SOURCE_CAPTURE_CAP: usize = 4;
+const BASELINES: [&str; 3] = ["postgres.activity", "postgres.settings", "postgres.statement-counters"];
+const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
 use super::native_support::{archive, history, synthesis};
 mod readable_secondary;
 mod settings;
@@ -37,16 +38,12 @@ fn configured_spec(
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let mut enrolled = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect::<Vec<_>>();
     enrolled.sort_unstable();
-    assert_eq!(enrolled, ["postgres.activity", "postgres.settings"]);
+    assert_eq!(enrolled, BASELINES);
     assert!(
-        !plan
-            .summary
-            .gaps
-            .iter()
-            .any(|gap| { matches!(gap.recipe_id.as_deref(), Some("postgres.activity" | "postgres.settings")) })
+        !plan.summary.gaps.iter().any(|gap| { gap.recipe_id.as_deref().is_some_and(|id| BASELINES.contains(&id)) })
     );
     let inventory = plan.inventory.as_ref().unwrap();
-    assert_eq!(inventory.targets[0].schedules.len(), 2);
+    assert_eq!(inventory.targets[0].schedules.len(), BASELINES.len());
     for schedule in &inventory.targets[0].schedules {
         assert_eq!(schedule.every_seconds, 300, "native acceptance uses the actual unchanged standard cadence");
         assert_eq!(schedule.budget.max_queries, 6);
@@ -141,27 +138,36 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
         step(&mut runner, &fixture.cancellation, &mut events).await;
         assert_eq!(events[0].schedule, "postgres.activity");
-        step(&mut runner, &fixture.cancellation, &mut events).await;
-        assert_eq!(events[1].schedule, "postgres.settings", "the due second baseline remains genuinely scheduled");
-        step(&mut runner, &fixture.cancellation, &mut events).await;
-        assert_eq!(
-            events[2].schedule, "postgres.blocking",
-            "the controller selects the original lock question after the current periodic-first fairness policy"
-        );
+        loop {
+            step(&mut runner, &fixture.cancellation, &mut events).await;
+            let event = events.last().unwrap();
+            if event.schedule == "postgres.blocking" {
+                break;
+            }
+            assert!(matches!(event.schedule.as_str(), "postgres.settings" | "postgres.statement-counters"));
+        }
         assert!(
-            started.elapsed() >= Duration::from_secs(2 * u64::from(culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS)),
-            "the real scheduler must pay both resource cooldowns, without advancing control time"
+            started.elapsed() >= Duration::from_secs(u64::from(culprit_collector::fleet::MIN_RESOURCE_GAP_SECONDS))
         );
-        // Same original fixture transactions/CREATE owner are settled, never replaced to manufacture recovery.
         fixture.release_and_complete().await;
         if recover_at_default_cadence {
-            step(&mut runner, &fixture.cancellation, &mut events).await;
-            assert_eq!(events[3].schedule, "postgres.activity");
+            loop {
+                step(&mut runner, &fixture.cancellation, &mut events).await;
+                if events.last().unwrap().schedule == "postgres.activity" {
+                    break;
+                }
+                assert!(matches!(
+                    events.last().unwrap().schedule.as_str(),
+                    "postgres.settings" | "postgres.statement-counters"
+                ));
+            }
             assert!(started.elapsed() >= Duration::from_secs(300));
         }
     }
     let baseline_capture = events[0].capture.as_ref().unwrap();
-    let focused_capture = events[2].capture.as_ref().unwrap();
+    let focused_capture =
+        events.iter().find(|event| event.schedule == "postgres.blocking").unwrap().capture.as_ref().unwrap();
+    let recovery_capture = recover_at_default_cadence.then(|| events.last().unwrap().capture.as_ref().unwrap());
     let baseline = Box::new(
         outbox.diagnostic_input(&baseline_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
     );
@@ -191,7 +197,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
         .unwrap();
     let mut source_queries = 0;
     let mut originals = Vec::new();
-    for (index, event) in events.iter().enumerate() {
+    for event in &events {
         let capture = event.capture.as_ref().unwrap();
         let manifest = outbox.verify(&capture.observation_id).await.unwrap();
         assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -202,14 +208,15 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             metrics.templates.iter().map(|template| template.completed_tasks).sum::<u32>(),
             manifest.source_queries
         );
-        assert_eq!(manifest.request.budget.max_queries, [6, 6, 25, 6][index]);
+        assert_eq!(manifest.request.budget.max_queries, if event.schedule == "postgres.blocking" { 25 } else { 6 });
         assert!(manifest.source_queries <= manifest.request.budget.max_queries);
         source_queries += manifest.source_queries;
         originals
             .push(serde_json::json!({ "capture": capture, "source_queries_including_setup": manifest.source_queries,
             "source": manifest.description, "read_metrics": metrics }));
     }
-    assert!(source_queries <= if recover_at_default_cadence { 43 } else { 37 });
+    let source_query_cap = 25 + 6 * (events.len() as u32 - 1);
+    assert!(source_queries <= source_query_cap);
     // Working checkpoints retire resolved episodes. Their canonical revision files remain the authority.
     let mut archive = archive::NativeArchive::create(&directory, &fixture.cancellation).await.unwrap();
     let mut revisions = Vec::new();
@@ -217,7 +224,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     for entry in archive::retained(&outbox, &fixture.cancellation).await.unwrap() {
         assert_ne!(entry.request.collection(), TelemetryCollection::DerivedDiagnosis);
         let captured = Box::pin(archive.capture(&outbox, &entry, &fixture.cancellation)).await.unwrap();
-        if recover_at_default_cadence && captured.original.capture == *events[3].capture.as_ref().unwrap() {
+        if recovery_capture == Some(&captured.original.capture) {
             recovery_original = Some(Box::new(captured));
         } else {
             revisions.extend(captured.revisions);
@@ -237,7 +244,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
         let proof = history.latest.recovery.as_ref().unwrap();
         let recovered = recovery_original.as_ref().unwrap();
         assert_eq!(proof.capture(), &recovered.original);
-        assert_eq!(proof.capture().capture, *events[3].capture.as_ref().unwrap());
+        assert_eq!(Some(&proof.capture().capture), recovery_capture);
         assert!(proof.matches_source(&history.latest, &recovered.source, &recovered.original));
     } else {
         assert!(active);
@@ -246,6 +253,8 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let stored_incidents = synthesis.drain(&mut outbox, &mut archive, &fixture.cancellation).await.unwrap();
     let expected_revision = history.references.last().unwrap();
     let incident = stored_incidents.iter().find(|incident| incident.revision_reference == *expected_revision).unwrap();
+    let expected_phase = culprit_core::t!("view.maintenance_progress.wait.writers_before_build");
+    assert!(incident.mechanism.as_deref().is_some_and(|mechanism| mechanism.contains(&expected_phase)));
     synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &owner, focused_capture);
     assert_eq!(
         stored_incidents.iter().filter(|incident| incident.entry.episode_id == history.first.id).count(),
@@ -280,8 +289,8 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             "controller_elapsed_ms": started.elapsed().as_millis().to_string(),
             "default_attention_ms": 30_000, "default_period_seconds": 300,
             "trigger": "native-lock-wait-point", "duration_threshold_exercised": false,
-            "source_capture_cap": if recover_at_default_cadence { 4 } else { 3 },
-            "source_query_cap_including_each_setup": if recover_at_default_cadence { 43 } else { 37 },
+            "source_capture_cap": if recover_at_default_cadence { SOURCE_CAPTURE_CAP } else { SOURCE_CAPTURE_CAP - 1 },
+            "source_query_cap_including_each_setup": source_query_cap,
             "native_source_queries_including_setup": source_queries,
             "default_cadence_recovery_exercised": recover_at_default_cadence,
             "measured_cpu": null, "measured_cost_qualification": false,

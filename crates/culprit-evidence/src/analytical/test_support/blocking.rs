@@ -128,6 +128,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
     let result = ActivityBlockingFocusResult {
+        maintenance_progress: None,
         focus,
         membership,
         binding: match case {

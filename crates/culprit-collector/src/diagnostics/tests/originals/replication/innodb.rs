@@ -7,13 +7,13 @@ const ENABLED: &str = "2020-01-01T08:00:00Z";
 const RESET: &str = "2020-01-01T09:00:00Z";
 
 fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&str>) -> Frame {
-    let mut header = source(Engine::Mysql, "mysql-global-status", INNODB_METRICS_SOURCE, second, 2);
+    let mut header = source(Engine::Mysql, "mysql-global-status", INNODB_METRICS_SOURCE, second, 3);
     header.partition = SourcePartition::Target;
     let previous = header.observation.snapshot().unwrap().clone();
     let at = previous.observed_from.clone();
     header.observation =
         SourceObservation::Snapshot(StateSnapshotDescription { dataset: SnapshotDataset::Operational, ..previous });
-    let records = ["log_waits", "buffer_pool_wait_free"]
+    let records = ["log_waits", "buffer_pool_wait_free", "lock_timeouts"]
         .into_iter()
         .map(|name| {
             let scope = MeasurementScope::Server;
@@ -29,7 +29,8 @@ fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&
             sample.nature = CounterNature::Cumulative;
             let mut properties = std::collections::BTreeMap::from([
                 ("enabled".into(), "1".into()),
-                ("native_type".into(), "status_counter".into()),
+                ("native_type".into(), if name == "lock_timeouts" { "counter" } else { "status_counter" }.into()),
+                ("product".into(), "MySQL".into()),
                 ("counter_member".into(), digest(member.as_bytes())),
                 ("counter_observed_at".into(), at.clone()),
                 ("time_enabled".into(), enabled.into()),
@@ -77,7 +78,7 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
         let input = harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
         let analyzed = analyze(&input, &ActivityPolicy::default(), "2020-01-01T12:01:00Z").unwrap();
         if index == 1 {
-            assert_eq!(analyzed.revisions.len(), 2);
+            assert_eq!(analyzed.revisions.len(), 3);
             let mut waits = std::collections::BTreeSet::new();
             for revision in &analyzed.revisions {
                 let Some(CounterIncidentInterval::Innodb(interval)) = revision.episode.signal.counter_interval() else {
@@ -91,7 +92,11 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
             }
             assert_eq!(
                 waits,
-                std::collections::BTreeSet::from([InnodbWait::FreeBufferPage, InnodbWait::RedoLogBuffer])
+                std::collections::BTreeSet::from([
+                    InnodbWait::FreeBufferPage,
+                    InnodbWait::RedoLogBuffer,
+                    InnodbWait::LockTimeout
+                ])
             );
         } else {
             assert!(analyzed.revisions.is_empty(), "unexpected interval at {index}");

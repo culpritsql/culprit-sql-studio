@@ -232,6 +232,18 @@ impl ReadableSecondaryFixture {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
+    /// A new database can have no reset timestamp. Start a known epoch on this disposable standby
+    /// before the first sample. The production source only observes this clock.
+    pub async fn establish_database_statistics_epoch(&mut self) {
+        self.standby
+            .execute(
+                "SELECT pg_catalog.pg_stat_reset() FROM pg_catalog.pg_stat_database
+            WHERE datname = pg_catalog.current_database() AND stats_reset IS NULL",
+            )
+            .await
+            .unwrap();
+    }
+
     pub async fn begin_replay_conflict(&mut self) {
         self.primary
             .execute(&format!("ALTER TABLE {}.items ADD COLUMN recovered integer", quote_ident(&self.schema)))

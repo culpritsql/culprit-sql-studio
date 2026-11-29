@@ -261,6 +261,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                 ),
             },
             result: Box::new(ActivityBlockingFocusResult {
+                maintenance_progress: None,
                 focus: *focus,
                 binding: FocusedRequestBinding::Matched,
                 membership: FocusedRequestMembership::Observed,

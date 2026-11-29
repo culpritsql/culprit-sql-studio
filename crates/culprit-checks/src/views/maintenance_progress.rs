@@ -73,7 +73,7 @@ fn summary(snapshot: &MaintenanceProgressSnapshot) -> String {
     }
 }
 
-fn entry(row: &MaintenanceProgressObservation) -> Result<MaintenanceProgressEntry> {
+pub(super) fn entry(row: &MaintenanceProgressObservation) -> Result<MaintenanceProgressEntry> {
     let (native_explanation, metrics) = explain_work(&row.work);
     let wait = row.postgres_index_wait();
     let (explanation, investigation, verify) = match &wait {

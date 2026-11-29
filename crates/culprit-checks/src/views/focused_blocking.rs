@@ -58,6 +58,17 @@ pub fn explain(
     if matches!(result.request_end, BlockingRequestState::Changed | BlockingRequestState::Missing) {
         limitations.push(t!("view.blocking.limit.request_end"));
     }
+    let maintenance_progress = result
+        .maintenance_progress
+        .as_deref()
+        .filter(|_| frame.row(&result.focus.original.key).is_some())
+        .map(super::maintenance_progress::entry)
+        .transpose()?
+        .map(Box::new);
+    if maintenance_progress.is_some() {
+        limitations.push(t!("view.maintenance_progress.limit.point"));
+        limitations.push(t!("view.maintenance_progress.limit.cause"));
+    }
     Ok(BlockingReport {
         source: source.source.clone(),
         context: frame.context(),
@@ -72,6 +83,7 @@ pub fn explain(
         read_complete,
         native_rows: snapshot.native_rows,
         observed_rows: rows.len() as u32,
+        maintenance_progress,
         metadata_queue,
         output_retention,
         original: result.focus.parent.clone(),

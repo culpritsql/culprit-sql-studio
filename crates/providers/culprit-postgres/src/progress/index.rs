@@ -47,5 +47,37 @@ pub(super) fn decode(row: &Row, database_oid: &str, expected: &ActivityKey) -> R
     )
 }
 
+/// Inspect only a selected virtual-transaction locker wait. Permission or version limitations leave
+/// the independently observed blocker graph usable. Cancellation and source changes propagate.
+pub(crate) async fn read_wait(
+    reader: &mut impl crate::read::NativeRead,
+    database_oid: &str,
+    original: &ActivityRequestFocus,
+    actor: &ActivityObservation,
+    budget: &CollectionBudget,
+) -> Result<Option<Box<MaintenanceProgressObservation>>> {
+    // Reserve one query for the probe and two for final database and member verification.
+    const REQUIRED_QUERIES: u32 = 3;
+    if budget.max_queries.saturating_sub(reader.queries()) < REQUIRED_QUERIES
+        || PostgresSessionContext::client_database_oid(&original.original) != Some(database_oid)
+        || actor.wait.as_ref().and_then(|wait| wait.native_type.as_deref()) != Some("Lock: virtualxid")
+    {
+        return Ok(None);
+    }
+    let rows = match reader.query(&sql(database_oid, &actor.key)?, 2).await {
+        Ok(rows) => rows,
+        Err(error) if super::reader::optional(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    match rows.as_slice() {
+        [] => Ok(None),
+        [row] => {
+            let point = decode(row, database_oid, &actor.key)?;
+            Ok(point.postgres_index_wait().map(|_| Box::new(point)))
+        }
+        _ => Err(native::invalid()),
+    }
+}
+
 #[cfg(test)]
 mod tests;

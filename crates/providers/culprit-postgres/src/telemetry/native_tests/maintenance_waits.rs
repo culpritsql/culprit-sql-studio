@@ -112,6 +112,10 @@ async fn an_original_native_activity_receipt_authenticates_the_focused_owner_and
                 .collect::<Vec<_>>();
             let report = culprit_checks::focused_blocking::explain(current.source(), &evidence, true).unwrap();
             assert_eq!(report.original, parent);
+            let progress =
+                report.maintenance_progress.as_ref().expect("the automatic blocker read retained the waiting index");
+            assert_eq!(progress.actor, original_key);
+            assert_eq!(progress.wait.as_ref().unwrap().phase, PostgresIndexWaitPhase::WritersBeforeBuild);
             assert_eq!(report.binding, FocusedRequestBinding::Matched);
             assert!(report.context.has_qualified_local_owner());
             let holder = fixture.holder_pid.to_string();

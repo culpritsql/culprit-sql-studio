@@ -68,19 +68,6 @@ pub async fn specification(database: &str, budget: CollectionBudget) -> Connecti
 
 /// Receipt output is fixture-only and contains no connection specification, password or raw SQL.
 pub fn write_automatic_receipt(case: &str, name: &str, value: &serde_json::Value) -> std::io::Result<()> {
-    assert!(matches!(
-        case,
-        "builtin-safety"
-            | "builtin-recovery"
-            | "relation-queue-small"
-            | "relation-queue-medium"
-            | "relation-queue-parallel"
-            | "transaction-metadata"
-            | "readable-secondary"
-            | "readable-secondary-endpoint"
-            | "output-consumer"
-            | "commit-pipeline"
-    ));
     assert!(name.ends_with(".json") && !name.contains('/') && !name.contains('\\'));
     let directory = automatic_directory(case)?;
     let mut options = std::fs::OpenOptions::new();
@@ -107,6 +94,7 @@ pub fn automatic_directory(case: &str) -> std::io::Result<std::path::PathBuf> {
             | "transaction-metadata"
             | "readable-secondary"
             | "readable-secondary-endpoint"
+            | "standby-error-interval"
             | "output-consumer"
             | "commit-pipeline"
     ));

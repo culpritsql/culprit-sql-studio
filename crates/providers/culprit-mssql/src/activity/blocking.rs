@@ -146,6 +146,7 @@ fn finish_observation(
     }
     let SourceObservation::Activity(snapshot) = completed.description.observation else { return Err(invalid()) };
     let result = ActivityBlockingFocusResult {
+        maintenance_progress: None,
         focus: focus.clone(),
         binding: selected.binding,
         membership: if selected.observed() {
