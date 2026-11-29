@@ -343,10 +343,10 @@ const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
 
 impl<R: SnapshotIo> PostgresSnapshotReader<R> {
     async fn snapshot_metadata(&mut self) -> Result<Metadata> {
-        if matches!(self.recipe, Recipe::Replication) {
-            metadata::activity(&mut self.io, &self.host, self.port).await
-        } else {
-            metadata::read(&mut self.io, &self.host, self.port).await
+        match self.recipe {
+            Recipe::Replication => metadata::activity(&mut self.io, &self.host, self.port).await,
+            Recipe::Operational => metadata::operational(&mut self.io, &self.host, self.port).await,
+            _ => metadata::read(&mut self.io, &self.host, self.port).await,
         }
     }
     fn verify_profile_native(&self, profile: &culprit_read::SourceProfileGuard, metadata: &Metadata) -> Result<()> {

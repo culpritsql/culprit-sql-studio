@@ -195,7 +195,7 @@ fn recovery_conflicts_use_the_database_reset_only_with_a_consistent_statistics_r
 #[test]
 fn subscription_conflict_reasons_remain_independent_of_total_apply_and_sync_errors() {
     let meta = metadata(180_000, false);
-    let values = serde_json::json!({"subid":73,"subname":"orders","apply_error_count":2,"sync_error_count":0,
+    let values = serde_json::json!({"subid":"73","subname":"orders","apply_error_count":2,"sync_error_count":0,
         "confl_insert_exists":2,"confl_update_missing":1,"confl_unknown_future":9,
         "stats_reset":"2020-01-01T05:10:00Z","in_recovery":false,"counter_observed_at":"2020-01-01T05:59:00Z"});
     let TelemetryRecord::Operational(record) =
