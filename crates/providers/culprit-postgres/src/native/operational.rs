@@ -279,16 +279,9 @@ fn spec(source: &str, name: &str) -> Option<(CounterUnit, CounterNature)> {
     let count = match source {
         "pg_database" => false,
         "pg_stat_statements_info" => name == "dealloc",
-        replication_errors::CONFLICTS => matches!(
-            name,
-            "confl_tablespace"
-                | "confl_lock"
-                | "confl_snapshot"
-                | "confl_bufferpin"
-                | "confl_deadlock"
-                | "confl_active_logicalslot"
-        ),
-        replication_errors::SUBSCRIPTIONS => replication_errors::is_subscription_counter(name),
+        replication_errors::CONFLICTS | replication_errors::SUBSCRIPTIONS => {
+            PostgresReplicationError::accepts_counter(source, name)
+        }
         "pg_stat_database" => matches!(
             name,
             "xact_commit"

@@ -29,6 +29,11 @@ impl PostgresReplicationError {
         }
     }
 
+    pub fn accepts_counter(source: &str, name: &str) -> bool {
+        Self::counters().any(|error| error.native_source() == source && error.native_counter() == name)
+            || source == Self::Apply.native_source() && PostgresSubscriptionConflict::from_native(name).is_some()
+    }
+
     fn counters() -> impl Iterator<Item = Self> {
         [Self::Apply, Self::InitialSync]
             .into_iter()

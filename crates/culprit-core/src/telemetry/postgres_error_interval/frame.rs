@@ -42,29 +42,8 @@ impl CounterOwner {
         {
             return None;
         }
-        let at = set.properties.get("counter_observed_at")?;
-        let boot = set.identity.qualifiers.get("postmaster_started_at")?;
-        let member = set.properties.get("counter_member")?;
-        if !ObservationBounds::new(&header.observed_from, &header.observed_until)?.contains(at)
-            || ObservationBounds::new(boot, at).is_none()
-            || !valid_digest(member)
-        {
-            return None;
-        }
-        let role = set.properties.get("in_recovery")?.as_str();
-        let subject = match error {
-            PostgresReplicationError::Recovery { .. }
-                if role == "true" && set.properties.get("datname")? == &database.database =>
-            {
-                &database.database
-            }
-            PostgresReplicationError::Apply | PostgresReplicationError::InitialSync
-                if role == "false" && positive_id(set.identity.qualifiers.get("subid")?) =>
-            {
-                set.properties.get("subname")?
-            }
-            _ => return None,
-        };
+        let (at, member) = qualified_sample_clock(header, set)?;
+        let subject = error.subject(set, database)?;
         let (reset_at, value) = native_count(set, error.native_counter())?;
         let subscription_conflicts = if error == PostgresReplicationError::Apply {
             PostgresSubscriptionConflict::ALL
@@ -79,8 +58,8 @@ impl CounterOwner {
         };
         let owner = Self {
             row: set.identity.clone(),
-            member: member.clone(),
-            subject: subject.clone(),
+            member: member.to_owned(),
+            subject: subject.to_owned(),
             reset_at: reset_at.to_owned(),
             error,
         };
@@ -88,11 +67,41 @@ impl CounterOwner {
             owner,
             PostgresErrorReading {
                 reference: row.reference.clone(),
-                observed_at: at.clone(),
+                observed_at: at.to_owned(),
                 value: value.to_owned(),
                 subscription_conflicts,
             },
         ))
+    }
+}
+
+fn qualified_sample_clock<'a>(
+    header: &StateSnapshotDescription,
+    set: &'a NativeCounterSet,
+) -> Option<(&'a str, &'a str)> {
+    let at = set.properties.get("counter_observed_at")?;
+    let boot = set.identity.qualifiers.get("postmaster_started_at")?;
+    let member = set.properties.get("counter_member")?;
+    (ObservationBounds::new(&header.observed_from, &header.observed_until)?.contains(at)
+        && ObservationBounds::new(boot, at).is_some()
+        && valid_digest(member))
+    .then_some((at, member))
+}
+
+impl PostgresReplicationError {
+    fn subject<'a>(self, set: &'a NativeCounterSet, database: &'a crate::DatabaseIdentity) -> Option<&'a str> {
+        let role = set.properties.get("in_recovery")?.as_str();
+        match self {
+            Self::Recovery { .. } if role == "true" && set.properties.get("datname")? == &database.database => {
+                Some(&database.database)
+            }
+            Self::Apply | Self::InitialSync
+                if role == "false" && positive_id(set.identity.qualifiers.get("subid")?) =>
+            {
+                set.properties.get("subname").map(String::as_str)
+            }
+            _ => None,
+        }
     }
 }
 
