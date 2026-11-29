@@ -1,4 +1,4 @@
-use super::{LogFormat, NativeLogLimits, NativeLogProblem, ParsedLogBatch, record};
+use super::{InputEnd, LogFormat, NativeLogLimits, NativeLogProblem, ParsedLogBatch, ParsedLogPage, record};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -85,31 +85,40 @@ impl Record {
     }
 }
 
-pub(super) fn parse(input: &str, format: LogFormat, limits: NativeLogLimits) -> ParsedLogBatch {
+pub(super) fn parse(input: &str, format: LogFormat, limits: NativeLogLimits, end: InputEnd) -> ParsedLogPage {
     let mut batch = ParsedLogBatch::new();
+    let mut consumed_bytes = 0;
     let mut record = Record::new(format);
-    let mut characters = input.chars().peekable();
-    while let Some(value) = characters.next() {
+    let mut characters = input.char_indices();
+    while let Some((offset, value)) = characters.next() {
         if batch.records_examined as usize == limits.records {
             batch.stopped = Some(NativeLogProblem::RecordLimit);
-            return batch;
+            break;
         }
-        let record_end = record.state != FieldState::Quoted && matches!(value, '\n' | '\r');
-        if record_end {
-            if value == '\r' && characters.next_if_eq(&'\n').is_none() {
-                batch.stopped = Some(NativeLogProblem::MalformedRecord);
-                return batch;
+        if record.state != FieldState::Quoted && matches!(value, '\n' | '\r') {
+            let mut next = offset + 1;
+            if value == '\r' {
+                match characters.next() {
+                    Some((_, '\n')) => next += 1,
+                    None if end == InputEnd::Open => break,
+                    _ => {
+                        batch.stopped = Some(NativeLogProblem::MalformedRecord);
+                        break;
+                    }
+                }
             }
             batch.accept(record.finish());
+            consumed_bytes = next;
             record = Record::new(format);
         } else if let Err(problem) = record.character(value, limits) {
-            // CSV quoting can span lines. After a framing failure there is no safe guessed newline resync.
+            // Quoted fields span lines. A framing error leaves the cursor at the previous boundary.
             batch.stopped = Some(problem);
-            return batch;
+            break;
         }
     }
-    if record.bytes > 0 {
+    if end == InputEnd::Sealed && batch.stopped.is_none() && record.bytes > 0 {
         batch.accept(record.finish());
+        consumed_bytes = input.len();
     }
-    batch
+    ParsedLogPage { batch, consumed_bytes }
 }

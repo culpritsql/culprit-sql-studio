@@ -221,6 +221,12 @@ fn integer(
 }
 
 pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRecord>, NativeLogProblem> {
+    // jsonlog omits the zero-valued successful-completion code. csvlog writes it explicitly.
+    if !fields.contains_key("state_code")
+        && matches!(fields.get("error_severity").and_then(Value::as_str), Some("DEBUG" | "LOG" | "INFO" | "NOTICE"))
+    {
+        return Ok(None);
+    }
     let sql_state =
         optional_text(&fields, "state_code")?.ok_or_else(|| NativeLogProblem::InvalidField("state_code".into()))?;
     if sql_state.len() != 5 || !sql_state.bytes().all(|value| value.is_ascii_digit() || value.is_ascii_uppercase()) {

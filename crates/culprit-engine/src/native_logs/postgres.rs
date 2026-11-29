@@ -3,11 +3,6 @@ use super::*;
 use culprit_postgres::structured_logs::{self, LogFormat, ParsedLogBatch};
 
 pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLimits, complete: bool) -> DecodedLog {
-    // A byte-budget prefix may end inside one UTF-8 scalar. The artifact still hashes every observed byte.
-    let parse_input = match std::str::from_utf8(input) {
-        Err(error) if !complete && error.error_len().is_none() => &input[..error.valid_up_to()],
-        _ => input,
-    };
     let format = match format {
         NativeLogFormat::PostgresJson => LogFormat::Json,
         NativeLogFormat::PostgresCsv13 => LogFormat::Csv13,
@@ -16,7 +11,12 @@ pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLim
             unreachable!("closed MSSQL Extended Events dispatch")
         }
     };
-    match structured_logs::parse(parse_input, format, limits) {
+    let parsed = if complete {
+        structured_logs::parse(input, format, limits)
+    } else {
+        structured_logs::parse_prefix(input, format, limits).map(|page| page.batch)
+    };
+    match parsed {
         Ok(batch) => safe_rows(batch),
         Err(problem) => DecodedLog::stopped(problem),
     }

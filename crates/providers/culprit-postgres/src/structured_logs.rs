@@ -69,15 +69,58 @@ pub fn parse(
     format: LogFormat,
     limits: NativeLogLimits,
 ) -> std::result::Result<ParsedLogBatch, NativeLogProblem> {
+    Ok(parse_page(input, format, limits, InputEnd::Sealed)?.batch)
+}
+
+/// A page cursor advances only past complete native records. Persist the offset with the sealed output.
+pub struct ParsedLogPage {
+    /// Outcomes for framed records. An unframed tail can remain even when this batch has no issues.
+    pub batch: ParsedLogBatch,
+    /// Byte offset in the supplied slice where the next read must begin.
+    pub consumed_bytes: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputEnd {
+    Sealed,
+    Open,
+}
+
+/// Decode complete records in a growing file or bounded read. A partial record belongs to the next read.
+pub fn parse_prefix(
+    input: &[u8],
+    format: LogFormat,
+    limits: NativeLogLimits,
+) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
+    parse_page(input, format, limits, InputEnd::Open)
+}
+
+fn parse_page(
+    input: &[u8],
+    format: LogFormat,
+    limits: NativeLogLimits,
+    end: InputEnd,
+) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
     if !limits.is_valid() {
         return Err(NativeLogProblem::InvalidLimits);
     }
     if input.len() > limits.input_bytes {
         return Err(NativeLogProblem::InputLimit);
     }
-    let input = std::str::from_utf8(input).map_err(|_| NativeLogProblem::InvalidUtf8)?;
-    Ok(match format {
-        LogFormat::Json => json::parse(input, limits),
-        LogFormat::Csv13 | LogFormat::Csv => csv::parse(input, format, limits),
-    })
+    let (text, invalid_encoding) = match std::str::from_utf8(input) {
+        Ok(value) => (value, false),
+        Err(error) if end == InputEnd::Open => (
+            std::str::from_utf8(&input[..error.valid_up_to()]).map_err(|_| NativeLogProblem::InvalidUtf8)?,
+            error.error_len().is_some(),
+        ),
+        Err(_) => return Err(NativeLogProblem::InvalidUtf8),
+    };
+    let mut page = match format {
+        LogFormat::Json => json::parse(text, limits, end),
+        LogFormat::Csv13 | LogFormat::Csv => csv::parse(text, format, limits, end),
+    };
+    if invalid_encoding && page.batch.stopped.is_none() {
+        page.batch.stopped = Some(NativeLogProblem::InvalidUtf8);
+    }
+    Ok(page)
 }

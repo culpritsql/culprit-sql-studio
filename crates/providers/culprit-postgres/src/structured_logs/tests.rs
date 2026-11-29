@@ -170,6 +170,27 @@ fn json_omitted_null_and_unknown_future_fields_do_not_change_native_failure_mean
 }
 
 #[test]
+fn json_omits_successful_completion_on_informational_messages() {
+    for level in ["DEBUG", "LOG", "INFO", "NOTICE"] {
+        let startup =
+            json!({"timestamp":"2026-11-29 17:00:01 UTC", "backend_type":"postmaster", "error_severity":level});
+        let batch = json_batch(&[startup, native("53200")]);
+        assert!(batch.input_complete());
+        assert_eq!(batch.non_failure_records, 1);
+        assert_eq!(batch.records[0].position, 1);
+    }
+    for level in ["WARNING", "ERROR", "FATAL", "PANIC", "unknown"] {
+        let batch = json_batch(&[json!({"error_severity":level})]);
+        assert_eq!(batch.issues[0].problem, NativeLogProblem::InvalidField("state_code".into()));
+    }
+    let batch = json_batch(&[json!({"error_severity":"LOG", "state_code":null})]);
+    assert_eq!(batch.issues[0].problem, NativeLogProblem::InvalidField("state_code".into()));
+    let mut coded = native("53200");
+    coded["error_severity"] = json!("LOG");
+    assert_eq!(json_batch(&[coded]).records[0].kind, PostgresFailureKind::AllocationFailure);
+}
+
+#[test]
 fn malformed_duplicate_and_out_of_range_fields_are_explicit_issues_not_healthy_zeros() {
     let original = native("53200").to_string();
     let duplicate = original.replacen('{', "{\"state_code\":\"00000\",", 1);
@@ -422,4 +443,44 @@ fn safe_export_preserves_native_ids_and_graph_without_raw_diagnostics_client_lab
     oversize_clock["timestamp"] = json!("x".repeat(65));
     let private = json_batch(&[oversize_clock]).records.pop().unwrap();
     assert!(private.into_observation().is_err(), "safe contract rejects native shape violations without truncation");
+}
+
+#[test]
+fn growing_file_pages_resume_at_native_record_boundaries_for_every_byte_split() {
+    let mut row = native("53200");
+    row["detail"] = json!("worker naïve\r\nreported \"memory\" pressure");
+    for format in [LogFormat::Json, LogFormat::Csv, LogFormat::Csv13] {
+        let encoded = match format {
+            LogFormat::Json => row.to_string(),
+            _ => csv_record_for(&row, format),
+        };
+        let first = format!("{encoded}\r\n");
+        let stream = format!("{first}{first}");
+        for split in 0..=stream.len() {
+            let page = parse_prefix(&stream.as_bytes()[..split], format, NativeLogLimits::default()).unwrap();
+            let count = split / first.len();
+            assert_eq!(page.consumed_bytes, count * first.len(), "{format:?} at {split}");
+            assert_eq!(page.batch.records.len(), count);
+            assert!(page.batch.input_complete());
+            let next =
+                parse_prefix(&stream.as_bytes()[page.consumed_bytes..], format, NativeLogLimits::default()).unwrap();
+            assert_eq!(next.batch.records.len(), 2 - count);
+            assert_eq!(page.consumed_bytes + next.consumed_bytes, stream.len());
+        }
+    }
+}
+
+#[test]
+fn byte_cursor_preserves_a_complete_earlier_record_at_invalid_encoding_and_record_budget() {
+    let line = format!("{}\n", native("40001"));
+    let limits = NativeLogLimits { records: 1, ..NativeLogLimits::default() };
+    let lines = [line.as_bytes(), line.as_bytes()].concat();
+    let page = parse_prefix(&lines, LogFormat::Json, limits).unwrap();
+    assert_eq!(page.consumed_bytes, line.len());
+    assert_eq!(page.batch.stopped, Some(NativeLogProblem::RecordLimit));
+    let damaged = [line.as_bytes(), &[0xff]].concat();
+    let page = parse_prefix(&damaged, LogFormat::Json, limits).unwrap();
+    assert_eq!(page.consumed_bytes, line.len());
+    assert_eq!(page.batch.records.len(), 1);
+    assert_eq!(page.batch.stopped, Some(NativeLogProblem::InvalidUtf8));
 }

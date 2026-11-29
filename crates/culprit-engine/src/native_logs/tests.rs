@@ -133,6 +133,26 @@ fn byte_prefix_and_record_stops_keep_independent_provenance_and_positive_rows() 
 }
 
 #[test]
+fn clipped_csv_does_not_publish_a_shortened_native_query_id() {
+    let mut fields = [""; 26];
+    fields[0] = "2026-11-29 12:00:00 UTC";
+    fields[11] = "ERROR";
+    fields[12] = "53200";
+    fields[25] = "12345";
+    let line = fields.join(",");
+    let input = format!("{line}\n{line}\n");
+    let limits =
+        NativeLogLimits { input_bytes: input.len() - 3, record_bytes: line.len() + 1, field_bytes: 32, records: 4 };
+    let analysis = analyze_bytes(input.as_bytes(), NativeLogFormat::PostgresCsv, limits).unwrap();
+    assert_eq!(analysis.source.state, SourceState::Partial);
+    assert!(analysis.issues.is_empty());
+    let [NativeFailureRecord::PostgresLog(row)] = analysis.evidence.observations.as_slice() else {
+        panic!("only the complete row can identify a query");
+    };
+    assert_eq!(row.query_id.as_deref(), Some("12345"));
+}
+
+#[test]
 fn invalid_bytes_and_native_shape_are_partial_instead_of_empty_healthy_evidence() {
     let bad = analyze(&[0xff]);
     assert_eq!(bad.source.state, SourceState::Partial);

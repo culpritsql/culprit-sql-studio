@@ -1,4 +1,4 @@
-use super::{NativeLogLimits, NativeLogProblem, ParsedLogBatch, record};
+use super::{InputEnd, NativeLogLimits, NativeLogProblem, ParsedLogBatch, ParsedLogPage, record};
 use serde::Deserializer;
 use serde::de::{DeserializeSeed, MapAccess, Visitor};
 use serde_json::Value;
@@ -10,24 +10,30 @@ use std::{
 
 const MAX_FIELDS: usize = 128;
 
-pub(super) fn parse(input: &str, limits: NativeLogLimits) -> ParsedLogBatch {
+pub(super) fn parse(input: &str, limits: NativeLogLimits, end: InputEnd) -> ParsedLogPage {
     let mut batch = ParsedLogBatch::new();
+    let mut consumed_bytes = 0;
     for line in input.split_inclusive('\n') {
         if line.len() > limits.record_bytes {
             batch.stopped = Some(NativeLogProblem::RecordBytes);
             break;
         }
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if batch.records_examined as usize == limits.records {
+        let record = line.trim();
+        if !record.is_empty() && batch.records_examined as usize == limits.records {
             batch.stopped = Some(NativeLogProblem::RecordLimit);
             break;
         }
-        batch.accept(fields(line, limits.field_bytes).and_then(record::decode));
+        if end == InputEnd::Open && !line.ends_with('\n') {
+            break;
+        }
+        if record.is_empty() {
+            consumed_bytes += line.len();
+            continue;
+        }
+        batch.accept(fields(record, limits.field_bytes).and_then(record::decode));
+        consumed_bytes += line.len();
     }
-    batch
+    ParsedLogPage { batch, consumed_bytes }
 }
 
 fn fields(input: &str, field_bytes: usize) -> std::result::Result<BTreeMap<String, Value>, NativeLogProblem> {
