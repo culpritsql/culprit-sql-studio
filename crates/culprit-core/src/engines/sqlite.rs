@@ -33,6 +33,30 @@ impl EngineSpec for Sqlite {
         Some(EDITOR_CATALOG)
     }
 
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        Some(t!("core.deadlock.fix.retry.detail_code", code = "SQLITE_BUSY"))
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::Changes
+    }
+    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
+        LockHistory {
+            capture: LockCapture::Existing(key!("support.lock_holder.sqlite")),
+            label: key!("support.lock_holder.log.sqlite"),
+        }
+    }
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Good,
+            empty_message: key!("view.dashboard.replication.none_sqlite"),
+        }
+    }
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::Unavailable { explanation: key!("view.dashboard.waits.sqlite"), source: None }
+    }
+    fn default_database(&self) -> &'static str {
+        "main"
+    }
     fn default_port(&self) -> Option<u16> {
         None
     }
@@ -52,6 +76,8 @@ impl EngineSpec for Sqlite {
             statistics_freshness: StatisticsFreshness::Unavailable,
             statistics_absence_known: false,
             workload_windowed_by_default: false,
+            deadlock_source: key!("ui.deadlocks.source.sqlite").into(),
+            wait_history: key!("ui.waits_panel.no_history.sqlite").into(),
             deadlock_time_window: false,
             retained_actual_plans: false,
         }
@@ -176,6 +202,15 @@ impl EngineSpec for Sqlite {
         }
     }
 
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        if !change.index.is_disabled {
+            return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
+        }
+        change.restore(
+            Some(format!("REINDEX {};", change.qualified_name())),
+            t!("common.bring_back.sqlite", index = &change.index.name),
+        )
+    }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.sqlite.refresh_statistics.summary"),

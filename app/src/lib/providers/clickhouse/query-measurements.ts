@@ -1,6 +1,6 @@
 import type { QueryStat } from "../../../gen/QueryStat";
 
-export function executionWindowMeasurements(query: QueryStat) {
+export function executionWindowMeasurements(query: Pick<QueryStat, "costs">) {
   const window = query.costs?.clickhouse;
   if (!window) return null;
   return {

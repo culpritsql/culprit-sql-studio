@@ -13,6 +13,7 @@ use culprit_evidence::original_projection::OriginalProjection;
 pub(crate) mod catalog_findings;
 pub(crate) mod catalogs;
 mod groups;
+pub(crate) mod native_operations;
 mod operational;
 mod populations;
 mod settings;

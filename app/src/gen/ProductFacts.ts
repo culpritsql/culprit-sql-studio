@@ -8,4 +8,4 @@ export type ProductFacts = { id: DatabaseProduct, label: string,
 /**
  * Message key: the native plan formats a person can open without a connection.
  */
-plan_format: string, prefix: string | null, };
+plan_format: string, prefix: string | null, wait_history_override: string | null, };

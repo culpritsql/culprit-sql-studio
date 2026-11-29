@@ -147,14 +147,9 @@ const FLEXIBLE_QUERY: &str = "resources \
 
 /// Databases that come with every server and hold nothing of the application's.
 fn system_database(engine: Engine, name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    match engine {
-        Engine::Postgres => matches!(name.as_str(), "azure_maintenance" | "azure_sys" | "template0" | "template1"),
-        Engine::Mysql => matches!(name.as_str(), "information_schema" | "mysql" | "performance_schema" | "sys"),
-        Engine::Mssql => name == "master",
-        Engine::Clickhouse => matches!(name.as_str(), "system" | "information_schema"),
-        Engine::Yugabyte | Engine::Sqlite => false,
-    }
+    engine.spec().system_databases().iter().any(|system| name.eq_ignore_ascii_case(system))
+        || (engine == Engine::Postgres
+            && ["azure_maintenance", "azure_sys"].iter().any(|system| name.eq_ignore_ascii_case(system)))
 }
 
 /// Resource ids from Resource Graph become Resource Manager URLs; anything but a plain flexible-server id is refused.
@@ -233,7 +228,7 @@ pub fn infer_environment(text: &str) -> Environment {
 /// `shop-alp-db` becomes `shop-alpha-db`; a database that also lives on a failover server gets `-failover`. On AWS the
 /// instance or cluster identifier names the database better than its DBName, which is often just `postgres`.
 fn alias_for(d: &DiscoveredDatabase) -> String {
-    let default = d.database.is_empty() || d.database == default_database(d.engine);
+    let default = d.database.is_empty() || d.database == d.engine.spec().default_database();
     let name = match d.cloud {
         Cloud::Azure if !default => &d.database,
         _ => &d.server,
@@ -316,17 +311,6 @@ fn str_of<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|x| x.as_str()).filter(|s| !s.is_empty())
 }
 
-fn default_database(engine: Engine) -> &'static str {
-    match engine {
-        Engine::Postgres => "postgres",
-        Engine::Yugabyte => "yugabyte",
-        Engine::Mssql => "master",
-        Engine::Mysql => "",
-        Engine::Sqlite => "main",
-        Engine::Clickhouse => "default",
-    }
-}
-
 /// Rows for one region's `describe-db-instances` and `describe-db-clusters` output. Aurora members are reached through their
 /// cluster's writer and reader endpoints rather than one by one.
 fn rds_rows(
@@ -351,7 +335,7 @@ fn rds_rows(
             environment,
             server: server.to_string(),
             host: host.to_string(),
-            database: db.unwrap_or(default_database(engine)).to_string(),
+            database: db.unwrap_or(engine.spec().default_database()).to_string(),
             location: region.to_string(),
             subscription: account.to_string(),
             resource_group: String::new(),

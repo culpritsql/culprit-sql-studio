@@ -1,3 +1,4 @@
+import { runsSourceNote, timeSourceNote } from "../lib/timeline-source";
 import { useMemo, type ReactNode } from "react";
 import type { QueryStat } from "../gen/QueryStat";
 import type { Timeline } from "../gen/Timeline";
@@ -120,16 +121,7 @@ export function WorkloadTrend({ timeline, windowStart, flags, onSelect, selectio
         onSelect={onSelect}
         selection={selection}
         ariaLabel={t("ui.trends.database_time_label", { unit: unit.unit })}
-        footnote={
-          timeline.source === "scans"
-            ? t("ui.trends.between_scans", { count: String(buckets.length + 1) })
-            : timeline.source === "click-house-log" ? t("provider.clickhouse.timeline")
-            : timeline.source === "slow-log"
-              ? t("ui.trends.slow_log_faster")
-              : timeline.source === "native-intervals"
-                ? t("ui.trends.native_intervals")
-                : undefined
-        }
+        footnote={timeSourceNote(timeline.source, buckets.length + 1)}
         readout={(i) =>
           buckets[i]?.unknown ? (
             <>
@@ -311,16 +303,7 @@ export function QueryTrend({ query, timeline, onSince }: { query: QueryStat; tim
           format={(v) => count(v)}
           height={40}
           ariaLabel={t("ui.trends.runs_chart_label")}
-          footnote={
-            timeline.source === "scans"
-              ? t("ui.trends.runs_from_scans")
-              : timeline.source === "click-house-log" ? t("provider.clickhouse.timeline")
-              : timeline.source === "slow-log"
-                ? t("ui.trends.runs_from_slow_log")
-                : timeline.source === "native-intervals"
-                  ? t("ui.trends.runs_from_native_intervals")
-                  : t("ui.trends.runs_from_query_store")
-          }
+          footnote={runsSourceNote(timeline.source)}
           readout={(i) => (
             <>
               {withElements(t("ui.trends.runs", { n: runs[i] ?? 0, runs: slot(0) }), [<b key="runs">{runs[i] != null ? count(runs[i]!) : "—"}</b>])}

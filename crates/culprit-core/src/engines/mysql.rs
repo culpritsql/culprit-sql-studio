@@ -99,6 +99,33 @@ impl EngineSpec for Mysql {
         commit_pipeline::counter_kind(source, set, counter)
     }
 
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        Some(t!("core.deadlock.fix.retry.detail_error", error = "1213"))
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::Changes
+    }
+    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
+        LockHistory { capture: LockCapture::SlowQueryLog, label: key!("support.lock_holder.log.mysql") }
+    }
+    fn uuid_storage(&self) -> Option<UuidStorage> {
+        Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" })
+    }
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Good,
+            empty_message: key!("view.dashboard.replication.none_mysql"),
+        }
+    }
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::InstrumentedWaits
+    }
+    fn default_database(&self) -> &'static str {
+        ""
+    }
+    fn system_databases(&self) -> &'static [&'static str] {
+        &["information_schema", "mysql", "performance_schema", "sys"]
+    }
     fn default_port(&self) -> Option<u16> {
         Some(3306)
     }
@@ -122,6 +149,8 @@ impl EngineSpec for Mysql {
             statistics_freshness: StatisticsFreshness::PerTable,
             statistics_absence_known: false,
             workload_windowed_by_default: false,
+            deadlock_source: key!("ui.deadlocks.source.mysql").into(),
+            wait_history: key!("ui.waits_panel.no_history.mysql").into(),
             deadlock_time_window: true,
             retained_actual_plans: false,
         }
@@ -142,7 +171,8 @@ impl EngineSpec for Mysql {
                 "MariaDB",
                 "MariaDB",
                 key!("core.engines.mysql.mariadb_plan_format"),
-            ),
+            )
+            .with_wait_history(key!("ui.waits_panel.no_history.mariadb")),
         ];
         PRODUCTS
     }
@@ -265,6 +295,20 @@ impl EngineSpec for Mysql {
         }
     }
 
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        if !change.index.is_disabled {
+            return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
+        }
+        let index = &change.index;
+        let target = self.qualified(&[&index.schema, &index.table]);
+        let name = self.quote(&index.name);
+        let (visibility, summary) = if change.server.is_mariadb() {
+            ("NOT IGNORED", t!("common.bring_back.mariadb", index = &index.name))
+        } else {
+            ("VISIBLE", t!("common.bring_back.mysql", index = &index.name))
+        };
+        change.restore(Some(format!("ALTER TABLE {target} ALTER INDEX {name} {visibility};")), summary)
+    }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.mysql.refresh_statistics"),

@@ -2,6 +2,8 @@
 
 Read `docs/DESIGN.md` first: it is the source of truth for UX and behaviour. `docs/ARCHITECTURE.md` is the map of the code: sources → snapshot → prepare → detect → refine → rank, and the evidence rules every check follows so a finding is never a false flag.
 
+For a provider or evidence change, use [the provider review guide](REVIEW.md) when choosing the owner and again when reviewing the final diff.
+
 ## Layout and rules
 
 - `crates/culprit-core` owns the model. Every type the UI or CLI shows derives `ts_rs::TS`; regenerate the TypeScript with `cargo test --locked -p culprit-core -p culprit-engine -p culprit-auth --lib` (writes `app/src/gen/`). A final backend test run also regenerates it; do not run a separate generation pass when those tests already covered the latest model. Never hand-edit `app/src/gen`.

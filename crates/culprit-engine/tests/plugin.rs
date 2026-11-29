@@ -106,6 +106,34 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     let _ = std::fs::remove_dir_all(home);
 }
 
+#[tokio::test]
+async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_supplement_fails() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open_in(root.path()).with_provider(
+        Engine::Postgres,
+        culprit_engine::ProviderRegistration::new(
+            Arc::new(|_, _| Ok(Box::new(Replay) as Box<dyn Provider>)),
+            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
+        )
+        .unwrap(),
+    );
+    workspace
+        .add_connection(NewConnection {
+            name: "catalog".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    let catalog = workspace.catalog("catalog").await.unwrap();
+    assert_eq!(catalog.databases, ["replay-db"]);
+    assert_eq!(catalog.tables.len(), 1);
+    assert_eq!(catalog.tables[0].name, "replayed");
+    assert_eq!(catalog.tables[0].columns[0].name, "id");
+    assert!(catalog.truncated);
+}
+
 struct Marker;
 
 impl Check for Marker {
@@ -138,6 +166,18 @@ impl Provider for Replay {
         Engine::Postgres
     }
 
+    fn editor_catalog_queries(&self) -> Option<culprit_core::engines::EditorCatalogQueries> {
+        use culprit_core::engines::{EditorCatalogQueries, SupplementalCatalogQueries};
+        Some(EditorCatalogQueries {
+            columns: "/* culprit */ replay catalog columns",
+            databases: "/* culprit */ replay catalog databases",
+            supplemental: Some(SupplementalCatalogQueries {
+                list_tables: "/* culprit */ replay optional tables",
+                columns_for: |_| unreachable!("the optional catalog is unavailable"),
+            }),
+        })
+    }
+
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(recorded().server)
     }
@@ -154,15 +194,19 @@ impl Provider for Replay {
         Err(Error::invalid("replay has no live state"))
     }
 
-    async fn run(&self, _: &str, limit: usize) -> Result<ResultSet> {
-        assert!(limit <= culprit_core::limits::MAX_RESULT_ROWS);
-        Ok(ResultSet {
-            columns: vec![],
-            rows: vec![],
-            truncated: false,
-            elapsed_ms: 0.0,
-            messages: vec!["read".into()],
-        })
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let rows = match sql {
+            "/* culprit */ replay catalog columns" => {
+                vec![["public", "replayed", "TABLE", "id", "integer"].map(serde_json::Value::from).to_vec()]
+            }
+            "/* culprit */ replay catalog databases" => vec![vec!["replay-db".into()]],
+            "/* culprit */ replay optional tables" => return Err(Error::invalid("optional catalog unavailable")),
+            _ => {
+                assert!(limit <= culprit_core::limits::MAX_RESULT_ROWS);
+                Vec::new()
+            }
+        };
+        Ok(ResultSet { columns: vec![], rows, truncated: false, elapsed_ms: 0.0, messages: vec!["read".into()] })
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {

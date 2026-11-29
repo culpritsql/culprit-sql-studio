@@ -9,6 +9,8 @@
 //! `select` on where another language's words agree with the engine's (its log, its planning step).
 
 mod clickhouse;
+mod existing_index;
+pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod mssql;
 mod mysql;
 mod postgres;
@@ -125,6 +127,52 @@ pub struct SupplementalCatalogQueries {
     pub columns_for: fn(&str) -> String,
 }
 
+/// What a reported table write counts when estimating secondary-index upkeep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexWriteAccounting {
+    Statements,
+    NonHotRows,
+    Changes,
+}
+
+/// How a source groups different texts in its native statement history.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum QueryFamilyGrouping {
+    CachedStatements,
+    NormalizedValueLists,
+}
+
+/// How an operator can capture the next lock holder after a transient wait.
+pub struct LockHistory {
+    pub capture: LockCapture,
+    pub label: &'static str,
+}
+
+pub enum LockCapture {
+    LogLockWaits,
+    SlowQueryLog,
+    Existing(&'static str),
+}
+
+#[derive(Clone, Copy)]
+pub struct UuidStorage {
+    pub data_type: &'static str,
+    pub cost_context: &'static str,
+}
+
+pub enum MissingWaitEvidence {
+    SampledSessions,
+    InstrumentedWaits,
+    WaitCounters,
+    Unavailable { explanation: &'static str, source: Option<&'static str> },
+}
+
+/// Source of the dashboard's health and replication evidence. Lag counters also describe what an empty set proves.
+pub enum OperationalDashboard {
+    ReplicaLag { empty_status: crate::TileStatus, empty_message: &'static str },
+    ClickHouseSystemTables,
+}
+
 /// One engine, as checks and every surface see it.
 pub trait EngineSpec: Send + Sync {
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
@@ -134,6 +182,26 @@ pub trait EngineSpec: Send + Sync {
     /// A native source without wait categories can explain which request measurements it does retain.
     fn unavailable_wait_categories(&self) -> Option<&'static str> {
         None
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting;
+    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
+        None
+    }
+    fn lock_history(&self, server: &ServerInfo) -> LockHistory;
+    /// Native wire option explicitly admitted from a connection URI.
+    fn connection_option(&self, _normalized: &str) -> Option<&'static str> {
+        None
+    }
+    fn uuid_storage(&self) -> Option<UuidStorage> {
+        None
+    }
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence;
+    fn operational_dashboard(&self) -> OperationalDashboard;
+
+    /// Database selected by discovery when the source supplies no application database.
+    fn default_database(&self) -> &'static str;
+    fn system_databases(&self) -> &'static [&'static str] {
+        &[]
     }
     /// Source-free network endpoint default. None means this provider does not have a network port.
     fn default_port(&self) -> Option<u16>;
@@ -244,6 +312,9 @@ pub trait EngineSpec: Send + Sync {
         self.limitation_keys().iter().map(|key| i18n::t(key, &[])).collect()
     }
     /// Public collection limits, safe to show after private collector details have been removed for sharing.
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        None
+    }
     fn deadlock_limitation(&self) -> Option<String> {
         None
     }
@@ -280,6 +351,12 @@ pub trait EngineSpec: Send + Sync {
     /// where the setting is only the server's.
     fn database_setting(&self, _server: &ServerInfo, _name: &str, _value: &str) -> Option<SettingChange> {
         None
+    }
+
+    /// A safe edit of the recorded definition, or the reason a separate index is needed.
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice;
+    fn supports_online_rebuild(&self, _server: &ServerInfo) -> bool {
+        false
     }
 
     /// The fix for a table whose optimizer statistics are stale: recompute them (`target` already qualified), and how

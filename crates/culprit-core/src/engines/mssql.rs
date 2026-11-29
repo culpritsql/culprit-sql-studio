@@ -42,6 +42,41 @@ impl EngineSpec for Mssql {
         })
     }
 
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        Some(t!("core.deadlock.fix.retry.detail_error", error = "1205"))
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::Statements
+    }
+    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
+        Some(QueryFamilyGrouping::CachedStatements)
+    }
+    fn lock_history(&self, server: &ServerInfo) -> LockHistory {
+        let (capture, label) = if server.platform().is_some_and(|p| p.is_azure_sql_database()) {
+            (key!("support.lock_holder.azure_sql_database"), key!("support.lock_holder.log.azure_sql_database"))
+        } else {
+            (key!("support.lock_holder.mssql"), key!("support.lock_holder.log.mssql"))
+        };
+        LockHistory { capture: LockCapture::Existing(capture), label }
+    }
+    fn uuid_storage(&self) -> Option<UuidStorage> {
+        Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" })
+    }
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Good,
+            empty_message: key!("view.dashboard.replication.none_mssql"),
+        }
+    }
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::WaitCounters
+    }
+    fn default_database(&self) -> &'static str {
+        "master"
+    }
+    fn system_databases(&self) -> &'static [&'static str] {
+        &["master"]
+    }
     fn default_port(&self) -> Option<u16> {
         Some(1433)
     }
@@ -68,6 +103,8 @@ impl EngineSpec for Mssql {
             statistics_freshness: StatisticsFreshness::PerObject,
             statistics_absence_known: false,
             workload_windowed_by_default: true,
+            deadlock_source: key!("ui.deadlocks.source.mssql").into(),
+            wait_history: key!("ui.waits_panel.no_history.mssql").into(),
             deadlock_time_window: true,
             retained_actual_plans: true,
         }
@@ -257,6 +294,66 @@ impl EngineSpec for Mssql {
         }
     }
 
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        let existing = change.index;
+        let target = self.qualified(&[&existing.schema, &existing.table]);
+        let name = self.quote(&existing.name);
+        let add = change.missing();
+        if existing.is_disabled && (add.is_empty() || existing.is_clustered || existing.is_primary_key) {
+            let online = self.supports_online_rebuild(change.server) && !existing.is_clustered;
+            let sql =
+                format!("ALTER INDEX {name} ON {target} REBUILD{};", if online { " WITH (ONLINE = ON)" } else { "" });
+            return change.restore(Some(sql), t!("common.bring_back.mssql", index = &existing.name));
+        }
+        if let Some(reason) = change.definition_refusal() {
+            return ExistingIndexAdvice::Refused(reason);
+        }
+        let keys: Vec<String> = existing
+            .columns
+            .iter()
+            .map(|k| match k.strip_suffix(" DESC") {
+                Some(column) => format!("{} DESC", self.quote(column)),
+                None => self.quote(k),
+            })
+            .collect();
+        let all_include: Vec<String> = existing.include.iter().chain(add).map(|c| self.quote(c)).collect();
+        let mut options = vec!["DROP_EXISTING = ON"];
+        if self.supports_online_rebuild(change.server) {
+            options.push("ONLINE = ON");
+        }
+        // The rebuild replaces the definition whole: without UNIQUE a unique index would stop enforcing it, and without its
+        // filter a filtered index would take every row.
+        let filter = existing.filter.as_deref().map(|f| format!("\n    WHERE {f}")).unwrap_or_default();
+        let sql = format!(
+            "CREATE {}NONCLUSTERED INDEX {name}\n    ON {target} ({})\n    INCLUDE ({}){filter}\n    WITH ({});",
+            if existing.is_unique { "UNIQUE " } else { "" },
+            keys.join(", "),
+            all_include.join(", "),
+            options.join(", ")
+        );
+        let columns = crate::format::list(add);
+        let mut summary = vec![if existing.is_disabled {
+            t!("common.widen_index.disabled", index = &existing.name, columns = &columns)
+        } else {
+            t!("common.widen_index.lookups", index = &existing.name, columns = &columns)
+        }];
+        summary.push(t!("common.widen_index.keeps"));
+        if existing.is_unique {
+            summary.push(t!("common.widen_index.unique", index = &existing.name));
+        }
+        ExistingIndexAdvice::Applicable(Fix {
+            summary: summary.join(" "),
+            sql: Some(sql),
+            cost: existing.size_bytes.map(|b| t!("common.widen_index.cost", size = crate::format::bytes(b))),
+        })
+    }
+    fn supports_online_rebuild(&self, server: &ServerInfo) -> bool {
+        server.platform().is_some_and(|p| p.is_azure())
+            || server
+                .edition
+                .as_deref()
+                .is_some_and(|e| e.contains("Enterprise") || e.contains("Developer") || e.contains("Azure"))
+    }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.mssql.refresh_statistics.summary"),

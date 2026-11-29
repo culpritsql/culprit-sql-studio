@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
+use culprit_core::engines::QueryFamilyGrouping;
 use culprit_core::t;
 
 pub fn query_family_info() -> CheckInfo {
@@ -62,9 +63,12 @@ pub struct SingleUsePlans<'s> {
 }
 
 fn query_family_cases(snapshot: &Snapshot) -> Vec<FamilyCase<'_>> {
-    let engine = snapshot.server.engine;
+    let Some(grouping) = snapshot.server.engine.spec().query_family_grouping() else { return Vec::new() };
     let mut out = Vec::new();
-    let threshold = if engine == Engine::Mssql { 20.0 } else { 5.0 };
+    let threshold = match grouping {
+        QueryFamilyGrouping::CachedStatements => 20.0,
+        QueryFamilyGrouping::NormalizedValueLists => 5.0,
+    };
     let total_ms = snapshot.workload.as_ref().map(|w| w.total_time_ms).unwrap_or(0.0);
     for family in snapshot.query_families.iter().filter(|f| f.variants >= threshold) {
         // What the copies differ in decides the fix; copies whose text is the same are split by something no
@@ -72,21 +76,12 @@ fn query_family_cases(snapshot: &Snapshot) -> Vec<FamilyCase<'_>> {
         let Some(split) = family_split(snapshot, family) else { continue };
         let inferred =
             matches!(&split, FamilySplit::Unknown) || matches!(&split, FamilySplit::Declarations(e) if e.len() < 2);
-        let differ = match (split, engine) {
-            (
-                FamilySplit::Declarations(examples),
-                Engine::Mssql
-                | Engine::Postgres
-                | Engine::Yugabyte
-                | Engine::Mysql
-                | Engine::Clickhouse
-                | Engine::Sqlite,
-            ) => Differ::Declarations(examples),
-            (FamilySplit::Values | FamilySplit::Unknown, Engine::Mssql) => Differ::Literals,
-            (
-                FamilySplit::Values | FamilySplit::Unknown,
-                Engine::Postgres | Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite,
-            ) => Differ::ValueLists,
+        let differ = match split {
+            FamilySplit::Declarations(examples) => Differ::Declarations(examples),
+            FamilySplit::Values | FamilySplit::Unknown => match grouping {
+                QueryFamilyGrouping::CachedStatements => Differ::Literals,
+                QueryFamilyGrouping::NormalizedValueLists => Differ::ValueLists,
+            },
         };
         let share = if total_ms > 0.0 { family.total_time_ms / total_ms } else { 0.0 };
         // Thousands of copies cost compiles and plan cache whatever their time; a share needs an amount behind it.
@@ -344,8 +339,8 @@ pub(super) fn family_split(snapshot: &Snapshot, family: &culprit_core::QueryFami
         return (declarations.len() >= 2)
             .then(|| FamilySplit::Declarations(declarations.into_iter().take(2).collect()));
     }
-    match snapshot.server.engine {
-        Engine::Mssql => match split_declaration(&family.sample) {
+    match snapshot.server.engine.spec().query_family_grouping()? {
+        QueryFamilyGrouping::CachedStatements => match split_declaration(&family.sample) {
             // Parameters the application named (`@p0`, `@P1`, `@id`) and no literal left in the text: the copies can't
             // differ in values, so the declarations are what differs.
             (Some(declaration), body) if !auto_parameterized(declaration) && !has_literals(body) => {
@@ -354,9 +349,7 @@ pub(super) fn family_split(snapshot: &Snapshot, family: &culprit_core::QueryFami
             _ => Some(FamilySplit::Unknown),
         },
         // Entries are grouped with their value lists collapsed: without a list, the copies are the same text.
-        Engine::Postgres | Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite => {
-            has_value_list(&family.sample).then_some(FamilySplit::Values)
-        }
+        QueryFamilyGrouping::NormalizedValueLists => has_value_list(&family.sample).then_some(FamilySplit::Values),
     }
 }
 

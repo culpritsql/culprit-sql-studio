@@ -21,6 +21,8 @@ pub struct EvidencePresentation {
     pub statistics_freshness: StatisticsFreshness,
     pub statistics_absence_known: bool,
     pub workload_windowed_by_default: bool,
+    pub deadlock_source: String,
+    pub wait_history: String,
     pub deadlock_time_window: bool,
     pub retained_actual_plans: bool,
 }

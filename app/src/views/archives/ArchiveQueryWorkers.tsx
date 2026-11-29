@@ -4,7 +4,7 @@ import type { PublishedDatabaseResource } from "../../gen/PublishedDatabaseResou
 import type { ClickHouseRequestIdentity } from "../../gen/ClickHouseRequestIdentity";
 import type { ClickHouseWorkerExecution } from "../../gen/ClickHouseWorkerExecution";
 import type { PublishedResourceSelector } from "../../gen/PublishedResourceSelector";
-import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
+import type { ArchiveLookupProps } from "../../components/ProviderEvidencePanels";
 import { coordinatorExecutions, workerEvidence, workerKey } from "./clickhouseWorkers";
 import { errorMessage } from "../../lib/api";
 import { bytes, count, duration } from "../../lib/format";
@@ -42,12 +42,7 @@ export function ArchiveQueryWorkers({
   fleet,
   publications,
   read,
-}: {
-  report: WarehouseWindowReport;
-  fleet: WarehouseFleetRow[];
-  publications: PublishedDatabaseResource[];
-  read: (resource: PublishedResourceSelector, signal: AbortSignal) => Promise<WarehouseWindowReport>;
-}) {
+}: ArchiveLookupProps) {
   const requests = coordinatorExecutions(report.telemetry?.clickhouse ?? []);
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);

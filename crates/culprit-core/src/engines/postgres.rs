@@ -120,6 +120,36 @@ impl EngineSpec for Postgres {
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
     }
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        Some(t!("core.deadlock.fix.retry.detail_code", code = "SQLSTATE 40P01"))
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::NonHotRows
+    }
+    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
+        Some(QueryFamilyGrouping::NormalizedValueLists)
+    }
+    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
+        LockHistory { capture: LockCapture::LogLockWaits, label: key!("support.lock_holder.log.postgres") }
+    }
+    fn uuid_storage(&self) -> Option<UuidStorage> {
+        Some(UuidStorage { data_type: "uuid", cost_context: "postgres" })
+    }
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Good,
+            empty_message: key!("view.dashboard.replication.none_postgres"),
+        }
+    }
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::SampledSessions
+    }
+    fn default_database(&self) -> &'static str {
+        "postgres"
+    }
+    fn system_databases(&self) -> &'static [&'static str] {
+        &["template0", "template1"]
+    }
     fn default_port(&self) -> Option<u16> {
         Some(5432)
     }
@@ -178,6 +208,8 @@ impl EngineSpec for Postgres {
             statistics_freshness: StatisticsFreshness::PerTable,
             statistics_absence_known: true,
             workload_windowed_by_default: false,
+            deadlock_source: key!("ui.deadlocks.source.postgres").into(),
+            wait_history: key!("ui.waits_panel.no_history.postgres").into(),
             deadlock_time_window: false,
             retained_actual_plans: false,
         }
@@ -309,6 +341,24 @@ impl EngineSpec for Postgres {
         })
     }
 
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        if !change.index.is_disabled {
+            return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
+        }
+        let name = change.qualified_name();
+        let index = &change.index.name;
+        if crate::version_at_least(&change.server.version, [12, 0, 0]) {
+            change.restore(
+                Some(format!("REINDEX INDEX CONCURRENTLY {name};")),
+                t!("common.bring_back.postgres", index = index),
+            )
+        } else {
+            change.restore(
+                Some(format!("REINDEX INDEX {name};")),
+                t!("common.bring_back.postgres_not_concurrently", index = index),
+            )
+        }
+    }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.postgres.refresh_statistics.summary"),

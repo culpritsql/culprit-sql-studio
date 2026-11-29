@@ -493,34 +493,7 @@ pub struct UuidText<'s> {
     column: &'s culprit_core::ColumnInfo,
     rows: f64,
     /// The engine's own 16-byte type for them.
-    native: NativeUuid,
-}
-
-/// Where each engine keeps a UUID in 16 bytes.
-enum NativeUuid {
-    Ysql,
-    Postgres,
-    SqlServer,
-    Mysql,
-}
-
-impl NativeUuid {
-    fn data_type(&self) -> &'static str {
-        match self {
-            NativeUuid::Ysql | NativeUuid::Postgres => "uuid",
-            NativeUuid::SqlServer => "uniqueidentifier",
-            NativeUuid::Mysql => "binary(16)",
-        }
-    }
-
-    fn engine(&self) -> &'static str {
-        match self {
-            NativeUuid::Ysql => "yugabyte",
-            NativeUuid::Postgres => "postgres",
-            NativeUuid::SqlServer => "mssql",
-            NativeUuid::Mysql => "mysql",
-        }
-    }
+    native: culprit_core::engines::UuidStorage,
 }
 
 /// Indexed or foreign-key columns on large tables (`>= 100k` rows) that store UUIDs/GUIDs in character/text types
@@ -531,16 +504,7 @@ fn uuid_text_indexed_columns(snapshot: &Snapshot) -> Vec<UuidText<'_>> {
     if engine == Engine::Sqlite || crate::evidence::index_catalog(snapshot).is_some() || snapshot.columns.is_empty() {
         return Vec::new();
     }
-    let native = || match engine {
-        Engine::Yugabyte => Some(NativeUuid::Ysql),
-        Engine::Postgres => Some(NativeUuid::Postgres),
-        Engine::Mssql => Some(NativeUuid::SqlServer),
-        Engine::Mysql => Some(NativeUuid::Mysql),
-        Engine::Clickhouse | Engine::Sqlite => None,
-    };
-    if native().is_none() {
-        return Vec::new();
-    }
+    let Some(native) = engine.spec().uuid_storage() else { return Vec::new() };
     let mut out = Vec::new();
     for table in &snapshot.tables {
         if table.partition_of.is_some() {
@@ -565,7 +529,7 @@ fn uuid_text_indexed_columns(snapshot: &Snapshot) -> Vec<UuidText<'_>> {
                 && is_uuid_text_column(c)
                 && is_indexed_or_fk(&c.name)
         }) {
-            out.extend(native().map(|native| UuidText { table, column, rows, native }));
+            out.push(UuidText { table, column, rows, native });
         }
     }
     out
@@ -573,7 +537,7 @@ fn uuid_text_indexed_columns(snapshot: &Snapshot) -> Vec<UuidText<'_>> {
 
 fn uuid_text_finding(u: UuidText<'_>) -> Finding {
     let (table, col, rows) = (u.table, u.column, u.rows);
-    let native_type = u.native.data_type();
+    let native_type = u.native.data_type;
     let qual = table.qualified();
     let id_key = format!("uuid-text:{qual}({})", col.name);
     let mut f = finding("unindexed-fk", &id_key, Category::Indexes, subject(SubjectKind::Table, &qual));
@@ -606,7 +570,7 @@ fn uuid_text_finding(u: UuidText<'_>) -> Finding {
             rows = format::count(rows),
             column_type = &col.data_type
         ),
-        t!("check.unindexed_fk.summary.uuid_text_cost", engine = u.native.engine()),
+        t!("check.unindexed_fk.summary.uuid_text_cost", engine = u.native.cost_context),
     ]
     .join(" ");
     f.metrics.push(Metric::said(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));

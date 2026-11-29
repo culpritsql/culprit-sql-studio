@@ -64,17 +64,8 @@ export function isMariadb(engine: Engine, product?: string | null): boolean {
 }
 
 /** Why a scan has no waits, in the engine's own terms. */
-const NO_WAIT_HISTORY: Record<Engine, () => string> = {
-  mssql: () => t("ui.waits_panel.no_history.mssql"),
-  postgres: () => t("ui.waits_panel.no_history.postgres"),
-  clickhouse: () => t("core.engines.clickhouse.waits"),
-  yugabyte: () => t("ui.waits_panel.no_history.yugabyte"),
-  mysql: () => t("ui.waits_panel.no_history.mysql"),
-  sqlite: () => t("ui.waits_panel.no_history.sqlite"),
-};
-
 export function waitHistoryExplanation(engine: Engine, product: string): string {
-  return isMariadb(engine, product) ? t("ui.waits_panel.no_history.mariadb") : NO_WAIT_HISTORY[engine]();
+  return t(productIdentity(engine, product)?.wait_history_override ?? evidencePresentation(engine).wait_history);
 }
 
 export type Ability = EngineAbility;

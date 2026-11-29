@@ -193,31 +193,52 @@ pub fn clickhouse_groups_query_families(source: &str) -> bool {
 pub fn is_clickhouse_operational_source(source: &str) -> bool {
     source == "clickhouse-system-tables-v1" || clickhouse_groups_query_families(source)
 }
-impl ClickHouseObservation {
-    pub fn source_name(&self) -> &'static str {
-        match self {
-            Self::NodePressure(_) | Self::NodeMinute(_) => "system.asynchronous_metric_log",
-            Self::ActivityMinute(_) => "system.metric_log",
-            Self::DiskSpace(_) => "system.disks",
-            Self::PartsMinute(_) => "system.part_log.minutes",
-            Self::Execution(_) => "system.query_log.execution",
-            Self::PartEvent(_) => "system.part_log",
-            Self::QueryFamily(_) => "system.query_log.families",
-            Self::Failure(_) => "system.query_log.exceptions",
-            Self::QuerySample(_) => "system.query_metric_log",
-            Self::ViewEvent(_) => "system.query_views_log",
-            Self::DistributedRegression(_) => "system.query_log.distributed-regressions",
-            Self::ExecutionPressure(_) => CLICKHOUSE_PRESSURE_SOURCE,
-            Self::WorkerExecution(_) => "system.query_log.workers",
-            Self::Parts(_) => "system.parts",
-            Self::Merge(_) => "system.merges",
-            Self::Mutation(_) => "system.mutations",
-            Self::Replica(_) => "system.replicas",
-            Self::ReplicationTask(_) => "system.replication_queue",
-            Self::AsyncInsert(_) => "system.asynchronous_insert_log",
-            Self::DistributedQueue(_) => "system.distribution_queue",
+// The same declaration binds a native row to its source on the collector and in Studio coverage.
+macro_rules! observation_sources {
+    ($($variant:ident => $source:expr),+ $(,)?) => {
+        impl ClickHouseObservation {
+            pub fn source_name(&self) -> &'static str {
+                match self { $(Self::$variant(_) => $source),+ }
+            }
         }
-    }
+
+        #[cfg(test)]
+        #[test]
+        fn export_observation_sources() {
+            // Serde applies the same wire naming as the tagged observation above.
+            #[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+            #[serde(rename_all = "kebab-case")]
+            enum Kind { $($variant),+ }
+            let sources = std::collections::BTreeMap::from([ $((Kind::$variant, $source)),+ ]);
+            if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+                let path = std::path::Path::new(&dir).join("clickhouse-observation-sources.json");
+                std::fs::write(path, serde_json::to_string_pretty(&sources).unwrap() + "\n").unwrap();
+            }
+        }
+    };
+}
+observation_sources! {
+    NodePressure => "system.asynchronous_metric_log",
+    NodeMinute => "system.asynchronous_metric_log",
+    ActivityMinute => "system.metric_log",
+    DiskSpace => "system.disks",
+    PartsMinute => "system.part_log.minutes",
+    Execution => "system.query_log.execution",
+    PartEvent => "system.part_log",
+    QueryFamily => "system.query_log.families",
+    Failure => "system.query_log.exceptions",
+    QuerySample => "system.query_metric_log",
+    ViewEvent => "system.query_views_log",
+    DistributedRegression => "system.query_log.distributed-regressions",
+    ExecutionPressure => CLICKHOUSE_PRESSURE_SOURCE,
+    WorkerExecution => "system.query_log.workers",
+    Parts => "system.parts",
+    Merge => "system.merges",
+    Mutation => "system.mutations",
+    Replica => "system.replicas",
+    ReplicationTask => "system.replication_queue",
+    AsyncInsert => "system.asynchronous_insert_log",
+    DistributedQueue => "system.distribution_queue",
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

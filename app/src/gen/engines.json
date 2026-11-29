@@ -9,6 +9,8 @@
       "statistics_freshness": "per-object",
       "statistics_absence_known": false,
       "workload_windowed_by_default": true,
+      "deadlock_source": "ui.deadlocks.source.mssql",
+      "wait_history": "ui.waits_panel.no_history.mssql",
       "deadlock_time_window": true,
       "retained_actual_plans": true
     },
@@ -19,7 +21,8 @@
         "id": "mssql",
         "label": "SQL Server",
         "plan_format": "core.engines.mssql.plan_format",
-        "prefix": null
+        "prefix": null,
+        "wait_history_override": null
       }
     ],
     "abilities": {
@@ -144,6 +147,8 @@
       "statistics_freshness": "per-table",
       "statistics_absence_known": true,
       "workload_windowed_by_default": false,
+      "deadlock_source": "ui.deadlocks.source.postgres",
+      "wait_history": "ui.waits_panel.no_history.postgres",
       "deadlock_time_window": false,
       "retained_actual_plans": false
     },
@@ -154,13 +159,15 @@
         "id": "postgres",
         "label": "PostgreSQL",
         "plan_format": "core.engines.postgres.plan_format",
-        "prefix": null
+        "prefix": null,
+        "wait_history_override": null
       },
       {
         "id": "timescale",
         "label": "TimescaleDB",
         "plan_format": "core.engines.postgres.timescale_plan_format",
-        "prefix": "TimescaleDB"
+        "prefix": "TimescaleDB",
+        "wait_history_override": null
       }
     ],
     "abilities": {
@@ -312,6 +319,8 @@
       "statistics_freshness": "unavailable",
       "statistics_absence_known": false,
       "workload_windowed_by_default": false,
+      "deadlock_source": "ui.deadlocks.source.yugabyte",
+      "wait_history": "ui.waits_panel.no_history.yugabyte",
       "deadlock_time_window": false,
       "retained_actual_plans": false
     },
@@ -322,7 +331,8 @@
         "id": "yugabyte",
         "label": "YugabyteDB",
         "plan_format": "core.engines.yugabyte.plan_format",
-        "prefix": null
+        "prefix": null,
+        "wait_history_override": null
       }
     ],
     "abilities": {
@@ -479,6 +489,8 @@
       "statistics_freshness": "per-table",
       "statistics_absence_known": false,
       "workload_windowed_by_default": false,
+      "deadlock_source": "ui.deadlocks.source.mysql",
+      "wait_history": "ui.waits_panel.no_history.mysql",
       "deadlock_time_window": true,
       "retained_actual_plans": false
     },
@@ -489,13 +501,15 @@
         "id": "mysql",
         "label": "MySQL",
         "plan_format": "core.engines.mysql.plan_format",
-        "prefix": null
+        "prefix": null,
+        "wait_history_override": null
       },
       {
         "id": "mariadb",
         "label": "MariaDB",
         "plan_format": "core.engines.mysql.mariadb_plan_format",
-        "prefix": "MariaDB"
+        "prefix": "MariaDB",
+        "wait_history_override": "ui.waits_panel.no_history.mariadb"
       }
     ],
     "abilities": {
@@ -660,6 +674,8 @@
       "statistics_freshness": "unavailable",
       "statistics_absence_known": false,
       "workload_windowed_by_default": false,
+      "deadlock_source": "ui.deadlocks.source.sqlite",
+      "wait_history": "ui.waits_panel.no_history.sqlite",
       "deadlock_time_window": false,
       "retained_actual_plans": false
     },
@@ -670,7 +686,8 @@
         "id": "sqlite",
         "label": "SQLite",
         "plan_format": "core.engines.sqlite.plan_format",
-        "prefix": null
+        "prefix": null,
+        "wait_history_override": null
       }
     ],
     "abilities": {
@@ -778,6 +795,8 @@
       "statistics_freshness": "unavailable",
       "statistics_absence_known": false,
       "workload_windowed_by_default": true,
+      "deadlock_source": "core.engines.clickhouse.inspect_query",
+      "wait_history": "core.engines.clickhouse.waits",
       "deadlock_time_window": false,
       "retained_actual_plans": false
     },
@@ -788,7 +807,8 @@
         "id": "clickhouse",
         "label": "ClickHouse",
         "plan_format": "core.engines.clickhouse.plan_format",
-        "prefix": null
+        "prefix": null,
+        "wait_history_override": null
       }
     ],
     "abilities": {

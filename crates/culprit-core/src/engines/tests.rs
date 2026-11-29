@@ -770,7 +770,14 @@ fn evidence_presentation_has_explicit_native_semantics_for_every_engine() {
             (facts.workload_windowed_by_default, facts.deadlock_time_window, facts.retained_actual_plans),
             (windowed, deadlocks, retained)
         );
-        for key in [&facts.storage_about, &facts.storage_untimed, &facts.health_empty, &facts.generic_plan_context] {
+        for key in [
+            &facts.storage_about,
+            &facts.storage_untimed,
+            &facts.health_empty,
+            &facts.generic_plan_context,
+            &facts.deadlock_source,
+            &facts.wait_history,
+        ] {
             assert_ne!(say(key, &[]), *key, "missing presentation message for {engine:?}");
         }
     }

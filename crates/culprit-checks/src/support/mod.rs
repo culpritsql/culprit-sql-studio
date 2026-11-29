@@ -292,15 +292,7 @@ pub fn index_name(table: &str, columns: &[String]) -> String {
 }
 
 pub fn supports_online_index(snapshot: &Snapshot) -> bool {
-    // Azure SQL runs every edition's features; RDS runs the edition it was bought with, read below.
-    if snapshot.server.platform().is_some_and(|p| p.is_azure()) {
-        return true;
-    }
-    snapshot
-        .server
-        .edition
-        .as_deref()
-        .is_some_and(|e| e.contains("Enterprise") || e.contains("Developer") || e.contains("Azure"))
+    snapshot.server.engine.spec().supports_online_rebuild(&snapshot.server)
 }
 
 /// [`create_index_sql`] for an index that holds only the rows `filter` keeps (SQL Server, written as it keeps filters:
@@ -926,9 +918,10 @@ pub struct LockHolder {
 pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHolder {
     let server = &snapshot.server;
     let on = |name: &str| snapshot.setting(name).is_some_and(|s| crate::config::is_on(&s.value));
-    match server.engine {
-        Engine::Yugabyte => LockHolder { lead: t!("support.lock_holder.yugabyte"), sql: None },
-        Engine::Postgres => {
+    use culprit_core::engines::LockCapture;
+    match server.engine.spec().lock_history(server).capture {
+        LockCapture::Existing(message) => LockHolder { lead: culprit_core::i18n::t(message, &[]), sql: None },
+        LockCapture::LogLockWaits => {
             let deadlock = match snapshot.setting("deadlock_timeout").map(|s| s.value.trim().to_string()) {
                 Some(v) if v.parse::<f64>().is_ok() => t!("common.duration.ms", n = v),
                 Some(v) => v,
@@ -962,7 +955,7 @@ pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHold
             let lead = [t!("support.lock_holder.logged_instead"), change.how, logs].join(" ");
             LockHolder { lead, sql: change.sql }
         }
-        Engine::Mysql => {
+        LockCapture::SlowQueryLog => {
             // A run worth logging: the bar asked for, else the second the slow-log finding suggests; never a raise.
             let seconds = slower_than.map_or(1.0, |ms| ms / 1_000.0);
             let current = snapshot.setting("long_query_time").and_then(|s| s.value.trim().parse::<f64>().ok());
@@ -998,14 +991,6 @@ pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHold
                 sql: change.sql,
             }
         }
-        // Query Store keeps when a query waited, interval by interval, not who held the lock. On a server whose options
-        // can be set, the blocked process report names the holder.
-        Engine::Mssql if server.platform().is_some_and(|p| p.is_azure_sql_database()) => {
-            LockHolder { lead: t!("support.lock_holder.azure_sql_database"), sql: None }
-        }
-        Engine::Mssql => LockHolder { lead: t!("support.lock_holder.mssql"), sql: None },
-        Engine::Clickhouse => LockHolder { lead: t!("core.engines.clickhouse.inspect_query"), sql: None },
-        Engine::Sqlite => LockHolder { lead: t!("support.lock_holder.sqlite"), sql: None },
     }
 }
 
@@ -1023,17 +1008,7 @@ pub fn catches_live(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> b
 pub fn find_lock_holder(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> LockHolder {
     let rare = too_rare_to_catch(snapshot, waits.unwrap_or(q.executions));
     // What logs the next ones, by name: no settings are given for a statement that ran once or no longer runs.
-    let log = || match snapshot.server.engine {
-        Engine::Postgres => t!("support.lock_holder.log.postgres"),
-        Engine::Yugabyte => t!("support.lock_holder.log.yugabyte"),
-        Engine::Mysql => t!("support.lock_holder.log.mysql"),
-        Engine::Mssql if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) => {
-            t!("support.lock_holder.log.azure_sql_database")
-        }
-        Engine::Mssql => t!("support.lock_holder.log.mssql"),
-        Engine::Clickhouse => t!("core.engines.clickhouse.inspect_query"),
-        Engine::Sqlite => t!("support.lock_holder.log.sqlite"),
-    };
+    let log = || culprit_core::i18n::t(snapshot.server.engine.spec().lock_history(&snapshot.server).label, &[]);
     // A statement that ran once is history (`ran_once`): nothing is set up for it unless it runs again.
     if crate::ran_once(q) {
         let window = snapshot

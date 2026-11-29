@@ -15,6 +15,7 @@ use culprit_core::{
 
 use crate::support::{app_queries, query_handle, statement_handle, top_findings_share, window_phrase};
 
+mod clickhouse;
 mod database_time;
 mod deadlocks;
 mod findings;
@@ -60,22 +61,36 @@ const PRIORITY: [TileKey; 14] = [
     TileKey::TopQueries,
 ];
 
+/// Choose the native evidence projection once, including the meaning of an empty replica list.
+fn operational_tiles(report: &Report) -> (Tile, Tile) {
+    use culprit_core::engines::OperationalDashboard;
+    match report.snapshot.server.engine.spec().operational_dashboard() {
+        OperationalDashboard::ClickHouseSystemTables => {
+            (clickhouse::health(report), clickhouse::replication(&report.snapshot))
+        }
+        OperationalDashboard::ReplicaLag { empty_status, empty_message } => {
+            (health(report), replication(report, empty_status, empty_message))
+        }
+    }
+}
+
 /// The dashboard for one report. The `now` tile says sessions weren't read until [`with_now`] adds a live read.
 pub fn dashboard(report: &Report) -> Dashboard {
     let s = &report.snapshot;
+    let (health, replication) = operational_tiles(report);
     let tiles = vec![
         db_time(s),
         findings(report),
         top_queries(s),
         waits(s),
         not_read(s),
-        health(report),
+        health,
         deadlocks(report),
         indexes(report),
         plans(s),
         storage(report),
         connections(report),
-        replication(report),
+        replication,
         failures(report),
         statistics(report),
     ];

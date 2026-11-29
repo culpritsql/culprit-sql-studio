@@ -1,0 +1,23 @@
+{
+  "node-pressure": "system.asynchronous_metric_log",
+  "node-minute": "system.asynchronous_metric_log",
+  "activity-minute": "system.metric_log",
+  "disk-space": "system.disks",
+  "parts-minute": "system.part_log.minutes",
+  "execution": "system.query_log.execution",
+  "part-event": "system.part_log",
+  "query-family": "system.query_log.families",
+  "failure": "system.query_log.exceptions",
+  "query-sample": "system.query_metric_log",
+  "view-event": "system.query_views_log",
+  "distributed-regression": "system.query_log.distributed-regressions",
+  "execution-pressure": "system.query_log.execution-pressure",
+  "worker-execution": "system.query_log.workers",
+  "parts": "system.parts",
+  "merge": "system.merges",
+  "mutation": "system.mutations",
+  "replica": "system.replicas",
+  "replication-task": "system.replication_queue",
+  "async-insert": "system.asynchronous_insert_log",
+  "distributed-queue": "system.distribution_queue"
+}

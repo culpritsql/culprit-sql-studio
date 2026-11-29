@@ -25,11 +25,12 @@ pub struct ProductSpec {
     pub plan_format: &'static str,
     /// `None` identifies the provider's default product; named variants match their recorded product prefix.
     pub prefix: Option<&'static str>,
+    pub wait_history_override: Option<&'static str>,
 }
 
 impl ProductSpec {
     pub const fn primary(id: DatabaseProduct, label: &'static str, plan_format: &'static str) -> Self {
-        Self { id, label, plan_format, prefix: None }
+        Self { id, label, plan_format, prefix: None, wait_history_override: None }
     }
 
     pub const fn variant(
@@ -38,7 +39,12 @@ impl ProductSpec {
         prefix: &'static str,
         plan_format: &'static str,
     ) -> Self {
-        Self { id, label, plan_format, prefix: Some(prefix) }
+        Self { id, label, plan_format, prefix: Some(prefix), wait_history_override: None }
+    }
+
+    pub const fn with_wait_history(mut self, message: &'static str) -> Self {
+        self.wait_history_override = Some(message);
+        self
     }
 
     pub fn facts(self) -> ProductFacts {
@@ -47,6 +53,7 @@ impl ProductSpec {
             label: self.label.into(),
             plan_format: self.plan_format.into(),
             prefix: self.prefix.map(str::to_string),
+            wait_history_override: self.wait_history_override.map(str::to_string),
         }
     }
 }
@@ -60,6 +67,7 @@ pub struct ProductFacts {
     /// Message key: the native plan formats a person can open without a connection.
     pub plan_format: String,
     pub prefix: Option<String>,
+    pub wait_history_override: Option<String>,
 }
 
 #[cfg(test)]

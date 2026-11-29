@@ -18,6 +18,30 @@ impl EngineSpec for ClickHouse {
         Some(EDITOR_CATALOG)
     }
 
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::Changes
+    }
+    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
+        LockHistory {
+            capture: LockCapture::Existing(key!("core.engines.clickhouse.inspect_query")),
+            label: key!("core.engines.clickhouse.inspect_query"),
+        }
+    }
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ClickHouseSystemTables
+    }
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::Unavailable { explanation: key!("core.engines.clickhouse.waits"), source: None }
+    }
+    fn connection_option(&self, normalized: &str) -> Option<&'static str> {
+        (normalized == "culpritendpoints").then_some("culprit_endpoints")
+    }
+    fn default_database(&self) -> &'static str {
+        "default"
+    }
+    fn system_databases(&self) -> &'static [&'static str] {
+        &["system", "information_schema"]
+    }
     fn default_port(&self) -> Option<u16> {
         Some(8443)
     }
@@ -90,6 +114,8 @@ impl EngineSpec for ClickHouse {
             statistics_freshness: StatisticsFreshness::Unavailable,
             statistics_absence_known: false,
             workload_windowed_by_default: true,
+            deadlock_source: key!("core.engines.clickhouse.inspect_query").into(),
+            wait_history: key!("core.engines.clickhouse.waits").into(),
             deadlock_time_window: false,
             retained_actual_plans: false,
         }
@@ -145,6 +171,9 @@ impl EngineSpec for ClickHouse {
     }
     fn change_setting(&self, _: &ServerInfo, name: &str, value: &str) -> SettingChange {
         SettingChange { how: t!("core.engines.clickhouse.setting", name = name, value = value), sql: None }
+    }
+    fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        ExistingIndexAdvice::Refused(t!("core.engines.clickhouse.sort_key"))
     }
     fn refresh_statistics(&self, _: &str) -> Fix {
         Fix { summary: t!("core.engines.clickhouse.sort_key"), sql: None, cost: None }

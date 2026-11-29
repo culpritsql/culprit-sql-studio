@@ -251,7 +251,7 @@ fn lookup_advice(snapshot: &Snapshot, query: &QueryStat, plan: &Plan, i: &mut Pl
                 })
             });
         if let Some(index) = index
-            && let Widening::Sql(widened) = widen_index(snapshot, index, &include)
+            && let Widening::Applicable(widened) = widen_index(snapshot, index, &include)
         {
             fix.push(widened.summary);
             i.fix_sql = widened.sql;

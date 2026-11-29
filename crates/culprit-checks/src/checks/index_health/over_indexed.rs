@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::evidence::Requirement as Evidence;
+use culprit_core::engines::IndexWriteAccounting;
 use culprit_core::t;
 
 pub fn over_indexed_info() -> CheckInfo {
@@ -53,11 +54,17 @@ impl IndexWrites {
 /// and stay on their page, so they write no index entry at all.
 pub(crate) fn index_writes(snapshot: &Snapshot, t: &culprit_core::TableStat) -> Option<IndexWrites> {
     let (total, days) = measured_writes(snapshot, &t.schema, &t.name)?;
-    let hot = match snapshot.server.engine {
-        Engine::Postgres => t.storage.as_ref().and_then(|s| s.hot_updates).unwrap_or(0.0).min(t.updates.unwrap_or(0.0)),
-        Engine::Mssql | Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite => 0.0,
+    let accounting = snapshot.server.engine.spec().index_write_accounting();
+    let hot = if accounting == IndexWriteAccounting::NonHotRows {
+        t.storage.as_ref().and_then(|s| s.hot_updates).unwrap_or(0.0).min(t.updates.unwrap_or(0.0))
+    } else {
+        0.0
     };
-    Some(IndexWrites { total: (total - hot).max(0.0), days, statements: snapshot.server.engine == Engine::Mssql })
+    Some(IndexWrites {
+        total: (total - hot).max(0.0),
+        days,
+        statements: accounting == IndexWriteAccounting::Statements,
+    })
 }
 
 /// A write-heavy table with many secondary indexes, and what its finding concludes.
@@ -69,22 +76,12 @@ pub struct OverIndexed<'s> {
     /// The writes are said a day (over 20 hours of counters), otherwise as counted.
     measured: bool,
     /// What each write does to the indexes, as the engine keeps them.
-    upkeep: Upkeep,
+    upkeep: IndexWriteAccounting,
     /// Those nothing reads, a wider one covers, or that are hidden or invalid and still maintained: where to start.
     idle: Vec<&'s IndexStat>,
     severity: Severity,
     score: f64,
     confidence: Confidence,
-}
-
-/// What a table's writes do to its secondary indexes.
-enum Upkeep {
-    /// SQL Server counts write statements, each maintaining every index for each row it changes.
-    Statements,
-    /// PostgreSQL adds an index entry on every insert and every update that isn't HOT.
-    Entries,
-    /// Elsewhere, every insert and every update touching an index's columns changes it.
-    Changes,
 }
 
 fn over_indexed_tables(snapshot: &Snapshot) -> Vec<OverIndexed<'_>> {
@@ -129,11 +126,7 @@ fn over_indexed_tables(snapshot: &Snapshot) -> Vec<OverIndexed<'_>> {
             secondary: secondary.len(),
             writes: w,
             measured,
-            upkeep: match snapshot.server.engine {
-                Engine::Mssql => Upkeep::Statements,
-                Engine::Postgres => Upkeep::Entries,
-                Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite => Upkeep::Changes,
-            },
+            upkeep: snapshot.server.engine.spec().index_write_accounting(),
             severity,
             score: base_score(severity) + (writes.log10() - 4.0).max(0.0) * 3.0,
             confidence: if idle.is_empty() { Confidence::Low } else { Confidence::Medium },
@@ -159,19 +152,19 @@ fn over_indexed_finding(snapshot: &Snapshot, o: OverIndexed<'_>) -> Finding {
     );
     let index_writes = |noun: &str| how_many(snapshot, total * o.secondary as f64, days, noun);
     let upkeep = match o.upkeep {
-        Upkeep::Statements => t!(
+        IndexWriteAccounting::Statements => t!(
             "check.over_indexed.summary.upkeep_statements",
             table = &table_name,
             count = &count,
             how_many = how_many(snapshot, total, days, w.unit())
         ),
-        Upkeep::Entries => t!(
+        IndexWriteAccounting::NonHotRows => t!(
             "check.over_indexed.summary.upkeep_entries",
             table = &table_name,
             count = &count,
             how_many = index_writes(culprit_core::key!("common.noun.index_entry"))
         ),
-        Upkeep::Changes => t!(
+        IndexWriteAccounting::Changes => t!(
             "check.over_indexed.summary.upkeep_changes",
             table = &table_name,
             count = &count,

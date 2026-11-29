@@ -61,23 +61,6 @@ function victimText(p: DeadlockProcess): string {
   return by ? t("ui.deadlocks.victim.by", { by }) : p.id;
 }
 
-function sourceLine(engine: Engine): string {
-  switch (engine) {
-    case "mssql":
-      return t("ui.deadlocks.source.mssql");
-    case "mysql":
-      return t("ui.deadlocks.source.mysql");
-    case "postgres":
-      return t("ui.deadlocks.source.postgres");
-    case "clickhouse":
-      return t("core.engines.clickhouse.inspect_query");
-    case "yugabyte":
-      return t("ui.deadlocks.source.yugabyte");
-    case "sqlite":
-      return t("ui.deadlocks.source.sqlite");
-  }
-}
-
 /** Recent deadlocks, explained: what pattern it is, who was rolled back, and the fix. Paste or drop one to explain it. */
 export default function Deadlocks({ connection, engine }: { connection: string; engine: Engine }) {
   const [hours, setHours] = useState<number>(24);
@@ -175,7 +158,7 @@ export default function Deadlocks({ connection, engine }: { connection: string; 
             ))}
           </span>
         )}
-        <span className="muted dl-source">{sourceLine(engine)}</span>
+        <span className="muted dl-source">{t(evidencePresentation(engine).deadlock_source)}</span>
         <span className="spacer" />
         <span className="muted dl-paste-hint">
           <ClipboardPaste size={12} /> {withElements(t("ui.deadlocks.paste_hint", { key: slot(0) }), [<span key="key" className="kbd">{keys("⌘V")}</span>])}
@@ -240,7 +223,7 @@ export default function Deadlocks({ connection, engine }: { connection: string; 
                     ? t("ui.deadlocks.none_in_week")
                     : t("ui.deadlocks.none_in_day")}
               </h3>
-              <p className="muted">{load.status === "ready" && load.report.note ? load.report.note : sourceLine(engine)}</p>
+              <p className="muted">{load.status === "ready" && load.report.note ? load.report.note : t(evidencePresentation(engine).deadlock_source)}</p>
             </>
           )}
           <DropZone onText={explain} />

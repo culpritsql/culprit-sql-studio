@@ -254,7 +254,7 @@ fn overlapping_index<'a>(
             // columns find can cost what the range was asked for to spare.
             let overlap = overlap(i, c).filter(|o| o.serves() && !o.range_missing)?;
             let include: Vec<String> = overlap.missing.iter().chain(&c.include).cloned().collect();
-            let add = lacking_includes(i, &include);
+            let add = i.missing_includes(&include);
             (!add.is_empty()).then_some((i, overlap, add))
         })
         .max_by_key(|(i, o, _)| {
@@ -421,16 +421,16 @@ pub(crate) fn candidate_remedy<'a>(snapshot: &'a Snapshot, c: &Candidate, linked
     };
     let Some(existing) = existing_match(snapshot, c, linked) else {
         if let Some((index, overlap, add)) = overlapping_index(snapshot, c, linked)
-            && let Widening::Sql(_) = widen_index(snapshot, index, &add)
+            && let Widening::Applicable(_) = widen_index(snapshot, index, &add)
         {
             return Remedy::WidenOverlap { index, seeks: overlap.seeks, missing: overlap.missing, add };
         }
         return create(None);
     };
     // The clustered index holds every column: with its keys in front, the request isn't for columns to include.
-    if existing.is_disabled || (!lacking_includes(existing, &c.include).is_empty() && !existing.is_clustered) {
+    if existing.is_disabled || (!existing.missing_includes(&c.include).is_empty() && !existing.is_clustered) {
         return match widen_index(snapshot, existing, &c.include) {
-            Widening::Sql(_) => Remedy::Widen(existing),
+            Widening::Applicable(_) => Remedy::Widen(existing),
             Widening::Refused(_) => create(Some(existing)),
         };
     }

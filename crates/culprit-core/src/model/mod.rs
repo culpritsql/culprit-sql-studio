@@ -530,6 +530,20 @@ impl IndexStat {
         self.columns.iter().map(|c| strip_direction(c)).collect()
     }
 
+    /// Requested columns absent from both the key and included columns, in request order.
+    pub fn missing_includes(&self, requested: &[String]) -> Vec<String> {
+        let keys = self.key_names();
+        let mut missing: Vec<String> = Vec::new();
+        for column in requested {
+            if !keys.iter().any(|key| key.eq_ignore_ascii_case(column))
+                && !self.include.iter().chain(&missing).any(|known| known.eq_ignore_ascii_case(column))
+            {
+                missing.push(column.clone());
+            }
+        }
+        missing
+    }
+
     /// A DocDB lookup needs equality on every hash key before ordered keys can narrow a range. Missing native
     /// metadata cannot establish that an LSM index serves a lookup; PostgreSQL's B-tree prefix rule is insufficient.
     pub fn can_seek(&self, equality: &[String]) -> bool {

@@ -30,15 +30,7 @@ pub(crate) const CHECKS: &[&dyn Check] =
 
 pub(crate) const MAX_INCLUDE: usize = 6;
 
-/// What [`widen_index`] can do with an existing index.
-pub(crate) enum Widening {
-    /// A statement that changes only what was asked (columns included, or the index brought back), with the sentence
-    /// that says so and what it costs.
-    Sql(Fix),
-    /// No statement can do it in place without changing what the index is; the sentence says why, so the caller can
-    /// suggest a separate index instead.
-    Refused(String),
-}
+pub(crate) use culprit_core::engines::ExistingIndexAdvice as Widening;
 
 /// The one way Culprit widens an existing index: rebuild it with `include` added to its included columns, keeping
 /// everything else it is (unique or not, its filter, its keys in their order and direction, the columns it already
@@ -55,147 +47,14 @@ pub(crate) enum Widening {
 /// `include` when it can. Used by the missing-index finding, the index advisor and the filtered-scan finding; a plan
 /// insight that wants an index to cover a lookup can use it too.
 pub(crate) fn widen_index(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Widening {
-    let engine = snapshot.server.engine;
-    if engine == Engine::Clickhouse {
-        return Widening::Refused(t!("core.engines.clickhouse.sort_key"));
-    }
-    let target = qualified(engine, &existing.schema, &existing.table);
-    let name = quote(engine, &existing.name);
-    let add = lacking_includes(existing, include);
-    let can_include = engine == Engine::Mssql && !existing.is_clustered && !existing.is_primary_key;
-    if existing.is_disabled && (add.is_empty() || !can_include) {
-        return Widening::Sql(bring_back(snapshot, existing, &add));
-    }
-    if add.is_empty() {
-        return Widening::Refused(t!(
-            "common.widen_index.held",
-            index = &existing.name,
-            columns = format::list(include)
-        ));
-    }
-    if existing.is_clustered {
-        return Widening::Refused(t!("common.widen_index.clustered", index = &existing.name));
-    }
-    if existing.is_primary_key {
-        return Widening::Refused(t!("common.widen_index.primary_key", index = &existing.name));
-    }
-    if engine != Engine::Mssql {
-        return Widening::Refused(match engine {
-            Engine::Yugabyte => t!("common.widen_index.yugabyte", index = &existing.name),
-            Engine::Postgres => t!("common.widen_index.postgres", index = &existing.name),
-            Engine::Mssql | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite => {
-                t!("common.widen_index.no_include", engine = snapshot.server.name())
-            }
-        });
-    }
-    let keys: Vec<String> = existing
-        .columns
-        .iter()
-        .map(|k| match k.strip_suffix(" DESC") {
-            Some(column) => format!("{} DESC", quote(engine, column)),
-            None => quote(engine, k),
-        })
-        .collect();
-    let all_include: Vec<String> = existing.include.iter().chain(&add).map(|c| quote(engine, c)).collect();
-    let mut options = vec!["DROP_EXISTING = ON"];
-    if supports_online_index(snapshot) {
-        options.push("ONLINE = ON");
-    }
-    // The rebuild replaces the definition whole: without UNIQUE a unique index would stop enforcing it, and without its
-    // filter a filtered index would take every row.
-    let filter = existing.filter.as_deref().map(|f| format!("\n    WHERE {f}")).unwrap_or_default();
-    let sql = format!(
-        "CREATE {}NONCLUSTERED INDEX {name}\n    ON {target} ({})\n    INCLUDE ({}){filter}\n    WITH ({});",
-        if existing.is_unique { "UNIQUE " } else { "" },
-        keys.join(", "),
-        all_include.join(", "),
-        options.join(", ")
-    );
-    let columns = format::list(&add);
-    let mut summary = vec![if existing.is_disabled {
-        t!("common.widen_index.disabled", index = &existing.name, columns = &columns)
-    } else {
-        t!("common.widen_index.lookups", index = &existing.name, columns = &columns)
-    }];
-    summary.push(t!("common.widen_index.keeps"));
-    if existing.is_unique {
-        summary.push(t!("common.widen_index.unique", index = &existing.name));
-    }
-    Widening::Sql(Fix {
-        summary: summary.join(" "),
-        sql: Some(sql),
-        cost: existing.size_bytes.map(|b| t!("common.widen_index.cost", size = format::bytes(b))),
-    })
-}
-
-/// The columns of `include` that `existing` holds neither as a key nor as an included column, once each.
-fn lacking_includes(existing: &IndexStat, include: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for c in include {
-        let held = existing.include.iter().any(|i| i.eq_ignore_ascii_case(c))
-            || existing.key_names().iter().any(|k| k.eq_ignore_ascii_case(c));
-        if !held && !out.iter().any(|o| o.eq_ignore_ascii_case(c)) {
-            out.push(c.clone());
-        }
-    }
-    out
-}
-
-/// A disabled index brought back as it was: SQL Server rebuilds it, PostgreSQL rebuilds an invalid one, MySQL makes an
-/// invisible one visible and MariaDB stops ignoring it. `wanted` are columns a request also wanted included that this
-/// can't add.
-fn bring_back(snapshot: &Snapshot, existing: &IndexStat, wanted: &[String]) -> Fix {
-    let engine = snapshot.server.engine;
-    let target = qualified(engine, &existing.schema, &existing.table);
-    let name = quote(engine, &existing.name);
-
-    let index = &existing.name;
-    let (sql, how) = match engine {
-        Engine::Yugabyte => (
-            format!("REINDEX INDEX {};", qualified(engine, &existing.schema, &existing.name)),
-            t!("common.bring_back.yugabyte", index = index),
-        ),
-        Engine::Mssql => {
-            // SQL Server can't rebuild a disabled clustered index online.
-            let online = supports_online_index(snapshot) && !existing.is_clustered;
-            (
-                format!("ALTER INDEX {name} ON {target} REBUILD{};", if online { " WITH (ONLINE = ON)" } else { "" }),
-                t!("common.bring_back.mssql", index = index),
-            )
-        }
-        Engine::Postgres if culprit_core::version_at_least(&snapshot.server.version, [12, 0, 0]) => (
-            format!("REINDEX INDEX CONCURRENTLY {};", qualified(engine, &existing.schema, &existing.name)),
-            t!("common.bring_back.postgres", index = index),
-        ),
-        Engine::Postgres => (
-            format!("REINDEX INDEX {};", qualified(engine, &existing.schema, &existing.name)),
-            t!("common.bring_back.postgres_not_concurrently", index = index),
-        ),
-        Engine::Mysql if snapshot.server.is_mariadb() => (
-            format!("ALTER TABLE {target} ALTER INDEX {name} NOT IGNORED;"),
-            t!("common.bring_back.mariadb", index = index),
-        ),
-        Engine::Mysql => {
-            (format!("ALTER TABLE {target} ALTER INDEX {name} VISIBLE;"), t!("common.bring_back.mysql", index = index))
-        }
-        // SQLite has no disabled or invisible indexes: rebuilding is all there is.
-        Engine::Clickhouse => return Fix { summary: t!("core.engines.clickhouse.sort_key"), sql: None, cost: None },
-        Engine::Sqlite => (
-            format!("REINDEX {};", qualified(engine, &existing.schema, &existing.name)),
-            t!("common.bring_back.sqlite", index = index),
-        ),
-    };
-    let mut summary = vec![how];
-    if !wanted.is_empty() {
-        summary.push(t!("common.bring_back.wanted", n = wanted.len(), columns = format::list(wanted)));
-    }
-    Fix { summary: summary.join(" "), sql: (engine != Engine::Yugabyte).then_some(sql), cost: None }
+    let change = culprit_core::engines::ExistingIndexChange::new(&snapshot.server, existing, include);
+    snapshot.server.engine.spec().modify_existing_index(&change)
 }
 
 /// [`widen_index`] as a fix: the statement, or, where none is safe, the sentence that says why and no SQL.
 pub(crate) fn widen_fix(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Fix {
     match widen_index(snapshot, existing, include) {
-        Widening::Sql(fix) => fix,
+        Widening::Applicable(fix) => fix,
         Widening::Refused(why) => Fix { summary: why, sql: None, cost: None },
     }
 }

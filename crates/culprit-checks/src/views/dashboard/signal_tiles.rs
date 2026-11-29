@@ -348,46 +348,9 @@ pub(super) fn lag_text(r: &Replica) -> String {
         .unwrap_or_else(|| t!("view.dashboard.replication.in_sync"))
 }
 
-fn clickhouse_replication(snapshot: &Snapshot) -> Tile {
-    use culprit_core::{SourceState, telemetry::ClickHouseObservation};
-    let outcome = snapshot.source_outcome("system.replicas");
-    let mut count = 0;
-    let mut affected = 0;
-    let mut queued = 0u64;
-    for point in &snapshot.operations.clickhouse {
-        if let ClickHouseObservation::Replica(replica) = point {
-            count += 1;
-            affected += usize::from(point.incident().is_some());
-            queued = queued.saturating_add(replica.queue_size);
-        }
-    }
-    let (status, message) = if affected > 0 {
-        (TileStatus::Watch, t!("provider.clickhouse.replication.faults", affected = format::count(affected as f64)))
-    } else if !outcome.is_some_and(|o| matches!(o.state, SourceState::Empty | SourceState::Collected)) {
-        (TileStatus::Unavailable, t!("view.dashboard.replication.unreadable", family = family(&snapshot.server)))
-    } else if count == 0 {
-        (TileStatus::Info, t!("provider.clickhouse.replication.empty"))
-    } else {
-        (
-            TileStatus::Info,
-            t!(
-                "provider.clickhouse.replication.observed",
-                replicas = format::count(count as f64),
-                queued = format::count(queued as f64)
-            ),
-        )
-    };
-    let mut tile = Tile::new(TileKey::Replication, status, message);
-    tile.detail = outcome.and_then(|outcome| outcome.reason.as_ref()).map(ToString::to_string);
-    tile
-}
-
 /// How far replicas and replication slots are behind, worst first.
-pub(super) fn replication(report: &Report) -> Tile {
+pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_message: &str) -> Tile {
     let s = &report.snapshot;
-    if s.server.engine == Engine::Clickhouse {
-        return clickhouse_replication(s);
-    }
     let family = family(&s.server);
     let replicas = s.pressure.as_ref().map(|p| p.replicas.as_slice()).unwrap_or_default();
     if replicas.is_empty() {
@@ -400,21 +363,11 @@ pub(super) fn replication(report: &Report) -> Tile {
             t.detail = Some(note);
             return t;
         }
-        let none = match s.server.engine {
-            Engine::Yugabyte => {
-                return Tile::new(
-                    TileKey::Replication,
-                    TileStatus::Unavailable,
-                    t!("view.dashboard.replication.yugabyte"),
-                );
-            }
-            Engine::Postgres => t!("view.dashboard.replication.none_postgres"),
-            Engine::Mssql => t!("view.dashboard.replication.none_mssql"),
-            Engine::Mysql => t!("view.dashboard.replication.none_mysql", family = family),
-            Engine::Clickhouse => return clickhouse_replication(s),
-            Engine::Sqlite => t!("view.dashboard.replication.none_sqlite"),
-        };
-        return Tile::new(TileKey::Replication, TileStatus::Good, none);
+        return Tile::new(
+            TileKey::Replication,
+            empty_status,
+            culprit_core::i18n::t(empty_message, &[("family", family.into())]),
+        );
     }
     let (status, takeaway) = match worst_finding(report, "replica-lag") {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),

@@ -48,6 +48,39 @@ impl EngineSpec for Yugabyte {
         Some(super::postgres::EDITOR_CATALOG)
     }
 
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        Some(t!("core.deadlock.fix.retry.detail_code", code = "SQLSTATE 40P01"))
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::Changes
+    }
+    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
+        Some(QueryFamilyGrouping::NormalizedValueLists)
+    }
+    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
+        LockHistory {
+            capture: LockCapture::Existing(key!("support.lock_holder.yugabyte")),
+            label: key!("support.lock_holder.log.yugabyte"),
+        }
+    }
+    fn uuid_storage(&self) -> Option<UuidStorage> {
+        Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" })
+    }
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Unavailable,
+            empty_message: key!("view.dashboard.replication.yugabyte"),
+        }
+    }
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::Unavailable {
+            explanation: key!("view.dashboard.waits.yugabyte"),
+            source: Some(crate::source_id::DOCDB_ACTIVITY_HISTORY),
+        }
+    }
+    fn default_database(&self) -> &'static str {
+        "yugabyte"
+    }
     fn default_port(&self) -> Option<u16> {
         Some(5433)
     }
@@ -71,6 +104,8 @@ impl EngineSpec for Yugabyte {
             statistics_freshness: StatisticsFreshness::Unavailable,
             statistics_absence_known: false,
             workload_windowed_by_default: false,
+            deadlock_source: key!("ui.deadlocks.source.yugabyte").into(),
+            wait_history: key!("ui.waits_panel.no_history.yugabyte").into(),
             deadlock_time_window: false,
             retained_actual_plans: false,
         }
@@ -225,6 +260,12 @@ impl EngineSpec for Yugabyte {
             how: t!("core.engines.yugabyte.change_setting", name = name),
             sql: None,
         })
+    }
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        if !change.index.is_disabled {
+            return change.separate_index(|| t!("common.widen_index.yugabyte", index = &change.index.name));
+        }
+        change.restore(None, t!("common.bring_back.yugabyte", index = &change.index.name))
     }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {

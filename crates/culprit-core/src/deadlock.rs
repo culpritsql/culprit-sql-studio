@@ -429,15 +429,9 @@ pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
             kind: Some(DeadlockFixKind::ParallelPlan),
         }],
     };
-    if pattern != DeadlockPattern::Parallelism && engine != Engine::Clickhouse {
-        // What the application catches: the engine's error number, or the code it reports a deadlock with.
-        let detail = match engine {
-            Engine::Mssql => t!("core.deadlock.fix.retry.detail_error", error = "1205"),
-            Engine::Mysql => t!("core.deadlock.fix.retry.detail_error", error = "1213"),
-            Engine::Postgres | Engine::Yugabyte => t!("core.deadlock.fix.retry.detail_code", code = "SQLSTATE 40P01"),
-            Engine::Clickhouse => t!("core.engines.clickhouse.inspect_query"),
-            Engine::Sqlite => t!("core.deadlock.fix.retry.detail_code", code = "SQLITE_BUSY"),
-        };
+    if pattern != DeadlockPattern::Parallelism
+        && let Some(detail) = engine.spec().deadlock_retry_detail()
+    {
         fixes.push(DeadlockFix {
             title: t!("core.deadlock.fix.retry.title"),
             detail,

@@ -365,6 +365,7 @@ async fn read_recovery<T>(
 }
 
 fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) -> Result<DiagnosticUpdate> {
+    let intent = input.investigation_intent()?;
     let (revisions, checkpoint) = match &input.source.observation {
         SourceObservation::Activity(_) => {
             let rows = input
@@ -407,7 +408,6 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 episodes: vec![],
             };
             let previous = input.checkpoint.as_ref().unwrap_or(&empty);
-            let intent = input.investigation_intent()?;
             let update = analyze_diagnostic_blocking(
                 &input.source,
                 &input.parent,
@@ -431,14 +431,14 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 })
                 .collect::<Result<Vec<_>>>()?;
             let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let update = match input.investigation_intent()? {
+            let update = match intent.as_ref() {
                 Some(intent) => analyze_diagnostic_focus_with_intent(
                     &input.source,
                     &input.parent,
                     &rows,
                     previous,
                     analyzed_at,
-                    &intent,
+                    intent,
                 )?,
                 None => analyze_diagnostic_focus(&input.source, &input.parent, &rows, previous, analyzed_at)?,
             };
@@ -456,7 +456,6 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 })
                 .collect::<Result<Vec<_>>>()?;
             let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let intent = input.investigation_intent()?;
             let update = analyze_diagnostic_compilation_admission(
                 &input.source,
                 &input.parent,
@@ -479,7 +478,6 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 })
                 .collect::<Result<Vec<_>>>()?;
             let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let intent = input.investigation_intent()?;
             let update = analyze_diagnostic_page_writers(
                 &input.source,
                 &input.parent,
@@ -513,7 +511,7 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 &rows,
                 input.checkpoint.as_ref().unwrap_or(&empty),
                 analyzed_at,
-                input.investigation_intent()?.as_ref(),
+                intent.as_ref(),
             )?;
             (update.revisions, update.checkpoint)
         }
@@ -530,7 +528,6 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 })
                 .collect::<Result<Vec<_>>>()?;
             let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let intent = input.investigation_intent()?;
             let update =
                 analyze_diagnostic_memory(&input.source, &input.parent, &rows, previous, analyzed_at, intent.as_ref())?;
             (update.revisions, update.checkpoint)
@@ -547,7 +544,6 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 })
                 .collect::<Result<Vec<_>>>()?;
             let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let intent = input.investigation_intent()?;
             let update = analyze_diagnostic_current_request_work(
                 &input.source,
                 &input.parent,
@@ -558,11 +554,10 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::ClickHouseInvestigation { .. } => {
-            let intent = input.investigation_intent()?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
-            if !intent.matches_result_source(&input.source) {
-                return Err(DeliveryProblem::Integrity.error());
-            }
+        _ if intent
+            .as_ref()
+            .is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. })) =>
+        {
             let mut checkpoint = input.checkpoint.clone().ok_or_else(|| DeliveryProblem::Conflict.error())?;
             checkpoint.input = input.parent.clone();
             (Vec::new(), checkpoint)

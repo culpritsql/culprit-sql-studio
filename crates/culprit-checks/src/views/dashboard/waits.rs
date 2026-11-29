@@ -191,11 +191,14 @@ pub(super) fn in_sentence(key: &str) -> String {
 
 pub(super) fn waits_missing(s: &Snapshot) -> Tile {
     let family = family(&s.server);
-    let mut tile = match s.server.engine {
-        Engine::Yugabyte => Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.yugabyte")),
-        Engine::Clickhouse => Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("core.engines.clickhouse.waits")),
-        Engine::Sqlite => Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.sqlite")),
-        Engine::Postgres => {
+    use culprit_core::engines::MissingWaitEvidence;
+    let mut tile = match s.server.engine.spec().missing_wait_evidence() {
+        MissingWaitEvidence::Unavailable { explanation, source } => {
+            let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, culprit_core::i18n::t(explanation, &[]));
+            tile.detail = source.and_then(|name| s.source_problem(&[name]));
+            tile
+        }
+        MissingWaitEvidence::SampledSessions => {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.postgres"));
             if is_off(setting(s, "track_io_timing")) {
                 // Where it is set: ALTER SYSTEM on a server of one's own, the platform's settings on a managed one.
@@ -207,7 +210,7 @@ pub(super) fn waits_missing(s: &Snapshot) -> Tile {
             }
             tile
         }
-        Engine::Mysql => match missing_reason(s, Capability::PerformanceSchema)
+        MissingWaitEvidence::InstrumentedWaits => match missing_reason(s, Capability::PerformanceSchema)
             .or_else(|| missing_reason(s, Capability::WaitStats))
         {
             Some(m) => {
@@ -225,7 +228,7 @@ pub(super) fn waits_missing(s: &Snapshot) -> Tile {
                 t!("view.dashboard.waits.none_recorded", family = family),
             ),
         },
-        Engine::Mssql => match missing_reason(s, Capability::WaitStats) {
+        MissingWaitEvidence::WaitCounters => match missing_reason(s, Capability::WaitStats) {
             Some(m) => {
                 let mut tile = Tile::new(
                     TileKey::Waits,
@@ -238,9 +241,6 @@ pub(super) fn waits_missing(s: &Snapshot) -> Tile {
             None => Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.none")),
         },
     };
-    if s.server.engine == Engine::Yugabyte {
-        tile.detail = s.source_problem(&[culprit_core::source_id::DOCDB_ACTIVITY_HISTORY]);
-    }
     if tile.detail.is_none() && s.server.engine.has_server() {
         tile.detail = Some(t!("view.dashboard.waits.sample_instead"));
     }

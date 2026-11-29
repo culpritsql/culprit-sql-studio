@@ -375,7 +375,7 @@ async fn flexible_children(
         next.clone_from(page.current.as_ref().expect("advanced"));
     }
     if !application_database {
-        search.accept([flexible_database(server, engine, default_database(engine).into(), entra)]);
+        search.accept([flexible_database(server, engine, engine.spec().default_database().into(), entra)]);
     }
     Ok(())
 }
@@ -395,7 +395,7 @@ async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>
                 search.warning(Error::new(ErrorCode::QueryFailed, t!("engine.discover.servers_not_ready")))?;
                 let entra = engine == Engine::Postgres
                     && server.entra.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("enabled"));
-                search.accept([flexible_database(&server, engine, default_database(engine).into(), entra)]);
+                search.accept([flexible_database(&server, engine, engine.spec().default_database().into(), entra)]);
             } else {
                 if bearer.is_none() {
                     bearer = Some(search.request(transport.token()).await?);
@@ -409,7 +409,12 @@ async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>
                     if search.result.items.len() == before {
                         let entra = engine == Engine::Postgres
                             && server.entra.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("enabled"));
-                        search.accept([flexible_database(&server, engine, default_database(engine).into(), entra)]);
+                        search.accept([flexible_database(
+                            &server,
+                            engine,
+                            engine.spec().default_database().into(),
+                            entra,
+                        )]);
                     }
                 }
             }

@@ -34,7 +34,7 @@ import { ArchiveArtifacts } from "./archives/ArchiveArtifacts";
 import { ArchiveConnectionForm } from "./archives/ArchiveConnectionForm";
 import { ArchiveFleet } from "./archives/ArchiveFleet";
 import { ArchiveIncident } from "./archives/ArchiveIncident";
-import { ArchiveQueryWorkers } from "./archives/ArchiveQueryWorkers";
+import { ArchiveLookupPanels } from "../components/ProviderEvidencePanels";
 import { ArchiveWindow } from "./archives/ArchiveWindow";
 import { ArchiveWindowCompare } from "./archives/ArchiveWindowCompare";
 import "./archives/archives.css";
@@ -693,7 +693,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
             {windowReport && (
               <>
                 <ArchiveWindow value={windowReport} onArtifacts={(selectionTarget) => void inspectArtifacts(selectionTarget)} />
-                <ArchiveQueryWorkers
+                <ArchiveLookupPanels
                   key={JSON.stringify([selected.reference.revision, windowReport.request])}
                   report={windowReport}
                   fleet={fleet?.rows ?? []}

@@ -82,3 +82,39 @@ impl ClickHouseQueryFamily {
         }
     }
 }
+
+impl ClickHouseObservation {
+    pub fn captured_workload(points: &[ClickHouseObservation]) -> Result<Option<crate::Workload>> {
+        let mut families = points
+            .iter()
+            .filter_map(|point| match point {
+                ClickHouseObservation::QueryFamily(family) => Some(family),
+                _ => None,
+            })
+            .peekable();
+        let Some(&first) = families.peek() else {
+            return Ok(None);
+        };
+        let hours = crate::changes::Period { start: first.from.clone(), end: first.until.clone() }.hours();
+        if hours <= 0.0 {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        let mut queries = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for family in families {
+            if family.from != first.from
+                || family.until != first.until
+                || family.population != first.population
+                || !seen.insert(&family.family)
+            {
+                return Err(DeliveryProblem::Integrity.error());
+            }
+            let text = match &family.sample {
+                DefinitionPayload::Available { text, .. } => text.clone(),
+                DefinitionPayload::Unavailable { .. } => String::new(),
+            };
+            queries.push(family.statement(text));
+        }
+        Ok(Some(first.population.workload(first.from.clone(), first.until.clone(), hours, queries)))
+    }
+}

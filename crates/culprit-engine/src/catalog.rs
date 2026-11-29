@@ -1,5 +1,5 @@
-//! The live catalog for editor completion: databases, tables and views with their columns, read from the standard
-//! information schema through the read-only run path. Cheap, and it works on connections that were never scanned.
+//! The live catalog for editor completion: databases, tables and views with their columns, read using the provider's
+//! catalog queries through the read-only run path. Cheap, and it works on connections that were never scanned.
 
 use culprit_core::{Provider, Result, ResultSet, engines::EditorCatalogQueries};
 use serde::{Deserialize, Serialize};
@@ -39,14 +39,24 @@ pub(crate) async fn columns(provider: &dyn Provider, queries: EditorCatalogQueri
     let mut columns = provider.run(queries.columns, LIMIT).await?;
     let Some(supplement) = queries.supplemental else { return Ok(columns) };
     let started = std::time::Instant::now();
-    let tables = provider.run(supplement.list_tables, LIMIT).await?;
+    let tables = match provider.run(supplement.list_tables, LIMIT).await {
+        Ok(tables) => tables,
+        Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
+        Err(_) => {
+            columns.truncated = true;
+            return Ok(columns);
+        }
+    };
     columns.truncated |= tables.truncated;
     for row in tables.rows {
         if columns.rows.len() >= LIMIT || started.elapsed() >= std::time::Duration::from_secs(2) {
             columns.truncated = true;
             break;
         }
-        let Some(name) = row.first().and_then(serde_json::Value::as_str) else { continue };
+        let Some(name) = row.first().and_then(serde_json::Value::as_str) else {
+            columns.truncated = true;
+            continue;
+        };
         let sql = (supplement.columns_for)(name);
         match provider.run(&sql, LIMIT - columns.rows.len()).await {
             Ok(part) => {
@@ -58,7 +68,10 @@ pub(crate) async fn columns(provider: &dyn Provider, queries: EditorCatalogQueri
         }
     }
     // Folding expects all of a table's columns together, as the single catalog query returns on server engines.
-    columns.rows.sort_by(|a, b| a.get(1).and_then(|v| v.as_str()).cmp(&b.get(1).and_then(|v| v.as_str())));
+    fn table_name(row: &[serde_json::Value]) -> (Option<&str>, Option<&str>) {
+        (row.first().and_then(serde_json::Value::as_str), row.get(1).and_then(serde_json::Value::as_str))
+    }
+    columns.rows.sort_by(|a, b| table_name(a).cmp(&table_name(b)));
     Ok(columns)
 }
 

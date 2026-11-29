@@ -136,10 +136,10 @@ pub(crate) fn eligible_source(
     if diagnostic_original_source_kind(source).is_some() {
         return Ok(investigation.is_none());
     }
+    if intent.as_ref().is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. })) {
+        return Ok(matches!(source.target, CollectionTarget::Database(_)));
+    }
     Ok(match (&source.observation, &source.target) {
-        (SourceObservation::ClickHouseInvestigation { .. }, CollectionTarget::Database(_)) => {
-            intent.is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. }))
-        }
         (SourceObservation::Activity(_), CollectionTarget::Database(_)) => true,
         // The authenticated intent/Core scope already binds the exact target/member/epoch and supported
         // question. A shared Worker source result must enter the same durable input owner as a DB result.

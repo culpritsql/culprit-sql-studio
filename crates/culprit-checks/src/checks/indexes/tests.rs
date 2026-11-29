@@ -298,7 +298,7 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
     (plain.is_unique, plain.is_disabled, plain.size_bytes) = (false, false, Some(4.5 * 1024.0 * 1024.0));
     let cols = |c: &[&str]| c.iter().map(|c| c.to_string()).collect::<Vec<_>>();
     let words = |w: Widening| match w {
-        Widening::Sql(fix) => format!("sql: {} | cost: {}", fix.summary, fix.cost.unwrap_or_default()),
+        Widening::Applicable(fix) => format!("sql: {} | cost: {}", fix.summary, fix.cost.unwrap_or_default()),
         Widening::Refused(why) => format!("refused: {why}"),
     };
     let mut out = Vec::new();

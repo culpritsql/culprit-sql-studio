@@ -1,3 +1,4 @@
+import sourceNames from "../gen/clickhouse-observation-sources.json" with { type: "json" };
 import { useState } from "react";
 import { ChevronRight, Database } from "lucide-react";
 import type { SourceOutcome } from "../gen/SourceOutcome";
@@ -10,29 +11,7 @@ import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import { count, when } from "../lib/format";
 import { t } from "../lib/i18n";
 
-const sources = {
-  "node-pressure": "system.asynchronous_metric_log",
-  "node-minute": "system.asynchronous_metric_log",
-  "activity-minute": "system.metric_log",
-  "parts-minute": "system.part_log.minutes",
-  "disk-space": "system.disks",
-  "view-event": "system.query_views_log",
-  "distributed-regression": "system.query_log.distributed-regressions",
-  "execution-pressure": "system.query_log.execution-pressure",
-  "worker-execution": "system.query_log.workers",
-  "query-sample": "system.query_metric_log",
-  failure: "system.query_log.exceptions",
-  execution: "system.query_log.execution",
-  "part-event": "system.part_log",
-  "query-family": "system.query_log.families",
-  parts: "system.parts",
-  merge: "system.merges",
-  mutation: "system.mutations",
-  replica: "system.replicas",
-  "replication-task": "system.replication_queue",
-  "distributed-queue": "system.distribution_queue",
-  "async-insert": "system.asynchronous_insert_log",
-} satisfies Record<ClickHouseObservation["kind"], string>;
+const sources = sourceNames satisfies Record<ClickHouseObservation["kind"], string>;
 
 const pageSize = 10;
 
