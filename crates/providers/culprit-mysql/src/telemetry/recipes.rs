@@ -151,7 +151,10 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::investigation("mysql.blocking", Acquisition::Blocking),
     Registration::investigation("mysql.metadata-lock-context", Acquisition::MetadataLocks),
     Registration { version: 2, ..Registration::baseline("mysql.deadlock-history", Acquisition::Deadlocks) },
-    Registration::baseline("mysql.statement-counters", Acquisition::Snapshot(Recipe::Statements)),
+    Registration {
+        version: 2,
+        ..Registration::baseline("mysql.statement-counters", Acquisition::Snapshot(Recipe::Statements))
+    },
     Registration {
         version: 5,
         ..Registration::baseline(
@@ -175,7 +178,10 @@ const REGISTRATIONS: &[Registration] = &[
         version: 2,
         ..Registration::investigation("mysql.current-request-work", Acquisition::CurrentRequestWork)
     },
-    Registration::investigation("mysql.statement-definitions", Acquisition::Snapshot(Recipe::Definitions)),
+    Registration {
+        version: 2,
+        ..Registration::investigation("mysql.statement-definitions", Acquisition::Snapshot(Recipe::Definitions))
+    },
     Registration::investigation(
         "mysql.cleanup",
         Acquisition::Snapshot(Recipe::Operational(native::operational::Kind::Transactions)),

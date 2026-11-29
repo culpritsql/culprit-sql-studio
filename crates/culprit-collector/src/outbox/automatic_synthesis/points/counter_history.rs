@@ -8,14 +8,12 @@ pub(super) fn pin_and_retain(
     from: &str,
     until: &str,
 ) -> Result<()> {
-    let family = counter_history_namespace(source).ok_or_else(integrity)?;
-    let scope = crate::synthesis::synthesis_metadata_key(&(family, &parent.source_scope_id))?;
+    let scope = counter_history_series_key(source, &parent.source_scope_id)?;
     let candidates = heads::select(tx, &scope)?;
     for hint in &candidates {
-        if !counter_history_source(&hint.source)
-            || hint.capture.source_scope_id != parent.source_scope_id
+        if hint.source.captured_range()?.scope_id != hint.capture.source_scope_id
+            || counter_history_series_key(&hint.source, &hint.capture.source_scope_id)? != scope
             || hint.source.source != source.source
-            || hint.source.partition != source.partition
             || hint.source.target != source.target
             || hint.family != scope
         {
@@ -27,7 +25,7 @@ pub(super) fn pin_and_retain(
         .enumerate()
         .filter(|(_, hint)| hint.capture != *parent)
         .map(|(index, hint)| (index, &hint.source));
-    if let Some(index) = counter_history_predecessor(source, headers)? {
+    for index in counter_history_predecessors(source, headers)? {
         tx.execute(
             "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
             rusqlite::params![

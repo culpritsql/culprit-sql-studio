@@ -211,10 +211,17 @@ struct MysqlSnapshotReader<R = ReadSession> {
     generation: Option<u64>,
 }
 impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
-    fn binds_replication_owner(&self) -> bool {
-        // A channel lives on a native instance. Keep small-budget raw captures available.
-        const BRACKETED_CHANNEL_PHASES: u32 = 17; // Reserve setup, metadata on both ends, one uptime sample and the channel read.
-        matches!(self.declared.as_slice(), [Recipe::Replication]) && self.budget.max_queries >= BRACKETED_CHANNEL_PHASES
+    fn binds_instance_owner(&self) -> bool {
+        // Setup, native metadata at both ends and the data read. Digest captures also recheck
+        // their Performance Schema layout. Smaller budgets can still return raw observations.
+        const CHANNEL_QUERIES: u32 = 17;
+        const DIGEST_QUERIES: u32 = 24;
+        let required = match self.declared.as_slice() {
+            [Recipe::Replication] => CHANNEL_QUERIES,
+            [Recipe::Statements | Recipe::Definitions] => DIGEST_QUERIES,
+            _ => return false,
+        };
+        self.budget.max_queries >= required
     }
     async fn read_snapshot_metadata(&mut self) -> Result<Metadata> {
         if self.connector.profile().is_some() {
@@ -225,9 +232,8 @@ impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
             .any(|recipe| matches!(recipe, Recipe::Operational(native::operational::Kind::Status)))
         {
             metadata::operational(&mut self.io, &self.connector).await
-        } else if self.binds_replication_owner() && self.metadata.as_ref().is_none_or(|before| before.member.is_some())
-        {
-            metadata::replication(
+        } else if self.binds_instance_owner() && self.metadata.as_ref().is_none_or(|before| before.member.is_some()) {
+            metadata::instance_snapshot(
                 &mut self.io,
                 &self.connector,
                 self.metadata.as_ref().and_then(|before| before.started_second),
@@ -281,7 +287,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
             self.generation = Some(generation);
             self.check_held_profile()?;
             Some(context)
-        } else if self.binds_replication_owner() && meta.member.is_some() && self.io.connection_generation().is_some() {
+        } else if self.binds_instance_owner() && meta.member.is_some() && self.io.connection_generation().is_some() {
             self.generation = self.io.connection_generation();
             if opening.is_some() && opening != self.generation {
                 return Err(CollectionStop::SourceChanged.error());
@@ -301,7 +307,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
         let description = CollectionDescription {
             partition: execution
                 .as_ref()
-                .filter(|_| self.binds_replication_owner())
+                .filter(|_| self.binds_instance_owner())
                 .map_or(SourcePartition::Target, |owner| owner.partition.clone()),
             target: meta.connection.database.clone().into(),
             source: format!("mysql-{}", self.declared[0].source()),
@@ -419,7 +425,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
                 .ok_or_else(native::invalid)?
                 .verify_final(&context, self.io.connection_generation())?;
             Some(Box::new(context))
-        } else if self.binds_replication_owner() && self.generation.is_some() {
+        } else if self.binds_instance_owner() && self.generation.is_some() {
             Some(Box::new(before.activity_context(&after)?))
         } else {
             None

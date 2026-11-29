@@ -10,6 +10,7 @@ pub enum ProviderIncidentSource {
     PostgresArchiver,
     PostgresSlots,
     MysqlChannels,
+    MysqlDigests,
     MysqlOperational,
     MariaThreadPool,
     AvailabilityGroups,
@@ -44,6 +45,11 @@ impl ProviderIncidentSource {
                     name if name.starts_with("ysql-operational-") => Self::YsqlOperational,
                     _ => return None,
                 }
+            }
+            SourceObservation::SnapshotAcquisition { snapshot, .. }
+                if snapshot.dataset == SnapshotDataset::StatementCounters =>
+            {
+                Self::MysqlDigests
             }
             SourceObservation::SnapshotAcquisition { snapshot, .. }
                 if snapshot.dataset == SnapshotDataset::Replication =>
@@ -98,6 +104,7 @@ impl ProviderIncidentSource {
             Self::PostgresSequences => source == "postgres-sequences" && database_target(Engine::Postgres),
             Self::MysqlOperational => source == "mysql-global-status" && database_target(Engine::Mysql),
             Self::MysqlAllocators => source == "mysql-information_schema.tables" && database_target(Engine::Mysql),
+            Self::MysqlDigests => source == MYSQL_DIGEST_CAPTURE && database_on_instance(Engine::Mysql),
             Self::PostgresSlots => source == "postgres-replication" && database_on_instance(Engine::Postgres),
             Self::MysqlChannels => source == "mysql-replication-channels" && database_on_instance(Engine::Mysql),
             Self::AvailabilityGroups => source == "replication-state" && database_on_instance(Engine::Mssql),
@@ -119,6 +126,7 @@ impl ProviderIncidentSource {
             Self::TimescaleJobs
             | Self::PostgresCleanup
             | Self::PostgresDatabase
+            | Self::MysqlDigests
             | Self::MysqlAllocators
             | Self::PostgresSequences => MeasurementScope::Database,
             Self::AvailabilityGroups => MeasurementScope::Database,

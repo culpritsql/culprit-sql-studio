@@ -363,10 +363,14 @@ async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCa
         evidence::group_replication_evidence(evidence::GroupReplicationCase::MemberError),
         evidence::group_replication_evidence(evidence::GroupReplicationCase::Unreachable),
     ];
-    let samples = cases.into_iter().map(|case| (EvidenceFamily::OperationalSamples, case)).chain([(
-        EvidenceFamily::ReplicationSamples,
-        evidence::replication_evidence(evidence::ReplicationCase::MySqlPurgedGtids),
-    )]);
+    let samples = cases
+        .into_iter()
+        .chain(evidence::mysql_digest_windows())
+        .map(|case| (EvidenceFamily::OperationalSamples, case))
+        .chain([(
+            EvidenceFamily::ReplicationSamples,
+            evidence::replication_evidence(evidence::ReplicationCase::MySqlPurgedGtids),
+        )]);
     for (index, (family, (source, records))) in samples.enumerate() {
         let recovery =
             Recovery::capture("adx:test", catalog.digest(), source.clone(), records.clone(), 51_000 + index as u64);

@@ -224,7 +224,7 @@ pub(in crate::outbox) fn pin_diagnostic_history(
     from: &str,
     until: &str,
 ) -> Result<()> {
-    if counter_history_source(source) {
+    if counter_history_source(source) || counter_history_barrier(source) {
         return counter_history::pin_and_retain(tx, capture, source, from, until);
     }
     let Some(context) = replication_trend_context(source) else { return Ok(()) };

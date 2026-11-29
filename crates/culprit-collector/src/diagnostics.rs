@@ -570,7 +570,7 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 .collect::<Vec<_>>();
             let update = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows)?
                 .with_replication_history(input.checkpoint.as_ref(), &input.replication_predecessors)?
-                .with_counter_history(input.counter_history_predecessor.as_ref())?
+                .with_counter_predecessors(&input.counter_predecessors)?
                 .observe(input.checkpoint.as_ref(), &input.historical_episodes, analyzed_at)?;
             (update.revisions, update.checkpoint)
         }

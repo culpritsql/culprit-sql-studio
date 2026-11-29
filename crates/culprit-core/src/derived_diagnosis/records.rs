@@ -134,6 +134,8 @@ pub enum DerivedQueryIdentity {
         query: NativeQueryIdentity,
         plan: Option<NativePlanIdentity>,
     },
+    /// An observed statement family identified by its native cumulative-counter row.
+    StatementCounters(NativeQueryIdentity),
     CachedStatement(CachedStatementContext),
     /// Point-native owner of a recorded wait; this is not a query identity or historical continuity.
     NativeWaitOwner(ActivityWaitOwner),

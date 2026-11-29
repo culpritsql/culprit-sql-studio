@@ -38,9 +38,16 @@ function Incident({ incident, onArtifacts }: { incident: DerivedIncident; onArti
     <h4>{t("ui.archives.verification")}</h4><p>{text(incident.verification)}</p>
   </article>;
 }
+function QueryIdentity({ query }: { query: DerivedIncidentQuery }) {
+  const identity = query.identity;
+  const native = identity?.kind === "statement-counters" ? identity.data : identity?.kind === "query-history" ? identity.data.query : null;
+  return native && <div className="muted">{t("ui.archives.query_identifier")} <code>{text(native.query_id)}</code></div>;
+}
+
 function Queries({ title, entries, onArtifacts }: { title: string; entries: DerivedIncidentQuery[]; onArtifacts?: InspectArtifacts }) {
   if (entries.length === 0) return null;
   return <details><summary>{title}</summary><ObservationList source={t("ui.archives.published")} scope={t("ui.archives.original_scope")} report={{ title, summary: t("ui.archives.query_scope"), limitations: [], sources: [], entries: entries.map((query, position) => ({ query, position })) }} renderEntry={({ query, position }) => <div key={position}>
+    <QueryIdentity query={query} />
     <pre>{query.sql.state === "available" ? text(query.sql.text) : t("ui.archives.sql_unknown")}</pre>
     {query.identity?.kind === "shared-activity" && <p className="muted">{query.identity.data.database == null
       ? t("view.synthesis.shared_database_unknown")

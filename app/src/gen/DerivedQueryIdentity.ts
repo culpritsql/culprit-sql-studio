@@ -11,4 +11,4 @@ export type DerivedQueryIdentity = { "kind": "activity", "data": { actor: Activi
 /**
  * Exact original SharedResourceIdentity::telemetry_id(); an opaque locator, never native authority.
  */
-member_id: string, member_kind: SharedResourceKind, actor: ActivityKey, statement: NativeIdentity | null, database: string | null, } } | { "kind": "query-history", "data": { query: NativeQueryIdentity, plan: NativePlanIdentity | null, } } | { "kind": "cached-statement", "data": CachedStatementContext } | { "kind": "native-wait-owner", "data": ActivityWaitOwner };
+member_id: string, member_kind: SharedResourceKind, actor: ActivityKey, statement: NativeIdentity | null, database: string | null, } } | { "kind": "query-history", "data": { query: NativeQueryIdentity, plan: NativePlanIdentity | null, } } | { "kind": "statement-counters", "data": NativeQueryIdentity } | { "kind": "cached-statement", "data": CachedStatementContext } | { "kind": "native-wait-owner", "data": ActivityWaitOwner };

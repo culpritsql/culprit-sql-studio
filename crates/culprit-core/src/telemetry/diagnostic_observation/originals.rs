@@ -129,9 +129,12 @@ impl DiagnosticOriginalEvidence {
         Ok(self)
     }
 
-    pub fn with_counter_history(mut self, before: Option<&CounterIncidentFrame>) -> Result<Self> {
-        if let Some((current, before)) = self.counter_history.as_ref().zip(before) {
-            self.add_counter_incidents(current.changes_since(before)?)?;
+    pub fn with_counter_history(self, before: Option<&CounterIncidentFrame>) -> Result<Self> {
+        self.with_counter_predecessors(before.map(std::slice::from_ref).unwrap_or_default())
+    }
+    pub fn with_counter_predecessors(mut self, preceding: &[CounterIncidentFrame]) -> Result<Self> {
+        if let Some(current) = self.counter_history.as_ref() {
+            self.add_counter_incidents(current.changes_with_predecessors(preceding)?)?;
         }
         Ok(self)
     }

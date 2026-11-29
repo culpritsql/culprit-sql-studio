@@ -53,3 +53,13 @@ test("shared native worker identities retain foreign or unknown database labels 
   const unknown = renderToStaticMarkup(<ArchiveIncident value={value} />);
   expect(unknown).toContain(t("view.synthesis.shared_database_unknown"));
 });
+
+test("an affected statement family displays its native identifier when the archive has no SQL text", () => {
+  const value = warehouseIncidentCase();
+  const query = value.report.incidents[0]!.affected_queries[0]!;
+  query.identity = { kind: "statement-counters", data: { query_id: "digest<42>", qualifiers: { schema: "shop" } } };
+  query.sql = { state: "unavailable", reason: "not-collected" };
+  const html = renderToStaticMarkup(<ArchiveIncident value={value} />);
+  expect(html).toContain(t("ui.archives.query_identifier"));
+  expect(html).toContain("digest&lt;42&gt;");
+});

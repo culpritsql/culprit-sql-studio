@@ -27,7 +27,7 @@ impl SealedHistory {
     }
 
     async fn publish(&self, capture: &CaptureIdentity) {
-        super::super::super::recovery::archive_capture(
+        super::super::recovery::archive_capture(
             &self.harness.outbox,
             &self.store,
             self.owner.fence(),

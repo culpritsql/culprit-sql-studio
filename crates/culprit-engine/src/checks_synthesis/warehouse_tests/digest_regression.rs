@@ -1,0 +1,78 @@
+use super::*;
+use culprit_evidence::original_projection::OriginalProjection;
+
+async fn digest_originals() -> Vec<EvidenceCapture> {
+    let mut captures = Vec::new();
+    for (sequence, (source, records)) in test_support::mysql_digest_windows().into_iter().enumerate() {
+        let header = source.observation.snapshot().unwrap();
+        let (from, until) = (header.observed_from.clone(), header.observed_until.clone());
+        let fixture = ReadOnlyFixture::capture_at(source, records, sequence as u64 + 20, &from, &until).await;
+        let warehouse = Warehouse::open(fixture, false).await;
+        captures.push(hydrate(&warehouse, EvidenceFamily::OperationalSamples).await);
+    }
+    captures
+}
+
+fn evidence(capture: &EvidenceCapture) -> DiagnosticOriginalEvidence {
+    let original = capture.verified_original().unwrap();
+    let reference = original.reference(0).unwrap();
+    DiagnosticOriginalEvidence::new(
+        original.source(),
+        original.original(),
+        &[DiagnosticOriginalRow { reference: &reference, record: &original.records()[0].row().record }],
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn archived_digest_regression_identifies_affected_work_and_requires_its_exact_baseline() {
+    let captures = digest_originals().await;
+    let start = evidence(&captures[0]);
+    let middle = evidence(&captures[1]);
+    let end = evidence(&captures[2]);
+    let frames = [middle.counter_frame().unwrap().clone(), start.counter_frame().unwrap().clone()];
+    let current = evidence(&captures[2]).with_counter_predecessors(&frames).unwrap();
+    let update = current.observe(None, &[], RECORDED_AT).unwrap();
+    let [revision] = update.revisions.as_slice() else { panic!("one digest regression") };
+    let interval = revision.episode.signal.counter_interval().unwrap();
+    assert!(interval.authenticates_with_baseline(Some(&start), &middle, &end).unwrap());
+    assert!(!interval.authenticates(&middle, &end).unwrap());
+    assert!(!interval.authenticates_with_baseline(Some(&middle), &start, &end).unwrap());
+
+    let CounterIncidentInterval::MysqlDigest(regression) = interval else { unreachable!() };
+    let mut without_temporary_measurements = regression.clone();
+    for point in [
+        &mut without_temporary_measurements.start,
+        &mut without_temporary_measurements.middle,
+        &mut without_temporary_measurements.end,
+    ] {
+        point.disk_tables = None;
+    }
+    assert!(without_temporary_measurements.is_valid());
+    assert!(!without_temporary_measurements.title().contains("temporary tables"));
+    assert_eq!(without_temporary_measurements.recorded_details().len(), 1);
+    let mut fewer_recent_calls = regression.clone();
+    fewer_recent_calls.end.executions = "36".into();
+    assert!(!fewer_recent_calls.is_valid());
+    let mut tiny_change = regression.clone();
+    tiny_change.end.elapsed_picoseconds = "51000000000".into();
+    assert!(!tiny_change.is_valid());
+    let mut reset_counter = regression.clone();
+    reset_counter.start.disk_tables = Some("10".into());
+    assert!(!reset_counter.is_valid());
+
+    let mut altered = regression.clone();
+    altered.start.executions = "2".into();
+    assert!(altered.is_valid());
+    assert!(
+        !CounterIncidentInterval::MysqlDigest(&altered)
+            .authenticates_with_baseline(Some(&start), &middle, &end)
+            .unwrap()
+    );
+    let last = captures[2].verified_original().unwrap();
+    let query = queries::from_record(&last, 0).unwrap().unwrap();
+    assert!(query.is_valid());
+    assert_eq!(query.identity, Some(DerivedQueryIdentity::StatementCounters(regression.digest.clone())));
+    assert!(query.caller.is_none() && query.causal_role.is_none());
+    assert_eq!(query.evidence.as_slice(), std::slice::from_ref(&regression.end.reference));
+}

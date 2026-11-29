@@ -238,7 +238,7 @@ impl Files {
             Some(
                 DiagnosticOriginalEvidence::new(&current.source, &current.parent, &original_rows)?
                     .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
-                    .with_counter_history(current.counter_history_predecessor.as_ref())?,
+                    .with_counter_predecessors(&current.counter_predecessors)?,
             )
         } else {
             None

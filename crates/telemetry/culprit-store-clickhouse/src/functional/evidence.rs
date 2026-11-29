@@ -162,6 +162,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     .chain(test_support::session_memory_evidence_cases())
     .chain(test_support::page_wait_evidence_cases())
     .chain(test_support::task_space_evidence_cases())
+    .chain(test_support::mysql_digest_windows())
     .chain(test_support::statement_work_evidence_cases())
     .chain(test_support::runtime_distribution_evidence_cases())
     .chain(std::iter::once(test_support::clickhouse_archive_capture()))

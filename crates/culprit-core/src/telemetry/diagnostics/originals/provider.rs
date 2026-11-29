@@ -18,6 +18,9 @@ pub use source::ProviderIncidentSource;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum ProviderIncident {
+    MysqlDigestRegression {
+        regression: Box<MysqlDigestRegression>,
+    },
     PostgresCleanupHorizon {
         pin: Box<PostgresCleanupPin>,
     },
@@ -102,6 +105,7 @@ impl ProviderIncident {
             Self::PostgresReplicationErrors { interval } => Some(CounterIncidentInterval::Postgres(interval)),
             Self::InnodbWaits { interval } => Some(CounterIncidentInterval::Innodb(interval)),
             Self::InnodbPurgeBacklog { crossing } => Some(CounterIncidentInterval::PurgeBacklog(crossing)),
+            Self::MysqlDigestRegression { regression } => Some(CounterIncidentInterval::MysqlDigest(regression)),
             Self::ConnectionRefusals { interval } => Some(CounterIncidentInterval::ConnectionRefusals(interval)),
             _ => None,
         }
@@ -124,6 +128,7 @@ impl ProviderIncident {
     }
     pub(super) fn source(&self) -> ProviderIncidentSource {
         match self {
+            Self::MysqlDigestRegression { .. } => ProviderIncidentSource::MysqlDigests,
             Self::ThreadPoolGroupStalled { .. } => ProviderIncidentSource::MariaThreadPool,
             Self::PostgresCleanupHorizon { .. } => ProviderIncidentSource::PostgresCleanup,
             Self::InnodbWaits { .. } | Self::ConnectionRefusals { .. } | Self::InnodbPurgeBacklog { .. } => {
@@ -153,6 +158,7 @@ impl ProviderIncident {
     }
     pub(super) fn valid(&self) -> bool {
         match self {
+            Self::MysqlDigestRegression { regression } => regression.is_valid(),
             Self::SequenceBoundary { sequence } => valid_key(sequence),
             Self::AutoIncrementBoundary { column } => valid_key(column),
             Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
@@ -199,6 +205,7 @@ impl ProviderIncident {
         let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
         source
             == match self {
+                Self::MysqlDigestRegression { .. } => MYSQL_DIGEST_SOURCE,
                 Self::SequenceBoundary { .. } => "pg_sequences",
                 Self::AutoIncrementBoundary { .. } => "information_schema.tables",
                 Self::ThreadPoolGroupStalled { .. } => MARIADB_THREAD_POOL_GROUPS,

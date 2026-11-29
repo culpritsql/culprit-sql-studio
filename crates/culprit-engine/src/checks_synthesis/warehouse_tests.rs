@@ -1,5 +1,6 @@
 //! Real canonical warehouse originals enter the same pure analyzer with the Collector feature disabled.
 mod agent_steps;
+mod digest_regression;
 mod page_latches;
 mod parameter_sensitivity;
 mod relational_inputs;

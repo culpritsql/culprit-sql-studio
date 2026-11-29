@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod outcome_tests;
 
-pub(crate) const SOURCE: &str = "performance_schema.events_statements_summary_by_digest";
+pub(crate) use culprit_core::telemetry::MYSQL_DIGEST_SOURCE as SOURCE;
 pub(crate) const LOCK_TIME_COLUMN: &str = "SUM_LOCK_TIME";
 pub(crate) const LOCK_TIME_METRIC: &str = "mysql.lock-time";
 
@@ -137,6 +137,10 @@ impl Layout {
             "SCHEMA_NAME AS schema_name".into(),
             "DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at".into(),
         ];
+        if self.has("FIRST_SEEN") {
+            // UNIX_TIMESTAMP reads the native TIMESTAMP independent of the session's display zone.
+            columns.push("CAST(UNIX_TIMESTAMP(FIRST_SEEN) * 1000000 AS UNSIGNED) AS first_seen_us".into());
+        }
         if definitions {
             columns.push(format!(
                 "CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"
@@ -253,8 +257,15 @@ fn identity(row: &Rec, database: &str) -> Result<NativeQueryIdentity> {
     if !matches!(digest.len(), 32 | 64) || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(invalid());
     }
-    // Neither FIRST_SEEN (second precision) nor server uptime proves an unreset digest generation.
-    Ok(NativeQueryIdentity { query_id: digest, qualifiers: BTreeMap::from([("schema".into(), database.into())]) })
+    let mut qualifiers = BTreeMap::from([("schema".into(), database.into())]);
+    // Entry birth and process lifetime are independent. A sample taken in the birth second
+    // cannot distinguish re-creation in that same second on a coarse source clock.
+    if row.has_column("first_seen_us")
+        && let Some(birth) = row.unsigned("first_seen_us")?.filter(|birth| *birth > 0)
+    {
+        qualifiers.insert("first_seen_us".into(), birth.to_string());
+    }
+    Ok(NativeQueryIdentity { query_id: digest, qualifiers })
 }
 pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<StatementCounterSample> {
     let mut totals = metrics()

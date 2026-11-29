@@ -198,7 +198,11 @@ pub use current_request_work::{
     current_request_work_evidence_cases, mssql_current_work_evidence, mssql_current_work_evidence_cases,
     mssql_current_work_tamper_cases, postgres_copy_evidence_cases,
 };
+mod mysql_digest;
 mod settings_findings;
+pub use mysql_digest::{
+    MYSQL_DIGEST_FIXTURE_BIRTH, MYSQL_DIGEST_FIXTURE_ID, mysql_digest_sample, mysql_digest_windows,
+};
 mod statement_work;
 pub use settings_findings::{SettingsFindingCase, settings_finding_evidence};
 pub use statement_work::{

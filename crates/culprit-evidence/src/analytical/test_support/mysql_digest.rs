@@ -1,0 +1,80 @@
+//! Three adjacent observations of one Performance Schema digest with recorded time and disk-table counts.
+use super::*;
+use culprit_core::{Engine, MeasurementScope, ResetMarker};
+pub const MYSQL_DIGEST_FIXTURE_BIRTH: &str = "1577836800000000";
+pub const MYSQL_DIGEST_FIXTURE_ID: &str = "5428c3a7ac044ed5a14b3b5442f49a08";
+const PICOSECONDS_PER_MS: u64 = 1_000_000_000;
+
+pub fn mysql_digest_sample(
+    second: u32,
+    calls: u64,
+    elapsed_ms: u64,
+    tables: u64,
+    birth: &str,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let engine = Engine::Mysql;
+    let member = SharedResourceIdentity {
+        engine,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("database-instance"),
+        native: NativeIdentity::new("original-member"),
+    };
+    let partition = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("native-start".into()) };
+    let target =
+        CollectionTarget::Database(culprit_core::DatabaseIdentity::server(engine, "shop", "route.invalid", 1234, None));
+    let snapshot = StateSnapshotDescription {
+        dataset: SnapshotDataset::StatementCounters,
+        observed_from: format!("2020-01-01T12:00:{second:02}Z"),
+        observed_until: format!("2020-01-01T12:00:{:02}Z", second + 1),
+        records: 1,
+        sources: vec![StateSourceCoverage::collected(MYSQL_DIGEST_SOURCE.into(), 1)],
+    };
+    let execution = NativeReadContext {
+        target: target.clone(),
+        partition: partition.clone(),
+        database_writable: Some(true),
+        observed_from: snapshot.observed_from.clone(),
+        observed_until: snapshot.observed_until.clone(),
+    };
+    let observation =
+        SourceObservation::SnapshotAcquisition { snapshot, execution: Box::new(execution), settings_context: None };
+    let source = CollectionDescription {
+        target,
+        partition,
+        source: format!("mysql-{MYSQL_DIGEST_SOURCE}"),
+        continuity: SourceContinuity::Unverified,
+        observation,
+    };
+    let identity = NativeQueryIdentity {
+        query_id: MYSQL_DIGEST_FIXTURE_ID.into(),
+        qualifiers: [("schema".into(), "shop".into()), ("first_seen_us".into(), birth.into())].into(),
+    };
+    let counter =
+        |key, unit, value: u64| StatementCounter { key, unit, total: MeasurementValue::Integer(value.to_string()) };
+    let point = StatementCounterSample {
+        member: None,
+        identity,
+        scope: MeasurementScope::Database,
+        observed_at: source.observation.snapshot().unwrap().observed_from.clone(),
+        reset: ResetMarker::Unknown,
+        distributions: vec![],
+        totals: vec![
+            counter(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, calls),
+            counter(RuntimeMetricKey::Duration, RuntimeMetricUnit::Picoseconds, elapsed_ms * PICOSECONDS_PER_MS),
+            counter(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, tables),
+        ],
+    };
+    (
+        source,
+        vec![TelemetryRecord::Operational(OperationalObservation {
+            source: MYSQL_DIGEST_SOURCE.into(),
+            key: point.key().unwrap(),
+            fact: OperationalFact::StatementCounters(Box::new(point)),
+        })],
+    )
+}
+
+pub fn mysql_digest_windows() -> [(CollectionDescription, Vec<TelemetryRecord>); 3] {
+    [(0, 3, 3, 0), (3, 27, 27, 0), (6, 39, 507, 24)]
+        .map(|(at, calls, ms, tables)| mysql_digest_sample(at, calls, ms, tables, MYSQL_DIGEST_FIXTURE_BIRTH))
+}

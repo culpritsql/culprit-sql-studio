@@ -130,6 +130,17 @@ pub(super) fn from_record(original: &dyn OriginalProjection, position: usize) ->
                 evidence: vec![reference],
             }))
         }
+        TelemetryRecord::Operational(OperationalObservation {
+            key,
+            fact: OperationalFact::StatementCounters(sample),
+            ..
+        }) if sample.fits_source_scope(original.source()) && sample.key()? == *key => Ok(Some(DerivedIncidentQuery {
+            causal_role: None,
+            identity: Some(DerivedQueryIdentity::StatementCounters(sample.identity.clone())),
+            sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            caller: None,
+            evidence: vec![reference],
+        })),
         TelemetryRecord::QueryRuntime(runtime) => {
             let Some(query) = &runtime.key.references.query else { return Ok(None) };
             let native =

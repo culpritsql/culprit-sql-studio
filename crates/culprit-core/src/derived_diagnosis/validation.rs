@@ -67,6 +67,11 @@ impl DerivedIncidentQuery {
                 DerivedQueryIdentity::QueryHistory { query, plan } => {
                     query.is_valid() && plan.as_ref().is_none_or(|plan| plan.is_valid() && plan.query == *query)
                 }
+                DerivedQueryIdentity::StatementCounters(query) => {
+                    query.is_valid() && self.caller.is_none() && self.causal_role.is_none()
+                        && query.statement_counter_key().is_ok_and(|key| self.evidence.iter().any(|reference|
+                            matches!(&reference.native_key,NativeRecordIdentity::Operational {key: native,..} if native==&key)))
+                }
                 DerivedQueryIdentity::CachedStatement(context) => context.is_valid(),
                 DerivedQueryIdentity::NativeWaitOwner(owner) => owner.is_valid() && owner.is_blocker(),
             })

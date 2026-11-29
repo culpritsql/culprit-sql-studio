@@ -805,3 +805,6 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
         }
     }
 }
+
+mod mysql_digest;
+mod sealed_history;

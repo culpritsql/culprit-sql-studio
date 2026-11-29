@@ -11,6 +11,15 @@ pub(in crate::outbox) fn prepare_commit(
         manifest_sha256: validated.manifest_sha.clone(),
         source_scope_id: source.captured_range()?.scope_id,
     };
+    if counter_history_barrier(source) {
+        super::super::automatic_synthesis::pin_diagnostic_history(
+            tx,
+            &parent,
+            source,
+            &validated.manifest.started_at,
+            validated.manifest.finished_at.as_deref().ok_or_else(integrity)?,
+        )?;
+    }
     if eligible_manifest(source, validated.manifest.investigation.as_ref(), &validated.manifest.references)? {
         let investigation = encode_investigation(validated.manifest.investigation.as_ref())?;
         let parent_json = encode(&parent)?;

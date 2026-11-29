@@ -25,6 +25,9 @@ pub struct NativeQueryIdentity {
     pub qualifiers: std::collections::BTreeMap<String, String>,
 }
 impl NativeQueryIdentity {
+    pub(crate) fn statement_counter_key(&self) -> Result<String> {
+        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+    }
     pub fn native(&self) -> super::NativeIdentity {
         super::NativeIdentity { id: self.query_id.clone(), qualifiers: self.qualifiers.clone() }
     }

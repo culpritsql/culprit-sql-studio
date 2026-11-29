@@ -558,11 +558,16 @@ async fn authenticate_report_participants(
             replication_pressure::authenticate_opening(store, manifest, trigger, originals).await?;
         }
         if let Some(interval) = episode.signal.counter_interval() {
+            let baseline = match interval.baseline() {
+                Some(reference) => Some(original_participant_id(store, manifest, reference, originals).await?),
+                None => None,
+            };
             let earlier = original_participant_id(store, manifest, interval.before(), originals).await?;
             let later = original_participant_id(store, manifest, interval.after(), originals).await?;
             let later = originals.get(&later).ok_or_else(invalid)?;
             let earlier = originals.get(&earlier).ok_or_else(invalid)?;
-            if !interval.authenticates(earlier, later)? {
+            let baseline = baseline.as_ref().map(|id| originals.get(id).ok_or_else(invalid)).transpose()?;
+            if !interval.authenticates_with_baseline(baseline, earlier, later)? {
                 return Err(invalid());
             }
         }

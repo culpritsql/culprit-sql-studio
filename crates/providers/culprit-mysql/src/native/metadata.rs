@@ -86,18 +86,18 @@ pub(crate) async fn activity<R: QueryRead>(reader: &mut R, connector: &Connector
 pub(crate) async fn settings<R: QueryRead>(reader: &mut R, connector: &Connector) -> Result<Metadata> {
     read_identity(reader, connector, IdentityPurpose::Settings).await
 }
-pub(crate) async fn replication<R: QueryRead>(
+pub(crate) async fn instance_snapshot<R: QueryRead>(
     reader: &mut R,
     connector: &Connector,
     held_start: Option<u64>,
 ) -> Result<Metadata> {
-    read_identity(reader, connector, IdentityPurpose::Replication { held_start }).await
+    read_identity(reader, connector, IdentityPurpose::InstanceSnapshot { held_start }).await
 }
 #[derive(Clone, Copy)]
 enum IdentityPurpose {
     Snapshot,
     Operational,
-    Replication { held_start: Option<u64> },
+    InstanceSnapshot { held_start: Option<u64> },
     Activity,
     Settings,
 }
@@ -105,7 +105,7 @@ impl IdentityPurpose {
     fn needs_process_epoch(self, connection: &ConnectionContext) -> bool {
         match self {
             Self::Snapshot | Self::Operational => false,
-            Self::Replication { .. } => match connection.flavor {
+            Self::InstanceSnapshot { .. } => match connection.flavor {
                 Flavor::Mysql => true,
                 Flavor::Mariadb => super::local_context::has_mariadb_uid(&connection.version),
             },
@@ -122,12 +122,12 @@ async fn read_identity<R: QueryRead>(
     purpose: IdentityPurpose,
 ) -> Result<Metadata> {
     let connection = connection_context(reader, connector).await?;
-    // SHOW GLOBAL STATUS is available to a channel monitor without a Performance Schema table grant.
+    // SHOW GLOBAL STATUS is available to a monitoring account without a Performance Schema table grant.
     // Read uptime once on the held transport. Its UTC bounds must give a single possible start second.
     let startup = match purpose {
         _ if !purpose.needs_process_epoch(&connection) => StartupClock::Unavailable,
-        IdentityPurpose::Replication { held_start: Some(start) } => StartupClock::Known(start),
-        IdentityPurpose::Replication { held_start: None } => StartupClock::observe_uptime(reader).await?,
+        IdentityPurpose::InstanceSnapshot { held_start: Some(start) } => StartupClock::Known(start),
+        IdentityPurpose::InstanceSnapshot { held_start: None } => StartupClock::observe_uptime(reader).await?,
         _ => StartupClock::Known(process_started_second(reader, connection.flavor).await?),
     };
     let grantee = grantee(&connection.login)?;
@@ -158,7 +158,7 @@ async fn read_identity<R: QueryRead>(
         connection,
         database_wide: flag(&visibility, "database_wide")?,
         process_wide: flag(&visibility, "process_wide")?,
-        started_second: if matches!(purpose, IdentityPurpose::Replication { .. }) && member.is_none() {
+        started_second: if matches!(purpose, IdentityPurpose::InstanceSnapshot { .. }) && member.is_none() {
             None
         } else {
             started_second

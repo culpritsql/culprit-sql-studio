@@ -120,7 +120,7 @@ impl StatementCounterSample {
         })
     }
     pub fn key(&self) -> crate::Result<String> {
-        serde_json::to_vec(&self.identity).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        self.identity.statement_counter_key()
     }
     pub fn is_valid(&self) -> bool {
         let mut keys = std::collections::BTreeSet::new();

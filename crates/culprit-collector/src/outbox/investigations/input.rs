@@ -192,16 +192,15 @@ impl Files {
             .collect()
     }
 
-    fn counter_history_predecessor(&mut self, parent: &DiagnosticCaptureRef) -> Result<Option<CounterIncidentFrame>> {
-        self.pinned_predecessors(parent, 1)?
+    fn counter_predecessors(&mut self, parent: &DiagnosticCaptureRef, depth: u32) -> Result<Vec<CounterIncidentFrame>> {
+        self.pinned_predecessors(parent, depth)?
             .into_iter()
-            .next()
             .map(|original| {
                 let evidence =
                     DiagnosticOriginalEvidence::new(&original.source, &original.parent, &original.original_rows())?;
                 evidence.counter_frame().cloned().ok_or_else(integrity)
             })
-            .transpose()
+            .collect()
     }
     pub(super) fn diagnostic_input_base(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
         self.diagnostic_input_base_with_rows(id, controller_version, None)
@@ -283,10 +282,9 @@ impl Files {
         Ok(DiagnosticInput {
             original_history,
             historical_episodes: vec![],
-            counter_history_predecessor: if counter_history_source(&source) {
-                self.counter_history_predecessor(&parent)?
-            } else {
-                None
+            counter_predecessors: match counter_history_depth(&source) {
+                0 => Vec::new(),
+                depth => self.counter_predecessors(&parent, depth)?,
             },
             replication_predecessors: if replication_trend_context(&source).is_some() {
                 self.replication_predecessors(&parent)?

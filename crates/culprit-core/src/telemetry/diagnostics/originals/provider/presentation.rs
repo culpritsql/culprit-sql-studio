@@ -7,6 +7,7 @@ pub struct OriginalIncidentDetail {
 impl ProviderIncident {
     pub fn recorded_details(&self) -> Vec<String> {
         match self {
+            Self::MysqlDigestRegression { regression } => regression.recorded_details(),
             Self::ReplicationMemberChange { interval } => interval.recorded_details(),
             Self::PostgresReplicationErrors { interval } => interval.conflict_details(),
             _ => Vec::new(),
@@ -59,6 +60,7 @@ impl ProviderIncident {
             Self::ReplicationPressure { trigger } => trigger.title(),
             Self::PostgresCleanupHorizon { pin } => pin.title(),
             Self::InnodbWaits { interval } => interval.title(),
+            Self::MysqlDigestRegression { regression } => regression.title(),
             Self::InnodbPurgeBacklog { crossing } => crossing.title(),
             Self::ConnectionRefusals { interval } => interval.title(),
             Self::ReplicationMemberChange { interval } => interval.title(),
@@ -103,6 +105,7 @@ impl ProviderIncident {
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.next"),
             Self::PostgresCleanupHorizon { pin } => pin.guidance(),
             Self::InnodbWaits { interval } => interval.wait.guidance(),
+            Self::MysqlDigestRegression { .. } => crate::t!("incident.mysql.digest.action"),
             Self::InnodbPurgeBacklog { .. } => crate::t!("incident.innodb.purge.action"),
             Self::ConnectionRefusals { .. } => crate::t!("incident.mysql.connection_refusals.action"),
             Self::ReplicationMemberChange { interval } => interval.guidance(),
@@ -146,6 +149,7 @@ impl ProviderIncident {
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.verify"),
             Self::PostgresCleanupHorizon { .. } => crate::t!("incident.pg_cleanup.verify"),
             Self::InnodbWaits { interval } => interval.wait.verification(),
+            Self::MysqlDigestRegression { .. } => crate::t!("incident.mysql.digest.verify"),
             Self::InnodbPurgeBacklog { .. } => crate::t!("incident.innodb.purge.verify"),
             Self::ConnectionRefusals { .. } => crate::t!("incident.mysql.connection_refusals.verify"),
             Self::ReplicationMemberChange { interval } => interval.verification(),
