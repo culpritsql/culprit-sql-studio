@@ -191,8 +191,11 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert!(resources.nodes.iter().all(|n| n.available));
 
     // A pooled physical backend must never be signaled or planned as a logical client.
-    let pool =
-        Connector::new(&spec(Endpoint::Pool, "culprit_cluster_app")).unwrap().connect(INTERACTIVE).await.unwrap();
+    let pool = Connector::new(&spec(Endpoint::Pool, "culprit_cluster_app"))
+        .unwrap()
+        .connect_unsettled_for_test(INTERACTIVE)
+        .await
+        .unwrap();
     pool.batch_execute(&tagged(
         "SET application_name='culprit_cluster_pooled_client'; SET default_transaction_read_only=off; SET statement_timeout=0"
     )).await.unwrap();
@@ -257,10 +260,8 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert_eq!(snapshot.workload.as_ref().unwrap().counter_set.as_ref().unwrap().members.len(), 3);
     assert!(snapshot.server.has(culprit_core::Capability::IndexUsage));
     assert!(snapshot.indexes.iter().all(|i| i.reads.is_some() && i.counters_since.is_none()));
-    assert!(
-        snapshot.operations.activity_history.as_ref().is_some_and(|h| !h.period.partial && h.period.nodes.len() == 3)
-    );
-    assert!(snapshot.operations.termination_history.as_ref().is_some_and(|h| !h.partial && h.nodes.len() == 3));
+    assert!(snapshot.activity_history().is_some_and(|h| !h.period.partial && h.period.nodes.len() == 3));
+    assert!(snapshot.termination_history().is_some_and(|h| !h.partial && h.nodes.len() == 3));
 }
 
 struct PausedNode(String);
@@ -306,8 +307,11 @@ fn pause_fixture_node() -> PausedNode {
 async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_failed_node() {
     let _fixture = CLUSTER.lock().await;
     let monitor = reader().await;
-    let active =
-        Connector::new(&spec(Endpoint::First, "culprit_cluster_app")).unwrap().connect(INTERACTIVE).await.unwrap();
+    let active = Connector::new(&spec(Endpoint::First, "culprit_cluster_app"))
+        .unwrap()
+        .connect_unsettled_for_test(INTERACTIVE)
+        .await
+        .unwrap();
     let identity=query_one(&active,&format!("SELECT replace(yb_get_local_tserver_uuid()::text,'-','') AS node,pid::text,{} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",probe::timestamp("backend_start"))).await.unwrap().unwrap();
     let id = format!("{}/{}/{}", identity.string("node"), identity.string("pid"), identity.string("started"));
     active.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
@@ -344,7 +348,11 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     let _fixture = CLUSTER.lock().await;
     let monitor = reader().await;
     assert_eq!(global::nodes(&monitor).await.unwrap().len(), 3);
-    let connected = Connector::new(&spec(Endpoint::First, "yugabyte")).unwrap().connect(INTERACTIVE).await.unwrap();
+    let connected = Connector::new(&spec(Endpoint::First, "yugabyte"))
+        .unwrap()
+        .connect_unsettled_for_test(INTERACTIVE)
+        .await
+        .unwrap();
     connected.simple_query(WORK).await.unwrap();
     let healthy = workload(&monitor).await;
     assert!(healthy.counter_set.as_ref().unwrap().epochs_known());

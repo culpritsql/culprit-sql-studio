@@ -43,7 +43,7 @@ mod tests {
         };
         spec.options.insert("sslmode".into(), "disable".into());
         let provider = crate::PostgresProvider::new(&spec).unwrap();
-        let admin = provider.connector.connect(INTERACTIVE).await.unwrap();
+        let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
         admin.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
         admin.batch_execute(&tagged("CREATE EXTENSION IF NOT EXISTS hypopg")).await.unwrap();
         let pid = query_one(&admin, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");

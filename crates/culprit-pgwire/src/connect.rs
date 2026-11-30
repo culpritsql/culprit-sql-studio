@@ -51,11 +51,66 @@ pub struct Connector {
 pub struct ObservedSession {
     pub client: Client,
     pub notices: Arc<AtomicU64>,
+    pub(crate) connection: tokio::task::JoinHandle<()>,
+    pub(crate) fence: culprit_read::ReadFence,
 }
 
 impl ObservedSession {
     pub fn notices(&self) -> u64 {
         self.notices.load(Ordering::SeqCst)
+    }
+}
+
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Linear interactive PostgreSQL-wire session. Must be consumed via [`SettledClient::finish`] so the wire
+/// `Terminate` frame and transport EOF are confirmed before returning to the caller.
+#[must_use = "every pgwire session must be settled with finish() so driver teardown is confirmed"]
+pub struct SettledClient {
+    client: Option<Client>,
+    connection: Option<tokio::task::JoinHandle<()>>,
+    fence: culprit_read::ReadFence,
+}
+
+impl SettledClient {
+    pub(crate) fn from_observed(session: ObservedSession) -> Self {
+        Self { client: Some(session.client), connection: Some(session.connection), fence: session.fence }
+    }
+
+    pub fn client(&self) -> &Client {
+        self.client.as_ref().expect("SettledClient used after finish")
+    }
+
+    pub async fn finish<T>(mut self, result: Result<T>) -> Result<T> {
+        drop(self.client.take());
+        let handle = self.connection.take().expect("SettledClient connection task missing");
+        let confirmed =
+            matches!(tokio::time::timeout(CLOSE_TIMEOUT, handle).await, Ok(Ok(()))) && !self.fence.is_uncertain();
+        if !confirmed {
+            self.fence.mark_uncertain();
+            return match result {
+                Err(error) => Err(error),
+                Ok(_) => Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error()),
+            };
+        }
+        result
+    }
+}
+
+impl std::ops::Deref for SettledClient {
+    type Target = Client;
+
+    fn deref(&self) -> &Self::Target {
+        self.client()
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Drop for SettledClient {
+    fn drop(&mut self) {
+        if !std::thread::panicking() && self.client.is_some() {
+            panic!("SettledClient dropped without calling finish()");
+        }
     }
 }
 
@@ -162,9 +217,19 @@ impl Connector {
         token.cancel_query(self.tls.clone()).await.map_err(map_error)
     }
 
-    /// Open a session with Culprit's safety settings applied: read-only by default, bounded statement and lock waits.
-    pub async fn connect(&self, limits: SessionLimits) -> Result<Client> {
+    /// Open a linear interactive session with Culprit's safety settings applied. Callers MUST settle it via [`SettledClient::finish`].
+    pub async fn connect_settled(&self, limits: SessionLimits) -> Result<SettledClient> {
         self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::UnhookedEnrichment);
+        let session = self.connect_unconfigured().await?;
+        let settled = SettledClient::from_observed(session);
+        if let Err(err) = settled.client().batch_execute(&session_setup(limits)).await.map_err(map_error) {
+            return settled.finish(Err(err)).await;
+        }
+        Ok(settled)
+    }
+
+    /// Raw test-fixture client handle; forbidden in production code by `dev/check-boundaries.py`.
+    pub async fn connect_unsettled_for_test(&self, limits: SessionLimits) -> Result<Client> {
         Ok(self.connect_observed(limits).await?.client)
     }
 
@@ -191,7 +256,8 @@ impl Connector {
         let notices = Arc::new(AtomicU64::new(0));
         let observed = notices.clone();
         let fence = self.fence.clone();
-        tokio::spawn(async move {
+        let driver_fence = fence.clone();
+        let connection_task = tokio::spawn(async move {
             let _endpoint = endpoint;
             while let Some(message) = futures_util::future::poll_fn(|cx| connection.poll_message(cx)).await {
                 match message {
@@ -201,14 +267,14 @@ impl Connector {
                     Err(_) => {
                         // Losing a driver does not prove remote work stopped. Preserve the same admission fence
                         // for interactive clients and owned telemetry readers, even if a scan records a source gap.
-                        fence.mark_uncertain();
+                        driver_fence.mark_uncertain();
                         break;
                     }
                     _ => {}
                 }
             }
         });
-        Ok(ObservedSession { client, notices })
+        Ok(ObservedSession { client, notices, connection: connection_task, fence })
     }
 }
 

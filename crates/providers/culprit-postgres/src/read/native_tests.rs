@@ -54,9 +54,9 @@ async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
         }
     });
     let routed = Connector::new(&spec).unwrap();
-    let client = routed.connect(crate::connect::COLLECTOR).await.unwrap();
+    let client = routed.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
     let pid: i32 = client.query_one(&crate::rows::tagged("SELECT pg_backend_pid()"), &[]).await.unwrap().get(0);
-    let inspector = connector().connect(crate::connect::COLLECTOR).await.unwrap();
+    let inspector = connector().connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
     let query = tokio::spawn(async move { client.simple_query(&crate::rows::tagged("SELECT pg_sleep(5)")).await });
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -92,14 +92,14 @@ async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
         .await
         .unwrap();
     assert_eq!(routed.source_shutdown(), SourceShutdown::Unconfirmed);
-    let error = routed.connect(crate::connect::COLLECTOR).await.err().unwrap();
+    let error = routed.connect_unsettled_for_test(crate::connect::COLLECTOR).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
 }
 
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn scan_rows_are_bounded_and_drained_before_the_next_source_runs() {
-    let client = connector().connect(crate::connect::COLLECTOR).await.unwrap();
+    let client = connector().connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
     for (sql, reason) in [
         (
             format!("SELECT i FROM pg_catalog.generate_series(1,{}) i", culprit_core::limits::MAX_RESULT_ROWS + 1),
@@ -188,7 +188,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         .string("pid")
         .parse::<i32>()
         .unwrap();
-    let admin = connection.connect(crate::connect::INTERACTIVE).await.unwrap();
+    let admin = connection.connect_unsettled_for_test(crate::connect::INTERACTIVE).await.unwrap();
     let read = tokio::spawn(async move {
         let result = reader.query("SELECT pg_catalog.pg_sleep(30)", 1).await;
         (reader, result)

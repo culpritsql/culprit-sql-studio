@@ -31,7 +31,7 @@ fn unqualified_action_target() -> culprit_core::SessionActionTarget {
 async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() {
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let admin = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     admin.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     let pid = query_one(&admin, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
     let schema = format!("culprit_partitions_{pid}");
@@ -74,7 +74,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
 async fn live_hypothetical_indexes_use_native_plans_without_persistent_indexes_or_heap_measurements() {
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let admin = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     admin.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     let existing=query_one(&admin,"SELECT n.nspname AS schema FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='hypopg'").await.unwrap();
     let pid = query_one(&admin, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
@@ -138,7 +138,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
 
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let active = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let active = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     active.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     let identity = query_one(&active, &format!(
         "SELECT replace(yb_get_local_tserver_uuid()::text,'-','') AS node,pg_backend_pid()::text AS pid,{} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",
@@ -245,7 +245,7 @@ async fn live_index_progress_reports_backfill_rows_without_a_guessed_percentage(
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let limits = culprit_pgwire::SessionLimits { statement_timeout: OBSERVATION_BUDGET, ..INTERACTIVE };
-    let active = provider.connector.connect(limits).await.unwrap();
+    let active = provider.connector.connect_unsettled_for_test(limits).await.unwrap();
     active.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     let identity = query_one(&active, &format!(
         "SELECT replace(yb_get_local_tserver_uuid()::text,'-','') AS node,pg_backend_pid()::text AS pid,{} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",
@@ -374,7 +374,8 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
     let began = culprit_core::format::epoch_seconds(&began.now).unwrap();
     let mut foreign_spec = local_spec();
     foreign_spec.database = Some("yugabyte".into());
-    let foreign = YugabyteProvider::new(&foreign_spec).unwrap().connector.connect(INTERACTIVE).await.unwrap();
+    let foreign =
+        YugabyteProvider::new(&foreign_spec).unwrap().connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     foreign.batch_execute(&tagged("SET work_mem='64kB'; SET temp_file_limit=0")).await.unwrap();
     assert!(foreign.simple_query(fail).await.is_err());
     session.client.batch_execute(&tagged("SET work_mem='64kB'; SET temp_file_limit=0")).await.unwrap();
@@ -511,7 +512,7 @@ async fn invalid_retained_plan_identifiers_are_rejected_before_connecting() {
 async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let admin = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     let statement = "SELECT sum(total),max(id) FROM public.orders WHERE id=42 /* native_plan_history_test */";
     // Synthetic application reads intentionally carry no collector tag, so the native engine records both plans.
     admin.simple_query(statement).await.unwrap();
@@ -831,7 +832,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert!(context.server.missing.iter().all(|missing| missing.capability != culprit_core::Capability::IndexUsage));
     assert!(context.indexes.iter().all(|index| index.reads.is_some() && index.counters_since.is_none()));
 
-    let client = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     let (bounded, truncated) =
         culprit_pgwire::query_bounded(&client, "SELECT n::text FROM generate_series(1,20) n", 3).await.unwrap();
     assert_eq!(bounded.len(), 3);
@@ -866,7 +867,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert!(query_one(&client, "SELECT 1 AS monitor_still_alive").await.unwrap().is_some());
     client.batch_execute(&tagged("SET application_name='culprit_native_session_test'")).await.unwrap();
     assert!(query_one(&client, "SELECT 1 AS still_alive").await.unwrap().is_some());
-    let active = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let active = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     active.batch_execute(&tagged("SET application_name='culprit_native_progress_test'")).await.unwrap();
     let pid = query_one(&active, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
     let sleeper = tokio::spawn(async move { active.batch_execute(&tagged("SELECT pg_sleep(15)")).await });
@@ -917,7 +918,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
 async fn live_limited_login_aggregates_its_own_visible_role_without_hidden_query_groups() {
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let admin = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     admin.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     let pid = query_one(&admin, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
     let role = format!("culprit_native_scope_{pid}");
@@ -931,7 +932,7 @@ async fn live_limited_login_aggregates_its_own_visible_role_without_hidden_query
         spec.user = Some(role.clone());
         let restricted = YugabyteProvider::new(&spec)?;
         // Synthetic application activity; intentionally recorded without the collector tag.
-        let client = restricted.connector.connect(INTERACTIVE).await?;
+        let client = restricted.connector.connect_unsettled_for_test(INTERACTIVE).await?;
         client
             .simple_query("SELECT count(*) FROM public.orders WHERE customer_id=42 /* ysql_scope_test */")
             .await
@@ -958,7 +959,7 @@ async fn live_limited_login_aggregates_its_own_visible_role_without_hidden_query
 async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let holder = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let holder = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     for sql in [
         "SET application_name='culprit_native_lock_holder'",
         "BEGIN READ WRITE",
@@ -966,7 +967,7 @@ async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
     ] {
         holder.batch_execute(&tagged(sql)).await.unwrap();
     }
-    let waiter = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let waiter = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     for sql in ["SET application_name='culprit_native_lock_waiter'", "BEGIN READ WRITE"] {
         waiter.batch_execute(&tagged(sql)).await.unwrap();
     }
@@ -1009,7 +1010,7 @@ async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
 async fn live_relocated_statement_extension_keeps_native_statistics_and_planning() {
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let admin = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     let before = crate::probe::read(&admin).await.unwrap().statement_schema.unwrap();
     let pid = query_one(&admin, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
     let schema = format!("culprit_native_stats_{pid}");
@@ -1042,7 +1043,7 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
 async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() {
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
-    let admin = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     admin.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     let pid = query_one(&admin, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
     let schema = format!("culprit_native_constraints_{pid}");

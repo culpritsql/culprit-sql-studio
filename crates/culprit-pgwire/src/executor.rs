@@ -6,7 +6,7 @@ use culprit_core::{ConnectionSpec, Engine, Environment, Error, ExplainMode, Plan
 use tokio_postgres::{Client, types::Type};
 
 use crate::{
-    connect::{Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
+    connect::{Connector, EXECUTION, INTERACTIVE, SessionLimits, SettledClient, map_error, sql_state},
     generic,
     helpers::leading_keyword,
     results,
@@ -36,15 +36,20 @@ impl SqlExecutor {
 
     pub async fn read_with_limits(&self, sql: &str, limit: usize, limits: SessionLimits) -> Result<ResultSet> {
         let statement = single_statement(sql)?;
-        let client = self.connector.connect(limits).await?;
-        let started = Instant::now();
-        client.batch_execute(&tagged("BEGIN READ ONLY")).await.map_err(map_error)?;
-        let result = run_in_transaction(&client, statement, limit, true).await;
-        let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
-        let mut result = result?;
-        rollback.map_err(map_error)?;
-        result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        Ok(result)
+        let session = self.connector.connect_settled(limits).await?;
+        let outcome = async {
+            let client = session.client();
+            let started = Instant::now();
+            client.batch_execute(&tagged("BEGIN READ ONLY")).await.map_err(map_error)?;
+            let result = run_in_transaction(client, statement, limit, true).await;
+            let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
+            let mut result = result?;
+            rollback.map_err(map_error)?;
+            result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            Ok(result)
+        }
+        .await;
+        session.finish(outcome).await
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
@@ -62,70 +67,88 @@ impl SqlExecutor {
 
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = single_statement(sql)?;
-        let client = self.connector.connect(EXECUTION).await?;
-        let started = Instant::now();
-        client.batch_execute(&tagged("SET default_transaction_read_only = off")).await.map_err(map_error)?;
-        let mut result = run_in_transaction(&client, statement, limit, false).await?;
-        result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        result.messages.push(t!("provider.postgres.result.committed"));
-        Ok(result)
+        let session = self.connector.connect_settled(EXECUTION).await?;
+        let outcome = async {
+            let client = session.client();
+            let started = Instant::now();
+            client.batch_execute(&tagged("SET default_transaction_read_only = off")).await.map_err(map_error)?;
+            let mut result = run_in_transaction(client, statement, limit, false).await?;
+            result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            result.messages.push(t!("provider.postgres.result.committed"));
+            Ok(result)
+        }
+        .await;
+        session.finish(outcome).await
     }
 
     /// Explain or measure `sql` using the caller's `analyze_option` (`"BUFFERS"` or `"DIST"`),
-    /// returning `(Plan, Option<Client>)` so a heap-backed caller can enrich estimated plans on the same client.
+    /// returning `(Plan, Option<SettledClient>)` so a heap-backed caller can enrich estimated plans on the same settled session.
     pub async fn explain_with_option(
         &self,
         sql: &str,
         mode: ExplainMode,
         analyze_option: &'static str,
-    ) -> Result<(Plan, Option<Client>)> {
+    ) -> Result<(Plan, Option<SettledClient>)> {
         let statement = single_statement(sql)?;
         match mode {
             ExplainMode::Estimated => {
-                let client = self.connector.connect(INTERACTIVE).await?;
-                let parameters = parameter_count(&client, statement).await?;
-                let elevated = trust::elevated(&client).await?;
-                let plan = if parameters == 0 {
-                    trust::begin(&mut &client, elevated).await?;
-                    let explained = explain_text(
-                        &client,
-                        &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
-                        PlanKind::Estimated,
-                        statement,
-                    )
-                    .await;
-                    trust::end(&mut &client).await;
-                    explained?
-                } else {
-                    let json =
-                        generic::plan_json(&mut &client, statement, server_version(&client).await?, elevated).await?;
-                    culprit_plans::postgres::parse(&json, PlanKind::Generic, Some(statement))?
-                };
-                Ok((plan, Some(client)))
-            }
-            ExplainMode::Analyze => {
-                let client = self.connector.connect(EXECUTION).await?;
-                let begin = if self.environment.is_production() { "BEGIN READ ONLY" } else { "BEGIN READ WRITE" };
-                client.batch_execute(&tagged(begin)).await.map_err(map_error)?;
-                let result = async {
-                    if parameter_count(&client, statement).await? > 0 {
-                        return Err(Error::invalid(t!("provider.postgres.error.analyze_parameters")));
+                let session = self.connector.connect_settled(INTERACTIVE).await?;
+                let outcome = async {
+                    let client = session.client();
+                    let parameters = parameter_count(client, statement).await?;
+                    let elevated = trust::elevated(client).await?;
+                    if parameters == 0 {
+                        trust::begin(&mut &*client, elevated).await?;
+                        let explained = explain_text(
+                            client,
+                            &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
+                            PlanKind::Estimated,
+                            statement,
+                        )
+                        .await;
+                        trust::end(&mut &*client).await;
+                        explained
+                    } else {
+                        let json =
+                            generic::plan_json(&mut &*client, statement, server_version(client).await?, elevated)
+                                .await?;
+                        culprit_plans::postgres::parse(&json, PlanKind::Generic, Some(statement))
                     }
-                    explain_text(
-                        &client,
-                        &format!("EXPLAIN (ANALYZE, {analyze_option}, VERBOSE, FORMAT JSON) {statement}"),
-                        PlanKind::Actual,
-                        statement,
-                    )
-                    .await
                 }
                 .await;
-                let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
-                let mut plan = result?;
-                rollback.map_err(map_error)?;
-                plan.facts_mut().execution_protection =
-                    Some(culprit_core::plan_facts::ExecutionProtection::RolledBackTransaction);
-                Ok((plan, None))
+                match outcome {
+                    Ok(plan) => Ok((plan, Some(session))),
+                    Err(err) => Err(session.finish::<Plan>(Err(err)).await.unwrap_err()),
+                }
+            }
+            ExplainMode::Analyze => {
+                let session = self.connector.connect_settled(EXECUTION).await?;
+                let outcome = async {
+                    let client = session.client();
+                    let begin = if self.environment.is_production() { "BEGIN READ ONLY" } else { "BEGIN READ WRITE" };
+                    client.batch_execute(&tagged(begin)).await.map_err(map_error)?;
+                    let result = async {
+                        if parameter_count(client, statement).await? > 0 {
+                            return Err(Error::invalid(t!("provider.postgres.error.analyze_parameters")));
+                        }
+                        explain_text(
+                            client,
+                            &format!("EXPLAIN (ANALYZE, {analyze_option}, VERBOSE, FORMAT JSON) {statement}"),
+                            PlanKind::Actual,
+                            statement,
+                        )
+                        .await
+                    }
+                    .await;
+                    let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
+                    let mut plan = result?;
+                    rollback.map_err(map_error)?;
+                    plan.facts_mut().execution_protection =
+                        Some(culprit_core::plan_facts::ExecutionProtection::RolledBackTransaction);
+                    Ok((plan, None))
+                }
+                .await;
+                session.finish(outcome).await
             }
         }
     }

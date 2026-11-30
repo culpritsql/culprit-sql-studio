@@ -13,7 +13,9 @@ pub mod rows;
 pub mod settings;
 pub mod trust;
 
-pub use connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, ObservedSession, SessionLimits, map_error, sql_state};
+pub use connect::{
+    COLLECTOR, Connector, EXECUTION, INTERACTIVE, ObservedSession, SessionLimits, SettledClient, map_error, sql_state,
+};
 pub use executor::SqlExecutor;
 pub use read::{
     ApplicationReadScope, NativeRead, NativeReadFailure, NativeResult, QueryRead, ReadSession, query as read_query,

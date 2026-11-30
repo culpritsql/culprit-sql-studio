@@ -190,9 +190,9 @@ async fn operational_sources_keep_sampling_and_retained_history_distinct_and_hea
 async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_sql_reads() {
     use culprit_pgwire::{INTERACTIVE, tagged};
     let provider = crate::YugabyteProvider::new(&spec()).unwrap();
-    let owner = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let owner = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     owner.batch_execute(&tagged("SET application_name='culprit_telemetry_owner'; BEGIN READ WRITE; UPDATE public.orders SET total=total WHERE id=42")).await.unwrap();
-    let waiter = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let waiter = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     waiter.batch_execute(&tagged("SET application_name='culprit_telemetry_waiter'; BEGIN READ WRITE")).await.unwrap();
     let wait = tokio::spawn(async move {
         let result = waiter.batch_execute(&tagged("UPDATE public.orders SET total=total WHERE id=42")).await;
@@ -250,7 +250,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
 async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_never_touch_the_unsafe_view() {
     use culprit_pgwire::INTERACTIVE;
     let provider = crate::YugabyteProvider::new(&spec()).unwrap();
-    let client = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     client
         .simple_query("SELECT sum(total),max(id),count(*) FROM public.orders WHERE id=42 /* retained_export_fixture */")
         .await

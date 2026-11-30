@@ -160,9 +160,11 @@ impl Provider for PostgresProvider {
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let (mut plan, client) = self.executor.explain_with_option(sql, mode, "BUFFERS").await?;
-        if let Some(client) = client {
-            tables::fill(&mut &client, &mut plan).await;
+        let (mut plan, session) = self.executor.explain_with_option(sql, mode, "BUFFERS").await?;
+        if let Some(session) = session {
+            let client = session.client();
+            tables::fill(&mut &*client, &mut plan).await;
+            return session.finish(Ok(plan)).await;
         }
         Ok(plan)
     }
@@ -179,8 +181,9 @@ impl Provider for PostgresProvider {
     }
 
     async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
-        let client = self.connector.connect(INTERACTIVE).await?;
-        deadlocks::lock_waits(&client).await
+        let session = self.connector.connect_settled(INTERACTIVE).await?;
+        let outcome = deadlocks::lock_waits(session.client()).await;
+        session.finish(outcome).await
     }
 
     async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
@@ -198,8 +201,10 @@ impl Provider for PostgresProvider {
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
-        let client = self.connector.connect(INTERACTIVE).await?;
-        crate::pressure::sample(&mut &client, seconds).await
+        let session = self.connector.connect_settled(INTERACTIVE).await?;
+        let client = session.client();
+        let outcome = crate::pressure::sample(&mut &*client, seconds).await;
+        session.finish(outcome).await
     }
 
     async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
@@ -208,10 +213,15 @@ impl Provider for PostgresProvider {
     }
 
     async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        let client = self.connector.connect(INTERACTIVE).await?;
-        let mut plan = self.executor.hypothetical_on_client(&client, sql, indexes).await?;
-        tables::fill(&mut &client, &mut plan).await;
-        Ok(plan)
+        let session = self.connector.connect_settled(INTERACTIVE).await?;
+        let outcome = async {
+            let client = session.client();
+            let mut plan = self.executor.hypothetical_on_client(client, sql, indexes).await?;
+            tables::fill(&mut &*client, &mut plan).await;
+            Ok(plan)
+        }
+        .await;
+        session.finish(outcome).await
     }
 
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
@@ -221,15 +231,20 @@ impl Provider for PostgresProvider {
             && let Some(statement) = progress.statement.clone()
         {
             let own_or_plain = async {
-                let client = self.connector.connect(INTERACTIVE).await?;
-                if !trust::elevated(&client).await? {
-                    return Ok(true);
+                let conn = self.connector.connect_settled(INTERACTIVE).await?;
+                let outcome = async {
+                    let client = conn.client();
+                    if !trust::elevated(client).await? {
+                        return Ok(true);
+                    }
+                    let pid: i32 = session
+                        .trim()
+                        .parse()
+                        .map_err(|_| Error::invalid(t!("provider.postgres.error.session_not_pid")))?;
+                    trust::session_is_own(client, pid).await
                 }
-                let pid: i32 = session
-                    .trim()
-                    .parse()
-                    .map_err(|_| Error::invalid(t!("provider.postgres.error.session_not_pid")))?;
-                trust::session_is_own(&client, pid).await
+                .await;
+                conn.finish(outcome).await
             };
             let planned = match own_or_plain.await {
                 Ok(true) => self.explain(&statement, ExplainMode::Estimated).await,

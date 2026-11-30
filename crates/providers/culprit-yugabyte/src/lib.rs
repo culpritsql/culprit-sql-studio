@@ -80,26 +80,34 @@ impl YugabyteProvider {
     }
 
     pub(crate) async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let (plan, _) = self.execution.explain_with_option(sql, mode, "DIST").await?;
-        Ok(plan)
+        let (plan, session) = self.execution.explain_with_option(sql, mode, "DIST").await?;
+        match session {
+            Some(session) => session.finish(Ok(plan)).await,
+            None => Ok(plan),
+        }
     }
 
     pub(crate) async fn hypothetical_ysql(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        let client = self.connector.connect(INTERACTIVE).await?;
-        if query_one(
-            &client,
-            "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()",
-        )
-        .await?
-        .is_none_or(|row| row.text("backend_type").as_deref() != Some("client backend"))
-        {
-            return Err(Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                t!("provider.yugabyte.error.pooled_virtual_indexes"),
+        let session = self.connector.connect_settled(INTERACTIVE).await?;
+        let outcome = async {
+            let client = session.client();
+            if query_one(
+                client,
+                "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()",
             )
-            .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
+            .await?
+            .is_none_or(|row| row.text("backend_type").as_deref() != Some("client backend"))
+            {
+                return Err(Error::new(
+                    culprit_core::ErrorCode::Unsupported,
+                    t!("provider.yugabyte.error.pooled_virtual_indexes"),
+                )
+                .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
+            }
+            self.execution.hypothetical_on_client(client, sql, indexes).await
         }
-        self.execution.hypothetical_on_client(&client, sql, indexes).await
+        .await;
+        session.finish(outcome).await
     }
 
     #[cfg(test)]

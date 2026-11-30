@@ -130,7 +130,7 @@ async fn retry_failure(spec: &culprit_core::ConnectionSpec, failure: FixtureFail
     use crate::connect::{Connector, INTERACTIVE};
     use crate::native_test_support::{actor::Actor, owner};
     let connector = Connector::new(spec).unwrap();
-    let client = connector.connect(INTERACTIVE).await.unwrap();
+    let client = connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     let cancellation = CollectionCancellation::default();
     let mut subscriber_control = Actor::open(
         &connector,
