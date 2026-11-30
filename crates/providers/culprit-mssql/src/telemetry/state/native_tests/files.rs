@@ -112,7 +112,7 @@ async fn capture_native_file_census() {
         captured.reference(position).unwrap().validate_canonical_record(source, &record.record).unwrap();
         let TelemetryRecord::Operational(row) = &record.record else { panic!("native original file row") };
         assert!(admitted.contains(&row.source.as_str()));
-        if let OperationalFact::FileIo(file) = &row.fact {
+        if let culprit_core::ObservationBody::FileIo(file) = &row.body {
             assert_eq!(file.native_database_id, expected.database_id);
             assert_eq!(file.scope, culprit_core::FileScope::Database);
             assert_eq!(file.database.as_deref(), Some(fixture.database.as_str()));

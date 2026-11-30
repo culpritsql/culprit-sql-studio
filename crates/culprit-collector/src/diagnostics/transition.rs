@@ -97,8 +97,13 @@ async fn update_analysis(
             return Err(DeliveryProblem::Integrity.error());
         }
         let (source, native) = outbox.diagnostic_evidence(page).await?;
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-            &native.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(point),
+                )),
+            ..
+        }) = &native.record
         else {
             return Err(DeliveryProblem::Integrity.error());
         };

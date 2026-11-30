@@ -68,11 +68,13 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
     let focus = fixture.intent.focus.activity_participant().unwrap();
     let at = "2020-01-01T12:00:01Z";
     let waiter = CompilerWaiterObservation { observed_at: at.into(), request: focus.original.clone() };
-    let mut records = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
-        key: waiter.key().unwrap(),
-        fact: OperationalFact::CompilerWaiter(Box::new(waiter)),
-    })];
+    let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        culprit_core::source_id::COMPILATION_GATEWAYS,
+        waiter.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
+        )),
+    ))];
     let mut gateways = Vec::new();
     for (pool, gate, active, waiting, threshold) in
         [("2", "Big Gateway", 1, 3, "-1"), ("3", "Small Gateway", 2, 0, "9007199254740993")]
@@ -112,7 +114,8 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
             ]
             .into(),
         };
-        let row = OperationalObservation::from_counters(culprit_core::source_id::COMPILATION_GATEWAYS, native).unwrap();
+        let row =
+            culprit_core::Observation::from_counters(culprit_core::source_id::COMPILATION_GATEWAYS, native).unwrap();
         assert!(CompilerGatewayFacts::from_observation(&row).is_ok());
         records.push(TelemetryRecord::Operational(row));
         gateways.push(identity);
@@ -122,7 +125,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         partition: focus.partition.clone(),
         source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedCompilationAdmission {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 observed_from: at.into(),
@@ -133,14 +136,18 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
                     records.len() as u32,
                 )],
             },
-            result: Box::new(ActivityCompilationAdmissionFocusResult {
-                focus: focus.clone(),
-                observed_from: at.into(),
-                observed_until: at.into(),
-                source: FocusSourceState::Matched,
-                membership: CompilationAdmissionMembership::Observed,
-                gateways,
-            }),
+            scope: culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result: Box::new(ActivityCompilationAdmissionFocusResult {
+                        focus: focus.clone(),
+                        observed_from: at.into(),
+                        observed_until: at.into(),
+                        source: FocusSourceState::Matched,
+                        membership: CompilationAdmissionMembership::Observed,
+                        gateways,
+                    }),
+                },
+            ),
         },
     };
     assert!(source.matches_request(&CollectionRequest {

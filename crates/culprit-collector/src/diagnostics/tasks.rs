@@ -51,7 +51,15 @@ pub(super) fn analyze(
     original: &DiagnosticInput,
     analyzed_at: &str,
 ) -> Result<DiagnosticUpdate> {
-    let SourceObservation::PageWaitTargets { original_activity: Some(activity), .. } = &input.source.observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(activity),
+                ..
+            }),
+        ..
+    } = &input.source.observation
+    else {
         return Err(CollectionStop::InvalidPage.error());
     };
     if original.parent != *activity {
@@ -69,8 +77,13 @@ pub(super) fn analyze(
         return Err(DeliveryProblem::Capacity.error());
     }
     for row in &input.rows {
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-            &row.row.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(point),
+                )),
+            ..
+        }) = &row.row.record
         else {
             return Err(DeliveryProblem::Integrity.error());
         };
@@ -94,7 +107,7 @@ pub(super) fn analyze(
             let before = trigger.clone();
             trigger.analysis = if input.rows.iter().any(|row| {
                 matches!(&row.row.record,
-                TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. })
+                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWait(page))), .. })
                     if page.task_wait.is_some())
             }) {
                 DiagnosticAnalysisStatus::Partial

@@ -3,11 +3,28 @@ use super::*;
 #[test]
 fn page_population_context_retains_its_role_and_only_an_opaque_original_activity_association() {
     let fixture = test_support::page_task_holder_fixture(test_support::PageTaskHolderCase::QualifiedBoth);
-    let SourceObservation::PageTaskHolders { focus, .. } = &fixture.source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+        ..
+    } = &fixture.source.observation
+    else {
+        panic!()
+    };
     let parent = focus.participant.parent.capture_ref();
     let mut source = fixture.page_source;
     for original in [None, Some(parent.clone())] {
-        let SourceObservation::PageWaitTargets { original_activity, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    original_activity,
+                    ..
+                }),
+            ..
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         *original_activity = original.clone();
         let public = observation(&source.observation).unwrap();
         assert_eq!(public["kind"], "page-wait-targets-context");

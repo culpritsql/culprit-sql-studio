@@ -278,7 +278,7 @@ impl SessionWork {
         }
     }
     pub(crate) fn snapshot(&self) -> Option<Box<NativeSessionReadWork>> {
-        self.work.as_ref().map(|work| Box::new(NativeSessionReadWork::MssqlSession(Box::new(work.clone()))))
+        self.work.as_ref().map(|work| Box::new(culprit_core::telemetry::NativeSessionReadWork::mssql(work.clone())))
     }
 }
 

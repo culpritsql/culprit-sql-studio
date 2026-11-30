@@ -24,7 +24,7 @@ pub fn from_read(read: &CapturedOperationalRead) -> Result<TableFullTextReport> 
 fn explain(
     description: &CollectionDescription,
     coverage: &StateSourceCoverage,
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     read_complete: bool,
 ) -> Result<TableFullTextReport> {
     let source = read_outcome(coverage, observations.len(), read_complete)?;

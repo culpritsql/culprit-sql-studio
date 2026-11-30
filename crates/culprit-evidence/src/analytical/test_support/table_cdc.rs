@@ -22,7 +22,9 @@ pub fn table_cdc_evidence(case: TableCdcCase) -> (CollectionDescription, Vec<Tel
     let (source, mut records) = table_full_text_evidence(source_case);
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTable(table),
+        )) = &mut row.body
         else {
             unreachable!()
         };

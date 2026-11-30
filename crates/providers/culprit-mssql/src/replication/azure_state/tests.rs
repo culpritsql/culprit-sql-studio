@@ -86,7 +86,12 @@ async fn original_local_rows_preserve_null_group_ids_and_exact_progress_without_
     let Part::Observed { facts, complete, .. } = part else { panic!() };
     assert_eq!(facts.len(), 1);
     assert!(!complete);
-    let ReplicationFact::AzureReplicaState(point) = &facts[0] else { panic!() };
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::AzureReplicaState(point),
+    )) = &facts[0]
+    else {
+        panic!()
+    };
     assert!(point.group_id.is_none() && point.group_database_id.is_none());
     assert_eq!(point.progress.log_send_queue_kb.as_deref(), Some("9007199254740993"));
     assert_eq!(point.progress.redo_queue_kb.as_deref(), Some("0"));

@@ -30,32 +30,34 @@ impl Topology {
             (self.numa_nodes > 0).then_some(self.numa_nodes as f64),
         )
     }
-    pub fn observations(&self) -> Result<Vec<OperationalObservation>> {
+    pub fn observations(&self) -> Result<Vec<culprit_core::Observation>> {
         let mut rows = [
             ("host-logical-processors", "sys.dm_os_sys_info", "cpu_count", self.host_processors),
             ("visible-online-user-schedulers", "sys.dm_os_schedulers", "online_schedulers", self.online_schedulers),
             ("visible-online-numa-nodes", "sys.dm_os_schedulers", "numa_nodes", self.numa_nodes),
         ]
         .into_iter()
-        .map(|(key, object, name, value)| OperationalObservation {
-            source: crate::sources::PROCESSOR_TOPOLOGY.name.into(),
-            key: key.into(),
-            fact: OperationalFact::Counter(NativeCounterSample::gauge(
+        .map(|(key, object, name, value)| {
+            culprit_core::Observation::sample(
+                crate::sources::PROCESSOR_TOPOLOGY.name,
                 key,
-                value,
-                CounterUnit::Count,
-                MeasurementScope::Server,
-                object,
-                name,
-            )),
+                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
+                    key,
+                    value,
+                    CounterUnit::Count,
+                    MeasurementScope::Server,
+                    object,
+                    name,
+                )),
+            )
         })
         .collect::<Vec<_>>();
         if let Some(sample) = &self.cpu {
-            rows.push(OperationalObservation {
-                source: crate::sources::PROCESSOR_TOPOLOGY.name.into(),
-                key: sample.key()?,
-                fact: OperationalFact::CounterSet(Box::new(sample.clone())),
-            });
+            rows.push(culprit_core::Observation::sample(
+                crate::sources::PROCESSOR_TOPOLOGY.name,
+                sample.key()?,
+                culprit_core::ObservationBody::CounterSet(Box::new(sample.clone())),
+            ));
         }
         Ok(rows)
     }

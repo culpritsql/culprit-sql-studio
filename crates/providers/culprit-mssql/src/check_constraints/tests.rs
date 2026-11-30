@@ -29,7 +29,9 @@ fn native_flags_and_literal_versions_survive_redaction_without_turning_unknown_b
     assert!(native.disabled && !native.trusted && !native.not_for_replication);
     let first = ObjectDefinitionRecord::new(
         crate::sources::CHECK_CONSTRAINTS.name.into(),
-        ObjectDefinitionFact::MssqlCheckConstraint(Box::new(native)),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(native)),
+        )),
     )
     .unwrap();
     let DefinitionPayload::Available { text, .. } = first.fact.definition_payloads().next().unwrap().payload else {
@@ -39,7 +41,11 @@ fn native_flags_and_literal_versions_survive_redaction_without_turning_unknown_b
     let changed = replace(&row(), &[("definition_value", Val::Text("([amount]>=(43))".into()))]);
     let second = ObjectDefinitionRecord::new(
         crate::sources::CHECK_CONSTRAINTS.name.into(),
-        ObjectDefinitionFact::MssqlCheckConstraint(Box::new(decode(&changed, MAX_CATALOG_EXPRESSION_BYTES).unwrap())),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(
+                decode(&changed, MAX_CATALOG_EXPRESSION_BYTES).unwrap(),
+            )),
+        )),
     )
     .unwrap();
     assert_eq!(first.key, second.key);

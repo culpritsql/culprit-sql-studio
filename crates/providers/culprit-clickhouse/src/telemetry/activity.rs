@@ -227,11 +227,11 @@ impl Frame {
                         interval: self.clocks.processes,
                     },
                 };
-                records.push(TelemetryRecord::Operational(OperationalObservation {
-                    source: SOURCE.into(),
-                    key: point.key()?,
-                    fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-                }));
+                records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    SOURCE,
+                    point.key()?,
+                    culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
+                )));
             }
         }
         let count = records.len() as u32;

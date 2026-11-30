@@ -15,8 +15,8 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
         source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(
-            culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(Box::new(
+        observation: SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(Box::new(
                 MssqlManagedInstanceResourceHistory {
                     from: "2020-01-01T06:00:00Z".into(),
                     until: "2020-01-01T06:01:00Z".into(),
@@ -50,7 +50,7 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
                     },
                 },
             )),
-        ),
+        )),
     };
     let row = TelemetryRecord::ResourceSample(ResourceMeasurement {
         at: "2020-01-01T06:00:15.000000000Z".into(),
@@ -112,8 +112,8 @@ pub fn managed_instance_resource_case(
     case: ManagedInstanceResourceCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = managed_instance_resource_evidence();
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
-        history,
+    let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
     )) = &mut source.observation
     else {
         panic!()

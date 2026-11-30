@@ -127,7 +127,7 @@ pub(super) fn reader_budget() -> CollectionBudget {
 }
 
 pub(super) fn has_statement(xml: &str, hash: &str) -> bool {
-    culprit_core::xml::read(xml, |document| {
+    culprit_plans::xml::read(xml, |document| {
         document.is_ok_and(|document| {
             document.descendants().any(|node| {
                 node.is_element()
@@ -180,7 +180,7 @@ fn assert_native_evidence(case: Probe, plan: &Plan) {
     assert_eq!(access.actual_total, Some(LARGE_INPUT as f64));
     assert!(input.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
     assert_eq!(input.facts().serial_execution_count.as_deref(), Some("1"));
-    let insights = culprit_core::insights::insights(plan);
+    let insights = culprit_plans::insights::insights(plan);
     if case.is_healthy() {
         assert_eq!(
             access.estimated_per_execution,

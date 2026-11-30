@@ -73,11 +73,13 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
             usage: MssqlIndexUsage::NotCollected,
         };
         assert!(index.is_valid());
-        let record = TelemetryRecord::Operational(OperationalObservation {
-            source: culprit_core::source_id::INDEXES.into(),
-            key: index.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(index))),
-        });
+        let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            culprit_core::source_id::INDEXES,
+            index.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
+            )),
+        ));
         let source = CollectionDescription {
             partition: SourcePartition::Target,
             target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None).into(),

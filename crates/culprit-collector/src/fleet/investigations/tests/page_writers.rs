@@ -17,7 +17,12 @@ pub(in crate::fleet::investigations) fn mapped_frame(focus: &ActivityWaitFocus) 
     let mut source = fixture.page_source;
     let mut records = fixture.page_rows;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::PageWait(page) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(page),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     move_page(page, focus, 1);
     row.key = page.key().unwrap();
     let mut snapshot = source.observation.snapshot().unwrap().clone();
@@ -25,15 +30,17 @@ pub(in crate::fleet::investigations) fn mapped_frame(focus: &ActivityWaitFocus) 
     snapshot.observed_until = page.observed_until.clone();
     source.target = focus.participant.target.clone();
     source.partition = focus.participant.partition.clone();
-    source.observation = SourceObservation::FocusedPageWait {
+    source.observation = SourceObservation::EngineSnapshot {
         snapshot,
-        result: Box::new(ActivityWaitFocusResult {
-            focus: focus.clone(),
-            observed_from: page.observed_from.clone(),
-            observed_until: page.observed_until.clone(),
-            source: FocusSourceState::Matched,
-            request: PageWaitRequestState::SameStatement,
-            wait: PageWaitRelation::OriginalObserved,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            result: Box::new(ActivityWaitFocusResult {
+                focus: focus.clone(),
+                observed_from: page.observed_from.clone(),
+                observed_until: page.observed_until.clone(),
+                source: FocusSourceState::Matched,
+                request: PageWaitRequestState::SameStatement,
+                wait: PageWaitRelation::OriginalObserved,
+            }),
         }),
     };
     Frame { source, records }
@@ -44,7 +51,12 @@ pub(in crate::fleet::investigations) fn focused_frame(focus: &PageWaitWriterFocu
     let mut source = fixture.source;
     let mut records = fixture.records;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::PageWaitWriters(point) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWaitWriters(point),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     let native = point.candidates.clone();
     point.focus_key = focus.key().unwrap();
     let page = point.page.as_mut().unwrap();
@@ -95,7 +107,14 @@ pub(in crate::fleet::investigations) fn focused_frame(focus: &PageWaitWriterFocu
             candidate
         })
         .collect();
-    let SourceObservation::PageWaitWriters { snapshot, focus: declared, database_writable } = &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus: declared,
+                database_writable,
+            }),
+    } = &mut source.observation
     else {
         panic!()
     };

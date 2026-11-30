@@ -69,10 +69,10 @@ pub(super) async fn take(
 impl Original {
     pub(super) fn require_root_rows(&self, rows: u32) -> Result<()> {
         let source = self.manifest.description.as_ref().ok_or_else(native::invalid)?;
-        let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::MysqlEvents {
+        let SourceObservation::EngineSnapshot {
             snapshot,
-            metadata,
-        }) = &source.observation
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { metadata }),
+        } = &source.observation
         else {
             return Err(native::invalid());
         };

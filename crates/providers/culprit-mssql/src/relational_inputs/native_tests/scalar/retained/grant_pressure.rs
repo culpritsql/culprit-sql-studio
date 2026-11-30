@@ -59,8 +59,8 @@ pub(crate) async fn prove(fixture: &mut Fixture) -> culprit_core::Result<()> {
             "original_waiter":episode.original_waiter,
             "original_holder":episode.holder,
             "original_memory_report":report,
-            "original_plan":culprit_core::redact::redact_plan(&episode.original.plan),
-            "counterpart_plan":culprit_core::redact::redact_plan(&episode.counterpart.plan),
+            "original_plan":culprit_plans::redact_plan(&episode.original.plan),
+            "counterpart_plan":culprit_plans::redact_plan(&episode.counterpart.plan),
             "same_complete_runtime_input_tuple":true,
             "same_cached_statement_incarnation":true,
             "same_result_and_own_access_work":true,
@@ -225,8 +225,8 @@ fn capture_episode<'a>(
                 "phase":"both-original-responses-complete-before-comparison",
                 "retained_manifest":retained.capture.manifest,
                 "original_retained_records":retained.capture.records,
-                "original_plan":culprit_core::redact::redact_plan(&original.plan),
-                "counterpart_plan":culprit_core::redact::redact_plan(&counterpart.plan),
+                "original_plan":culprit_plans::redact_plan(&original.plan),
+                "counterpart_plan":culprit_plans::redact_plan(&counterpart.plan),
                 "original_controller_window_ms":original_controller_window.as_secs_f64()*1000.0,
                 "original_sampled_wait_ms":observed_waiter.1.wait_ms,
                 "controller_window_includes_metadata_and_is_only_an_elapsed_upper_bound":true,
@@ -427,8 +427,8 @@ fn grants(captured: &Captured) -> Vec<&ExecutionGrantObservation> {
         .records
         .iter()
         .map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(grant),
                 ..
             }) = &row.record
             else {
@@ -582,7 +582,7 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
     );
     // The native admission-delay comparison is separate from total elapsed time or an exclusive cause.
     for plan in [&original.plan, &counterpart.plan] {
-        let insights = culprit_core::insights::insights(plan);
+        let insights = culprit_plans::insights::insights(plan);
         let contexts = insights.iter().filter(|insight| insight.rule == "parameter-context").collect::<Vec<_>>();
         let [insight] = contexts.as_slice() else { panic!("one real native parameter-context explanation") };
         assert_eq!(insight.severity, Severity::Low);

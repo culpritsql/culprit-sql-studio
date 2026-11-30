@@ -74,7 +74,7 @@ async fn observe_owned_holder(fixture: &mut Fixture) -> Result<NativeHolderEvide
         query_count += pages.manifest.source_queries;
         require_readable_capture(&pages)?;
         if !matches!(&pages.source()?.observation,
-            SourceObservation::PageWaitTargets { original_activity: Some(parent), .. } if *parent == activity)
+            SourceObservation::EngineSnapshot { scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(parent), .. }), .. } if *parent == activity)
         {
             return Err(invalid("native task capture lost its exact original Activity parent"));
         }
@@ -248,7 +248,10 @@ async fn inspect_holder(
     let TelemetryRecord::Operational(row) = &row.record else {
         return Err(invalid("native holder capture changed stream"));
     };
-    let OperationalFact::PageTaskHolders(current) = &row.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageTaskHolders(current),
+    )) = &row.body
+    else {
         return Err(invalid("native holder capture changed fact"));
     };
     if !focus.accepts_observation(&context, current) {
@@ -306,7 +309,10 @@ fn captured_page(capture: &Captured, ordinal: usize) -> Result<&PageWaitObservat
     let TelemetryRecord::Operational(raw) = &raw.record else {
         return Err(invalid("native task capture changed stream"));
     };
-    let OperationalFact::PageWait(page) = &raw.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(page),
+    )) = &raw.body
+    else {
         return Err(invalid("native task capture changed fact"));
     };
     Ok(page)

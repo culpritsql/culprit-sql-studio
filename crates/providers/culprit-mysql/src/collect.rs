@@ -198,7 +198,7 @@ pub async fn snapshot(
     if ordinary_shutdown == culprit_core::telemetry::SourceShutdown::Quiescent {
         let (native_failures, coverage) =
             crate::native_failures::collect(connector.clone(), options.collect_native_failures, &probe).await;
-        snapshot.set_native_failures(native_failures);
+        culprit_core::facts::mysql::set_error_log(&mut snapshot, native_failures);
         coverage.append_to(&mut snapshot);
         if options.collect_native_failures {
             crate::jobs::collect(connector.clone(), &mut snapshot).await;

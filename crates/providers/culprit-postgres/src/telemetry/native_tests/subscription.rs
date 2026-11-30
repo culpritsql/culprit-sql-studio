@@ -88,7 +88,7 @@ fn subscription<'a>(captured: &'a Captured, name: &str) -> &'a NativeCounterSet 
         .iter()
         .find_map(|row| {
             let TelemetryRecord::Operational(point) = &row.record else { return None };
-            let OperationalFact::CounterSet(set) = &point.fact else { return None };
+            let culprit_core::ObservationBody::CounterSet(set) = &point.body else { return None };
             (point.source == "pg_stat_subscription_stats"
                 && set.properties.get("subname").map(String::as_str) == Some(name))
             .then_some(set)

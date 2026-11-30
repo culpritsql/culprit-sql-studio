@@ -61,9 +61,9 @@ pub fn transaction_metadata_continuation_result(
     };
     let (source, mut records) = transaction_metadata_result_at(focus, execution, source_case, from, at, until);
     if let Some(TelemetryRecord::Operational(row)) = records.first_mut() {
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
-            point,
-        )) = &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+        )) = &mut row.body
         else {
             unreachable!()
         };
@@ -266,11 +266,11 @@ pub fn transaction_metadata_continuation_history(
         }),
     };
     let records = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        )),
         TelemetryRecord::DiagnosticCheckpoint(checkpoint),
     ];
     assert!(records.iter().all(TelemetryRecord::is_valid));

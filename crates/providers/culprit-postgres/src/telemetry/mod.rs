@@ -140,12 +140,12 @@ impl Recipe {
         match self {
             Self::Statements => {
                 let sample = native::statements::counters(row, meta)?;
-                let record = OperationalObservation {
-                    source: "pg_stat_statements".into(),
-                    key: sample.key()?,
-                    fact: OperationalFact::StatementCounters(Box::new(sample)),
-                };
-                Ok((record.source.clone(), TelemetryRecord::Operational(record)))
+                let record = culprit_core::Observation::sample(
+                    "pg_stat_statements",
+                    sample.key()?,
+                    culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+                );
+                Ok((record.source.to_string(), TelemetryRecord::Operational(record)))
             }
             Self::Definitions => {
                 let definition = native::statements::definition(row, meta, source, budget.max_sql_bytes as usize)?;
@@ -178,14 +178,14 @@ impl Recipe {
                         )]),
                     };
                     let key = definition.key()?;
-                    TelemetryRecord::Operational(OperationalObservation {
-                        source: source.clone(),
+                    TelemetryRecord::Operational(culprit_core::Observation::sample(
+                        source.clone(),
                         key,
-                        fact: OperationalFact::CatalogCounters(Box::new(NativeCatalogCounters {
+                        culprit_core::ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters {
                             catalog: definition,
                             counters,
                         })),
-                    })
+                    ))
                 } else {
                     TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                         source.clone(),
@@ -200,22 +200,22 @@ impl Recipe {
                     let source = RetentionCoverage::SOURCE.to_owned();
                     return Ok((
                         source.clone(),
-                        TelemetryRecord::Operational(OperationalObservation {
+                        TelemetryRecord::Operational(culprit_core::Observation::sample(
                             source,
-                            key: coverage.key()?,
-                            fact: OperationalFact::RetentionCoverage(coverage),
-                        }),
+                            coverage.key()?,
+                            culprit_core::ObservationBody::RetentionCoverage(coverage),
+                        )),
                     ));
                 }
                 let holder = native::cleanup::decode(row)?;
                 let source = holder.source.clone();
                 Ok((
                     source.clone(),
-                    TelemetryRecord::Operational(OperationalObservation {
+                    TelemetryRecord::Operational(culprit_core::Observation::sample(
                         source,
-                        key: holder.key()?,
-                        fact: OperationalFact::Retention(Box::new(holder)),
-                    }),
+                        holder.key()?,
+                        culprit_core::ObservationBody::Retention(Box::new(holder)),
+                    )),
                 ))
             }
             Self::Sequences => {
@@ -223,11 +223,11 @@ impl Recipe {
                 let source = "pg_sequences".to_owned();
                 Ok((
                     source.clone(),
-                    TelemetryRecord::Operational(OperationalObservation {
+                    TelemetryRecord::Operational(culprit_core::Observation::sample(
                         source,
-                        key: sequence.catalog.key()?,
-                        fact: OperationalFact::CatalogCounters(Box::new(sequence)),
-                    }),
+                        sequence.catalog.key()?,
+                        culprit_core::ObservationBody::CatalogCounters(Box::new(sequence)),
+                    )),
                 ))
             }
             Self::Replication => {
@@ -236,21 +236,21 @@ impl Recipe {
             }
             Self::Indexes => {
                 let index = native::indexes::decode(row.clone(), Some(&meta.database_oid))?.native;
-                let record = OperationalObservation {
-                    source: "pg_index".into(),
-                    key: index.catalog.key()?,
-                    fact: OperationalFact::CatalogCounters(Box::new(index)),
-                };
-                Ok((record.source.clone(), TelemetryRecord::Operational(record)))
+                let record = culprit_core::Observation::sample(
+                    "pg_index",
+                    index.catalog.key()?,
+                    culprit_core::ObservationBody::CatalogCounters(Box::new(index)),
+                );
+                Ok((record.source.to_string(), TelemetryRecord::Operational(record)))
             }
             Self::Tables => {
                 let set = native::relations::table(row, &meta.database_oid)?;
-                let record = OperationalObservation {
-                    source: "pg_stat_user_tables".into(),
-                    key: set.key()?,
-                    fact: OperationalFact::CounterSet(Box::new(set)),
-                };
-                Ok((record.source.clone(), TelemetryRecord::Operational(record)))
+                let record = culprit_core::Observation::sample(
+                    "pg_stat_user_tables",
+                    set.key()?,
+                    culprit_core::ObservationBody::CounterSet(Box::new(set)),
+                );
+                Ok((record.source.to_string(), TelemetryRecord::Operational(record)))
             }
             Self::Settings => Ok(("pg_settings".into(), TelemetryRecord::Setting(native::settings::decode(row)?))),
             Self::Operational | Self::InstanceOperational => {
@@ -261,7 +261,7 @@ impl Recipe {
                 };
                 let record = native::operational::decode(row, meta, selection)?;
                 let TelemetryRecord::Operational(observation) = &record else { unreachable!() };
-                Ok((observation.source.clone(), record))
+                Ok((observation.source.to_string(), record))
             }
         }
     }
@@ -507,8 +507,8 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
         if self.acquisition.is_some() {
             match self.recipe {
                 Recipe::Statements => {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::StatementCounters(sample),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::StatementCounters(sample),
                         ..
                     }) = &record
                     else {

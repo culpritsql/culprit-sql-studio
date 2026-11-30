@@ -76,7 +76,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for CompilerObservationReade
             partition: captured.context.partition.clone(),
             source: crate::sources::COMPILATION_GATEWAYS.name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedCompilationAdmission {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::CompilerAdmission,
                     observed_from: captured.context.observed_from,
@@ -84,7 +84,11 @@ impl<R: NativeRead> culprit_read::ObservationReader for CompilerObservationReade
                     records: count,
                     sources: vec![coverage],
                 },
-                result: Box::new(captured.result),
+                scope: culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                        result: Box::new(captured.result),
+                    },
+                ),
             },
         };
         self.owner = Some(captured.owner);

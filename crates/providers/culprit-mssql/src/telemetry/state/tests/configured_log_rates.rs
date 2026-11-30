@@ -45,8 +45,8 @@ async fn governance_configuration_is_a_separate_point_in_the_existing_identity_q
     let point = exported
         .iter()
         .find_map(|row| match &row.record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ConfiguredLogRateLimits(point),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ConfiguredLogRateLimits(point),
                 ..
             }) => Some(point),
             _ => None,
@@ -81,7 +81,10 @@ async fn malformed_optional_configuration_does_not_erase_other_operational_facts
     assert_eq!(coverage.records, 0);
     assert!(!source.rows.iter().any(|row| matches!(
         row,
-        TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ConfiguredLogRateLimits(_), .. })
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::ConfiguredLogRateLimits(_),
+            ..
+        })
     )));
     assert_eq!(
         source

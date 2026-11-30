@@ -40,7 +40,12 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     }
     let writable = owner.and_then(|owner| owner.database_writable).unwrap_or(true);
     let TelemetryRecord::ObjectDefinition(native) = native_rows.remove(0) else { panic!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(mut retained) = native.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(mut retained),
+    )) = native.fact
+    else {
+        panic!()
+    };
     let (mut work_source, mut work_records) = mssql_current_work_evidence(MssqlWorkCase::Observed);
     let SourceObservation::CurrentRequestWork { result, snapshot, .. } = &mut work_source.observation else { panic!() };
     let focus = result.focus.as_mut().unwrap();
@@ -94,7 +99,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     snapshot.observed_from = "2020-01-01T12:00:01Z".into();
     snapshot.observed_until = "2020-01-01T12:00:02Z".into();
     let TelemetryRecord::Operational(work) = &mut work_records[0] else { panic!() };
-    let OperationalFact::CurrentRequestWork(point) = &mut work.fact else { panic!() };
+    let culprit_core::ObservationBody::CurrentRequestWork(point) = &mut work.body else { panic!() };
     point.actor = baseline.original.key.clone();
     point.database = baseline.original.database.clone().unwrap();
     point.statement_identity = baseline.statement_identity.clone();
@@ -171,7 +176,9 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     let records = vec![TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             culprit_core::source_id::RETAINED_PLANS.into(),
-            ObjectDefinitionFact::MssqlRetainedPlan(retained),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+            )),
         )
         .unwrap(),
     )];

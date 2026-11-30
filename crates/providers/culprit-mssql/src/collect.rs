@@ -632,9 +632,9 @@ async fn acquire(
     });
     culprit_core::facts::mssql::set_indexed_views(&mut snapshot, schema_part.indexed_views);
     snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
-    snapshot.set_cleanups(misc_part.cleanup);
-    snapshot.set_compiler_admission(misc_part.compiler_admission);
-    snapshot.set_database_properties(misc_part.database_properties);
+    culprit_core::facts::mssql::set_cleanups(&mut snapshot, misc_part.cleanup);
+    culprit_core::facts::mssql::set_compiler_admission(&mut snapshot, misc_part.compiler_admission);
+    culprit_core::facts::mssql::set_database_properties(&mut snapshot, misc_part.database_properties);
     let mut client = ReadSession::application(provider.pool.clone());
     let compilation = workloads.take_compilation();
     let mut participants = workloads.participants();
@@ -661,7 +661,7 @@ async fn acquire(
     let (memory_failures, memory_failure_coverage) =
         crate::memory_failures::collect(provider.pool.clone(), options.collect_memory_failures, probe.engine_edition)
             .await;
-    snapshot.set_memory_failures(memory_failures);
+    culprit_core::facts::mssql::set_memory_failures(&mut snapshot, memory_failures);
     memory_failure_coverage.append_to(&mut snapshot);
     let (page_waits, page_wait_coverage) = crate::page_waits::collect(
         provider.pool.clone(),
@@ -671,7 +671,7 @@ async fn acquire(
         provider.endpoint_port,
     )
     .await;
-    snapshot.set_page_waits(page_waits);
+    culprit_core::facts::mssql::set_page_waits(&mut snapshot, page_waits);
     page_wait_coverage.append_to(&mut snapshot);
     let (task_space, task_space_coverage) = crate::task_space::collect(
         provider.pool.clone(),
@@ -680,7 +680,7 @@ async fn acquire(
         provider.endpoint_port,
     )
     .await;
-    snapshot.set_task_space(task_space);
+    culprit_core::facts::mssql::set_task_space(&mut snapshot, task_space);
     task_space_coverage.append_to(&mut snapshot);
     if options.collect_native_failures {
         crate::jobs::collect(provider.pool.clone(), &provider.endpoint_host, provider.endpoint_port, &mut snapshot)
@@ -702,8 +702,7 @@ async fn acquire(
 }
 
 async fn collect_posture(client: &mut ReadSession, probe: &Probe, snapshot: &mut Snapshot) {
-    let last_integrity_check_days = snapshot
-        .database_properties()
+    let last_integrity_check_days = culprit_core::facts::mssql::database_properties(snapshot)
         .filter(|read| read.read_complete)
         .and_then(|read| read.observation.as_deref())
         .and_then(|props| culprit_core::posture::mssql_integrity_check_age_days(props, probe.is_azure_sql_database()));

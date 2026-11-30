@@ -42,8 +42,10 @@ pub async fn exact_shared_native_counter_inputs_keep_scope_instances_clocks_and_
             assert_eq!(actual.row(), &ExportedRecord::new(&source, capture.capture(), original.clone()).unwrap());
         }
         if case != PerformanceCounterCase::Denied {
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
-                &capture.records()[0].row().record
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::CounterSet(set),
+                ..
+            }) = &capture.records()[0].row().record
             else {
                 panic!()
             };
@@ -180,8 +182,10 @@ pub async fn selected_database_counters_restore_only_original_native_database_pr
             assert_eq!(actual.row(), &ExportedRecord::new(&source, capture.capture(), original.clone()).unwrap());
         }
         if case != Case::Denied {
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
-                &capture.records()[0].row().record
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::CounterSet(set),
+                ..
+            }) = &capture.records()[0].row().record
             else {
                 panic!()
             };
@@ -217,8 +221,8 @@ pub async fn original_governor_sets_roundtrip_native_ids_nullable_context_and_ex
             .records()
             .iter()
             .filter_map(|record| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::CounterSet(sample),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::CounterSet(sample),
                     ..
                 }) = &record.row().record
                 else {

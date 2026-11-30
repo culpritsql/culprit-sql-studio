@@ -5,8 +5,9 @@ use std::sync::atomic::Ordering;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 fn sample(record: &TelemetryRecord) -> &StatementCounterSample {
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::StatementCounters(sample), ..
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::StatementCounters(sample),
+        ..
     }) = record
     else {
         panic!("native statement-counter point")

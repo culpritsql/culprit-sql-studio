@@ -10,15 +10,32 @@ pub(super) async fn verify_parents(
     cancellation: &CollectionCancellation,
 ) -> Result<bool> {
     let (page, parent) = match observation {
-        SourceObservation::PageWaitWriters { focus, .. } => (&focus.page, &focus.waiter.participant.parent),
-        SourceObservation::PageTaskHolders { focus, .. } => (&focus.page, &focus.participant.parent),
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus, ..
+                }),
+            ..
+        } => (&focus.page, &focus.waiter.participant.parent),
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus, ..
+                }),
+            ..
+        } => (&focus.page, &focus.participant.parent),
         _ => return Ok(true),
     };
     let Some((source, row)) = resolve_evidence(outbox, connection, page, recovery, cancellation).await? else {
         return Ok(false);
     };
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-        &row.record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(point),
+            )),
+        ..
+    }) = &row.record
     else {
         return Err(DeliveryProblem::Integrity.error());
     };
@@ -29,12 +46,20 @@ pub(super) async fn verify_parents(
     };
     let frame = original.activity_frame()?;
     let matches = match observation {
-        SourceObservation::PageWaitWriters { focus, .. } => {
-            focus.matches_page(&source, point, page) && focus.matches_activity_frame(&frame)
-        }
-        SourceObservation::PageTaskHolders { focus, .. } => {
-            focus.matches_page(&source, point, page) && focus.matches_activity_frame(&frame)
-        }
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus, ..
+                }),
+            ..
+        } => focus.matches_page(&source, point, page) && focus.matches_activity_frame(&frame),
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus, ..
+                }),
+            ..
+        } => focus.matches_page(&source, point, page) && focus.matches_activity_frame(&frame),
         _ => false,
     };
     if !matches {

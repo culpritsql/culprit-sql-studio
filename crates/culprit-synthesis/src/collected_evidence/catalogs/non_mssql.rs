@@ -45,8 +45,8 @@ impl CatalogContext {
             SnapshotDataset::Tables => {
                 self.tables_had_has_pk = true;
                 for (pos, row) in original.records().iter().enumerate() {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CounterSet(set),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::CounterSet(set),
                         ..
                     }) = &row.row().record
                     else {
@@ -89,8 +89,8 @@ impl CatalogContext {
             }
             SnapshotDataset::Sequences => {
                 for (pos, row) in original.records().iter().enumerate() {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CatalogCounters(native),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::CatalogCounters(native),
                         ..
                     }) = &row.row().record
                     else {
@@ -113,8 +113,8 @@ impl CatalogContext {
             }
             SnapshotDataset::Indexes => {
                 for (pos, row) in original.records().iter().enumerate() {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CatalogCounters(native),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::CatalogCounters(native),
                         ..
                     }) = &row.row().record
                     else {
@@ -227,8 +227,8 @@ impl CatalogContext {
             SnapshotDataset::Tables => {
                 self.tables_had_has_pk = true;
                 for (pos, row) in original.records().iter().enumerate() {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CatalogCounters(native),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::CatalogCounters(native),
                         ..
                     }) = &row.row().record
                     else {
@@ -298,8 +298,8 @@ impl CatalogContext {
             SnapshotDataset::Indexes => {
                 let mut pk_tables_from_indexes = Vec::new();
                 for (pos, row) in original.records().iter().enumerate() {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CatalogCounters(native),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::CatalogCounters(native),
                         ..
                     }) = &row.row().record
                     else {
@@ -441,8 +441,8 @@ impl CatalogContext {
         match ds {
             SnapshotDataset::Tables => {
                 for (pos, row) in original.records().iter().enumerate() {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CatalogCounters(native),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::CatalogCounters(native),
                         ..
                     }) = &row.row().record
                     else {
@@ -618,8 +618,8 @@ impl CatalogContext {
             }
             SnapshotDataset::Sequences => {
                 for (pos, row) in original.records().iter().enumerate() {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CatalogCounters(native),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::CatalogCounters(native),
                         ..
                     }) = &row.row().record
                     else {
@@ -660,8 +660,8 @@ impl CatalogContext {
             SnapshotDataset::Indexes => {
                 let mut grouped: MysqlIndexGroup<'_> = BTreeMap::new();
                 for (pos, row) in original.records().iter().enumerate() {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CatalogCounters(native),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::CatalogCounters(native),
                         ..
                     }) = &row.row().record
                     else {

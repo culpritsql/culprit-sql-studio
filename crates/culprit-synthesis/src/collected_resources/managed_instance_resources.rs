@@ -3,8 +3,8 @@ use super::*;
 use culprit_core::collected_resource_analysis::CollectedManagedInstanceResourceAnalysis;
 pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<CollectedManagedInstanceResourceAnalysis> {
     super::references::validate_capture(capture)?;
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
-        history,
+    let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
     )) = &capture.source().observation
     else {
         return Err(invalid());

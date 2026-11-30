@@ -40,8 +40,11 @@ pub fn explain(original: &dyn OriginalProjection, position: usize) -> Result<Exp
 }
 
 fn observation(record: &TelemetryRecord) -> Option<&ClickHouseObservation> {
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+                culprit_core::facts::ClickhouseFact::Observation(point),
+            )),
         ..
     }) = record
     else {

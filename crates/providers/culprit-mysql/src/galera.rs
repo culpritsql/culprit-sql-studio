@@ -88,13 +88,13 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             Some(Ok(status)) if status.is_empty() => (Vec::new(), unavailable(ErrorCode::Unsupported)),
             Some(Ok(status)) => {
                 let point = status.point(&from, &until)?;
-                let row = OperationalObservation {
-                    source: MARIADB_GALERA_SOURCE.into(),
-                    key: point.key()?,
-                    fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(
-                        Box::new(point),
+                let row = culprit_core::Observation::sample(
+                    MARIADB_GALERA_SOURCE,
+                    point.key()?,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                        culprit_core::facts::MysqlFact::MariadbGalera(Box::new(point)),
                     )),
-                };
+                );
                 (
                     vec![TelemetryRecord::Operational(row)],
                     StateSourceCoverage::observed(MARIADB_GALERA_SOURCE.into(), 1, status.complete()),
@@ -109,7 +109,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             },
             source: MARIADB_GALERA_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::Galera,
                     observed_from: from,
@@ -117,11 +117,13 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
                     records: records.len() as u32,
                     sources: vec![coverage],
                 },
-                metadata: Box::new(context.metadata.clone()),
-            }),
+                scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope {
+                    metadata: Box::new(context.metadata.clone()),
+                }),
+            },
         };
         galera_context(&description)?;
-        if records.iter().any(|row| !matches!(row, TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)), .. }) if point.fits_source(&description))) {
+        if records.iter().any(|row| !matches!(row, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MariadbGalera(point))), .. }) if point.fits_source(&description))) {
             return Err(native::invalid());
         }
         self.context = Some(context);

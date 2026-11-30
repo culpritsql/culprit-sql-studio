@@ -156,13 +156,13 @@ impl Kind {
                         return Err(invalid());
                     }
                     let key = observation.key()?;
-                    records.push(TelemetryRecord::Operational(OperationalObservation {
-                        source: source.into(),
+                    records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                        source,
                         key,
-                        fact: OperationalFact::Yugabyte(
-                            culprit_core::telemetry::YugabyteOperationalFact::YsqlTermination(Box::new(observation)),
-                        ),
-                    }));
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(
+                            culprit_core::facts::YugabyteFact::Termination(Box::new(observation)),
+                        )),
+                    )));
                 }
             }
         }
@@ -199,9 +199,9 @@ fn record(
     record_set(source, counters)
 }
 fn record_set(source: &str, counters: NativeCounterSet) -> Result<TelemetryRecord> {
-    Ok(TelemetryRecord::Operational(OperationalObservation {
-        source: source.into(),
-        key: counters.key()?,
-        fact: OperationalFact::CounterSet(Box::new(counters)),
-    }))
+    Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source,
+        counters.key()?,
+        culprit_core::ObservationBody::CounterSet(Box::new(counters)),
+    )))
 }

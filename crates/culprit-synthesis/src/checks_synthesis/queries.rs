@@ -130,9 +130,9 @@ pub fn from_record(original: &dyn OriginalProjection, position: usize) -> Result
                 evidence: vec![reference],
             }))
         }
-        TelemetryRecord::Operational(OperationalObservation {
+        TelemetryRecord::Operational(culprit_core::Observation {
             key,
-            fact: OperationalFact::StatementCounters(sample),
+            body: culprit_core::ObservationBody::StatementCounters(sample),
             ..
         }) if sample.fits_source_scope(original.source()) && sample.key()? == *key => Ok(Some(DerivedIncidentQuery {
             causal_role: None,

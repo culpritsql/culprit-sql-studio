@@ -13,8 +13,9 @@ pub fn current_execution_profile_result_with_input_context(
         return (source, rows);
     }
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+    )) = &mut row.body
     else {
         panic!()
     };

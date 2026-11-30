@@ -87,12 +87,14 @@ fn transaction(row: &Rec) -> Result<MssqlCleanupTransaction> {
         versioning_age_seconds: optional_counter(row, "versioning_age_seconds")?,
     })
 }
-pub(crate) fn observation(horizon: MssqlCleanupHorizon) -> OperationalObservation {
-    OperationalObservation {
-        source: crate::sources::OPEN_TRANSACTIONS.name.into(),
-        key: "oldest-cleanup-transaction".into(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
-    }
+pub(crate) fn observation(horizon: MssqlCleanupHorizon) -> culprit_core::Observation {
+    culprit_core::Observation::sample(
+        crate::sources::OPEN_TRANSACTIONS.name,
+        "oldest-cleanup-transaction",
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+        )),
+    )
 }
 fn application(horizon: &MssqlCleanupHorizon, version_store_bytes: Option<f64>) -> Option<OpenTransaction> {
     let row = horizon.oldest_confirmed.as_ref()?;

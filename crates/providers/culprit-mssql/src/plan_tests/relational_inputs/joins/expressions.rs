@@ -28,7 +28,7 @@ fn a_native_count_aggregate_preserves_qualified_consumed_filtered_and_final_outp
     assert_eq!(input.act_rows, Some(10000.0));
     assert_eq!(plan.root.act_rows, Some(1.0));
     assert_eq!(plan.root.facts().serial_execution_count.as_deref(), Some("1"));
-    let insights = culprit_core::insights::insights(&plan);
+    let insights = culprit_plans::insights::insights(&plan);
     let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert!(concern.detail.contains(&completed_counts()));
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "1")));
@@ -50,7 +50,7 @@ fn reported_runtime_rows_and_a_completed_scan_do_not_supply_missing_serial_ances
         let input = &plan.root.children[0];
         assert!(input.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
         assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
-        let insights = culprit_core::insights::insights(&plan);
+        let insights = culprit_plans::insights::insights(&plan);
         let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
         assert!(!concern.detail.contains(&completed_counts()));
         assert!(concern.detail.contains(&culprit_core::t!(
@@ -73,7 +73,9 @@ fn count_expressions_do_not_repair_unknown_function_scope_or_a_changed_native_st
         let plan = parse(requested, &counted(&observed), Some(&read));
         assert_eq!(plan.root.children[0].facts().relational_input.unwrap().qualified_kind(), Kind::Unknown);
         assert!(
-            culprit_core::insights::insights(&plan).iter().all(|insight| !insight.detail.contains(&completed_counts()))
+            culprit_plans::insights::insights(&plan)
+                .iter()
+                .all(|insight| !insight.detail.contains(&completed_counts()))
         );
     }
 }
@@ -92,7 +94,9 @@ fn original_native_count_binding_survives_bounded_definition_redaction_and_refus
     let native = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
     assert!(native.relational_input_proof.is_some());
     let plan = culprit_plans::mssql::parse_retained_definition(&native, &source).unwrap();
-    assert!(culprit_core::insights::insights(&plan).iter().any(|insight| insight.detail.contains(&completed_counts())));
+    assert!(
+        culprit_plans::insights::insights(&plan).iter().any(|insight| insight.detail.contains(&completed_counts()))
+    );
     let mut changed = native;
     changed.module_parameters.as_mut().unwrap().sql_handle.replace_range(2..4, "99");
     assert!(culprit_plans::mssql::parse_retained_definition(&changed, &source).is_err());

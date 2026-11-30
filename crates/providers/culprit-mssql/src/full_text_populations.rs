@@ -213,13 +213,13 @@ impl Read {
                     started_without_offset: optional_text(row, "started_without_offset")?,
                 };
                 let key = point.key()?;
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
                     key,
-                    fact: OperationalFact::Mssql(
-                        culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(Box::new(point)),
-                    ),
-                }))
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlFullTextPopulation(Box::new(point)),
+                    )),
+                )))
             })
             .collect()
     }

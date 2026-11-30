@@ -17,7 +17,7 @@ pub(super) struct Original {
     position: usize,
     statement: CachedStatementIdentity,
     original_parameter_context: Box<culprit_core::plan_facts::PlanParameterContext>,
-    original_lookup_insights: Vec<culprit_core::insights::PlanInsight>,
+    original_lookup_insights: Vec<culprit_plans::insights::PlanInsight>,
     cancellation: CollectionCancellation,
 }
 impl Original {
@@ -51,7 +51,10 @@ impl Original {
                 let TelemetryRecord::ObjectDefinition(row) = &row.record else {
                     return None;
                 };
-                let ObjectDefinitionFact::MssqlRetainedPlan(definition) = &row.fact else {
+                let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+                )) = &row.fact
+                else {
                     return None;
                 };
                 (definition.context.identity.key().unwrap() == run.context.identity.key().unwrap()).then_some(position)
@@ -106,7 +109,7 @@ impl Original {
             "resolved history keeps its own original lookup evidence, without borrowing the executed plan's parameter facts"
         );
         assert!(
-            culprit_core::insights::insights(&plan)
+            culprit_plans::insights::insights(&plan)
                 .iter()
                 .filter(|insight| insight.rule == "parameter-context")
                 .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
@@ -114,8 +117,8 @@ impl Original {
     }
 }
 
-fn lookup_insights(plan: &Plan) -> Vec<culprit_core::insights::PlanInsight> {
-    culprit_core::insights::insights(plan).into_iter().filter(|insight| insight.rule == "key-lookups").collect()
+fn lookup_insights(plan: &Plan) -> Vec<culprit_plans::insights::PlanInsight> {
+    culprit_plans::insights::insights(plan).into_iter().filter(|insight| insight.rule == "key-lookups").collect()
 }
 
 /// Only authenticated original records enter the native retained parser. This is shared by the scalar and PSP
@@ -126,7 +129,12 @@ pub(super) fn explain(capture: &Captured, position: usize, statement: &CachedSta
     capture.reference(position).unwrap().validate_canonical_record(source, &row.record).unwrap();
     let TelemetryRecord::ObjectDefinition(record) = &row.record else { panic!() };
     assert!(record.fact.native_plan_proofs_match(source));
-    let ObjectDefinitionFact::MssqlRetainedPlan(definition) = &record.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+    )) = &record.fact
+    else {
+        panic!()
+    };
     assert_eq!(definition.context.identity.key().unwrap(), statement.key().unwrap());
     if definition.parameter_context_proof.is_none() {
         diagnostics::report(source, definition);

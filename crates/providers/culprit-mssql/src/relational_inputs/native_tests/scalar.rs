@@ -59,7 +59,7 @@ fn assert_context(run: &RecordedRun, expected: ParameterValues) {
         assert_eq!(context.retrieved_from_cache, Some(true), "the native statement must report reuse");
     }
     for insight in
-        culprit_core::insights::insights(&run.plan).iter().filter(|insight| insight.rule == "parameter-context")
+        culprit_plans::insights::insights(&run.plan).iter().filter(|insight| insight.rule == "parameter-context")
     {
         assert_eq!(insight.severity, Severity::Low);
         assert_eq!(insight.impact, 0.0);
@@ -152,7 +152,7 @@ async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
         assert_context(&repeat, ParameterValues::Same);
         assert_eq!(repeat.result, original.result);
         assert!(
-            !culprit_core::insights::insights(&repeat.plan).iter().any(|insight| insight.rule == "parameter-context")
+            !culprit_plans::insights::insights(&repeat.plan).iter().any(|insight| insight.rule == "parameter-context")
         );
     }
     // A covering access serves these different demands without a lookup-to-scan intervention. Native access
@@ -183,14 +183,14 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
     assert_eq!(lookup.facts().serial_execution_count.as_deref(), Some(rows.to_string().as_str()));
     let reads = affected.logical_reads("Key Lookup");
     assert!(reads >= 1000.0, "the native lookup must record material reads");
-    let public = culprit_core::insights::insights(&affected.plan)
+    let public = culprit_plans::insights::insights(&affected.plan)
         .into_iter()
         .find(|insight| insight.rule == "key-lookups")
         .unwrap();
     let mut ordinary = affected.plan.clone();
     ordinary.facts_mut().parameter_context = None;
     let ordinary =
-        culprit_core::insights::insights(&ordinary).into_iter().find(|insight| insight.rule == "key-lookups").unwrap();
+        culprit_plans::insights::insights(&ordinary).into_iter().find(|insight| insight.rule == "key-lookups").unwrap();
     assert_eq!(
         public.fix,
         culprit_core::t!("insight.parameter_lookup.fix", covering = &ordinary.fix),
@@ -278,7 +278,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         });
     assert_eq!(observed.a, Some(lookup.id));
     assert_eq!(observed.b, Some(scan_run.operator("Clustered Index Scan").id));
-    let withdrawn = culprit_core::redact::redact_plan(&affected.plan);
+    let withdrawn = culprit_plans::redact_plan(&affected.plan);
     assert_eq!(
         culprit_plans::mssql::runtime_input_pair(&withdrawn, &scan_run.plan).relation(),
         culprit_plans::plan_compare::NativeRuntimeInputRelation::Unavailable,

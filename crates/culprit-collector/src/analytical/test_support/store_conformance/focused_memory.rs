@@ -26,8 +26,8 @@ pub async fn focused_grant_round_trip_keeps_exact_original_context_and_publicati
             let expected = records
                 .iter()
                 .find_map(|record| match record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::ExecutionGrant(expected),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::ExecutionGrant(expected),
                         ..
                     }) if expected.identity == grant.identity => Some(expected.as_ref()),
                     _ => None,
@@ -91,8 +91,8 @@ fn decoded_grants(capture: &EvidenceCapture) -> Vec<&ExecutionGrantObservation> 
         .records()
         .iter()
         .map(|row| match &row.row().record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(grant),
                 ..
             }) => grant.as_ref(),
             _ => panic!("focused grant fact"),

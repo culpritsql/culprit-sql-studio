@@ -386,7 +386,7 @@ impl Fixture {
         .await
         .map_err(|_| invalid("owned targeted index cost read exceeded its bound"))?;
         for plan in plans {
-            culprit_core::xml::read(&plan, |document| {
+            culprit_plans::xml::read(&plan, |document| {
                 let document = document.unwrap();
                 let mut partition_seeks = 0;
                 for operation in document.descendants().filter(|node| node.has_tag_name("RelOp")) {

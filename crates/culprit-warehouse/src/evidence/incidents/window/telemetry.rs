@@ -8,8 +8,7 @@ use culprit_core::{
     WindowWaitInterval,
     telemetry::{
         ActivityWaitOwner, CatalogExpression, DefinitionPayload, MssqlIndexParentKind, MssqlIndexPresentation,
-        ObjectDefinitionFact, OperationalFact, SnapshotDataset, SourceObservation, TelemetryCollection,
-        WaitCounterObservation,
+        ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryCollection, WaitCounterObservation,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -372,16 +371,18 @@ pub(super) fn project(
             for record in cap.records() {
                 match (dataset, &record.row().record) {
                     (SnapshotDataset::Tables, TelemetryRecord::Operational(obs)) => {
-                        if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) =
-                            &obs.fact
+                        if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlTable(table),
+                        )) = &obs.body
                             && let Some(projected) = table.as_ref().clone().into_table_stat()
                         {
                             catalog.tables.push(projected);
                         }
                     }
                     (SnapshotDataset::Indexes, TelemetryRecord::Operational(obs)) => {
-                        if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
-                            &obs.fact
+                        if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlIndex(index),
+                        )) = &obs.body
                             && index.parent_kind != MssqlIndexParentKind::IndexedView
                         {
                             let filter = match &index.filter {
@@ -397,7 +398,10 @@ pub(super) fn project(
                         }
                     }
                     (SnapshotDataset::Columns, TelemetryRecord::ObjectDefinition(row)) => {
-                        if let ObjectDefinitionFact::MssqlColumn(column) = &row.fact {
+                        if let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlColumn(column),
+                        )) = &row.fact
+                        {
                             let default = match &column.default {
                                 Some(CatalogExpression {
                                     payload: DefinitionPayload::Available { text, .. }, ..
@@ -408,7 +412,10 @@ pub(super) fn project(
                         }
                     }
                     (SnapshotDataset::ForeignKeys, TelemetryRecord::ObjectDefinition(row)) => {
-                        if let ObjectDefinitionFact::MssqlForeignKey(fk) = &row.fact {
+                        if let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlForeignKey(fk),
+                        )) = &row.fact
+                        {
                             catalog.foreign_keys.push(fk.as_ref().clone().into_foreign_key());
                         }
                     }

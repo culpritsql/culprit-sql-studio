@@ -35,7 +35,7 @@ fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str
     total.reset = ResetMarker::At("2020-01-01T01:00:00Z".into());
     let set =
         NativeCounterSet { identity, scope, properties, counters: vec![total], ratios: vec![], ratio_gaps: vec![] };
-    let row = TelemetryRecord::Operational(OperationalObservation::from_counters(source_name, set).unwrap());
+    let row = TelemetryRecord::Operational(culprit_core::Observation::from_counters(source_name, set).unwrap());
     Frame { source: header, records: vec![row] }
 }
 
@@ -87,7 +87,7 @@ fn error_increases_require_the_same_native_owner_generation_role_and_reset() {
                 if case == "other-member" { "other" } else { "primary" },
             );
             let TelemetryRecord::Operational(row) = &mut frame.records[0] else { unreachable!() };
-            let OperationalFact::CounterSet(set) = &mut row.fact else { unreachable!() };
+            let culprit_core::ObservationBody::CounterSet(set) = &mut row.body else { unreachable!() };
             match case {
                 "missing-member" => {
                     set.properties.remove("counter_member");

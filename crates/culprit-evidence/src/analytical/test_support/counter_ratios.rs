@@ -97,7 +97,7 @@ pub fn counter_ratio_evidence(case: CounterRatioCase) -> (CollectionDescription,
         vec![]
     } else {
         vec![TelemetryRecord::Operational(
-            OperationalObservation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, set).unwrap(),
+            culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, set).unwrap(),
         )]
     };
     let coverage = match case {

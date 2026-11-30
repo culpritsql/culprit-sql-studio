@@ -264,7 +264,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         let observations = facts.observations(kind).unwrap();
         assert!(observations.iter().all(|row| row.is_valid()));
         if kind == crate::operations::native::Kind::Sequences {
-            assert!(observations.iter().any(|row|matches!(&row.fact,culprit_core::telemetry::OperationalFact::Sequence(sequence) if sequence.current=="9007199254740993")));
+            assert!(observations.iter().any(|row|matches!(&row.body,culprit_core::ObservationBody::Sequence(sequence) if sequence.current=="9007199254740993")));
         }
     }
     let file_counters =
@@ -362,7 +362,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(topology.application().1.is_some_and(|nodes| nodes > 0.0));
     let topology_observations = topology.observations().unwrap();
     assert_eq!(topology_observations.len(), 3);
-    assert!(topology_observations.iter().all(|row| row.is_valid() && matches!(&row.fact, culprit_core::telemetry::OperationalFact::Counter(value) if value.scope == culprit_core::MeasurementScope::Server)));
+    assert!(topology_observations.iter().all(|row| row.is_valid() && matches!(&row.body, culprit_core::ObservationBody::CounterSample(value) if value.scope == culprit_core::MeasurementScope::Server)));
     let cache = crate::cache_summary::read(&mut operations).await.unwrap();
     assert!(cache.application().total_plans > 0.0, "the fixture has compiled its own native workload");
     assert_eq!(cache.observations().len(), 6);
@@ -382,7 +382,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             }
         }
     }
-    assert!(cache.observations().iter().all(culprit_core::telemetry::OperationalObservation::is_valid));
+    assert!(cache.observations().iter().all(culprit_core::Observation::is_valid));
     assert_eq!(operations.close().await, SourceShutdown::Quiescent);
     let mut wait_reader =
         crate::read::ReadSession::new(pool.clone(), culprit_core::telemetry::CollectionBudget::default());

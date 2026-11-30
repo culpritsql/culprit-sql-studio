@@ -106,13 +106,13 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
         self.owner = Some(capture.owner);
         Ok(culprit_read::FrozenObservation {
             description,
-            records: vec![TelemetryRecord::Operational(OperationalObservation {
-                source: culprit_core::source_id::WORKER_QUEUE.into(),
+            records: vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+                culprit_core::source_id::WORKER_QUEUE,
                 key,
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(
-                    Box::new(point),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlWorkerStarvation(Box::new(point)),
                 )),
-            })],
+            ))],
         })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {

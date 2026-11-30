@@ -139,8 +139,10 @@ async fn project(io: &mut MeasuredRead, target: CollectionTarget) -> Result<Stor
         if kind == Kind::Filegroups
             && !rows.iter().any(|row| {
                 matches!(
-                    &row.fact,
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(_))
+                    &row.body,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlDatabaseFile(_)
+                    ))
                 )
             })
         {

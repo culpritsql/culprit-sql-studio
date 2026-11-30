@@ -45,7 +45,7 @@ fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&
                 ratios: vec![],
                 ratio_gaps: vec![],
             };
-            TelemetryRecord::Operational(OperationalObservation::from_counters(INNODB_METRICS_SOURCE, set).unwrap())
+            TelemetryRecord::Operational(culprit_core::Observation::from_counters(INNODB_METRICS_SOURCE, set).unwrap())
         })
         .collect();
     Frame { source: header, records }

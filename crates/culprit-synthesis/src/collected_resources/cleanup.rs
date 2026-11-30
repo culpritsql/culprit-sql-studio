@@ -68,22 +68,22 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
                 let expected = match coverage.source.as_str() {
                     source_id::OPEN_TRANSACTIONS => rows.iter().all(|row| {
                         matches!(
-                            row.fact,
-                            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
-                                _
+                            row.body,
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
                             ))
                         )
                     }),
                     source_id::PERSISTENT_VERSION_STORE => rows.iter().all(|row| {
                         matches!(
-                            row.fact,
-                            OperationalFact::Mssql(
-                                culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)
-                            )
+                            row.body,
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_)
+                            ))
                         )
                     }),
                     source_id::VERSION_STORE => rows.iter().all(|row| {
-                        matches!(&row.fact, OperationalFact::Counter(counter)
+                        matches!(&row.body, culprit_core::ObservationBody::CounterSample(counter)
                         if counter.scope == culprit_core::MeasurementScope::Database
                             && counter.key == "tempdb-version-store"
                             && counter.unit == CounterUnit::Kibibytes
@@ -103,11 +103,11 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
             }
             SnapshotDataset::Cleanup => {
                 for row in &rows {
-                    match &row.fact {
-                        OperationalFact::Retention(holder)
+                    match &row.body {
+                        culprit_core::ObservationBody::Retention(holder)
                             if bounds.contains(&holder.observed_at)
                                 && holder.fits_database_capture(&database.database) => {}
-                        OperationalFact::RetentionCoverage(_) => (),
+                        culprit_core::ObservationBody::RetentionCoverage(_) => (),
                         _ => return Err(invalid()),
                     }
                 }
@@ -115,7 +115,7 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
                 observations.extend(rows);
             }
             SnapshotDataset::Operational => {
-                let selected = rows.iter().copied().filter(|row| is_native_cleanup(&row.fact)).collect::<Vec<_>>();
+                let selected = rows.iter().copied().filter(|row| is_native_cleanup(&row.body)).collect::<Vec<_>>();
                 let declared_cleanup = matches!(
                     coverage.source.as_str(),
                     source_id::PERSISTENT_VERSION_STORE | source_id::OPEN_TRANSACTIONS
@@ -141,10 +141,13 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
     .map_err(|_| invalid())
 }
 
-fn is_native_cleanup(fact: &OperationalFact) -> bool {
+fn is_native_cleanup(fact: &culprit_core::ObservationBody) -> bool {
     matches!(
         fact,
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_))
-            | OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_)
+        )) | culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
+        ))
     )
 }

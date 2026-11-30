@@ -4,7 +4,10 @@ use std::sync::atomic::Ordering;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 fn counters(record: &TelemetryRecord) -> &FileIoCounters {
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::FileIo(file), .. }) = record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::FileIo(file),
+        ..
+    }) = record
     else {
         panic!("native file-I/O point")
     };

@@ -71,11 +71,11 @@ impl Recipe {
             Self::Plans => native::plans::decode(row, meta, source, budget.max_plan_bytes as usize),
             Self::Statements => {
                 let sample = statements::counters(row, layout.ok_or_else(native::invalid)?, meta)?;
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: self.source().into(),
-                    key: sample.key()?,
-                    fact: OperationalFact::StatementCounters(Box::new(sample)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    self.source(),
+                    sample.key()?,
+                    culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+                )))
             }
             Self::Definitions => Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 self.source().into(),

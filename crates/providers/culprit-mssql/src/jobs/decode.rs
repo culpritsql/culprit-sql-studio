@@ -2,7 +2,7 @@
 use super::*;
 use crate::read::{boolean, optional_counter, optional_signed_integer, signed_integer};
 
-pub(super) fn job(row: &Rec) -> Result<OperationalFact> {
+pub(super) fn job(row: &Rec) -> Result<culprit_core::ObservationBody> {
     let session = optional_counter(row, "activity_session_id")?;
     let activity = match session {
         Some(agent_session_id) => Some(MssqlAgentJobActivity {
@@ -47,23 +47,25 @@ pub(super) fn job(row: &Rec) -> Result<OperationalFact> {
         modified_without_offset: optional_text(row, "modified_without_offset")?,
         activity,
     };
-    valid(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(Box::new(point))))
+    valid(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlAgentJob(Box::new(point)),
+    )))
 }
-pub(super) fn step(row: &Rec) -> Result<OperationalFact> {
-    valid(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(Box::new(
-        MssqlAgentStep {
+pub(super) fn step(row: &Rec) -> Result<culprit_core::ObservationBody> {
+    valid(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlAgentStep(Box::new(MssqlAgentStep {
             observed_at: at(row)?,
             job_id: text(row, "job_id")?,
             step_id: count(row, "step_id")?,
             name: text(row, "step_name")?,
             subsystem: text(row, "subsystem")?,
             database_name: optional_text(row, "database_name")?,
-        },
-    ))))
+        })),
+    )))
 }
-pub(super) fn history(row: &Rec) -> Result<OperationalFact> {
-    valid(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
-        MssqlAgentHistory {
+pub(super) fn history(row: &Rec) -> Result<culprit_core::ObservationBody> {
+    valid(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlAgentHistory(Box::new(MssqlAgentHistory {
             observed_at: at(row)?,
             job_id: text(row, "job_id")?,
             instance_id: count(row, "instance_id")?,
@@ -77,8 +79,8 @@ pub(super) fn history(row: &Rec) -> Result<OperationalFact> {
             sql_severity: signed_code(row, "sql_severity")?,
             retries_attempted: count(row, "retries_attempted")?,
             reported_server: optional_text(row, "server")?,
-        },
-    ))))
+        })),
+    )))
 }
 pub(super) fn context(rows: &[Rec], bound: MssqlAgentContextBound) -> Result<MssqlAgentContext> {
     let first = rows.first().ok_or_else(invalid_data)?;
@@ -133,8 +135,8 @@ fn count(row: &Rec, name: &str) -> Result<String> {
 fn at(row: &Rec) -> Result<String> {
     canonical_time(&text(row, "observed_at")?)
 }
-fn valid(fact: OperationalFact) -> Result<OperationalFact> {
-    fact.is_valid().then_some(fact).ok_or_else(invalid_data)
+fn valid(fact: culprit_core::ObservationBody) -> Result<culprit_core::ObservationBody> {
+    fact.is_valid_sample().then_some(fact).ok_or_else(invalid_data)
 }
 
 fn signed_code(row: &Rec, name: &str) -> Result<String> {

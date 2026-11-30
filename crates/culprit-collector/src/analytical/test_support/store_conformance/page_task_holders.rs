@@ -44,14 +44,25 @@ pub async fn all_native_holder_points_keep_exact_receipts_unknowns_and_clocks_th
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, usize::from(needs_body));
         assert_eq!(capture.capture_manifest_sha256(), fixture.range.manifest().capture_manifest_sha256);
         assert_eq!(capture.recovery_manifest_sha256(), fixture.range.manifest_digest());
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::PageTaskHolders(point), ..
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageTaskHolders(point),
+                )),
+            ..
         }) = &capture.records()[0].row().record
         else {
             panic!("typed holder body")
         };
         assert_ne!(point.before.observed_at, point.after.observed_at);
-        let SourceObservation::PageTaskHolders { focus, .. } = &capture.source().observation else {
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus, ..
+                }),
+            ..
+        } = &capture.source().observation
+        else {
             panic!("original focus")
         };
         assert_eq!(focus.task.wait_duration_ms.as_deref(), Some("9007199254740993"));
@@ -122,7 +133,7 @@ pub async fn altered_native_task_request_pointer_clock_payload_or_source_proof_f
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|payload| payload["pointer"] == "/record/data/fact/data/before/holder/request/statement")
+        .find(|payload| payload["pointer"] == "/record/data/body/data/fact/data/before/holder/request/statement")
         .unwrap();
     selected["sha256"] = json!(digest(b"another exact holder SQL payload"));
     rows[0][inventory] = json!(serde_json::to_string(&payloads).unwrap());

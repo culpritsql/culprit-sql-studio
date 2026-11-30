@@ -56,7 +56,12 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
             "not_requested" => binding = Some(CompletedSpillStatementBinding::NotRequested),
             "retained_plan" => {
                 let TelemetryRecord::ObjectDefinition(record) = &definitions.1[0] else { panic!() };
-                let ObjectDefinitionFact::MssqlCachedDefinition(native) = &record.fact else { panic!() };
+                let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                )) = &record.fact
+                else {
+                    panic!()
+                };
                 let retained = MssqlRetainedPlanDefinition {
                     context: native.context.clone(),
                     statement: native.statement.clone(),
@@ -72,7 +77,9 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 definitions.1[0] = TelemetryRecord::ObjectDefinition(
                     ObjectDefinitionRecord::new(
                         record.source.clone(),
-                        ObjectDefinitionFact::MssqlRetainedPlan(Box::new(retained)),
+                        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
+                        )),
                     )
                     .unwrap(),
                 );
@@ -90,7 +97,12 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 assert!(raw.chars().count() < 512 && raw.len() > 1024);
                 let TelemetryRecord::ObjectDefinition(record) = &definitions.1[0] else { panic!() };
                 let mut fact = record.fact.clone();
-                let ObjectDefinitionFact::MssqlCachedDefinition(native) = &mut fact else { panic!() };
+                let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                )) = &mut fact
+                else {
+                    panic!()
+                };
                 native.statement = MssqlCachedPayload {
                     source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(raw.as_bytes())),
@@ -119,7 +131,10 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
             "recompiled" | "foreign_database" | "restricted_sql" => {
                 let TelemetryRecord::ObjectDefinition(record) = &definitions.1[0] else { panic!("definition") };
                 let mut fact = record.fact.clone();
-                let ObjectDefinitionFact::MssqlCachedDefinition(native) = &mut fact else {
+                let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                )) = &mut fact
+                else {
                     panic!("native definition")
                 };
                 match name {
@@ -158,9 +173,11 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 binding = Some(CompletedSpillStatementBinding::SourceUnverified);
             }
             "monitoring" => {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact:
-                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(native)),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlCachedRuntime(native),
+                        )),
                     ..
                 }) = &mut runtime.1[0]
                 else {
@@ -218,8 +235,11 @@ fn qualify(source: &mut CollectionDescription) {
 fn definition(
     runtime: &(CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
+            )),
         ..
     }) = &runtime.1[0]
     else {
@@ -245,8 +265,13 @@ fn definition(
     };
     let source_id = "native-cache-definitions";
     let record = TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new(source_id.into(), ObjectDefinitionFact::MssqlCachedDefinition(Box::new(native)))
-            .unwrap(),
+        ObjectDefinitionRecord::new(
+            source_id.into(),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(native)),
+            )),
+        )
+        .unwrap(),
     );
     let source = CollectionDescription {
         source: "cached-definitions-state".into(),

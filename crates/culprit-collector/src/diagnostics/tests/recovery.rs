@@ -377,7 +377,7 @@ impl ArchivedCost {
         let first = proof.record.record;
         let mut second = first.clone();
         let TelemetryRecord::Operational(observation) = &mut second else { panic!() };
-        let OperationalFact::CounterSet(counters) = &mut observation.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSet(counters) = &mut observation.body else { panic!() };
         counters.identity.id = "second-native-cost-observation".into();
         observation.key = counters.key().unwrap();
         let mut source = proof.source;

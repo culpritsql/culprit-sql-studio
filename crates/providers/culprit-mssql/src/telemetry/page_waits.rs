@@ -139,11 +139,13 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             .observations
             .into_iter()
             .map(|row| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: sources::PAGE_WAIT_TARGETS.name.into(),
-                    key: row.key()?,
-                    fact: OperationalFact::PageWait(Box::new(row)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    sources::PAGE_WAIT_TARGETS.name,
+                    row.key()?,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWait(Box::new(row)),
+                    )),
+                )))
             })
             .collect::<Result<Vec<_>>>()?;
         let mut coverage =
@@ -163,14 +165,21 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             sources: vec![coverage],
         };
         let observation = match result {
-            Some(result) => SourceObservation::FocusedPageWait { snapshot, result: Box::new(result) },
-            None => SourceObservation::PageWaitTargets {
+            Some(result) => SourceObservation::EngineSnapshot {
                 snapshot,
-                database_writable,
-                original_activity: match &request.selection {
-                    CollectionSelection::PageWaitTasks { activity, .. } => Some(activity.clone()),
-                    _ => None,
-                },
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result: Box::new(result),
+                }),
+            },
+            None => SourceObservation::EngineSnapshot {
+                snapshot,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    database_writable,
+                    original_activity: match &request.selection {
+                        CollectionSelection::PageWaitTasks { activity, .. } => Some(activity.clone()),
+                        _ => None,
+                    },
+                }),
             },
         };
         let description = CollectionDescription {
@@ -201,11 +210,13 @@ impl<R: NativeRead> PageWaitReader<R> {
     async fn observe_task_holders(&mut self, focus: &PageTaskHolderFocus) -> Result<culprit_read::FrozenObservation> {
         let captured = self.reader.capture_page_task_holders(focus).await?;
         let mut coverage = StateSourceCoverage::observed(sources::PAGE_WAIT_TARGETS.name.into(), 1, false);
-        let record = TelemetryRecord::Operational(OperationalObservation {
-            source: sources::PAGE_WAIT_TARGETS.name.into(),
-            key: captured.observation.key()?,
-            fact: OperationalFact::PageTaskHolders(Box::new(captured.observation)),
-        });
+        let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            sources::PAGE_WAIT_TARGETS.name,
+            captured.observation.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageTaskHolders(Box::new(captured.observation)),
+            )),
+        ));
         let mut oversized = false;
         let mut source_unavailable = false;
         for field in record.definition_payloads() {
@@ -237,10 +248,12 @@ impl<R: NativeRead> PageWaitReader<R> {
             partition: captured.context.partition,
             source: sources::PAGE_WAIT_TARGETS.name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PageTaskHolders {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot,
-                focus: Box::new(focus.clone()),
-                database_writable: captured.context.database_writable,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus: Box::new(focus.clone()),
+                    database_writable: captured.context.database_writable,
+                }),
             },
         };
         self.guard = Some(captured.guard);
@@ -267,20 +280,24 @@ impl<R: NativeRead> PageWaitReader<R> {
             records: 1,
             sources: vec![coverage],
         };
-        let records = vec![TelemetryRecord::Operational(OperationalObservation {
-            source: sources::PAGE_WAIT_TARGETS.name.into(),
-            key: captured.observation.key()?,
-            fact: OperationalFact::PageWaitWriters(Box::new(captured.observation)),
-        })];
+        let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            sources::PAGE_WAIT_TARGETS.name,
+            captured.observation.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWaitWriters(Box::new(captured.observation)),
+            )),
+        ))];
         let description = CollectionDescription {
             target: captured.context.target,
             partition: captured.context.partition,
             source: sources::PAGE_WAIT_TARGETS.name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PageWaitWriters {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot,
-                focus: Box::new(focus.clone()),
-                database_writable: captured.context.database_writable,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus: Box::new(focus.clone()),
+                    database_writable: captured.context.database_writable,
+                }),
             },
         };
         self.guard = Some(captured.guard);

@@ -380,7 +380,7 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
         target: intent.focus.target().clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -388,7 +388,9 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
                 records: 0,
                 sources: vec![StateSourceCoverage::not_applicable("page wait targets".into())],
             },
-            result: Box::new(result),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     };
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();

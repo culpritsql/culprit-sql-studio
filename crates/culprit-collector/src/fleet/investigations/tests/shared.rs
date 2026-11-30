@@ -267,7 +267,7 @@ async fn different_shared_instance_epoch_source_or_old_observation_cannot_borrow
                 let SourceObservation::Snapshot(snapshot) = &mut shared.source.observation else { panic!() };
                 snapshot.sources[0].source = shared.source.source.clone();
                 let TelemetryRecord::Operational(row) = &mut shared.records[0] else { panic!() };
-                row.source = shared.source.source.clone();
+                row.source = shared.source.source.clone().into();
             }
             Mismatch::OldObservation => {
                 let SourceObservation::Snapshot(snapshot) = &mut shared.source.observation else { panic!() };

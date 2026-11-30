@@ -221,7 +221,7 @@ impl MeasuredRead {
                 metrics.is_valid()
                     && metrics.active_tasks == 0
                     && metrics.untracked_tasks == 0
-                    && matches!(metrics.native_session_work.as_deref(), Some(NativeSessionReadWork::MssqlSession(work))
+                    && matches!(metrics.native_session_work.as_deref(), Some(culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlSessionReadWork(work))))
                         if work.settlement == NativeReadSettlement::Quiescent
                             && work.issue.is_none()
                             && work.interval.as_ref().is_some_and(|interval|

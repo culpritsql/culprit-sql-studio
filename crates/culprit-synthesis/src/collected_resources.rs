@@ -164,8 +164,9 @@ pub fn memory_failures_from_original(
         if observation.source != coverage.source {
             continue;
         }
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
-            &observation.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
+        )) = &observation.body
         else {
             return Err(invalid());
         };
@@ -180,7 +181,7 @@ pub fn memory_failures_from_original(
             observed_until: native.observed_until.clone(),
             scope: source.target.measurement_scope(),
             resource: Some(resource.clone()),
-            observations: observations.into_iter().map(MemoryFailureRecord::MssqlOutOfMemory).collect(),
+            observations,
         },
         Some(&source_outcome),
     )?;
@@ -246,32 +247,19 @@ pub fn native_failures_from_original(
         if observation.source != coverage.source {
             continue;
         }
-        let failure = match &observation.fact {
-            OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)) => {
-                NativeFailureRecord::MysqlErrorLog(row.as_ref().clone())
-            }
-            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresLog(row)) => {
-                NativeFailureRecord::PostgresLog(row.clone())
-            }
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)) => {
-                NativeFailureRecord::MssqlExtendedEvent(row.clone())
-            }
-            _ => return Err(invalid()),
-        };
-        observations.push(failure);
+        observations.push(observation.clone());
     }
-    observations.sort_by_key(NativeFailureRecord::position);
+    let evidence = culprit_core::facts::EngineFact::native_failures_from_observations(
+        source.target.engine(),
+        coverage.source.clone(),
+        native.observed_from.clone(),
+        native.observed_until.clone(),
+        resource,
+        &observations,
+    )
+    .map_err(|_| invalid())?;
     let source_outcome = read_outcome(coverage, observations.len(), original.is_read_complete())?;
-    let mut report = culprit_checks::native_failures::explain(
-        &NativeFailureSnapshot {
-            source: coverage.source.clone(),
-            observed_from: native.observed_from.clone(),
-            observed_until: native.observed_until.clone(),
-            resource,
-            observations,
-        },
-        Some(&source_outcome),
-    )?;
+    let mut report = culprit_checks::native_failures::explain(&evidence, Some(&source_outcome))?;
     report.qualify_incident_input(source);
     Ok(report)
 }

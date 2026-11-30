@@ -40,7 +40,10 @@ impl SavedVariants {
                     let TelemetryRecord::ObjectDefinition(record) = &row.record else {
                         return None;
                     };
-                    let ObjectDefinitionFact::MssqlRetainedPlan(definition) = &record.fact else {
+                    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+                    )) = &record.fact
+                    else {
                         return None;
                     };
                     (definition.context.database_id == run.recorded.context.database_id
@@ -77,14 +80,19 @@ impl SavedVariants {
             let TelemetryRecord::ObjectDefinition(record) = &self.capture.records[original.position].record else {
                 panic!()
             };
-            let ObjectDefinitionFact::MssqlRetainedPlan(definition) = &record.fact else { panic!() };
+            let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+            )) = &record.fact
+            else {
+                panic!()
+            };
             let DefinitionPayload::Available { text: xml, .. } = &definition.batch_plan.payload else {
                 panic!("original native variant XML is unavailable")
             };
             assert_eq!(super::identity::variant_id(xml), Some(original.variant));
             assert!(plan.facts().parameter_context.as_ref().is_some_and(|context| context.is_valid()));
             assert!(
-                culprit_core::insights::insights(&plan)
+                culprit_plans::insights::insights(&plan)
                     .iter()
                     .filter(|insight| insight.rule == "parameter-context")
                     .all(|insight| insight.severity == culprit_core::Severity::Low

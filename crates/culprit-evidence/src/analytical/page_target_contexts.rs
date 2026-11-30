@@ -62,8 +62,13 @@ mod tests {
 
     fn evidence() -> (CollectionDescription, Value, PageWaitObservation) {
         let (source, records) = crate::analytical::test_support::shared_page_wait_evidence_cases().remove(0);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(original), .. }) =
-            records.into_iter().next().unwrap()
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(original),
+                )),
+            ..
+        }) = records.into_iter().next().unwrap()
         else {
             panic!()
         };

@@ -126,13 +126,13 @@ impl SnapshotRecipe for HyperscaleLogComponents {
         if !point.fits_source(source) {
             return Err(invalid_data());
         }
-        Ok(TelemetryRecord::Operational(OperationalObservation {
-            source: Self::SOURCE.name.into(),
-            key: point.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(
-                Box::new(point),
+        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            Self::SOURCE.name,
+            point.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
             )),
-        }))
+        )))
     }
     async fn recheck<R: NativeRead>(&self, reader: &mut R, layout: &Layout) -> Result<()> {
         if &Layout::read(reader).await? != layout {

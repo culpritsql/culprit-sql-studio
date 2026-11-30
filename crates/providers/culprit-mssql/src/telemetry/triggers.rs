@@ -19,10 +19,12 @@ impl SnapshotRecipe for Triggers {
     fn decode(&self, row: &Rec, _: &(), _source: &CollectionDescription) -> Result<TelemetryRecord> {
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
-            ObjectDefinitionFact::MssqlDmlTrigger(Box::new(triggers::decode(row)?)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(triggers::decode(row)?)),
+            )),
         )?))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::MssqlDmlTrigger(trigger),..}) if trigger.event_metadata_complete())
+        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlDmlTrigger(trigger))),..}) if trigger.event_metadata_complete())
     }
 }

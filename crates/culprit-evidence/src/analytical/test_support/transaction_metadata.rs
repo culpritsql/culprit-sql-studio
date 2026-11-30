@@ -232,8 +232,9 @@ pub fn transaction_metadata_result_at(
     let mut holders = retained
         .into_iter()
         .filter_map(|record| match record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Retention(holder), ..
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::Retention(holder),
+                ..
             }) => Some(*holder),
             _ => None,
         })
@@ -286,13 +287,13 @@ pub fn transaction_metadata_result_at(
     if case == Partial {
         point.retention.sources.iter_mut().for_each(|source| source.state = SourceState::Partial);
     }
-    let mut records = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
-            Box::new(point),
+    let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        POSTGRES_TRANSACTION_METADATA_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::PostgresTransactionMetadata(Box::new(point)),
         )),
-    })];
+    ))];
     if matches!(case, Empty | Unavailable) {
         records.clear();
     }
@@ -395,10 +396,10 @@ pub fn transaction_metadata_answer(
     )
     .unwrap();
     let point = exports.first().map(|row| {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact:
-                OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
-                    point,
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
                 )),
             ..
         }) = &row.record
@@ -481,8 +482,9 @@ pub fn transaction_metadata_slru_pair(
         execution.database_writable = Some(false);
     }
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -518,7 +520,7 @@ pub fn transaction_metadata_slru_pair(
     row.key = point.key().unwrap();
     assert!(rows.iter().all(TelemetryRecord::is_valid));
     assert!(
-        matches!(&rows[0],TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)),..}) if point.fits_source_scope(&earlier))
+        matches!(&rows[0],TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point))), .. }) if point.fits_source_scope(&earlier))
     );
     [(earlier, rows), (later, current)]
 }

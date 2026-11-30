@@ -17,7 +17,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
     let (_, mut records) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::ExecutionGrant(grant) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { panic!() };
     let at = (chrono::DateTime::parse_from_rfc3339(&focus.original_observed_at).unwrap()
         + chrono::Duration::seconds(1))
     .to_rfc3339();
@@ -41,7 +41,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
         source: CollectionDescription {
             target: focus.target.clone(),
             partition: focus.partition.clone(),
-            source: row.source.clone(),
+            source: row.source.to_string(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::FocusedRequestMemory {
                 snapshot: StateSnapshotDescription {
@@ -49,7 +49,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
                     observed_from: at.clone(),
                     observed_until: at.clone(),
                     records: 1,
-                    sources: vec![StateSourceCoverage::observed(row.source.clone(), 1, true)],
+                    sources: vec![StateSourceCoverage::observed(row.source.to_string(), 1, true)],
                 },
                 result: Box::new(ActivityRequestMemoryFocusResult {
                     focus: focus.clone(),
@@ -122,8 +122,10 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
     assert_eq!(input.rows.len(), 1);
     let SourceObservation::FocusedRequestMemory { result, .. } = &input.source.observation else { panic!() };
     assert_eq!(result.focus, *intent.focus.activity_participant().unwrap());
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) =
-        &input.rows[0].row.record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        ..
+    }) = &input.rows[0].row.record
     else {
         panic!()
     };

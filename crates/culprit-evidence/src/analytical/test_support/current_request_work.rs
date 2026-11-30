@@ -120,11 +120,11 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 }),
             },
         };
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
+        ))]
     } else {
         vec![]
     };
@@ -175,8 +175,8 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
         budget: CollectionBudget::default()
     }));
     for record in &rows {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::CurrentRequestWork(point),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CurrentRequestWork(point),
             ..
         }) = record
         else {
@@ -232,11 +232,11 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
             interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
         },
     };
-    let rows = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: source.source.clone(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-    })];
+    let rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source.source.clone(),
+        point.key().unwrap(),
+        culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
+    ))];
     source.observation = SourceObservation::CurrentRequestWork {
         profile: CurrentRequestWorkProfile::ClickHouseProcess,
         snapshot: StateSnapshotDescription {
@@ -365,8 +365,8 @@ pub fn assert_current_request_work_capture(
     assert_eq!(snapshot.dataset, SnapshotDataset::CurrentRequestWork);
     assert!(result.focus.as_ref().unwrap().is_valid());
     for row in capture.records() {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::CurrentRequestWork(point),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CurrentRequestWork(point),
             ..
         }) = &row.row().record
         else {

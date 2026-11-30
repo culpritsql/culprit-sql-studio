@@ -90,13 +90,13 @@ impl Point {
             deleted_rows: self.deleted_rows,
             size_bytes: self.size_bytes,
         };
-        Ok(TelemetryRecord::Operational(OperationalObservation {
-            source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
-            key: point.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(
-                Box::new(point),
+        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+            point.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point)),
             )),
-        }))
+        )))
     }
 }
 pub(crate) async fn read(

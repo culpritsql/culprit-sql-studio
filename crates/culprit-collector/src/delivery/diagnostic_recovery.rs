@@ -610,7 +610,15 @@ async fn authenticate_report_participants(
             }
         }
         DiagnosticReport::PageWaitWriters { blocking_contexts, .. } => {
-            let SourceObservation::PageWaitWriters { focus, .. } = &manifest.source.observation else {
+            let SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        focus,
+                        ..
+                    }),
+                ..
+            } = &manifest.source.observation
+            else {
                 return Err(invalid());
             };
             let observations = rows
@@ -628,7 +636,15 @@ async fn authenticate_report_participants(
             }
         }
         DiagnosticReport::PageTaskHolders { .. } => {
-            let SourceObservation::PageTaskHolders { focus, .. } = &manifest.source.observation else {
+            let SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                        focus,
+                        ..
+                    }),
+                ..
+            } = &manifest.source.observation
+            else {
                 return Err(invalid());
             };
             let observations = rows
@@ -659,8 +675,8 @@ async fn authenticate_report_participants(
             let grants = rows
                 .iter()
                 .map(|(reference, row)| match &row.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::ExecutionGrant(grant),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::ExecutionGrant(grant),
                         ..
                     }) => Ok((reference, grant.as_ref())),
                     _ => Err(invalid()),
@@ -671,11 +687,24 @@ async fn authenticate_report_participants(
             }
         }
         DiagnosticReport::PageWait { blocking_contexts, .. } => {
-            let SourceObservation::FocusedPageWait { result, .. } = &manifest.source.observation else {
+            let SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                        result,
+                        ..
+                    }),
+                ..
+            } = &manifest.source.observation
+            else {
                 return Err(invalid());
             };
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. }) =
-                &primary.1.record
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWait(page),
+                    )),
+                ..
+            }) = &primary.1.record
             else {
                 return Err(invalid());
             };
@@ -830,8 +859,13 @@ async fn authenticate_page_writer_focus(
         return Err(invalid());
     }
     let page = load_diagnostic_evidence(store, &focus.page).await?;
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(observation), .. }) =
-        &page.record().record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(observation),
+            )),
+        ..
+    }) = &page.record().record
     else {
         return Err(invalid());
     };

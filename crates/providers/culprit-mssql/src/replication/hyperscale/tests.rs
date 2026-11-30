@@ -56,7 +56,12 @@ async fn native_hyperscale_roles_keep_parent_edges_nulls_and_remote_local_databa
         let Part::Observed { facts, complete, limited, .. } = part else { panic!() };
         assert!(!complete && !limited);
         assert_eq!(facts.len(), 1);
-        let ReplicationFact::HyperscaleReplica(point) = &facts[0] else { panic!() };
+        let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::HyperscaleReplica(point),
+        )) = &facts[0]
+        else {
+            panic!()
+        };
         assert_eq!(point.replica_role, Some(role));
         assert_eq!(point.local_database_id, Some(70));
         assert_eq!(point.parent_replica_id.as_deref(), (role == 1).then_some(LOCAL));
@@ -91,7 +96,12 @@ async fn native_nulls_are_unknown_and_one_qualified_placeholder_is_partial_not_h
     let (part, _) = read(&mut reader, &owner, 64).await.unwrap();
     let Part::Observed { facts, complete, .. } = part else { panic!() };
     assert!(!complete);
-    let ReplicationFact::HyperscaleReplica(point) = &facts[0] else { panic!() };
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::HyperscaleReplica(point),
+    )) = &facts[0]
+    else {
+        panic!()
+    };
     assert_eq!(point.replica_role, None);
     assert_eq!(point.is_local, None);
     assert_eq!(point.local_database_id, None);

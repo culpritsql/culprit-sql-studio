@@ -3,8 +3,8 @@ mod compiler_admission;
 mod memory;
 use culprit_core::telemetry::{
     CollectionDescription, DIAGNOSTICS_SOURCE, DefinitionCoverage, DiagnosticCheckpoint, DiagnosticCheckpointPart,
-    DiagnosticRevision, NativeDefinitionReference, NativeIdentity, OperationalFact, ReferenceCoverage,
-    SourceObservation, TelemetryRecord,
+    DiagnosticRevision, NativeDefinitionReference, NativeIdentity, ReferenceCoverage, SourceObservation,
+    TelemetryRecord,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -97,31 +97,31 @@ impl ObservationReferences {
             }
             TelemetryRecord::Operational(row) => {
                 self.compiler_admission.record(row);
-                if let OperationalFact::ExecutionGrant(grant) = &row.fact {
+                if let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body {
                     self.memory.record(grant);
                 }
-                if let OperationalFact::DiagnosticRevision(revision) = &row.fact {
+                if let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body {
                     self.diagnostic_revisions.push((**revision).clone());
                 }
-                *self.state_rows.entry(row.source.clone()).or_default() += 1;
+                *self.state_rows.entry(row.source.to_string()).or_default() += 1;
             }
             TelemetryRecord::DiagnosticCheckpoint(part) => {
                 self.diagnostic_parts.push(part.clone());
             }
             TelemetryRecord::ObjectDefinition(row) => {
-                *self.state_rows.entry(row.source.clone()).or_default() += 1;
+                *self.state_rows.entry(row.source.to_string()).or_default() += 1;
             }
             TelemetryRecord::WaitCounter(row) => {
-                *self.state_rows.entry(row.source.clone()).or_default() += 1;
+                *self.state_rows.entry(row.source.to_string()).or_default() += 1;
             }
             TelemetryRecord::Replication(row) => {
-                *self.state_rows.entry(row.source.clone()).or_default() += 1;
+                *self.state_rows.entry(row.source.to_string()).or_default() += 1;
             }
             TelemetryRecord::Tuning(row) => {
-                *self.state_rows.entry(row.source.clone()).or_default() += 1;
+                *self.state_rows.entry(row.source.to_string()).or_default() += 1;
             }
             TelemetryRecord::Setting(row) => {
-                *self.state_rows.entry(row.source.clone()).or_default() += 1;
+                *self.state_rows.entry(row.source.to_string()).or_default() += 1;
             }
             _ => {
                 if let Some(key) = record.measurement_key() {

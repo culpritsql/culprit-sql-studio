@@ -28,10 +28,10 @@ async fn installed_public_job_views_retain_paused_states_actual_failures_and_exa
     let aggregates = read
         .observations
         .iter()
-        .filter_map(|row| match &row.fact {
-            OperationalFact::Postgres(
-                culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point),
-            ) => Some(point.as_ref()),
+        .filter_map(|row| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+            )) => Some(point.as_ref()),
             _ => None,
         })
         .collect::<Vec<_>>();

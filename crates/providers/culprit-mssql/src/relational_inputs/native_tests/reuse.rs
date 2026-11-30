@@ -160,7 +160,7 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
     let access = input(&reused.plan).facts().access_rows.unwrap();
     assert_eq!(access.estimated_per_execution, Some(INPUT_ROWS as f64));
     assert_eq!(access.actual_total, Some(1.0));
-    let insight = culprit_core::insights::insights(&reused.plan)
+    let insight = culprit_plans::insights::insights(&reused.plan)
         .into_iter()
         .find(|insight| insight.rule == "memory-grant")
         .expect("the controlled large-to-small reuse must actually retain an oversized native grant");
@@ -179,7 +179,7 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
     let before = reused.plan.facts().memory_granted_kb.unwrap();
     let after = fresh.plan.facts().memory_granted_kb.unwrap();
     assert!(after < before, "the predicted execution-memory reservation must actually decrease: {before} -> {after}");
-    assert!(!culprit_core::insights::insights(&fresh.plan).iter().any(|insight| insight.rule == "memory-grant"));
+    assert!(!culprit_plans::insights::insights(&fresh.plan).iter().any(|insight| insight.rule == "memory-grant"));
     eprintln!(
         "owned TVP large-to-small/fresh compile: same1-row input; granted KiB {before}->{after}; native identities changed"
     );
@@ -208,7 +208,7 @@ async fn compare_equal_input_different_distribution(fixture: &OwnedSourceFixture
     }
     assert_eq!(input(&before.plan).act_rows, Some(1.0));
     assert_eq!(input(&after.plan).act_rows, Some(INPUT_ROWS as f64));
-    let insights = culprit_core::insights::insights(&after.plan);
+    let insights = culprit_plans::insights::insights(&after.plan);
     let concern =
         insights.iter().find(|insight| insight.rule == "misestimate").expect("native selectivity discrepancy");
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.selectivity")));
@@ -285,7 +285,7 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
     assert_eq!(tvp.facts().access_rows.unwrap().actual_total, Some(INPUT_ROWS as f64));
     assert_eq!(inner.facts().serial_execution_count.as_ref().unwrap(), &INPUT_ROWS.to_string());
     assert_eq!(inner.facts().access_rows.unwrap().actual_total, Some((INPUT_ROWS * INNER_ROWS_PER_SEEK) as f64));
-    let concern = culprit_core::insights::insights(&reused.plan)
+    let concern = culprit_plans::insights::insights(&reused.plan)
         .into_iter()
         .find(|insight| insight.rule == "nested-loops")
         .expect("the actual wrapped TVP must retain actionable measured repeated-work advice");
@@ -302,7 +302,7 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
     assert_ne!(reused.identity, fresh.identity);
     assert_eq!(input(&fresh.plan).facts().access_rows.unwrap().estimated_per_execution, Some(INPUT_ROWS as f64));
     assert_eq!(fresh.plan.root.act_rows, reused.plan.root.act_rows);
-    assert!(!culprit_core::insights::insights(&fresh.plan).iter().any(|insight| insight.rule == "nested-loops"
+    assert!(!culprit_plans::insights::insights(&fresh.plan).iter().any(|insight| insight.rule == "nested-loops"
         && insight.fix == culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
     eprintln!(
         "owned wrapped TVP loop: same20k input; 4m inner rows; fresh input estimate1->20k; result semantics retained"
@@ -403,7 +403,7 @@ async fn compare_complete_hash_build_after_fresh_compilation(fixture: &OwnedSour
     let large = populate("hash_probe", INPUT_ROWS, InputShape::DistinctIds);
     let reused = record_run(&mut application, &pool, "hash_probe", &large, Some(fixture)).await;
     let tvp = assert_hash_input(&reused, HASH_PRIME_ROWS);
-    let concern = culprit_core::insights::insights(&reused.plan)
+    let concern = culprit_plans::insights::insights(&reused.plan)
         .into_iter()
         .find(|insight| {
             matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")
@@ -427,7 +427,7 @@ async fn compare_complete_hash_build_after_fresh_compilation(fixture: &OwnedSour
     // The accurate counterpart may choose a different native join path; its original counts remain required.
     let fresh_input = assert_input_population(&fresh, INPUT_ROWS);
     assert_ne!(reused.identity, fresh.identity);
-    assert!(!culprit_core::insights::insights(&fresh.plan).iter().any(|insight| {
+    assert!(!culprit_plans::insights::insights(&fresh.plan).iter().any(|insight| {
         matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")
             && insight.nodes.contains(&fresh_input.id)
     }));

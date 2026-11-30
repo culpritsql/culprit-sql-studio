@@ -182,7 +182,7 @@ impl Fixture {
         assert_eq!(status(&enabled).permission, MssqlCdcPermission::ViewDatabasePerformanceState);
         assert_eq!(status(&enabled).has_permission, Some(true));
         assert!(status(&enabled).scan_layout_available && status(&enabled).error_layout_available);
-        assert!(enabled.records.iter().any(|row|matches!(&row.record,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) if matches!(&point.data,MssqlCdcData::ScanSession(_))))),"require genuine native scan rows, not enabled metadata alone");
+        assert!(enabled.records.iter().any(|row|matches!(&row.record,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlCdc(point))) if matches!(&point.data,MssqlCdcData::ScanSession(_))))),"require genuine native scan rows, not enabled metadata alone");
         assert!(
             has_processed_scan(&enabled),
             "require genuine native processed transaction/log work after the exact owned insert"
@@ -227,13 +227,13 @@ impl Fixture {
             .records
             .iter()
             .filter_map(|row| match &row.record {
-                TelemetryRecord::Operational(row) => match &row.fact {
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) => {
-                        match &point.data {
-                            MssqlCdcData::Error(error) => Some(error),
-                            _ => None,
-                        }
-                    }
+                TelemetryRecord::Operational(row) => match &row.body {
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCdc(point),
+                    )) => match &point.data {
+                        MssqlCdcData::Error(error) => Some(error),
+                        _ => None,
+                    },
                     _ => None,
                 },
                 _ => None,
@@ -308,7 +308,9 @@ impl Fixture {
                 let TelemetryRecord::Operational(row) = &row.record else {
                     return Err(invalid_data());
                 };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCdc(point),
+                )) = &row.body
                 else {
                     return Err(invalid_data());
                 };
@@ -353,7 +355,10 @@ fn scan_sessions(captured: &Captured) -> impl Iterator<Item = &MssqlCdcScanSessi
         let TelemetryRecord::Operational(row) = &row.record else {
             return None;
         };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &row.fact else {
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCdc(point),
+        )) = &row.body
+        else {
             return None;
         };
         let MssqlCdcData::ScanSession(scan) = &point.data else {
@@ -367,8 +372,12 @@ fn has_processed_scan(captured: &Captured) -> bool {
 }
 fn source_session(captured: &Captured) -> &NativeActivityIdentity {
     let metrics = captured.manifest.read_metrics.as_ref().expect("original native reader accounting");
-    let NativeSessionReadWork::MssqlSession(work) =
-        metrics.native_session_work.as_deref().expect("original native source session");
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = metrics.native_session_work.as_deref().expect("original native source session")
+    else {
+        panic!()
+    };
     assert_eq!(work.settlement, NativeReadSettlement::Quiescent);
     let interval = work.interval.as_ref().expect("native self-observation interval");
     assert_eq!(interval.initial.query_ordinal, 3);
@@ -380,13 +389,13 @@ fn status(captured: &Captured) -> &MssqlCdcStatus {
         .records
         .iter()
         .find_map(|row| match &row.record {
-            TelemetryRecord::Operational(row) => match &row.fact {
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) => {
-                    match &point.data {
-                        MssqlCdcData::Status(status) => Some(status),
-                        _ => None,
-                    }
-                }
+            TelemetryRecord::Operational(row) => match &row.body {
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCdc(point),
+                )) => match &point.data {
+                    MssqlCdcData::Status(status) => Some(status),
+                    _ => None,
+                },
                 _ => None,
             },
             _ => None,

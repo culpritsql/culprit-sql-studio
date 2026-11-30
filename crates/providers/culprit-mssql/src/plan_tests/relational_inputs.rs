@@ -105,7 +105,7 @@ fn variable_reference_and_parameter_data_type_do_not_distinguish_tvp_from_typed_
     ));
     assert_eq!(input(&xml), Some(RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved }));
     let plan = culprit_plans::mssql::parse(&xml).unwrap();
-    let concern = culprit_core::insights::insights(&plan)
+    let concern = culprit_plans::insights::insights(&plan)
         .into_iter()
         .find(|insight| insight.rule == "misestimate")
         .expect("recorded estimate mismatch remains useful without knowing input kind");
@@ -199,6 +199,6 @@ fn filter_output_and_repeated_operator_executions_are_not_input_cardinality() {
     let repeated = base.replace("ActualExecutions=\"1\"", "ActualExecutions=\"100\"");
     for xml in [filtered, repeated] {
         let plan = culprit_plans::mssql::parse(&xml).unwrap();
-        assert!(!culprit_core::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+        assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
     }
 }

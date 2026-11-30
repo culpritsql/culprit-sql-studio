@@ -101,10 +101,10 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
             }
             "ordinal" => reference.row_ordinal = 1,
             "body" => {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact:
-                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(
-                            point,
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
                         )),
                     ..
                 }) = &mut row.record

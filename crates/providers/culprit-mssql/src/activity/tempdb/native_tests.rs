@@ -102,7 +102,7 @@ async fn compare_native_task(pool: Arc<Pool>, observed: &TaskSpaceObservation) {
 
 fn record_plan_work(query: usize, plan: &str) {
     // Preserve native per-operator measurements; their absence is unknown, and parent/child reads are not summed.
-    culprit_core::xml::read(plan, |document| {
+    culprit_plans::xml::read(plan, |document| {
         let document = document.unwrap();
         for node in document.descendants().filter(|node| node.is_element()) {
             if matches!(node.tag_name().name(), "RunTimeCountersPerThread" | "QueryTimeStats") {
@@ -254,15 +254,19 @@ async fn prove_factory(pool: Arc<Pool>, session: &str, port: u16, original: &Tas
         "local recovery metadata is not global database authority"
     );
     assert_eq!(queries, crate::task_space::MAX_BOXED_QUERIES);
-    let observed =
-        rows.iter()
-            .find_map(|record| match record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::TaskSpace(task), ..
-                }) if task.task.session_id == session && task.task.execution_context_id == "0" => Some(task.as_ref()),
-                _ => None,
-            })
-            .expect("the real factory must retain the owned native task");
+    let observed = rows
+        .iter()
+        .find_map(|record| match record {
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::TaskSpace(task),
+                    )),
+                ..
+            }) if task.task.session_id == session && task.task.execution_context_id == "0" => Some(task.as_ref()),
+            _ => None,
+        })
+        .expect("the real factory must retain the owned native task");
     assert_eq!(observed.task, original.task);
     assert_eq!(observed.user_allocated_pages, original.user_allocated_pages);
     assert_eq!(observed.user_deallocated_pages, original.user_deallocated_pages);

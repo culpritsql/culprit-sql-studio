@@ -141,9 +141,15 @@ async fn capture(
 }
 fn point(capture: &Captured) -> &MssqlTableMemory {
     let source = capture.source().unwrap();
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-        metadata, target, ..
-    }) = &source.observation
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                metadata,
+                target,
+                ..
+            }),
+        ..
+    } = &source.observation
     else {
         panic!("original table memory header")
     };
@@ -151,8 +157,9 @@ fn point(capture: &Captured) -> &MssqlTableMemory {
     assert!(table_memory_context(source).is_ok());
     let [record] = capture.records.as_slice() else { panic!("one native selected table memory row") };
     let TelemetryRecord::Operational(observation) = &record.record else { panic!("native operational sample") };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) =
-        &observation.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+    )) = &observation.body
     else {
         panic!("native table memory gauges")
     };

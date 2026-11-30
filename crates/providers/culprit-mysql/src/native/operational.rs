@@ -163,7 +163,7 @@ impl Kind {
     }
 }
 
-fn status_observation(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<OperationalObservation> {
+fn status_observation(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<culprit_core::Observation> {
     let name = text(row, "variable_name")?;
     let spec = STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(&name)).ok_or_else(invalid)?;
     let scope = MeasurementScope::Server;
@@ -187,16 +187,16 @@ fn observation(
     scope: MeasurementScope,
     counters: Vec<NativeCounterSample>,
     properties: BTreeMap<String, String>,
-) -> Result<OperationalObservation> {
+) -> Result<culprit_core::Observation> {
     let set = NativeCounterSet { ratios: Vec::new(), ratio_gaps: Vec::new(), identity, scope, counters, properties };
     if !set.is_valid() {
         return Err(invalid());
     }
-    Ok(OperationalObservation {
-        source: kind.source().into(),
-        key: set.key()?,
-        fact: OperationalFact::CounterSet(Box::new(set)),
-    })
+    Ok(culprit_core::Observation::sample(
+        kind.source(),
+        set.key()?,
+        culprit_core::ObservationBody::CounterSet(Box::new(set)),
+    ))
 }
 
 fn counter(

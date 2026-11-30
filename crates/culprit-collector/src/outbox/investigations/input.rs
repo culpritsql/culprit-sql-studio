@@ -455,8 +455,13 @@ impl Files {
             return Err(integrity());
         }
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. }) =
-            &row.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(page),
+                )),
+            ..
+        }) = &row.record
         else {
             return Err(integrity());
         };
@@ -477,8 +482,13 @@ impl Files {
             return Err(integrity());
         }
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. }) =
-            &row.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(page),
+                )),
+            ..
+        }) = &row.record
         else {
             return Err(integrity());
         };
@@ -794,7 +804,15 @@ impl Files {
 }
 
 fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()> {
-    if let SourceObservation::PageWaitTargets { original_activity: Some(activity), .. } = &input.source.observation {
+    if let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(activity),
+                ..
+            }),
+        ..
+    } = &input.source.observation
+    {
         tx.execute(
             "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
             params![format!("focus:{}",input.parent.capture.observation_id),activity.capture.observation_id,input.parent.capture.observation_id],

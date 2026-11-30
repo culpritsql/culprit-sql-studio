@@ -34,17 +34,19 @@ fn request() -> CollectionRequest {
 fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
     let waiter = CompilerWaiterObservation { observed_at: FIRST.into(), request: original.original.clone() };
     let source_name = crate::sources::COMPILATION_GATEWAYS.name.to_owned();
-    let native = OperationalObservation {
-        source: source_name.clone(),
-        key: waiter.key().unwrap(),
-        fact: OperationalFact::CompilerWaiter(Box::new(waiter)),
-    };
+    let native = culprit_core::Observation::sample(
+        source_name.clone(),
+        waiter.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
+        )),
+    );
     let source = CollectionDescription {
         target: original.target.clone(),
         partition: original.partition.clone(),
         source: source_name.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedCompilationAdmission {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 records: 1,
@@ -52,14 +54,18 @@ fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
                 observed_until: FIRST.into(),
                 sources: vec![StateSourceCoverage::observed(source_name, 1, false)],
             },
-            result: Box::new(ActivityCompilationAdmissionFocusResult {
-                focus: original.clone(),
-                observed_from: FIRST.into(),
-                observed_until: FIRST.into(),
-                source: FocusSourceState::Matched,
-                membership: CompilationAdmissionMembership::Observed,
-                gateways: vec![],
-            }),
+            scope: culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result: Box::new(ActivityCompilationAdmissionFocusResult {
+                        focus: original.clone(),
+                        observed_from: FIRST.into(),
+                        observed_until: FIRST.into(),
+                        source: FocusSourceState::Matched,
+                        membership: CompilationAdmissionMembership::Observed,
+                        gateways: vec![],
+                    }),
+                },
+            ),
         },
     };
     let capture = CaptureIdentity {
@@ -129,8 +135,10 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
     assert!(matches!(
-        row.fact,
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(_))
+        row.body,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(_)
+        ))
     ));
     let completion = source.finish().await.unwrap();
     let final_source = initial.completed(completion).unwrap().unwrap();

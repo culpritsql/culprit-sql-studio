@@ -41,7 +41,9 @@ fn a_plan_prefix_shorter_than_the_original_source_withholds_optional_proof_witho
     assert!(definition.parameter_context_proof.is_none());
     let record = ObjectDefinitionRecord::new(
         "retained-plan".into(),
-        ObjectDefinitionFact::MssqlRetainedPlan(Box::new(definition)),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
+        )),
     )
     .unwrap();
     assert!(record.is_valid());

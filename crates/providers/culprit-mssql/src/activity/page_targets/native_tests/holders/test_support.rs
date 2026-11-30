@@ -45,7 +45,7 @@ impl RetainedScenario {
             partition: activity_source.partition.clone(),
             source: page.source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PageWaitTargets {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: page.observed_from.clone(),
@@ -53,8 +53,10 @@ impl RetainedScenario {
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
-                database_writable: captured.database_writable(),
-                original_activity: None,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    database_writable: captured.database_writable(),
+                    original_activity: None,
+                }),
             },
         };
         let mut scenario =
@@ -115,11 +117,13 @@ impl RetainedScenario {
                 sequence: "2".into(),
             }),
         };
-        let row = OperationalObservation {
-            source: self.page.source.clone(),
-            key: self.page.key().unwrap(),
-            fact: OperationalFact::PageWait(Box::new(self.page.clone())),
-        };
+        let row = culprit_core::Observation::sample(
+            self.page.source.clone(),
+            self.page.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(Box::new(self.page.clone())),
+            )),
+        );
         let exported = ExportedRecord::new(&self.page_source, &capture, TelemetryRecord::Operational(row)).unwrap();
         let reference = DiagnosticEvidenceRef::from_export(
             &self.page_source,

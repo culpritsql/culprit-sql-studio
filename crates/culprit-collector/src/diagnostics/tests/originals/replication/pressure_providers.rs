@@ -9,15 +9,19 @@ fn timestamps(index: u32) -> (String, String) {
 
 pub(super) fn galera(index: u32, queue: u64) -> Frame {
     let (mut source, mut records) = galera_evidence(GaleraCase::Queued);
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+    } = &mut source.observation
     else {
         unreachable!()
     };
     (snapshot.observed_from, snapshot.observed_until) = timestamps(index);
     metadata.observed_at.clone_from(&snapshot.observed_from);
     let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else { unreachable!() };
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MariadbGalera(point),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -30,10 +34,11 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
 
 pub(super) fn group(index: u32, queue: u64) -> Frame {
     let (mut source, mut records) = group_replication_evidence(GroupReplicationCase::Queued);
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        metadata,
-    }) = &mut source.observation
+        scope:
+            culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata }),
+    } = &mut source.observation
     else {
         unreachable!()
     };
@@ -41,8 +46,9 @@ pub(super) fn group(index: u32, queue: u64) -> Frame {
     metadata.observed_at.clone_from(&snapshot.observed_from);
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-            &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+        )) = &mut row.body
         else {
             unreachable!()
         };

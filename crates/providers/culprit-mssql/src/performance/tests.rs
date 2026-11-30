@@ -3,7 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::{CounterUnit, OperationalFact};
+use culprit_core::telemetry::CounterUnit;
 pub(crate) fn row() -> Rec {
     Rec::of(&[
         ("counter_observed_at", Val::Text("2020-01-01T12:00:00.5Z".into())),
@@ -63,7 +63,7 @@ async fn native_meaning_scope_and_precision_survive_application_projection_and_e
     assert_eq!(application(&facts.sample.counters).len(), 2);
     let exported = observations(facts).unwrap();
     assert_eq!(exported.len(), 1);
-    let OperationalFact::CounterSet(set) = &exported[0].fact else { panic!("native counter set") };
+    let culprit_core::ObservationBody::CounterSet(set) = &exported[0].body else { panic!("native counter set") };
     assert_eq!(set.counters.len(), 2);
     assert_ne!(set.counters[0].key, set.counters[1].key);
     assert!(exported.iter().all(|row| row.is_valid()));
@@ -91,7 +91,7 @@ async fn instance_rows_never_replace_or_double_count_global_application_counters
     assert_eq!(application(&facts.sample.counters).len(), 1);
     let exported = observations(facts).unwrap();
     assert_eq!(exported.len(), 1);
-    let OperationalFact::CounterSet(set) = &exported[0].fact else { panic!("native counter set") };
+    let culprit_core::ObservationBody::CounterSet(set) = &exported[0].body else { panic!("native counter set") };
     assert_eq!(set.counters.len(), 2);
     assert_ne!(set.counters[0].key, set.counters[1].key);
 }

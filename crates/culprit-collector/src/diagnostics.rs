@@ -163,8 +163,14 @@ async fn analyze_input(
     if !writers::verify_parents(outbox, &input.connection, &input.source.observation, recovery, cancellation).await? {
         return Ok(false);
     }
-    let original = if let SourceObservation::PageWaitTargets { original_activity: Some(activity), .. } =
-        &input.source.observation
+    let original = if let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(activity),
+                ..
+            }),
+        ..
+    } = &input.source.observation
     {
         let Some(original) =
             tasks::resolve_original_activity(outbox, &input.connection, activity, recovery, cancellation).await?
@@ -203,7 +209,12 @@ async fn attach_page_contexts(
     input: &DiagnosticInput,
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
-    let SourceObservation::FocusedPageWait { result, .. } = &input.source.observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &input.source.observation
+    else {
         return Ok(());
     };
     let original = outbox
@@ -222,8 +233,13 @@ async fn attach_page_contexts(
             .iter()
             .find(|row| row.reference == *observation)
             .ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. }) =
-            &native.row.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(page),
+                )),
+            ..
+        }) = &native.row.record
         else {
             return Err(DeliveryProblem::Integrity.error());
         };
@@ -418,13 +434,19 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::FocusedPageWait { .. } => {
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+            ..
+        } => {
             let rows = input
                 .rows
                 .iter()
                 .map(|row| match &row.row.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::PageWait(observation),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body:
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::PageWait(observation),
+                            )),
                         ..
                     }) => Ok(DiagnosticFocusRow { reference: &row.reference, observation }),
                     _ => Err(CollectionStop::InvalidPage.error()),
@@ -444,7 +466,13 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             };
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::FocusedCompilationAdmission { .. } => {
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    ..
+                }),
+            ..
+        } => {
             let rows = input
                 .rows
                 .iter()
@@ -466,7 +494,10 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::PageWaitWriters { .. } => {
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { .. }),
+            ..
+        } => {
             let rows = input
                 .rows
                 .iter()
@@ -488,7 +519,10 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::PageTaskHolders { .. } => {
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { .. }),
+            ..
+        } => {
             let rows = input
                 .rows
                 .iter()
@@ -520,8 +554,8 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 .rows
                 .iter()
                 .map(|row| match &row.row.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::ExecutionGrant(observation),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::ExecutionGrant(observation),
                         ..
                     }) => Ok(DiagnosticMemoryRow { reference: &row.reference, observation }),
                     _ => Err(CollectionStop::InvalidPage.error()),

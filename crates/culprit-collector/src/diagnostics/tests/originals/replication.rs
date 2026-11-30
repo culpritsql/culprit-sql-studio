@@ -146,7 +146,9 @@ fn availability_group_requires_a_local_database_replica_with_suspended_movement(
         };
         let row = TelemetryRecord::Replication(ReplicationObservation {
             source: "availability-group-state".into(),
-            fact: ReplicationFact::AvailabilityGroup(Box::new(point)),
+            fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::AvailabilityGroup(Box::new(point)),
+            )),
         });
         assert_eq!(!observe(&header, &[row], None, "ag-movement").revisions.is_empty(), expected);
     }
@@ -204,7 +206,7 @@ fn postgres_failure(database: bool, count: u64, at: &str) -> Captured {
     }
     let point =
         NativeCounterSet { identity, scope, counters: vec![total], ratios: vec![], ratio_gaps: vec![], properties };
-    let row = TelemetryRecord::Operational(OperationalObservation::from_counters(relation, point).unwrap());
+    let row = TelemetryRecord::Operational(culprit_core::Observation::from_counters(relation, point).unwrap());
     (header, vec![row])
 }
 

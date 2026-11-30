@@ -42,8 +42,9 @@ async fn whole_entries_keep_all_selected_statements_exact_counts_unknowns_and_na
             };
             assert_eq!(*decoded, row);
             let TelemetryRecord::Operational(observation) = &row.record else { panic!() };
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-                &observation.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+            )) = &observation.body
             else {
                 panic!()
             };
@@ -61,8 +62,9 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
     let (source, mut records) =
         test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::EightStatements);
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-        &mut observation.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+    )) = &mut observation.body
     else {
         panic!()
     };
@@ -81,7 +83,7 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
     let definitions = values["DefinitionPayloads"].as_array().unwrap();
     assert_eq!(definitions.len(), MAX_CACHE_ENTRY_STATEMENTS);
     for (index, definition) in definitions.iter().enumerate() {
-        let pointer = format!("/record/data/fact/data/statements/{index}/statement");
+        let pointer = format!("/record/data/body/data/fact/data/statements/{index}/statement");
         assert_eq!(definition["pointer"], pointer);
         assert_eq!(&values["Details"]["statements"][index]["statement"], definition);
         assert!(!definition["preview"].as_str().unwrap().contains("9264"));
@@ -116,7 +118,7 @@ async fn eight_long_sql_payloads_require_recovery_and_copied_or_missing_indexed_
         match mutation {
             0 => {
                 changed.get_mut("DefinitionPayloads").unwrap()[0]["pointer"] =
-                    json!("/record/data/fact/data/statements/7/statement")
+                    json!("/record/data/body/data/fact/data/statements/7/statement")
             }
             1 => {
                 changed.get_mut("DefinitionPayloads").unwrap().as_array_mut().unwrap().pop();
@@ -138,8 +140,11 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
     let capture = test_support::fixture().0.capture;
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory { focus, .. }) =
-        &source.observation
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus, .. }),
+        ..
+    } = &source.observation
     else {
         panic!()
     };
@@ -151,9 +156,13 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     assert!(source.matches_request(&request));
     for mutation in 0..3 {
         let mut changed = source.clone();
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
-            focus, ..
-        }) = &mut changed.observation
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    focus, ..
+                }),
+            ..
+        } = &mut changed.observation
         else {
             panic!()
         };
@@ -182,9 +191,10 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let (empty, no_records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Empty);
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), empty, no_records, 270_003);
     let mut manifest = recovery.manifest.clone();
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
-        snapshot, ..
-    }) = &manifest.source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { .. }),
+    } = &manifest.source.observation
     else {
         panic!()
     };
@@ -210,8 +220,11 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
     member.namespace = NativeIdentity::new("private-instance-namespace");
     member.native = NativeIdentity::new("private-compute-member");
     *epoch = Some("private-process-generation".into());
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory { focus, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus, .. }),
+        ..
+    } = &mut source.observation
     else {
         panic!()
     };

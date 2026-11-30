@@ -1,6 +1,6 @@
 //! Jobs use the original native descriptor and retained rows; no current definition or worker is consulted.
 use super::*;
-use culprit_core::collected_resource_analysis::CollectedJobsAnalysis;
+use culprit_core::{collected_resource_analysis::CollectedJobsAnalysis, facts::EngineFact};
 use culprit_evidence::original_projection::OriginalProjection;
 pub fn jobs(capture: &EvidenceCapture) -> Result<CollectedJobsAnalysis> {
     // Preserve the warehouse entry's selected-family contract before its shared borrowed analysis boundary.
@@ -10,7 +10,7 @@ pub fn jobs(capture: &EvidenceCapture) -> Result<CollectedJobsAnalysis> {
     let report = culprit_checks::jobs::explain(&snapshot).map_err(|_| invalid())?;
     Ok(CollectedJobsAnalysis { context: crate::collected_context::from_capture(capture), report })
 }
-pub fn from_original(original: &dyn OriginalProjection) -> Result<JobsSnapshot> {
+pub fn from_original(original: &dyn OriginalProjection) -> Result<EngineFact> {
     if original.source().observation.snapshot().is_none_or(|snapshot| snapshot.dataset != SnapshotDataset::Jobs) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
@@ -24,5 +24,5 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<JobsSnapshot> 
             Ok(native.clone())
         })
         .collect::<Result<Vec<_>>>()?;
-    JobsSnapshot::from_source(original.source(), rows, original.is_read_complete()).map_err(|_| invalid())
+    EngineFact::jobs_from_source(original.source(), rows, original.is_read_complete()).map_err(|_| invalid())
 }

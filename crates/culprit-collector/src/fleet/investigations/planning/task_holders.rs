@@ -16,8 +16,13 @@ impl EvidencePlanner<'_> {
         else {
             return Ok(None);
         };
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-            &row.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(point),
+                )),
+            ..
+        }) = &row.record
         else {
             return Err(DeliveryProblem::Integrity.error());
         };

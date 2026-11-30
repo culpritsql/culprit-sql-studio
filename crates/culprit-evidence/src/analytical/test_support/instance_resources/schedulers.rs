@@ -45,7 +45,7 @@ pub fn instance_resource_scheduler_evidence(case: SchedulerCase) -> (CollectionD
     for id in 0..count {
         let sample = scheduler(id, case);
         rows.push(TelemetryRecord::Operational(
-            OperationalObservation::from_counters(culprit_core::source_id::SCHEDULERS, sample).unwrap(),
+            culprit_core::Observation::from_counters(culprit_core::source_id::SCHEDULERS, sample).unwrap(),
         ));
     }
     let header = source.observation.snapshot().unwrap();

@@ -31,13 +31,13 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
         let records = points
             .into_iter()
             .map(|point| {
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
-                    key: point.key().unwrap(),
-                    fact: OperationalFact::Mssql(
-                        culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(Box::new(point)),
-                    ),
-                })
+                TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    HYPERSCALE_LOG_COMPONENTS_SOURCE,
+                    point.key().unwrap(),
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
+                    )),
+                ))
             })
             .collect::<Vec<_>>();
         let coverage = match state {

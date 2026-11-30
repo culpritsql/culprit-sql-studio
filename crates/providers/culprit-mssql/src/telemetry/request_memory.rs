@@ -67,11 +67,11 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
             .observations
             .into_iter()
             .map(|grant| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: sources::CURRENT_REQUEST_MEMORY.name.into(),
-                    key: grant.key()?,
-                    fact: OperationalFact::ExecutionGrant(Box::new(grant)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    sources::CURRENT_REQUEST_MEMORY.name,
+                    grant.key()?,
+                    culprit_core::ObservationBody::ExecutionGrant(Box::new(grant)),
+                )))
             })
             .collect::<Result<Vec<_>>>()?;
         let snapshot = StateSnapshotDescription {

@@ -3,7 +3,9 @@ use super::*;
 fn galera(index: u32, certified: u64, aborted: u64, node: &str) -> Frame {
     let mut frame = pressure_providers::galera(index, 0);
     let [TelemetryRecord::Operational(row)] = frame.records.as_mut_slice() else { unreachable!() };
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MariadbGalera(point),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -17,8 +19,9 @@ fn group(index: u32, conflicts: u64, rolled_back: u64, view: &str, local: bool) 
     let mut frame = pressure_providers::group(index, 0);
     for record in &mut frame.records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-            &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+        )) = &mut row.body
         else {
             unreachable!()
         };
@@ -109,7 +112,9 @@ async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_cou
     for &(index, paused, conflicts, expected) in frames {
         let mut frame = galera(index, conflicts, 0, "aaaaaaaa-1111-4000-8000-000000000001");
         let [TelemetryRecord::Operational(row)] = frame.records.as_mut_slice() else { unreachable!() };
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MariadbGalera(point),
+        )) = &mut row.body
         else {
             unreachable!()
         };

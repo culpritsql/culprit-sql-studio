@@ -61,29 +61,29 @@ pub fn cleanup_tamper_cases() -> Vec<(CleanupCase, &'static str, &'static str, s
     vec![
         (
             CleanupCase::PersistentVersions,
-            "mssql-persistent-version-store",
+            "mssql:mssql-persistent-version-store",
             "/pages_skipped_for_oldest_active_transaction",
             json!("9007199254740994"),
         ),
         (
             CleanupCase::PersistentVersions,
-            "mssql-persistent-version-store",
+            "mssql:mssql-persistent-version-store",
             "/off_row_cleanup/started_without_offset",
             json!("2020-01-01T13:00:00.1234567Z"),
         ),
         (
             CleanupCase::PersistentVersions,
-            "mssql-cleanup-horizon",
+            "mssql:mssql-cleanup-horizon",
             "/oldest_confirmed/transaction/generation",
             json!("2020-01-01T12:00:01.003"),
         ),
         (
             CleanupCase::LocalSnapshotProtector,
-            "mssql-cleanup-horizon",
+            "mssql:mssql-cleanup-horizon",
             "/oldest_confirmed/session/generation",
             json!("2020-01-01T10:00:00.004"),
         ),
-        (CleanupCase::LocalSnapshotZeroVersions, "counter", "/value/value", json!("1")),
+        (CleanupCase::LocalSnapshotZeroVersions, "counter-sample", "/value/value", json!("1")),
         (
             CleanupCase::TiedRetention,
             "retention-coverage",
@@ -157,18 +157,20 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         horizon.oldest_confirmed = None;
     }
     let mut rows = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: source_id::PERSISTENT_VERSION_STORE.into(),
-            key: "persistent-version-store".into(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
-                Box::new(persistent),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            source_id::PERSISTENT_VERSION_STORE,
+            "persistent-version-store",
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(Box::new(persistent)),
             )),
-        }),
-        TelemetryRecord::Operational(OperationalObservation {
-            source: source_id::OPEN_TRANSACTIONS.into(),
-            key: "oldest-cleanup-transaction".into(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
-        }),
+        )),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            source_id::OPEN_TRANSACTIONS,
+            "oldest-cleanup-transaction",
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+            )),
+        )),
     ];
     let mut sources = vec![
         StateSourceCoverage::collected(source_id::PERSISTENT_VERSION_STORE.into(), 1),
@@ -189,10 +191,10 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         }
     }
     if case == CleanupCase::UnrelatedOperationalCounter {
-        rows.push(TelemetryRecord::Operational(OperationalObservation {
-            source: "unrelated-operational".into(),
-            key: "unrelated-counter".into(),
-            fact: OperationalFact::Counter(NativeCounterSample::gauge(
+        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "unrelated-operational",
+            "unrelated-counter",
+            culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
                 "unrelated-counter",
                 17,
                 CounterUnit::Count,
@@ -200,7 +202,7 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 "unrelated_native_view",
                 "native_value",
             )),
-        }));
+        )));
         sources.push(StateSourceCoverage::collected("unrelated-operational".into(), 1));
     }
     manifest.source.source = "retained-native-cleanup-points".into();
@@ -226,8 +228,9 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
     database.incarnation = None;
     source.source = "mssql-cleanup".into();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -255,10 +258,10 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
         CleanupCase::LocalRecoveredHorizon | CleanupCase::LocalUnavailableHorizon => {}
         _ => unreachable!(),
     }
-    rows.push(TelemetryRecord::Operational(OperationalObservation {
-        source: source_id::VERSION_STORE.into(),
-        key: "tempdb-version-store".into(),
-        fact: OperationalFact::Counter(NativeCounterSample::gauge(
+    rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source_id::VERSION_STORE,
+        "tempdb-version-store",
+        culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
             "tempdb-version-store",
             if case == CleanupCase::LocalSnapshotZeroVersions { 0 } else { 64 },
             CounterUnit::Kibibytes,
@@ -266,7 +269,7 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
             "sys.dm_tran_version_store_space_usage",
             "reserved_space_kb",
         )),
-    }));
+    )));
     let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
     snapshot.dataset = SnapshotDataset::Cleanup;
     snapshot.sources.push(StateSourceCoverage::collected(source_id::VERSION_STORE.into(), 1));
@@ -363,7 +366,7 @@ fn transaction(session: &str, transaction: &str) -> MssqlCleanupTransaction {
 fn retention(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = super::retention_evidence();
     let TelemetryRecord::Operational(first) = &mut rows[1] else { unreachable!() };
-    let OperationalFact::Retention(holder) = &mut first.fact else { unreachable!() };
+    let culprit_core::ObservationBody::Retention(holder) = &mut first.body else { unreachable!() };
     holder.horizons[0].native_value = "100000000".into();
     holder.horizons[1].native_value = "50000000".into();
     holder.horizons[1].transactions_behind = Some("250000000".into());
@@ -371,23 +374,23 @@ fn retention(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>)
     tied.identity.id = "second-native-slot".into();
     tied.name = "second-native-slot".into();
     tied.horizons.retain(|horizon| horizon.native_name == "xmin");
-    rows.push(TelemetryRecord::Operational(OperationalObservation {
-        source: tied.source.clone(),
-        key: tied.key().unwrap(),
-        fact: OperationalFact::Retention(Box::new(tied)),
-    }));
+    rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        tied.source.clone(),
+        tied.key().unwrap(),
+        culprit_core::ObservationBody::Retention(Box::new(tied)),
+    )));
     if case == CleanupCase::UnorderedRetention {
         let TelemetryRecord::Operational(row) = &rows[2] else { unreachable!() };
-        let OperationalFact::Retention(holder) = &row.fact else { unreachable!() };
+        let culprit_core::ObservationBody::Retention(holder) = &row.body else { unreachable!() };
         let mut unknown = holder.as_ref().clone();
         unknown.identity.id = "unorderable-native-slot".into();
         unknown.name = "unorderable-native-slot".into();
         unknown.horizons[0].transactions_behind = None;
-        rows.push(TelemetryRecord::Operational(OperationalObservation {
-            source: unknown.source.clone(),
-            key: unknown.key().unwrap(),
-            fact: OperationalFact::Retention(Box::new(unknown)),
-        }));
+        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            unknown.source.clone(),
+            unknown.key().unwrap(),
+            culprit_core::ObservationBody::Retention(Box::new(unknown)),
+        )));
     }
     let SourceObservation::Snapshot(native) = &mut source.observation else { unreachable!() };
     native.records = rows.len() as u32;
@@ -409,7 +412,7 @@ fn complete_retention_inventory(
     (mut source, mut rows): (CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::RetentionCoverage(coverage) = &mut row.fact else { unreachable!() };
+    let culprit_core::ObservationBody::RetentionCoverage(coverage) = &mut row.body else { unreachable!() };
     coverage.native_sources =
         vec!["pg_stat_activity".into(), "pg_replication_slots".into(), "pg_prepared_xacts".into()];
     row.key = coverage.key().unwrap();

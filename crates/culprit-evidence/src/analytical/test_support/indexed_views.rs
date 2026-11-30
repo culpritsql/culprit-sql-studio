@@ -16,7 +16,9 @@ impl IndexedViewsCase {
 pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, records) = index_configuration_evidence(IndexConfigurationCase::Mixed);
     let TelemetryRecord::Operational(original) = &records[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(table)) = &original.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlIndex(table),
+    )) = &original.body
     else {
         panic!()
     };
@@ -60,13 +62,13 @@ pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription,
                     (9_007_199_254_760_000u64 + u64::from(index_id) * 10 + u64::from(partition.partition_number))
                         .to_string();
             }
-            let observation = OperationalObservation {
-                source: culprit_core::source_id::INDEXES.into(),
-                key: index.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(
-                    index,
-                ))),
-            };
+            let observation = culprit_core::Observation::sample(
+                culprit_core::source_id::INDEXES,
+                index.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
+                )),
+            );
             assert!(observation.is_valid());
             rows.push(TelemetryRecord::Operational(observation));
         }

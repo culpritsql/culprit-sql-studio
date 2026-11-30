@@ -30,8 +30,7 @@ fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
         partition: snapshot.context.partition.clone(),
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::MysqlEvents {
-            metadata: Box::new(snapshot.metadata.clone()),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: snapshot.context.observed_from.clone(),
@@ -39,7 +38,10 @@ fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
                 records: snapshot.observations.len() as u32,
                 sources: snapshot.sources.clone(),
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope {
+                metadata: Box::new(snapshot.metadata.clone()),
+            }),
+        },
     }
 }
 
@@ -61,10 +63,7 @@ pub(crate) async fn collect(connector: Arc<Connector>, snapshot: &mut Snapshot) 
                     culprit_core::message!("provider.mysql.scheduled_events.coverage"),
                 );
             }
-            snapshot.set_jobs(Some(Box::new(JobsSnapshot::MysqlEvents {
-                snapshot: Box::new(captured.snapshot),
-                read_complete: true,
-            })));
+            culprit_core::facts::mysql::set_scheduled_events(snapshot, Some((Box::new(captured.snapshot), true)));
         }
         Err(error) => coverage.source_failed(&sources::SCHEDULED_EVENTS, &error),
     }

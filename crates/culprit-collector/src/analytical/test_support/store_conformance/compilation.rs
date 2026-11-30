@@ -53,8 +53,11 @@ pub async fn compilation_policy_requires_complete_authenticated_sql_and_rejects_
         fixture.reader().read_capture(&fixture.range, FAMILY, options, Some(fixture.recovery.as_ref())).await.unwrap();
     test_support::assert_operational_capture(&capture, &source, &records);
     assert_eq!(capture.records()[0].row().record, records[0]);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+            )),
         ..
     }) = &capture.records()[0].row().record
     else {

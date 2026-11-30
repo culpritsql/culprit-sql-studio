@@ -15,7 +15,15 @@ pub(super) fn restore(details: &mut Value, source: &CollectionDescription) -> Re
         return Ok(());
     }
     database_performance_context(source).map_err(|_| invalid())?;
-    let SourceObservation::DatabasePerformanceCounters { native_database, .. } = &source.observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+                native_database,
+                ..
+            }),
+        ..
+    } = &source.observation
+    else {
         return Err(invalid());
     };
     let identity = details.get_mut("identity").ok_or_else(invalid)?;
@@ -36,8 +44,10 @@ mod tests {
     fn evidence() -> (CollectionDescription, Value, NativeCounterSet) {
         let (source, records) =
             test_support::database_performance_counter_evidence(test_support::DatabasePerformanceCounterCase::Exact);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
-            &records[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(set),
+            ..
+        }) = &records[0]
         else {
             panic!()
         };
@@ -72,8 +82,16 @@ mod tests {
                     *epoch = Some("foreign".into());
                 }
                 "proof" => {
-                    let SourceObservation::DatabasePerformanceCounters { native_database, .. } =
-                        &mut source.observation
+                    let SourceObservation::EngineSnapshot {
+                        scope:
+                            culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+                                    native_database,
+                                    ..
+                                },
+                            ),
+                        ..
+                    } = &mut source.observation
                     else {
                         panic!()
                     };
@@ -86,8 +104,16 @@ mod tests {
                     source.observation = SourceObservation::Snapshot(source.observation.snapshot().unwrap().clone())
                 }
                 _ => {
-                    let SourceObservation::DatabasePerformanceCounters { database_writable, .. } =
-                        &mut source.observation
+                    let SourceObservation::EngineSnapshot {
+                        scope:
+                            culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+                                    database_writable,
+                                    ..
+                                },
+                            ),
+                        ..
+                    } = &mut source.observation
                     else {
                         panic!()
                     };

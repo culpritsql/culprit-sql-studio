@@ -47,14 +47,18 @@ fn native_layout_direction_fingerprints_and_dates_survive_export_but_tenant_valu
     assert_eq!(native.definition.native_value_sha256, Some("a".repeat(64)));
     let record = ObjectDefinitionRecord::new(
         crate::sources::PARTITIONS.name.into(),
-        ObjectDefinitionFact::MssqlPartitionBoundary(Box::new(native.definition.clone())),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(native.definition.clone())),
+        )),
     )
     .unwrap();
     let mut changed = native.definition;
     changed.native_value_sha256 = Some("b".repeat(64));
     let revised = ObjectDefinitionRecord::new(
         record.source.clone(),
-        ObjectDefinitionFact::MssqlPartitionBoundary(Box::new(changed)),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(changed)),
+        )),
     )
     .unwrap();
     assert_eq!(record.key, revised.key);

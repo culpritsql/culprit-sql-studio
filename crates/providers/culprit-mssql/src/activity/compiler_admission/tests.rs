@@ -68,7 +68,12 @@ async fn compiler_waiter_uses_one_owned_reader_and_enriches_only_the_original_be
     assert_eq!(result.membership, CompilationAdmissionMembership::Observed);
     assert_eq!(captured.observations.len(), 2);
     assert!(result.matches_observations(&captured.observations));
-    let OperationalFact::CompilerWaiter(waiter) = &captured.observations[0].fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
+    )) = &captured.observations[0].body
+    else {
+        panic!()
+    };
     assert!(waiter.request.statement.is_available());
     assert!(!result.focus.original.statement.is_available());
     assert_eq!(waiter.request.key, original.original.key);
@@ -147,7 +152,12 @@ async fn bounded_gateway_work_never_resets_the_callers_row_budget_or_requires_sq
     values[2] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "synthetic denied statement")));
     let mut reader = reader_with_identity(values, IdentityDetail::AzureDatabase);
     let captured = reader.capture_focused_compiler_admission(&focus(), None).await.unwrap();
-    let OperationalFact::CompilerWaiter(waiter) = &captured.observations[0].fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
+    )) = &captured.observations[0].body
+    else {
+        panic!()
+    };
     assert!(!waiter.request.statement.is_available());
     assert_eq!(captured.observations.len(), 2);
     assert_eq!(captured.result.membership, CompilationAdmissionMembership::Observed);

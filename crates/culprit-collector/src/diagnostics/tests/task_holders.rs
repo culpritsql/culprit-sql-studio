@@ -31,15 +31,28 @@ impl Scenario {
             .diagnostic_input(&original_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
             .await
             .unwrap();
-        let SourceObservation::PageWaitTargets { original_activity, .. } = &mut page_source.observation else {
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    original_activity,
+                    ..
+                }),
+            ..
+        } = &mut page_source.observation
+        else {
             panic!()
         };
         *original_activity = Some(original.parent.clone());
         let page_capture = harness.capture(Frame { source: page_source, records: page_rows }).await;
         let page =
             harness.outbox.diagnostic_input(&page_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-            &page.rows[0].row.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(point),
+                )),
+            ..
+        }) = &page.rows[0].row.record
         else {
             panic!()
         };
@@ -54,12 +67,25 @@ impl Scenario {
         };
         let DiagnosticFocus::PageTaskHolders { focus } = *question else { panic!() };
         let mut result = Frame { source, records };
-        let SourceObservation::PageTaskHolders { focus: declared, .. } = &mut result.source.observation else {
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus: declared,
+                    ..
+                }),
+            ..
+        } = &mut result.source.observation
+        else {
             panic!()
         };
         *declared = focus.clone();
         let TelemetryRecord::Operational(row) = &mut result.records[0] else { panic!() };
-        let OperationalFact::PageTaskHolders(point) = &mut row.fact else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageTaskHolders(point),
+        )) = &mut row.body
+        else {
+            panic!()
+        };
         point.focus_key = focus.key().unwrap();
         row.key = point.key().unwrap();
         assert!(focus.accepts_observation(&NativeReadContext::from_snapshot(&result.source).unwrap(), point));

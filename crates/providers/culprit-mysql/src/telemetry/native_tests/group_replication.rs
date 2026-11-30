@@ -79,8 +79,9 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
     let mut statistics = BTreeSet::new();
     for record in &capture.records {
         let TelemetryRecord::Operational(row) = &record.record else { panic!("native operational point") };
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+        )) = &row.body
         else {
             panic!("native group point")
         };

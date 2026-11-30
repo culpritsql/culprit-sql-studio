@@ -475,11 +475,11 @@ async fn attach_plans(
 /// email, a token, an id in a WHERE clause) and MySQL copies its literals into the plan's conditions and JSON; the
 /// report, the UI and coding agents get the digest's text and a plan whose literals are placeholders. LIKE patterns
 /// keep their wildcard shape (`'%?'`), so a leading wildcard is still visible. One number is kept: the row count of
-/// the sample's LIMIT where the digest writes `LIMIT ?` ([`culprit_core::insights::LIMIT_ROWS`]), the statement's
+/// the sample's LIMIT where the digest writes `LIMIT ?` ([`culprit_plans::insights::LIMIT_ROWS`]), the statement's
 /// shape rather than its data, so rows returned can be weighed against it.
 fn sample_plan(json: &str, sample: &str, database: &str, digest_text: &str) -> Result<Plan> {
     let plan = culprit_plans::mysql::parse(json, PlanKind::Estimated, Some(sample), Some(database))?;
-    let mut clean = culprit_core::redact::redact_plan(&plan);
+    let mut clean = culprit_plans::redact_plan(&plan);
     clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native(raw, Engine::Mysql).into());
     clean.statement = Some(digest_text.to_string());
     if culprit_core::sql::has_limit(digest_text, Engine::Mysql)
@@ -487,7 +487,7 @@ fn sample_plan(json: &str, sample: &str, database: &str, digest_text: &str) -> R
         && let Some(rows) = culprit_core::sql::limit_count(sample, Engine::Mysql)
     {
         clean.facts_mut().sample_limit_rows = culprit_core::plan_facts::nonnegative(rows);
-        clean.props.insert(culprit_core::insights::LIMIT_ROWS.into(), rows.to_string());
+        clean.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), rows.to_string());
     }
     Ok(clean)
 }
@@ -1019,7 +1019,7 @@ mod tests {
         assert!(!text.contains("vip"), "{text}");
         assert!(text.contains("'%?%'"), "the LIKE pattern keeps its shape: {text}");
         assert_eq!(plan.statement.as_deref(), Some("SELECT `id` FROM `customers` WHERE `email` = ? AND `note` LIKE ?"));
-        assert!(!plan.props.contains_key(culprit_core::insights::LIMIT_ROWS), "no LIMIT, no count");
+        assert!(!plan.props.contains_key(culprit_plans::insights::LIMIT_ROWS), "no LIMIT, no count");
     }
 
     #[test]
@@ -1028,16 +1028,16 @@ mod tests {
         let sample = "SELECT id FROM orders WHERE promo_code = 'SPRING-7' LIMIT 50";
         let digest = "SELECT `id` FROM `orders` WHERE `promo_code` = ? LIMIT ?";
         let plan = sample_plan(json, sample, "shop", digest).unwrap();
-        assert_eq!(plan.props.get(culprit_core::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
+        assert_eq!(plan.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         // Redacting the plan again (an export, a share) keeps it: it is a number, not a value from the data.
-        let again = culprit_core::redact::redact_plan(&plan);
-        assert_eq!(again.props.get(culprit_core::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
+        let again = culprit_plans::redact_plan(&plan);
+        assert_eq!(again.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         assert!(!serde_json::to_string(&again).unwrap().contains("SPRING"));
         // A LIMIT written inside the sample's literal is the application's data, not the statement's shape: it never
         // reaches the plan, which redaction would otherwise leave alone.
         let note = "SELECT id FROM orders WHERE promo_code = 'LIMIT 4242' LIMIT ?";
         let plan = sample_plan(json, note, "shop", digest).unwrap();
-        assert!(!plan.props.contains_key(culprit_core::insights::LIMIT_ROWS), "{:?}", plan.props);
+        assert!(!plan.props.contains_key(culprit_plans::insights::LIMIT_ROWS), "{:?}", plan.props);
         assert!(!serde_json::to_string(&plan).unwrap().contains("4242"));
     }
 

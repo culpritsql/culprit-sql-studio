@@ -1,9 +1,7 @@
 //! Correlate sampled RPC and storage-layer tasks only within the same originating request and node.
 use crate::probe::node_id;
 use crate::read::Row;
-use culprit_core::telemetry::{
-    OperationalObservation, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence,
-};
+use culprit_core::telemetry::{YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -37,7 +35,13 @@ impl RequestWaits {
         };
     }
 
-    pub fn observations(self, node: &str, database_oid: u32, from: &str, until: &str) -> Vec<OperationalObservation> {
+    pub fn observations(
+        self,
+        node: &str,
+        database_oid: u32,
+        from: &str,
+        until: &str,
+    ) -> Vec<culprit_core::Observation> {
         let mut records = vec![];
         for ((query_id, request_id), samples) in self.requests {
             for (operation, times) in samples.operations {
@@ -109,7 +113,7 @@ mod tests {
             }
             let rows = waits.observations(NODE, 1, "2026-11-28T12:00:00Z", "2026-11-28T12:01:00Z");
             let [row] = &rows[..] else { panic!("expected one qualified request") };
-            let culprit_core::telemetry::OperationalFact::CounterSet(point) = &row.fact else { panic!() };
+            let culprit_core::ObservationBody::CounterSet(point) = &row.body else { panic!() };
             assert_eq!(point.properties.contains_key("coincident-tserver-event"), expected);
         }
         let mut waits = RequestWaits::default();

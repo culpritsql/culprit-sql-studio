@@ -33,14 +33,20 @@ fn native_trigger_identity_parent_and_changes_are_independent_of_display_names()
     assert!(native.not_for_replication && !native.disabled && native.event_metadata_complete());
     let record = ObjectDefinitionRecord::new(
         crate::sources::TRIGGERS.name.into(),
-        ObjectDefinitionFact::MssqlDmlTrigger(Box::new(native.clone())),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(native.clone())),
+        )),
     )
     .unwrap();
     let mut disabled = native;
     disabled.disabled = true;
-    let changed =
-        ObjectDefinitionRecord::new(record.source.clone(), ObjectDefinitionFact::MssqlDmlTrigger(Box::new(disabled)))
-            .unwrap();
+    let changed = ObjectDefinitionRecord::new(
+        record.source.clone(),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(disabled)),
+        )),
+    )
+    .unwrap();
     assert_eq!(record.key, changed.key);
     assert_ne!(record.version, changed.version);
     for (column, value) in

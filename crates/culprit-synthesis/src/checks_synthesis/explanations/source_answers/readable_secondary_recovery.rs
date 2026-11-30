@@ -13,8 +13,8 @@ pub fn append(
             {
                 return Err(invalid());
             }
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ReadableSecondaryRecovery(point),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
                 ..
             }) = &original.records()[position].row().record
             else {

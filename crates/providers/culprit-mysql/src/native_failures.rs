@@ -48,13 +48,13 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
-    fn into_snapshot(self) -> NativeFailureSnapshot {
-        NativeFailureSnapshot {
+    fn into_snapshot(self) -> culprit_core::telemetry::MysqlErrorLogSnapshot {
+        culprit_core::telemetry::MysqlErrorLogSnapshot {
             source: sources::NATIVE_FAILURES.name.into(),
             observed_from: self.observed_from,
             observed_until: self.observed_until,
             resource: Some(self.context.instance.resource),
-            observations: self.observations.rows.into_iter().map(NativeFailureRecord::MysqlErrorLog).collect(),
+            observations: self.observations.rows,
         }
     }
 }
@@ -88,7 +88,7 @@ pub(crate) async fn collect(
     connector: Arc<Connector>,
     requested: bool,
     probe: &Probe,
-) -> (Option<NativeFailureSnapshot>, Coverage) {
+) -> (Option<culprit_core::telemetry::MysqlErrorLogSnapshot>, Coverage) {
     let mut reader = ReadSession::new(connector, bounded_budget(&CollectionBudget::default()), Scope::Server);
     collect_from(
         &mut reader,
@@ -102,7 +102,7 @@ async fn collect_from<R: OwnedRead>(
     reader: &mut R,
     requested: bool,
     availability: error_log::Availability,
-) -> (Option<NativeFailureSnapshot>, Coverage) {
+) -> (Option<culprit_core::telemetry::MysqlErrorLogSnapshot>, Coverage) {
     let mut coverage = Coverage::default();
     if !requested {
         coverage.not_applicable(

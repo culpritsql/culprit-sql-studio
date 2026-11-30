@@ -48,14 +48,29 @@ impl ManualArchive {
             let TelemetryRecord::Operational(row) = &mut fixture.page_rows[0] else {
                 panic!("paired native page point")
             };
-            let OperationalFact::PageWait(page) = &mut row.fact else { panic!("paired native page fact") };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(page),
+            )) = &mut row.body
+            else {
+                panic!("paired native page fact")
+            };
             // Both originals retain this same native request/token before either capture is sealed.
             page.request = actor.as_ref().clone();
             page.statement_identity = actor.statement_identity.clone();
             row.key = page.key().unwrap();
             assert!(row.is_valid(), "the changed native actor has its own canonical page key");
         }
-        let SourceObservation::PageTaskHolders { focus: template, .. } = &fixture.source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus: template,
+                    ..
+                }),
+            ..
+        } = &fixture.source.observation
+        else {
+            panic!()
+        };
         let original = prepared(
             root.path(),
             &contract,
@@ -111,8 +126,13 @@ impl ManualArchive {
             })
             .collect::<Vec<_>>();
         let frame = ActivityFrameEvidence::new(&fixture.activity_source, &activity, true).unwrap();
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-            &exported.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(point),
+                )),
+            ..
+        }) = &exported.record
         else {
             panic!()
         };
@@ -173,7 +193,17 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
     let mut source = fixture.source.clone();
     let mut other = capture_reference(&fixture.original).unwrap();
     other.manifest_sha256 = digest(b"not-the-original-manifest");
-    let SourceObservation::PageWaitTargets { original_activity, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity,
+                ..
+            }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     *original_activity = Some(other.clone());
     let mut capture = fixture.page.capture.clone();
     capture.observation_id = "task-page-with-substituted-parent".into();

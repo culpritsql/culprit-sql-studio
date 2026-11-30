@@ -53,7 +53,12 @@ pub(super) fn qualify_questions(
     }
     if matches!(
         input.source.observation,
-        SourceObservation::FocusedCompilationAdmission { .. } | SourceObservation::CurrentRequestWork { .. }
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. }
+            ),
+            ..
+        } | SourceObservation::CurrentRequestWork { .. }
     ) {
         return source_read::qualify(input, assignment, update);
     }
@@ -64,10 +69,25 @@ pub(super) fn qualify_questions(
             Ok(())
         };
     };
-    if matches!(input.source.observation, SourceObservation::FocusedPageWait { .. }) {
+    if matches!(
+        input.source.observation,
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+            ..
+        }
+    ) {
         return qualify_writer_question(input, assignment, recipes, update);
     }
-    if matches!(input.source.observation, SourceObservation::PageWaitTargets { original_activity: Some(_), .. }) {
+    if matches!(
+        input.source.observation,
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(_),
+                ..
+            }),
+            ..
+        }
+    ) {
         return qualify_task_questions(input, assignment, recipes, update);
     }
     if !matches!(input.source.observation, SourceObservation::Activity(_)) {
@@ -195,13 +215,16 @@ fn qualify_writer_question(
     recipes: &[RecipeDescriptor],
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
-    let SourceObservation::FocusedPageWait { result, .. } = &input.source.observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &input.source.observation
+    else {
         return Ok(());
     };
     if !input.rows.iter().any(|row| {
-        matches!(&row.row.record, TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::PageWait(page), ..
-        }) if supports_page_wait_writers(&input.source, page, &result.focus))
+        matches!(&row.row.record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWait(page))), .. }) if supports_page_wait_writers(&input.source, page, &result.focus))
     }) {
         return Ok(());
     }

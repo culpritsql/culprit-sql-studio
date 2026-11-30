@@ -18,14 +18,16 @@ impl SnapshotRecipe for Tables {
     }
     fn decode(&self, row: &Rec, layout: &Self::Layout, _source: &CollectionDescription) -> Result<TelemetryRecord> {
         let table = tables::decode(row, layout)?;
-        Ok(TelemetryRecord::Operational(OperationalObservation {
-            source: Self::SOURCE.name.into(),
-            key: table.identity.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(Box::new(table))),
-        }))
+        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            Self::SOURCE.name,
+            table.identity.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(Box::new(table)),
+            )),
+        )))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(value)),..})
+        matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlTable(value))), .. })
             if value.heap_configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete))
     }
 }

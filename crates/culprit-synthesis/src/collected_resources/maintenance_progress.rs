@@ -31,7 +31,9 @@ impl<'a> CapturedMaintenance<'a> {
             .rows()?
             .into_iter()
             .map(|row| {
-                let OperationalFact::MaintenanceProgress(point) = &row.fact else { return Err(invalid()) };
+                let culprit_core::ObservationBody::MaintenanceProgress(point) = &row.body else {
+                    return Err(invalid());
+                };
                 if point.key()? != row.key || !point.fits_source_scope(capture.source()) {
                     return Err(invalid());
                 }

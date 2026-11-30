@@ -246,7 +246,7 @@ async fn plan_control(
 }
 
 fn plan_receipt(xml: &str) -> Result<Value> {
-    culprit_core::xml::read(xml, |document| {
+    culprit_plans::xml::read(xml, |document| {
         let document = document.map_err(|_| invalid_data())?;
         let runtime = document.descendants().any(|node| {
             node.has_tag_name("RunTimeCountersPerThread")

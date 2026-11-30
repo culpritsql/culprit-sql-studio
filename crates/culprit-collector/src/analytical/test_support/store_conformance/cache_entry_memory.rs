@@ -22,9 +22,13 @@ pub async fn selected_cache_objects_round_trip_once_with_exact_statements_counts
         test_support::assert_cache_entry_memory_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
-            focus, ..
-        }) = &source.observation
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    focus, ..
+                }),
+            ..
+        } = &source.observation
         else {
             panic!()
         };
@@ -64,7 +68,11 @@ pub async fn altered_native_entry_membership_counts_scope_or_indexed_sql_fail_pr
         ("Details", "/statements/0/context/identity/statement_start_bytes", json!(2)),
         ("Details", "/statements/0/context/database_id", json!(8)),
         ("Details", "/statements/1/statement/sha256", json!(digest(b"foreign SQL"))),
-        ("Details", "/statements/1/statement/pointer", json!("/record/data/fact/data/statements/0/statement")),
+        (
+            "Details",
+            "/statements/1/statement/pointer",
+            json!("/record/data/body/data/fact/data/statements/0/statement"),
+        ),
         ("FactKey", "", json!(digest(b"foreign entry point"))),
         ("NativeSource", "", json!("foreign cache source")),
         ("SourceId", "", json!(digest(b"foreign source member/epoch"))),

@@ -60,13 +60,13 @@ async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redac
     assert_eq!(usage.user_seeks.as_deref(), Some("9007199254740993"));
     assert_eq!(usage.reset, culprit_core::ResetMarker::Unknown);
     assert!(!serde_json::to_string(&raw.snapshot).unwrap().contains("private-owner"));
-    let mut observation = OperationalObservation {
-        source: crate::sources::INDEXES.name.into(),
-        key: raw.snapshot.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(
-            raw.snapshot.clone(),
-        ))),
-    };
+    let mut observation = culprit_core::Observation::sample(
+        crate::sources::INDEXES.name,
+        raw.snapshot.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlIndex(Box::new(raw.snapshot.clone())),
+        )),
+    );
     assert!(observation.is_valid());
     observation.key = digest(b"a different index");
     assert!(!observation.is_valid(), "an alternate row key cannot duplicate one native index in the same capture");

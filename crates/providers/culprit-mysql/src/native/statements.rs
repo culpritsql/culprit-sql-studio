@@ -322,14 +322,14 @@ pub(crate) fn outcome_snapshot(
             total: MeasurementValue::Integer(integer(row, "calls")?.to_string()),
         });
         let sample = counter_sample(row, &database.database, totals)?;
-        observations.push(OperationalObservation {
-            source: SOURCE.into(),
-            key: sample.key()?,
-            fact: OperationalFact::StatementCounters(Box::new(sample)),
-        });
+        observations.push(culprit_core::Observation::sample(
+            SOURCE,
+            sample.key()?,
+            culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+        ));
     }
-    let mut clocks = observations.iter().filter_map(|row| match &row.fact {
-        OperationalFact::StatementCounters(sample) => Some(sample.observed_at.as_str()),
+    let mut clocks = observations.iter().filter_map(|row| match &row.body {
+        culprit_core::ObservationBody::StatementCounters(sample) => Some(sample.observed_at.as_str()),
         _ => None,
     });
     let first = clocks.next();

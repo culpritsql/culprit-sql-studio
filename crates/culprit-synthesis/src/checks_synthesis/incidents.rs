@@ -31,9 +31,9 @@ pub(super) fn project(
             }
         }
         let position=primary.records().iter().position(|row|matches!(&row.row().record,
-            TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::DiagnosticRevision(revision),..}) if revision.id==entry.revision_id)).ok_or_else(invalid)?;
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::DiagnosticRevision(revision),
+            TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::DiagnosticRevision(revision), .. }) if revision.id==entry.revision_id)).ok_or_else(invalid)?;
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::DiagnosticRevision(revision),
             ..
         }) = &primary.records()[position].row().record
         else {

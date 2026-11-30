@@ -113,7 +113,12 @@ async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_w
             assert!(exported.record_id.is_some());
         }
         let TelemetryRecord::Replication(remote) = &rows[1] else { panic!() };
-        let ReplicationFact::AvailabilityGroup(native) = &remote.fact else { panic!() };
+        let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AvailabilityGroup(native),
+        )) = &remote.fact
+        else {
+            panic!()
+        };
         assert_eq!(native.progress.log_send_queue_kb.as_deref(), Some("9007199254740993"));
         assert_eq!(native.is_local, Some(false));
         assert_eq!(native.progress.is_primary, Some(false));
@@ -133,7 +138,11 @@ async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or
     let rows = drain(&mut source).await;
     let TelemetryRecord::Replication(row) = &rows[0] else { panic!() };
     assert_eq!(row.source, crate::replication::Selection::GeoLinks.source());
-    let ReplicationFact::GeoLink(link) = &row.fact else { panic!() };
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(link))) =
+        &row.fact
+    else {
+        panic!()
+    };
     assert_eq!(link.role, Some(1));
     assert!(link.lag_seconds.is_none() && link.last_replication_at.is_none());
     let capture = CaptureIdentity { observation_id: "controlled-geo".into(), revision: None };
@@ -142,9 +151,10 @@ async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or
     row.source = "another-native-family".into();
     assert!(ExportedRecord::new(&description, &capture, wrong_source).is_err());
     let mut wrong_dataset = description.clone();
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReplication {
-        snapshot, ..
-    }) = &mut wrong_dataset.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope { .. }),
+    } = &mut wrong_dataset.observation
     else {
         panic!()
     };
@@ -328,11 +338,15 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
         ReplicationSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     assert_eq!(source.query_count(), 0);
     let original = source.describe().await.unwrap();
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReplication {
-        scope,
-        database_writable,
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
+                scope,
+                database_writable,
+                ..
+            }),
         ..
-    }) = &original.observation
+    } = &original.observation
     else {
         panic!()
     };
@@ -345,7 +359,10 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
         .iter()
         .find_map(|row| match row {
             TelemetryRecord::Replication(ReplicationObservation {
-                fact: ReplicationFact::HyperscaleReplica(point),
+                fact:
+                    ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::HyperscaleReplica(point),
+                    )),
                 ..
             }) => Some(point),
             _ => None,
@@ -478,7 +495,10 @@ async fn azure_local_state_and_topology_share_one_original_schema_final_witness_
             .iter()
             .find_map(|row| match row {
                 TelemetryRecord::Replication(ReplicationObservation {
-                    fact: ReplicationFact::AzureReplicaState(point),
+                    fact:
+                        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::AzureReplicaState(point),
+                        )),
                     ..
                 }) => Some(point),
                 _ => None,

@@ -85,13 +85,13 @@ impl Gateway {
         }
     }
 
-    pub fn observation(&self) -> Result<OperationalObservation> {
+    pub fn observation(&self) -> Result<culprit_core::Observation> {
         let counters = self.counters();
-        Ok(OperationalObservation {
-            source: crate::sources::COMPILATION_GATEWAYS.name.into(),
-            key: counters.key()?,
-            fact: OperationalFact::CounterSet(Box::new(counters)),
-        })
+        Ok(culprit_core::Observation::sample(
+            crate::sources::COMPILATION_GATEWAYS.name,
+            counters.key()?,
+            culprit_core::ObservationBody::CounterSet(Box::new(counters)),
+        ))
     }
 
     fn waiting_signal(&self) -> Result<Option<Signal>> {

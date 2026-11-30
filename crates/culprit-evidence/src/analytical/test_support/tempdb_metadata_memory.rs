@@ -29,7 +29,7 @@ pub fn assert_tempdb_metadata_memory_capture(
         .iter()
         .filter_map(|record| match &record.row().record {
             TelemetryRecord::Operational(row) if row.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY => {
-                let OperationalFact::CounterSet(set) = &row.fact else { panic!("native counter set") };
+                let culprit_core::ObservationBody::CounterSet(set) = &row.body else { panic!("native counter set") };
                 Some(set)
             }
             _ => None,
@@ -134,7 +134,8 @@ pub fn tempdb_metadata_memory_evidence(
         .into_iter()
         .map(|sample| {
             TelemetryRecord::Operational(
-                OperationalObservation::from_counters(culprit_core::source_id::TEMPDB_METADATA_MEMORY, sample).unwrap(),
+                culprit_core::Observation::from_counters(culprit_core::source_id::TEMPDB_METADATA_MEMORY, sample)
+                    .unwrap(),
             )
         })
         .collect::<Vec<_>>();

@@ -44,7 +44,7 @@ fn payload_structure(definition: &MssqlRetainedPlanDefinition) -> Value {
     let DefinitionPayload::Available { text: xml, .. } = &definition.batch_plan.payload else {
         return json!({"payload_available":false});
     };
-    culprit_core::xml::read(xml, |document| {
+    culprit_plans::xml::read(xml, |document| {
         let Ok(document) = document else {
             return json!({"xml_readable":false});
         };

@@ -90,7 +90,7 @@ pub fn output_grant_result(
         true,
     );
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::ExecutionGrant(grant) = &mut row.fact else { unreachable!() };
+    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { unreachable!() };
     grant.observed_at = "2020-01-01T12:00:03Z".into();
     let mut actor = request.original.clone();
     actor.statement =
@@ -127,11 +127,11 @@ pub fn output_grant_result(
         actor.statement_identity = Some(NativeIdentity::new("other-current-statement"));
         actor.wait = None;
         let key = peer.key().unwrap();
-        rows.push(TelemetryRecord::Operational(OperationalObservation {
-            source: peer.source.clone(),
+        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            peer.source.clone(),
             key,
-            fact: OperationalFact::ExecutionGrant(Box::new(peer)),
-        }));
+            culprit_core::ObservationBody::ExecutionGrant(Box::new(peer)),
+        )));
     }
     if case == OutputGrantCase::Missing {
         rows.clear();

@@ -63,7 +63,14 @@ pub(super) fn population_frame(
     let native = current.source.observation.activity().unwrap();
     let from = chrono::DateTime::parse_from_rfc3339(&native.observed_until).unwrap() + chrono::Duration::seconds(1);
     let at = |milliseconds| (from + chrono::Duration::milliseconds(milliseconds)).to_rfc3339();
-    let SourceObservation::PageWaitTargets { snapshot, database_writable, original_activity } = &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                database_writable,
+                original_activity,
+            }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -74,7 +81,12 @@ pub(super) fn population_frame(
     source.target = current.source.target.clone();
     source.partition = current.source.partition.clone();
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::PageWait(point) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(point),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     let TelemetryRecord::Activity(request) = &current.records[0] else { panic!("current native requester") };
     assert_eq!(point.request.key.session.id, request.key.session.id);
     assert_eq!(point.request.key.request.as_ref().unwrap().id, request.key.request.as_ref().unwrap().id);
@@ -220,7 +232,13 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     let DiagnosticFocus::PageWaitTasks { focus, original_context, .. } = &intent.focus else { panic!() };
     let mut empty = population_frame(&focus.parent.capture_ref(), original_context, &runtime.fixture.backend.activity);
     empty.records.clear();
-    let SourceObservation::PageWaitTargets { snapshot, .. } = &mut empty.source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+    } = &mut empty.source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 0;
     snapshot.sources[0].records = 0;
     assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);

@@ -20,7 +20,7 @@ fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
                 ratio_gaps: vec![],
                 properties: [("counter_member".into(), digest(instance.as_bytes()))].into(),
             };
-            Some(TelemetryRecord::Operational(OperationalObservation::from_counters(SOURCE, set).unwrap()))
+            Some(TelemetryRecord::Operational(culprit_core::Observation::from_counters(SOURCE, set).unwrap()))
         })
         .collect();
     let mut header = source(Engine::Mysql, "mysql-global-status", SOURCE, second, records.len() as u32);

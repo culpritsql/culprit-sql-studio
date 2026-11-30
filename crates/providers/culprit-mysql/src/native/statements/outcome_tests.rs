@@ -31,7 +31,7 @@ fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
     let layout = Layout { columns: columns(), cpu_enabled: false, digest_enabled: true, overflow_calls: 0 };
     let native = counters(&row, &layout, "app").unwrap();
     let scan = outcome_snapshot(&[&row], &layout.columns, database("app")).unwrap();
-    let OperationalFact::StatementCounters(point) = &scan.observations[0].fact else { panic!() };
+    let culprit_core::ObservationBody::StatementCounters(point) = &scan.observations[0].body else { panic!() };
     assert_eq!(native.outcomes().unwrap(), point.outcomes().unwrap());
     assert_eq!(point.outcomes().unwrap().errors.as_deref(), Some("9007199254740993"));
     assert_eq!(point.outcomes().unwrap().warnings.as_deref(), Some("0"));
@@ -55,7 +55,7 @@ fn missing_or_null_outcome_fields_keep_a_statement_point_with_unknown_counts() {
     for columns in [&missing, &columns()] {
         let snapshot = outcome_snapshot(&[&row], columns, database("app")).unwrap();
         assert_eq!(snapshot.observations.len(), 1);
-        let OperationalFact::StatementCounters(point) = &snapshot.observations[0].fact else { panic!() };
+        let culprit_core::ObservationBody::StatementCounters(point) = &snapshot.observations[0].body else { panic!() };
         assert!(!point.outcomes().unwrap().is_recorded());
         assert_eq!(point.totals[0].key, RuntimeMetricKey::Executions);
     }

@@ -78,11 +78,13 @@ impl<R: NativeRead> culprit_read::ObservationReader for TaskSpaceReader<R> {
             .observations
             .into_iter()
             .map(|row| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: sources::TASK_SPACE.name.into(),
-                    key: row.key()?,
-                    fact: OperationalFact::TaskSpace(Box::new(row)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    sources::TASK_SPACE.name,
+                    row.key()?,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::TaskSpace(Box::new(row)),
+                    )),
+                )))
             })
             .collect::<Result<Vec<_>>>()?;
         let mut coverage =

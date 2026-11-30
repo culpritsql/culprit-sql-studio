@@ -237,8 +237,10 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
     {
         return Err(invalid("current-work source did not retain its exact original native focus"));
     }
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CurrentRequestWork(row), .. }) =
-        &captured.records[0].record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::CurrentRequestWork(row),
+        ..
+    }) = &captured.records[0].record
     else {
         return Err(invalid("current-work row absent"));
     };
@@ -282,8 +284,8 @@ fn report(captured: &Captured) -> Result<CurrentRequestWorkReport> {
         .records
         .iter()
         .map(|row| match &row.record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::CurrentRequestWork(row),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::CurrentRequestWork(row),
                 ..
             }) => Ok(row.as_ref().clone()),
             _ => Err(invalid("foreign current-work row")),

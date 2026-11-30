@@ -117,7 +117,7 @@ pub(crate) fn decode(row: &Row, meta: &Metadata, selection: Selection) -> Result
     }
     if source == super::memory::SOURCE_NAME {
         let counters = super::memory::decode_values(&text(row, "native_values")?, &meta.started_at)?;
-        return OperationalObservation::from_counters(&source, counters).map(TelemetryRecord::Operational);
+        return culprit_core::Observation::from_counters(&source, counters).map(TelemetryRecord::Operational);
     }
     let values: Value = serde_json::from_str(&text(row, "native_values")?).map_err(|_| invalid())?;
     decode_values(
@@ -238,7 +238,7 @@ pub(crate) fn decode_values(source: String, values: Value, meta: CounterReadCont
     }
     let set = NativeCounterSet { ratios: Vec::new(), ratio_gaps: Vec::new(), identity, scope, counters, properties };
     let observation =
-        OperationalObservation { source, key: set.key()?, fact: OperationalFact::CounterSet(Box::new(set)) };
+        culprit_core::Observation::sample(source, set.key()?, culprit_core::ObservationBody::CounterSet(Box::new(set)));
     if !observation.is_valid() {
         return Err(invalid());
     }

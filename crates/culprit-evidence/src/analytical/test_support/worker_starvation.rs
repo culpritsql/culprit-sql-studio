@@ -71,7 +71,7 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
             }),
         }
     }
-    let row = OperationalObservation::from_counters(culprit_core::source_id::SCHEDULERS, sample).unwrap();
+    let row = culprit_core::Observation::from_counters(culprit_core::source_id::SCHEDULERS, sample).unwrap();
     (source, vec![TelemetryRecord::Operational(row)])
 }
 fn actor(id: &str) -> MssqlWorkerRequest {
@@ -223,17 +223,17 @@ pub fn worker_starvation_result(
         waits_limited: false,
     };
     assert!(point.is_valid());
-    let row = OperationalObservation {
-        source: culprit_core::source_id::WORKER_QUEUE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(Box::new(
-            point,
-        ))),
-    };
+    let row = culprit_core::Observation::sample(
+        culprit_core::source_id::WORKER_QUEUE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlWorkerStarvation(Box::new(point)),
+        )),
+    );
     let source = CollectionDescription {
         target: context.target.clone(),
         partition: SourcePartition::Target,
-        source: row.source.clone(),
+        source: row.source.to_string(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::SourceRead {
             snapshot: StateSnapshotDescription {
@@ -241,7 +241,7 @@ pub fn worker_starvation_result(
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(row.source.clone(), 1)],
+                sources: vec![StateSourceCoverage::collected(row.source.to_string(), 1)],
             },
             focus_key: focus.key().unwrap(),
             execution: Box::new(context),
@@ -284,8 +284,11 @@ pub fn assert_worker_starvation_capture(
     assert_eq!(original.source(), source);
     assert_eq!(original.records().len(), 1);
     assert_eq!(&original.records()[0].row().record, &records[0]);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+            )),
         ..
     }) = &records[0]
     else {

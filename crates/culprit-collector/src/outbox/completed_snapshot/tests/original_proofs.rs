@@ -3,8 +3,9 @@ use super::*;
 
 fn change_counter(snapshot: &mut CompletedSnapshot) {
     let TelemetryRecord::Operational(row) = &mut snapshot.records[0].record else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(point)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCachedRuntime(point),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -60,8 +61,9 @@ async fn opaque_completed_original_survives_later_file_rewrite_but_the_next_read
     assert_eq!(completed.bytes_read(), bytes);
     let read = completed.into_cached_runtime_read().unwrap();
     assert_eq!(read.captured_references().unwrap(), Some(vec![reference]));
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(point)) =
-        &read.observations[0].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCachedRuntime(point),
+    )) = &read.observations[0].body
     else {
         panic!()
     };

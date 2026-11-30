@@ -123,13 +123,13 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
         self.verified = Some(description.clone());
         Ok(culprit_read::FrozenObservation {
             description,
-            records: vec![TelemetryRecord::Operational(OperationalObservation {
-                source: culprit_core::source_id::CURRENT_EXECUTION_PROFILE.into(),
+            records: vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+                culprit_core::source_id::CURRENT_EXECUTION_PROFILE,
                 key,
-                fact: OperationalFact::Mssql(
-                    culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point),
-                ),
-            })],
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                )),
+            ))],
         })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {

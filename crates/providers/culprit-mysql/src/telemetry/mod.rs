@@ -103,11 +103,11 @@ impl Recipe {
                     layout.ok_or_else(native::invalid)?,
                     &meta.connection.database_name,
                 )?;
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: self.source().into(),
-                    key: sample.key()?,
-                    fact: OperationalFact::StatementCounters(Box::new(sample)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    self.source(),
+                    sample.key()?,
+                    culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+                )))
             }
             Self::Definitions => Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 self.source().into(),

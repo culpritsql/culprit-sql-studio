@@ -56,8 +56,10 @@ async fn original_database_counter_state_uses_one_family_full_native_header_and_
     assert_eq!(snapshot.sources[0].state, SourceState::Collected);
     let rows = page(&mut source).await;
     assert_eq!(rows.len(), 1);
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(sample), .. }) =
-        &rows[0]
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::CounterSet(sample),
+        ..
+    }) = &rows[0]
     else {
         panic!()
     };

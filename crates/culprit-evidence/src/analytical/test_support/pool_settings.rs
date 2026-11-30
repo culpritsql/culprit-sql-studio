@@ -81,28 +81,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
         partition: SourcePartition::Target,
         source: MSSQL_POOL_SETTINGS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
-            membership: Box::new(MssqlPoolSettingsMembership {
-                database: {
-                    let mut database = member_database("pool-logical-server");
-                    database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
-                    database
-                },
-                elastic_pool: Some(SharedResourceIdentity {
-                    engine: Engine::Mssql,
-                    kind: SharedResourceKind::Pool,
-                    namespace: NativeIdentity::new("pool-logical-server").qualified("kind", "azure-sql-logical-server"),
-                    native: NativeIdentity::new("recorded-elastic-pool"),
-                }),
-                elastic_pool_error: None,
-                member: NativeIdentity::new("pool-logical-server")
-                    .qualified("logical_database_guid", "11111111-1111-1111-1111-111111111111")
-                    .qualified("physical_database_guid", "22222222-2222-2222-2222-222222222222"),
-                member_observed_at: "2026-11-01T00:00:00Z".into(),
-                database_writable: true,
-                point: available
-                    .then(|| MssqlPoolSettingsPoint { database_id: 7, observed_at: "2026-11-01T00:00:02Z".into() }),
-            }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: "2026-11-01T00:00:01Z".into(),
@@ -110,7 +89,31 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                membership: Box::new(MssqlPoolSettingsMembership {
+                    database: {
+                        let mut database = member_database("pool-logical-server");
+                        database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
+                        database
+                    },
+                    elastic_pool: Some(SharedResourceIdentity {
+                        engine: Engine::Mssql,
+                        kind: SharedResourceKind::Pool,
+                        namespace: NativeIdentity::new("pool-logical-server")
+                            .qualified("kind", "azure-sql-logical-server"),
+                        native: NativeIdentity::new("recorded-elastic-pool"),
+                    }),
+                    elastic_pool_error: None,
+                    member: NativeIdentity::new("pool-logical-server")
+                        .qualified("logical_database_guid", "11111111-1111-1111-1111-111111111111")
+                        .qualified("physical_database_guid", "22222222-2222-2222-2222-222222222222"),
+                    member_observed_at: "2026-11-01T00:00:00Z".into(),
+                    database_writable: true,
+                    point: available
+                        .then(|| MssqlPoolSettingsPoint { database_id: 7, observed_at: "2026-11-01T00:00:02Z".into() }),
+                }),
+            }),
+        },
     };
     if matches!(
         case,
@@ -119,10 +122,14 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
             | PoolSettingsCase::MembershipDenied
             | PoolSettingsCase::MembershipUnavailable
     ) {
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
-            membership,
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                    membership,
+                    ..
+                }),
             ..
-        }) = &mut source.observation
+        } = &mut source.observation
         else {
             unreachable!()
         };

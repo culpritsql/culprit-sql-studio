@@ -73,7 +73,12 @@ pub fn explain_cached_plan_original(
         limitations: Vec::new(),
     };
     match (&definition.fact, dataset) {
-        (ObjectDefinitionFact::MssqlCachedDefinition(native), SnapshotDataset::CachedDefinitions) => {
+        (
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+            )),
+            SnapshotDataset::CachedDefinitions,
+        ) => {
             require_mssql(source)?;
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
@@ -81,7 +86,12 @@ pub fn explain_cached_plan_original(
                 attach_mssql(&mut entry, || culprit_plans::mssql::parse_cached_definition(native, source))?;
             }
         }
-        (ObjectDefinitionFact::MssqlRetainedPlan(native), SnapshotDataset::RetainedPlans) => {
+        (
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+            )),
+            SnapshotDataset::RetainedPlans,
+        ) => {
             require_mssql(source)?;
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
@@ -105,7 +115,7 @@ pub fn explain_cached_plan_original(
     }
     if let Some(plan) = &mut entry.plan {
         plan.facts_mut().constants_redacted = true;
-        culprit_core::insights::annotate(plan);
+        culprit_plans::insights::annotate(plan);
         // A captured definition has no current schema, indexes or settings. Keep explanatory advice, without
         // making an old optimizer request into an executable change against an unobserved current database.
         crate::archived_advice::withhold_plan_sql(plan);

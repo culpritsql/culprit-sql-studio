@@ -94,11 +94,13 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
     let records = if absent {
         Vec::new()
     } else {
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: MARIADB_GALERA_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(Box::new(point))),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            MARIADB_GALERA_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                culprit_core::facts::MysqlFact::MariadbGalera(Box::new(point)),
+            )),
+        ))]
     };
     let coverage = if case == GaleraCase::Disabled {
         StateSourceCoverage {
@@ -130,8 +132,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         },
         source: MARIADB_GALERA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera {
-            metadata: Box::new(MariadbGaleraMetadata { observed_at: "2020-01-01T00:00:00Z".into(), enabled }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Galera,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -139,7 +140,10 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope {
+                metadata: Box::new(MariadbGaleraMetadata { observed_at: "2020-01-01T00:00:00Z".into(), enabled }),
+            }),
+        },
     };
     assert!(galera_context(&description).is_ok());
     for record in &records {

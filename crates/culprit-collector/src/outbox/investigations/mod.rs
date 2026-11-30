@@ -147,21 +147,60 @@ pub(crate) fn eligible_source(
             source.observation.covers_request()
                 && intent.as_ref().is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
         }
-        (SourceObservation::PageWaitTargets { original_activity: Some(_), .. }, CollectionTarget::Database(_)) => true,
+        (
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                        original_activity: Some(_),
+                        ..
+                    }),
+                ..
+            },
+            CollectionTarget::Database(_),
+        ) => true,
         (SourceObservation::CurrentRequestWork { result, .. }, CollectionTarget::Database(_)) => {
             result.focus.as_deref().is_some_and(ActivityRequestFocus::is_current_request_work_focus)
         }
         (
-            SourceObservation::FocusedPageWait { .. }
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+                ..
+            }
             | SourceObservation::FocusedBlocking { .. }
-            | SourceObservation::PageWaitWriters { .. }
-            | SourceObservation::PageTaskHolders { .. }
+            | SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { .. }),
+                ..
+            }
+            | SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { .. }),
+                ..
+            }
             | SourceObservation::FocusedRequestMemory { .. }
-            | SourceObservation::FocusedCompilationAdmission { .. },
+            | SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. },
+                    ),
+                ..
+            },
             CollectionTarget::Database(_),
         ) => true,
         (
-            SourceObservation::FocusedPageWait { .. } | SourceObservation::FocusedCompilationAdmission { .. },
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+                ..
+            }
+            | SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. },
+                    ),
+                ..
+            },
             CollectionTarget::Shared(_),
         ) => intent.is_some(),
         _ => false,
@@ -192,7 +231,13 @@ pub(crate) fn evidence_cache_source(
             && source.observation.covers_request()
             && investigation.is_none());
     }
-    if matches!(source.observation, SourceObservation::PageWaitTargets { .. }) {
+    if matches!(
+        source.observation,
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+            ..
+        }
+    ) {
         return Ok(source.partition_is_consistent()
             && source.observation.covers_request()
             && (investigation.is_none() || eligible_source(source, investigation)?));
@@ -216,7 +261,15 @@ fn controller_target<'a>(
     investigation: Option<&'a DiagnosticInvestigationLineage>,
 ) -> Result<&'a CollectionTarget> {
     if !eligible_source(source, investigation)?
-        && !matches!(source.observation, SourceObservation::PageWaitTargets { .. })
+        && !matches!(
+            source.observation,
+            SourceObservation::EngineSnapshot {
+                scope: culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }
+                ),
+                ..
+            }
+        )
     {
         return Err(integrity());
     }
@@ -225,11 +278,36 @@ fn controller_target<'a>(
             investigation.ok_or_else(integrity)?.focus.target()
         }
         SourceObservation::FocusedBlocking { result, .. } => &result.focus.target,
-        SourceObservation::FocusedPageWait { result, .. } => &result.focus.participant.target,
-        SourceObservation::PageWaitWriters { focus, .. } => &focus.waiter.participant.target,
-        SourceObservation::PageTaskHolders { focus, .. } => &focus.participant.target,
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result, ..
+                }),
+            ..
+        } => &result.focus.participant.target,
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus, ..
+                }),
+            ..
+        } => &focus.waiter.participant.target,
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus, ..
+                }),
+            ..
+        } => &focus.participant.target,
         SourceObservation::FocusedRequestMemory { result, .. } => &result.focus.target,
-        SourceObservation::FocusedCompilationAdmission { result, .. } => &result.focus.target,
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result,
+                    ..
+                }),
+            ..
+        } => &result.focus.target,
         _ => &source.target,
     })
 }

@@ -110,10 +110,10 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
         ("visible-online-user-schedulers", "online_schedulers", "sys.dm_os_schedulers", 1),
         ("visible-online-numa-nodes", "numa_nodes", "sys.dm_os_schedulers", 1),
     ] {
-        rows.push(TelemetryRecord::Operational(OperationalObservation {
-            source: culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
-            key: key.into(),
-            fact: OperationalFact::Counter(NativeCounterSample::gauge(
+        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            culprit_core::source_id::PROCESSOR_TOPOLOGY,
+            key,
+            culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
                 key,
                 value,
                 CounterUnit::Count,
@@ -121,7 +121,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
                 object,
                 name,
             )),
-        }));
+        )));
     }
     let mut totals: NativeCounterSet = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -136,7 +136,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
         counter.reset = culprit_core::ResetMarker::Generation(epoch.clone());
     }
     rows.push(TelemetryRecord::Operational(
-        OperationalObservation::from_counters(culprit_core::source_id::PROCESSOR_TOPOLOGY, totals).unwrap(),
+        culprit_core::Observation::from_counters(culprit_core::source_id::PROCESSOR_TOPOLOGY, totals).unwrap(),
     ));
     let pool_count = if case == ProcessCpuIntervalCase::ManyPools { 12 } else { 2 };
     for pool in 1..=pool_count {
@@ -175,7 +175,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
             });
         }
         rows.push(TelemetryRecord::Operational(
-            OperationalObservation::from_counters(MSSQL_CPU_POOLS_SOURCE, sample).unwrap(),
+            culprit_core::Observation::from_counters(MSSQL_CPU_POOLS_SOURCE, sample).unwrap(),
         ));
     }
     if case != ProcessCpuIntervalCase::HistoryDenied {
@@ -197,7 +197,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
             }
         }
         rows.push(TelemetryRecord::Operational(
-            OperationalObservation::from_counters(MSSQL_CPU_HISTORY_SOURCE, sample).unwrap(),
+            culprit_core::Observation::from_counters(MSSQL_CPU_HISTORY_SOURCE, sample).unwrap(),
         ));
     }
     let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
@@ -336,7 +336,7 @@ pub fn assert_process_cpu_history_capture(
         }
     );
     let [row] = history.as_slice() else { panic!("one original scheduler record") };
-    let OperationalFact::CounterSet(sample) = &row.fact else { panic!() };
+    let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { panic!() };
     let context = NativeReadContext::from_snapshot(capture.source()).unwrap();
     let point = MssqlCpuHistoryPoint::from_original(sample, &context).unwrap();
     let (process, idle) = case.history_values();

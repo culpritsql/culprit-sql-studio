@@ -80,7 +80,7 @@ pub async fn shared_investigation_provenance_stays_private_and_requires_explicit
     assert_eq!(restored.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before + 1);
     let TelemetryRecord::Operational(row) = &restored.records()[0].row().record else { panic!() };
-    let OperationalFact::DiagnosticRevision(revision) = &row.fact else { panic!() };
+    let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!() };
     let event = revision.investigation.as_ref().unwrap();
     let DiagnosticExecutionBinding::Shared { owner } = &event.intent.execution else { panic!() };
     assert!(revision.inputs.contains(owner));

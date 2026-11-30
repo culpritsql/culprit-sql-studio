@@ -70,9 +70,9 @@ impl<'a> CapturedSpills<'a> {
                 .map(|record| match &record.row().record {
                     TelemetryRecord::Operational(row)
                         if matches!(
-                            row.fact,
-                            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(
-                                _
+                            row.body,
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::MssqlCachedRuntime(_)
                             ))
                         ) =>
                     {

@@ -136,10 +136,10 @@ fn scope_complete(selection: Selection, facts: &[ReplicationFact]) -> bool {
             // Secondary-side visibility is local, not a complete partner inventory. Even a primary cannot
             // establish catalog completeness where replica names/modes or local role are unavailable.
             facts.iter().any(|fact| {
-                matches!(fact, ReplicationFact::AvailabilityGroup(row)
+                matches!(fact, ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AvailabilityGroup(row)))
                     if row.is_local == Some(true) && row.progress.is_primary == Some(true))
             }) && facts.iter().all(|fact| {
-                matches!(fact, ReplicationFact::AvailabilityGroup(row)
+                matches!(fact, ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AvailabilityGroup(row)))
                     if row.is_local.is_some() && row.progress.is_primary.is_some()
                         && row.native_name.is_some() && row.progress.mode.is_some() && row.progress.state.is_some()
                         && row.group.as_ref().is_some_and(|context| context.catalog_observed && context.state_observed)

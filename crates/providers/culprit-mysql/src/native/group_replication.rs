@@ -247,7 +247,7 @@ fn uuid(value: &str) -> Result<String> {
 }
 
 pub(crate) struct Observations {
-    pub rows: Vec<OperationalObservation>,
+    pub rows: Vec<culprit_core::Observation>,
     pub coverage: Vec<StateSourceCoverage>,
 }
 pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: usize) -> Result<Observations> {
@@ -279,13 +279,13 @@ pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: 
             if !keys.insert(key.clone()) {
                 return Err(invalid());
             }
-            decoded.push(OperationalObservation {
-                source: kind.source().into(),
+            decoded.push(culprit_core::Observation::sample(
+                kind.source(),
                 key,
-                fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(
-                    Box::new(point),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
                 )),
-            });
+            ));
         }
         let mut coverage = StateSourceCoverage::observed(kind.source().into(), decoded.len() as u32, complete);
         if !complete {

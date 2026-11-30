@@ -96,7 +96,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
     assert!(!records.is_empty());
     for record in records {
         let TelemetryRecord::Operational(sample) = record.record else { panic!() };
-        let OperationalFact::CounterSet(counters) = sample.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSet(counters) = sample.body else { panic!() };
         assert_eq!(counters.scope, culprit_core::MeasurementScope::Server);
         assert!(counters.counters.iter().all(|counter| counter.scope == culprit_core::MeasurementScope::Server));
         assert!(!counters.identity.qualifiers.contains_key("dbid"));
@@ -275,8 +275,8 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
             assert!(exported.record.is_valid());
             assert!(exported.record_id.is_some());
             match exported.record {
-                TelemetryRecord::Operational(row) => match row.fact {
-                    OperationalFact::StatementCounters(sample) => {
+                TelemetryRecord::Operational(row) => match row.body {
+                    culprit_core::ObservationBody::StatementCounters(sample) => {
                         assert!(!sample.totals.iter().any(|metric| metric.key == RuntimeMetricKey::CpuTime));
                         assert!(sample.totals.iter().any(|metric| metric.key == RuntimeMetricKey::Executions));
                         if sample
@@ -289,21 +289,21 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                             assert!(!sample.distributions.is_empty());
                         }
                     }
-                    OperationalFact::CatalogCounters(set) => {
+                    culprit_core::ObservationBody::CatalogCounters(set) => {
                         assert!(set.is_valid());
                     }
-                    OperationalFact::Retention(holder) => {
+                    culprit_core::ObservationBody::Retention(holder) => {
                         assert!(holder.is_valid());
                         assert!(!holder.horizons.is_empty());
                         assert_eq!(holder.code_ownership, PayloadUnavailable::NotCollected);
                     }
-                    OperationalFact::RetentionCoverage(coverage) => {
+                    culprit_core::ObservationBody::RetentionCoverage(coverage) => {
                         assert_eq!(dataset, SnapshotDataset::Cleanup);
                         assert!(coverage.is_valid());
                         assert_eq!(coverage.qualified_horizons, vec![CleanupHorizon::Data, CleanupHorizon::Catalog]);
                         assert!(!coverage.qualified_horizons.contains(&CleanupHorizon::SharedCatalog));
                     }
-                    OperationalFact::CounterSet(set) => {
+                    culprit_core::ObservationBody::CounterSet(set) => {
                         assert!(!set.counters.is_empty());
                         if dataset == SnapshotDataset::Operational {
                             assert_eq!(set.scope, culprit_core::MeasurementScope::Database);
@@ -388,7 +388,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         .collect::<Vec<_>>();
     assert_eq!(records.len(), 1, "an empty native holder set still carries its qualification metadata");
     let TelemetryRecord::Operational(record) = &records[0].record else { panic!() };
-    let OperationalFact::RetentionCoverage(qualification) = &record.fact else { panic!() };
+    let culprit_core::ObservationBody::RetentionCoverage(qualification) = &record.body else { panic!() };
     let restored = RetentionSnapshot {
         holders: vec![],
         coverage: qualification.clone(),
@@ -601,8 +601,8 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
     for file in &manifest.files {
         for line in std::fs::read_to_string(output.join(&file.file)).unwrap().lines() {
             let row: ExportedRecord = serde_json::from_str(line).unwrap();
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::StatementCounters(sample),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::StatementCounters(sample),
                 ..
             }) = row.record
             else {

@@ -63,7 +63,7 @@ pub fn database_performance_counter_evidence(
         };
         profile.validate(&set).unwrap();
         records.push(TelemetryRecord::Operational(
-            OperationalObservation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, set).unwrap(),
+            culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, set).unwrap(),
         ));
     }
     let count = records.len() as u32;
@@ -80,9 +80,7 @@ pub fn database_performance_counter_evidence(
         },
         source: "database-performance-counter-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::DatabasePerformanceCounters {
-            native_database: Box::new(native),
-            database_writable: true,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::DatabasePerformanceCounters,
                 observed_from: "2020-01-01T12:00:00.000000000Z".into(),
@@ -102,6 +100,12 @@ pub fn database_performance_counter_evidence(
                     )
                 }],
             },
+            scope: culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+                    native_database: Box::new(native),
+                    database_writable: true,
+                },
+            ),
         },
     };
     assert!(source.partition_is_consistent());

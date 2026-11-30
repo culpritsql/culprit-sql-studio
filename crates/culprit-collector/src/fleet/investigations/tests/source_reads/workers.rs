@@ -69,8 +69,8 @@ async fn answered(runtime: &Runtime) -> DiagnosticEpisode {
             (),
             |capture| {
                 Ok(capture.records().iter().find_map(|row| match &row.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::DiagnosticRevision(revision),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                         ..
                     }) if revision
                         .episode

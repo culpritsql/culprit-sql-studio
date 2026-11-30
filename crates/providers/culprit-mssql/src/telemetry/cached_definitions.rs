@@ -41,11 +41,13 @@ impl SnapshotRecipe for CachedDefinitions {
         }
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
-            ObjectDefinitionFact::MssqlCachedDefinition(Box::new(definition)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
+            )),
         )?))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::MssqlCachedDefinition(definition),..}) if definition.context.identity.has_plan_handle() && !matches!(definition.estimated_plan.payload,DefinitionPayload::Unavailable{reason:PayloadUnavailable::NotCollected}))
+        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition))),..}) if definition.context.identity.has_plan_handle() && !matches!(definition.estimated_plan.payload,DefinitionPayload::Unavailable{reason:PayloadUnavailable::NotCollected}))
     }
     fn observe_batch(&self, rows: &[Rec], layout: &mut Self::Layout) -> Result<()> {
         layout.bindings.observe(rows)
@@ -83,7 +85,12 @@ mod tests {
         let overflow = recipe.decode(rows.last().unwrap(), &layout, &source).unwrap();
         assert!(!recipe.complete_record_scope(&overflow));
         let TelemetryRecord::ObjectDefinition(record) = overflow else { panic!("definition") };
-        let ObjectDefinitionFact::MssqlCachedDefinition(definition) = record.fact else { panic!("cache definition") };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+        )) = record.fact
+        else {
+            panic!("cache definition")
+        };
         assert!(definition.statement.payload.is_available());
         assert!(matches!(
             definition.estimated_plan.payload,

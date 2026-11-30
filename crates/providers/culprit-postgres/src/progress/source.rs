@@ -116,7 +116,7 @@ fn export(captured: reader::CapturedProgress) -> Result<FrozenObservation> {
             snapshot
                 .observations
                 .into_iter()
-                .map(|point| Ok((point.key()?, OperationalFact::MaintenanceProgress(Box::new(point)))))
+                .map(|point| Ok((point.key()?, culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)))))
                 .collect::<Result<Vec<_>>>()?,
         ),
         reader::CapturedProgress::CurrentWork(snapshot) => (
@@ -129,14 +129,14 @@ fn export(captured: reader::CapturedProgress) -> Result<FrozenObservation> {
             snapshot
                 .observations
                 .into_iter()
-                .map(|point| Ok((point.key()?, OperationalFact::CurrentRequestWork(Box::new(point)))))
+                .map(|point| Ok((point.key()?, culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)))))
                 .collect::<Result<Vec<_>>>()?,
         ),
     };
     let records = facts
         .into_iter()
         .map(|(key, fact)| {
-            TelemetryRecord::Operational(OperationalObservation { source: native_source.clone(), key, fact })
+            TelemetryRecord::Operational(culprit_core::Observation::sample(native_source.clone(), key, fact))
         })
         .collect::<Vec<_>>();
     let snapshot = StateSnapshotDescription {
@@ -245,7 +245,7 @@ mod tests {
             let exported = ExportedRecord::new(&description, &capture, records[0].clone()).unwrap();
             let TelemetryRecord::Operational(row) = &exported.record else { panic!() };
             assert_eq!(row.source, native_source);
-            let OperationalFact::MaintenanceProgress(point) = &row.fact else { panic!() };
+            let culprit_core::ObservationBody::MaintenanceProgress(point) = &row.body else { panic!() };
             assert_eq!(point.actor, test_support::original_focus().original.key);
             assert_eq!(point.statement.as_ref(), Some(&test_support::original_focus().statement_identity));
             let queries = source.query_count();

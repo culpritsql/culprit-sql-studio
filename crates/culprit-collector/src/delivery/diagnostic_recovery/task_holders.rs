@@ -9,7 +9,7 @@ pub(super) async fn authenticate_episode(
 ) -> Result<()> {
     let DiagnosticSignal::PageTaskWait { parent, page, .. } = &episode.signal else { return Err(invalid()) };
     let (original, page_source, point) = originals(store, contract, parent, page).await?;
-    if !matches!(&page_source.observation, SourceObservation::PageWaitTargets { original_activity: Some(activity), .. }
+    if !matches!(&page_source.observation, SourceObservation::EngineSnapshot { scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. }), .. }
         if *activity == parent.capture_ref())
     {
         return Err(invalid());
@@ -53,14 +53,27 @@ async fn originals(
         return Err(invalid());
     }
     let recovered = load_diagnostic_evidence(store, page).await?;
-    let SourceObservation::PageWaitTargets { original_activity, .. } = &recovered.source().observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity,
+                ..
+            }),
+        ..
+    } = &recovered.source().observation
+    else {
         return Err(invalid());
     };
     if original_activity.as_ref().is_some_and(|activity| *activity != parent.capture_ref()) {
         return Err(invalid());
     }
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-        &recovered.record().record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(point),
+            )),
+        ..
+    }) = &recovered.record().record
     else {
         return Err(invalid());
     };

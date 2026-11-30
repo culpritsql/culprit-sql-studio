@@ -175,11 +175,13 @@ pub fn database_properties_evidence(case: DatabasePropertiesCase) -> (Collection
     let records = if denied || not_applicable {
         vec![]
     } else {
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: DATABASE_PROPERTIES_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::DatabaseProperties(Box::new(point)),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DATABASE_PROPERTIES_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(point)),
+            )),
+        ))]
     };
     let coverage = if denied {
         StateSourceCoverage::unavailable(

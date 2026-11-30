@@ -9,19 +9,29 @@ pub(super) struct CompilerAdmissionReferences {
     duplicate: bool,
 }
 impl CompilerAdmissionReferences {
-    pub fn record(&mut self, row: &OperationalObservation) {
+    pub fn record(&mut self, row: &culprit_core::Observation) {
         if row.source != culprit_core::source_id::COMPILATION_GATEWAYS {
             return;
         }
-        match &row.fact {
-            OperationalFact::CompilerWaiter(_) => self.waiters += 1,
-            OperationalFact::CounterSet(counters) => self.duplicate |= !self.gateways.insert(counters.identity.clone()),
+        match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::CompilerWaiter(_),
+            )) => self.waiters += 1,
+            culprit_core::ObservationBody::CounterSet(counters) => {
+                self.duplicate |= !self.gateways.insert(counters.identity.clone())
+            }
             _ => (),
         }
     }
     pub fn complete(&self, source: Option<&CollectionDescription>) -> bool {
-        let Some(SourceObservation::FocusedCompilationAdmission { result, .. }) =
-            source.map(|source| &source.observation)
+        let Some(SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result,
+                    ..
+                }),
+            ..
+        }) = source.map(|source| &source.observation)
         else {
             return true;
         };

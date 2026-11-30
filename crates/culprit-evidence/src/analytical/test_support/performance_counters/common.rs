@@ -39,8 +39,10 @@ pub fn common_performance_counter_evidence(
     if case == CommonPerformanceCounterCase::Denied {
         return (source, rows);
     }
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(sample), .. }) =
-        &mut rows[0]
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::CounterSet(sample),
+        ..
+    }) = &mut rows[0]
     else {
         panic!()
     };
@@ -157,9 +159,9 @@ pub fn assert_common_performance_counter_capture(
 ) {
     super::super::assert_operational_capture(capture, source, rows);
     let sample = capture.records().iter().find_map(|entry| match &entry.row().record {
-        TelemetryRecord::Operational(OperationalObservation {
+        TelemetryRecord::Operational(culprit_core::Observation {
             source,
-            fact: OperationalFact::CounterSet(sample),
+            body: culprit_core::ObservationBody::CounterSet(sample),
             ..
         }) if source == culprit_core::source_id::PERFORMANCE_COUNTERS && !resource_governor_counter_set(sample) => {
             Some(sample.as_ref())

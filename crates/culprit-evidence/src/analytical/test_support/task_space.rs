@@ -110,11 +110,13 @@ fn observation(execution: &str) -> TaskSpaceObservation {
 
 fn record(row: TaskSpaceObservation) -> TelemetryRecord {
     assert!(row.is_valid());
-    TelemetryRecord::Operational(OperationalObservation {
-        source: row.source.clone(),
-        key: row.key().unwrap(),
-        fact: OperationalFact::TaskSpace(Box::new(row)),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        row.source.clone(),
+        row.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::TaskSpace(Box::new(row)),
+        )),
+    ))
 }
 
 pub fn assert_task_space_capture(

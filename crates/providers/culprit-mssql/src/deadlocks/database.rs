@@ -146,7 +146,7 @@ fn decode(
     if from >= until {
         return Err(invalid_data());
     }
-    culprit_core::xml::read(xml, |document| {
+    culprit_plans::xml::read(xml, |document| {
         let document = document.map_err(|_| invalid_data())?;
         let root = document.root_element();
         if !root.has_tag_name("RingBufferTarget") {

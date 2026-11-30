@@ -47,7 +47,9 @@ fn history_length(second: u32, length: u64, limit: Option<u64>, instance: &str, 
     };
     Frame {
         source: header,
-        records: vec![TelemetryRecord::Operational(OperationalObservation::from_counters(source_name, set).unwrap())],
+        records: vec![TelemetryRecord::Operational(
+            culprit_core::Observation::from_counters(source_name, set).unwrap(),
+        )],
     }
 }
 

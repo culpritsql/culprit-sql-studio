@@ -103,11 +103,11 @@ pub fn investigation_fixture() -> InvestigationFixture {
                 sequence: "1".into(),
             }),
         },
-        TelemetryRecord::Operational(OperationalObservation {
-            source: source.source.clone(),
-            key: cost.key().unwrap(),
-            fact: OperationalFact::CounterSet(Box::new(cost)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            source.source.clone(),
+            cost.key().unwrap(),
+            culprit_core::ObservationBody::CounterSet(Box::new(cost)),
+        )),
     )
     .unwrap();
     let component = ComponentVersion::package("fixture-native-reader", "1.0.0", Some("fixture-native-reader-build"));

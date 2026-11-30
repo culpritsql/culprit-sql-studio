@@ -75,8 +75,9 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
         if case == MysqlWarning {
             for row in &mut rows {
                 let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)) =
-                    &mut row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::MysqlErrorLog(row),
+                )) = &mut row.body
                 else {
                     unreachable!()
                 };
@@ -87,8 +88,9 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             rows.truncate(2);
             for (index, row) in rows.iter_mut().enumerate() {
                 let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(event)) =
-                    &mut row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlExtendedEvent(event),
+                )) = &mut row.body
                 else {
                     unreachable!()
                 };
@@ -148,8 +150,9 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             }
             if case == MemoryChanged {
                 let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(row)) =
-                    &mut row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlOutOfMemory(row),
+                )) = &mut row.body
                 else {
                     unreachable!()
                 };
@@ -170,7 +173,12 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             source.partition = qualified.partition.clone();
             for record in &mut rows {
                 let TelemetryRecord::Operational(row) = record else { unreachable!() };
-                let OperationalFact::TaskSpace(task) = &mut row.fact else { unreachable!() };
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::TaskSpace(task),
+                )) = &mut row.body
+                else {
+                    unreachable!()
+                };
                 task.user_allocated_pages = Some(if case == TemporaryZero { "0" } else { "64" }.into());
                 task.user_deallocated_pages = Some("0".into());
                 task.internal_allocated_pages = if case == TemporaryUnknown { None } else { Some("0".into()) };
@@ -178,7 +186,12 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             }
             if case == TemporaryNegativePeer {
                 let TelemetryRecord::Operational(row) = &mut rows[1] else { unreachable!() };
-                let OperationalFact::TaskSpace(task) = &mut row.fact else { unreachable!() };
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::TaskSpace(task),
+                )) = &mut row.body
+                else {
+                    unreachable!()
+                };
                 task.request.as_mut().unwrap().session_context = Some(Box::new(ActivitySessionContext {
                     lifecycle: SessionLifecycle::PoolResetPrelogin,
                     login_age_ms: None,

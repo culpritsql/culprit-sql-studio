@@ -125,7 +125,7 @@ impl QualificationSession for ScriptedSession {
     }
     fn ready_for_transfer(&self) -> Result<()> {
         self.admission.remaining()?;
-        if self.pending.is_some() || self.read_metrics().is_some_and(|metrics| matches!(metrics.native_session_work.as_deref(),Some(NativeSessionReadWork::MssqlSession(work)) if work.issue.is_some())) { Err(CollectionStop::CancellationUnconfirmed.error()) } else { Ok(()) }
+        if self.pending.is_some() || self.read_metrics().is_some_and(|metrics| matches!(metrics.native_session_work.as_deref(),Some(culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlSessionReadWork(work)))) if work.issue.is_some())) { Err(CollectionStop::CancellationUnconfirmed.error()) } else { Ok(()) }
     }
     fn into_source_phase(mut self) -> Self {
         self.trace.lock().unwrap().push(format!("{}:consumed-transfer", self.label));
@@ -215,7 +215,12 @@ fn protocol_reader() -> QualificationRead<ScriptedSession> {
     scripted_reader(vec![Ok(vec![Rec::of(&[("result", Val::Int(42))])])], vec![], CollectionBudget::default())
 }
 fn body(metrics: &ReadWorkMetrics) -> &MssqlSessionReadWork {
-    let NativeSessionReadWork::MssqlSession(work) = metrics.native_session_work.as_deref().unwrap();
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = metrics.native_session_work.as_deref().unwrap()
+    else {
+        panic!()
+    };
     work
 }
 

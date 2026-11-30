@@ -46,8 +46,10 @@ async fn focused_memory_exports_exact_native_participation_once_with_the_origina
         records[0].clone(),
     )
     .unwrap();
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) =
-        row.record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        ..
+    }) = row.record
     else {
         panic!()
     };

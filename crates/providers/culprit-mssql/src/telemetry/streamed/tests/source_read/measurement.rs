@@ -110,7 +110,12 @@ async fn measurement_capture_uses_eight_original_queries_and_real_same_reader_co
     assert!(matches!(source.observation, SourceObservation::Snapshot(_)));
     assert!(source.observation.execution_context().is_none());
     let metrics = manifest.read_metrics.as_ref().unwrap();
-    let NativeSessionReadWork::MssqlSession(work) = metrics.native_session_work.as_deref().unwrap();
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = metrics.native_session_work.as_deref().unwrap()
+    else {
+        panic!()
+    };
     assert_eq!(work.settlement, NativeReadSettlement::Quiescent);
     assert_eq!(work.issue, None);
     let interval = work.interval.as_ref().unwrap();
@@ -160,8 +165,12 @@ async fn capture_source<R: NativeStreamRead + 'static>(
 }
 
 fn native_interval(manifest: &mut CollectionManifest) -> &mut MssqlSessionReadInterval {
-    let NativeSessionReadWork::MssqlSession(work) =
-        manifest.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap();
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = manifest.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap()
+    else {
+        panic!()
+    };
     work.interval.as_deref_mut().unwrap()
 }
 
@@ -215,13 +224,21 @@ async fn malformed_foreign_or_unsettled_proof_cannot_acquire_native_measurement_
             "description" => changed.description.as_mut().unwrap().source.push_str("-another-source"),
             "tracked-active" => changed.read_metrics.as_mut().unwrap().active_tasks = 1,
             "active" => {
-                let NativeSessionReadWork::MssqlSession(work) =
-                    changed.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap();
+                let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+                )) = changed.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap()
+                else {
+                    panic!()
+                };
                 work.settlement = NativeReadSettlement::Pending;
             }
             "unconfirmed" => {
-                let NativeSessionReadWork::MssqlSession(work) =
-                    changed.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap();
+                let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+                )) = changed.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap()
+                else {
+                    panic!()
+                };
                 work.settlement = NativeReadSettlement::Unconfirmed;
             }
             "counter" => native_interval(&mut changed).latest.as_mut().unwrap().cpu_ms = Some("-1".into()),
@@ -308,8 +325,12 @@ async fn optional_self_counters_never_break_source_data_or_mint_native_measureme
     assert_eq!(manifest.source_queries, 8);
     let source = manifest.description.as_ref().unwrap();
     assert_eq!(source.observation.snapshot().unwrap().records, 1);
-    let NativeSessionReadWork::MssqlSession(work) =
-        manifest.read_metrics.as_ref().unwrap().native_session_work.as_deref().unwrap();
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = manifest.read_metrics.as_ref().unwrap().native_session_work.as_deref().unwrap()
+    else {
+        panic!()
+    };
     assert_eq!(work.settlement, NativeReadSettlement::Quiescent);
     assert_eq!(work.issue, Some(NativeReadWorkIssue::MissingSession));
     assert!(work.interval.is_none());
@@ -338,7 +359,12 @@ async fn a_changed_owner_or_uncertain_close_cannot_turn_measurement_into_settled
         assert_eq!(source.query_count(), 8);
         assert_eq!(source.close().await, shutdown);
         let metrics = source.read_metrics().unwrap();
-        let NativeSessionReadWork::MssqlSession(work) = metrics.native_session_work.as_deref().unwrap();
+        let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        )) = metrics.native_session_work.as_deref().unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(work.issue, Some(NativeReadWorkIssue::SourceChanged));
         assert_eq!(
             work.settlement,
@@ -418,8 +444,12 @@ async fn independent_original_boundaries_and_paid_phases_remove_only_the_partial
         qualification_gaps(&manifest, original),
         [RecipeQualificationGap::NativeGrantEvidenceUnavailable, RecipeQualificationGap::ActiveCancellationUnproved]
     );
-    let NativeSessionReadWork::MssqlSession(work) =
-        manifest.read_metrics.as_ref().unwrap().native_session_work.as_deref().unwrap();
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = manifest.read_metrics.as_ref().unwrap().native_session_work.as_deref().unwrap()
+    else {
+        panic!()
+    };
     let paid = work.qualification_work.as_ref().unwrap();
     assert_eq!(paid.preparation.queries, 3);
     assert_eq!(paid.observer.queries, 6);
@@ -451,7 +481,12 @@ async fn aggregate_query_exhaustion_preserves_partial_evidence_and_never_borrows
     let manifest = capture_source(source, request).await;
     assert_ne!(manifest.status, CollectionStatus::Complete);
     let metrics = manifest.read_metrics.as_ref().unwrap();
-    let NativeSessionReadWork::MssqlSession(work) = metrics.native_session_work.as_deref().unwrap();
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = metrics.native_session_work.as_deref().unwrap()
+    else {
+        panic!()
+    };
     let paid = work.qualification_work.as_ref().unwrap();
     assert_eq!(paid.aggregate_budget.max_queries, 16);
     assert!(!paid.covers_source(metrics, manifest.source_queries));

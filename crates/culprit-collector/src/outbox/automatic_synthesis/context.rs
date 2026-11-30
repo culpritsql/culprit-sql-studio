@@ -91,7 +91,7 @@ fn references(capture: &SynthesisCapture) -> Result<ReferencedTargets<'_>> {
     let mut references = Vec::new();
     for row in capture.records() {
         let TelemetryRecord::Operational(sample) = &row.record else { continue };
-        let OperationalFact::DiagnosticRevision(revision) = &sample.fact else { continue };
+        let culprit_core::ObservationBody::DiagnosticRevision(revision) = &sample.body else { continue };
         for reference in revision.referenced_evidence()? {
             if references.len() >= culprit_core::MAX_DIAGNOSTIC_ANCESTRY_LINKS {
                 return Ok(ReferencedTargets { values: references, limited: true });

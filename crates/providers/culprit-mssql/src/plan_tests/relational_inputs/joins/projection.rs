@@ -21,7 +21,7 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
         assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
         assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
         assert_eq!(input.act_rows, Some(10000.0));
-        let insights = culprit_core::insights::insights(&plan);
+        let insights = culprit_plans::insights::insights(&plan);
         let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
         assert_eq!(
             concern.fix,
@@ -39,7 +39,7 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
             .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
         let healthy = parse(sql, &healthy, Some(&read));
         assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
-        assert!(!culprit_core::insights::insights(&healthy).iter().any(|insight| insight.rule == "misestimate"));
+        assert!(!culprit_plans::insights::insights(&healthy).iter().any(|insight| insight.rule == "misestimate"));
     }
 }
 
@@ -113,7 +113,7 @@ fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_pr
                 plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
                 Kind::TableValuedParameter
             );
-            let insights = culprit_core::insights::insights(&plan);
+            let insights = culprit_plans::insights::insights(&plan);
             let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), completed, "{sql}: {xml}");
             assert!(concern.fix_sql.is_none());
@@ -168,7 +168,7 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
         assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
         assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20_000.0));
         assert_eq!(input.act_rows, Some(10_000.0));
-        let observed = culprit_core::insights::insights(&plan);
+        let observed = culprit_plans::insights::insights(&plan);
         let concern =
             observed.iter().find(|insight| insight.rule == "misestimate" && insight.nodes == vec![1]).unwrap();
         assert!(concern.fix.ends_with(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
@@ -180,7 +180,7 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
         let healthy = parse(&sql, &healthy, Some(&read));
         assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
         assert!(
-            culprit_core::insights::insights(&healthy)
+            culprit_plans::insights::insights(&healthy)
                 .iter()
                 .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
         );
@@ -294,7 +294,7 @@ fn explicit_column_names_do_not_supply_missing_scan_completion_or_ancestor_runti
             let plan = parse(sql, &xml, None);
             let input = &plan.root.children[0];
             assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
-            let observed = culprit_core::insights::insights(&plan);
+            let observed = culprit_plans::insights::insights(&plan);
             let concern = observed.iter().find(|insight| insight.rule == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), complete);
             assert!(concern.fix_sql.is_none());

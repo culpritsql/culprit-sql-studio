@@ -82,14 +82,14 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
             if matches!(case, MssqlAgentJobsCase::AgentRestart) {
                 after.session.as_mut().unwrap().session_id = "2147483646".into();
             }
-            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(
-                Box::new(before),
+            facts.push(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentContext(Box::new(before)),
             )));
-            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(Box::new(
-                job(),
-            ))));
-            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(
-                Box::new(step()),
+            facts.push(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentJob(Box::new(job())),
+            )));
+            facts.push(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentStep(Box::new(step())),
             )));
             let mut history = history();
             history.run_status = match case {
@@ -102,11 +102,11 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
             if matches!(case, MssqlAgentJobsCase::OrphanHistory) {
                 history.job_id = "dddddddd-1111-2222-3333-eeeeeeeeeeee".into();
             }
-            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(
-                Box::new(history),
+            facts.push(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentHistory(Box::new(history)),
             )));
-            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(
-                Box::new(after),
+            facts.push(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentContext(Box::new(after)),
             )));
         }
     }
@@ -120,21 +120,21 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
         .into_iter()
         .map(|fact| {
             let (source, key) = match &fact {
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
-                    (MSSQL_AGENT_JOBS_SOURCE, point.key())
-                }
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(point)) => {
-                    (MSSQL_AGENT_STEPS_SOURCE, point.key())
-                }
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) => {
-                    (MSSQL_AGENT_HISTORY_SOURCE, point.key())
-                }
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => {
-                    (MSSQL_AGENT_CONTEXT_SOURCE, point.key())
-                }
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentJob(point),
+                )) => (MSSQL_AGENT_JOBS_SOURCE, point.key()),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentStep(point),
+                )) => (MSSQL_AGENT_STEPS_SOURCE, point.key()),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+                )) => (MSSQL_AGENT_HISTORY_SOURCE, point.key()),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentContext(point),
+                )) => (MSSQL_AGENT_CONTEXT_SOURCE, point.key()),
                 _ => panic!("the fixture contains only native Agent records"),
             };
-            OperationalObservation { source: source.into(), key: key.unwrap(), fact }
+            culprit_core::Observation::sample(source, key.unwrap(), fact)
         })
         .collect::<Vec<_>>();
     let sources = MSSQL_AGENT_SOURCES
@@ -163,7 +163,7 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
         partition,
         source: MSSQL_AGENT_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: FROM.into(),
@@ -171,11 +171,15 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
                 records: rows.len() as u32,
                 sources,
             },
-            metadata: Box::new(metadata),
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope {
+                metadata: Box::new(metadata),
+            }),
+        },
     };
     assert!(source.partition_is_consistent());
-    assert!(JobsSnapshot::from_source(&source, rows.clone(), true).unwrap().is_valid());
+    assert!(
+        culprit_core::facts::EngineFact::jobs_from_source(&source, rows.clone(), true).unwrap().is_valid_jobs_read()
+    );
     (source, rows.into_iter().map(TelemetryRecord::Operational).collect())
 }
 const FROM: &str = "2026-11-15T12:00:00.000000001Z";

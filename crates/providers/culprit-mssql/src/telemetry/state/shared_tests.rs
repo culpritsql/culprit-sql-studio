@@ -99,11 +99,19 @@ async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_fac
             .unwrap_or_else(|error| panic!("original observation {record:?} failed: {error:?}"));
         assert!(row.record_id.is_some());
         let TelemetryRecord::Operational(observation) = row.record else { panic!() };
-        match observation.fact {
-            OperationalFact::Counter(counter) => assert_eq!(counter.scope, culprit_core::MeasurementScope::Server),
-            OperationalFact::CounterSet(set) => assert_eq!(set.scope, culprit_core::MeasurementScope::Server),
-            OperationalFact::Space(space) => assert_eq!(space.scope, culprit_core::FileScope::Server),
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlInstanceResources(point)) => {
+        match observation.body {
+            culprit_core::ObservationBody::CounterSample(counter) => {
+                assert_eq!(counter.scope, culprit_core::MeasurementScope::Server)
+            }
+            culprit_core::ObservationBody::CounterSet(set) => {
+                assert_eq!(set.scope, culprit_core::MeasurementScope::Server)
+            }
+            culprit_core::ObservationBody::OperationalSpace(space) => {
+                assert_eq!(space.scope, culprit_core::FileScope::Server)
+            }
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlInstanceResources(point),
+            )) => {
                 assert!(point.has_complete_population());
                 assert!(point.matches_context(&NativeReadContext::from_snapshot(&description).unwrap()));
             }

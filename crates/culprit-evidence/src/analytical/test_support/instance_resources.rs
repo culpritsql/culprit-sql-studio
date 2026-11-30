@@ -47,10 +47,10 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
             ("visible-online-user-schedulers", "online_schedulers", 8),
             ("visible-online-numa-nodes", "numa_nodes", 2),
         ] {
-            rows.push(TelemetryRecord::Operational(OperationalObservation {
-                source: culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
-                key: key.into(),
-                fact: OperationalFact::Counter(NativeCounterSample::gauge(
+            rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                culprit_core::source_id::PROCESSOR_TOPOLOGY,
+                key,
+                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
                     key,
                     value,
                     CounterUnit::Count,
@@ -58,10 +58,10 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
                     MSSQL_PROCESS_CPU_OBJECT,
                     name,
                 )),
-            }));
+            )));
         }
         rows.push(TelemetryRecord::Operational(
-            OperationalObservation::from_counters(culprit_core::source_id::PROCESSOR_TOPOLOGY, sample).unwrap(),
+            culprit_core::Observation::from_counters(culprit_core::source_id::PROCESSOR_TOPOLOGY, sample).unwrap(),
         ));
         StateSourceCoverage::observed(
             culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
@@ -138,13 +138,13 @@ pub fn instance_resource_evidence(case: InstanceResourceCase) -> (CollectionDesc
     } else {
         let complete = point.has_complete_population();
         assert!(point.is_valid());
-        rows.push(TelemetryRecord::Operational(OperationalObservation {
-            source: INSTANCE_RESOURCES_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlInstanceResources(
-                Box::new(point),
+        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            INSTANCE_RESOURCES_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlInstanceResources(Box::new(point)),
             )),
-        }));
+        )));
         StateSourceCoverage::observed(INSTANCE_RESOURCES_SOURCE.into(), 1, complete)
     };
     let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };

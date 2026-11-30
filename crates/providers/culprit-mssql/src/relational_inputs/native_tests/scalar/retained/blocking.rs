@@ -200,7 +200,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
         .unwrap();
     assert!(observed.detail.as_ref().unwrap().contains(&culprit_core::t!("core.plan_compare.scalar_reuse.limit")));
     assert!(
-        culprit_core::insights::insights(&original.plan)
+        culprit_plans::insights::insights(&original.plan)
             .iter()
             .filter(|insight| insight.rule == "parameter-context")
             .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())

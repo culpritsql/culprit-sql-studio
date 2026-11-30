@@ -20,9 +20,7 @@ async fn frozen_pages_and_verification_reuse_the_original_job_read_and_close_onc
     assert!(description.observation.covers_request());
     let page = source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } = page else { panic!("original bounded job page") };
-    assert!(records.iter().any(|record| matches!(record, TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point)), ..
-    }) if point.configuration_check.as_ref().is_some_and(|check| check.name == "validate_owned_configuration"))));
+    assert!(records.iter().any(|record| matches!(record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobState(point))), .. }) if point.configuration_check.as_ref().is_some_and(|check| check.name == "validate_owned_configuration"))));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), queries);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

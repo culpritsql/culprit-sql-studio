@@ -11,12 +11,15 @@ pub(super) fn definition(references: &References<'_>, pointer: &str) -> Result<D
     restore(references.get(pointer).ok_or_else(invalid)?)
 }
 
-pub(super) fn details(values: &Map<String, Value>, references: &References<'_>) -> Result<Decoded<Value>> {
-    const FACT_DATA: &str = "/record/data/fact/data";
+pub(super) fn details(
+    values: &Map<String, Value>,
+    references: &References<'_>,
+    prefix: &str,
+) -> Result<Decoded<Value>> {
     let mut details = values.get("Details").ok_or_else(invalid)?.clone();
     for (pointer, reference) in references {
         let suffix = pointer
-            .strip_prefix(FACT_DATA)
+            .strip_prefix(prefix)
             .filter(|suffix| suffix.is_empty() || suffix.starts_with('/'))
             .ok_or_else(invalid)?;
         let target = details.pointer_mut(suffix).ok_or_else(invalid)?;

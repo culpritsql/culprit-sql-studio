@@ -21,8 +21,11 @@ pub fn mssql_schema_catalog_evidence(
     case: MssqlSchemaCatalogCase,
 ) -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let (template, rows) = table_full_text_evidence(TableFullTextCase::Enabled);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(table),
+            )),
         ..
     }) = &rows[0]
     else {
@@ -109,7 +112,9 @@ impl CatalogFacts {
                 culprit_core::source_id::FOREIGN_KEYS,
                 vec![record(
                     culprit_core::source_id::FOREIGN_KEYS,
-                    ObjectDefinitionFact::MssqlForeignKey(Box::new(self.foreign_key)),
+                    ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(self.foreign_key)),
+                    )),
                 )],
             ),
             (
@@ -117,7 +122,9 @@ impl CatalogFacts {
                 culprit_core::source_id::CHECK_CONSTRAINTS,
                 vec![record(
                     culprit_core::source_id::CHECK_CONSTRAINTS,
-                    ObjectDefinitionFact::MssqlCheckConstraint(Box::new(self.check)),
+                    ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(self.check)),
+                    )),
                 )],
             ),
             (
@@ -125,7 +132,9 @@ impl CatalogFacts {
                 culprit_core::source_id::TRIGGERS,
                 vec![record(
                     culprit_core::source_id::TRIGGERS,
-                    ObjectDefinitionFact::MssqlDmlTrigger(Box::new(self.trigger)),
+                    ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(self.trigger)),
+                    )),
                 )],
             ),
             (
@@ -134,7 +143,12 @@ impl CatalogFacts {
                 self.objects
                     .into_iter()
                     .map(|object| {
-                        record(culprit_core::source_id::OBJECTS, ObjectDefinitionFact::MssqlObject(Box::new(object)))
+                        record(
+                            culprit_core::source_id::OBJECTS,
+                            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::MssqlObject(Box::new(object)),
+                            )),
+                        )
                     })
                     .collect(),
             ),
@@ -146,7 +160,9 @@ impl CatalogFacts {
                     .map(|value| {
                         record(
                             culprit_core::source_id::PARTITIONS,
-                            ObjectDefinitionFact::MssqlPartitionBoundary(Box::new(value)),
+                            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(value)),
+                            )),
                         )
                     })
                     .collect(),

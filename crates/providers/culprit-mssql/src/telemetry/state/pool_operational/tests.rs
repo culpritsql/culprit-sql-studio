@@ -231,7 +231,7 @@ async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_
         .collect::<Vec<_>>();
     assert!(MssqlPoolOperationalRead { source: original.clone(), observations: observations.clone() }.is_valid());
     for row in &observations {
-        if let OperationalFact::CounterSet(sample) = &row.fact {
+        if let culprit_core::ObservationBody::CounterSet(sample) = &row.body {
             assert_eq!(sample.scope, MeasurementScope::Server);
         }
     }

@@ -61,7 +61,7 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
     assert_eq!(offline.root.facts().serial_execution_count.as_deref(), Some("1"));
     assert!(offline.facts().last_run_at.is_none());
     assert_eq!(definition.statement_executions.as_deref(), Some("9007199254740993"));
-    let insights = culprit_core::insights::insights(&offline);
+    let insights = culprit_plans::insights::insights(&offline);
     let context = insights.iter().find(|insight| insight.rule == "parameter-context").unwrap();
     assert_eq!(context.nodes, vec![7]);
     assert_eq!(context.impact, 0.0);
@@ -92,7 +92,7 @@ fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matchi
         assert!(context.uses.is_empty());
         assert!(context.parameters.iter().all(|parameter| parameter.comparison == Comparison::Unavailable));
         let offline = culprit_plans::mssql::parse_retained_definition(&definition, &source).unwrap();
-        assert!(culprit_core::insights::insights(&offline).iter().all(|insight| insight.rule != "parameter-context"));
+        assert!(culprit_plans::insights::insights(&offline).iter().all(|insight| insight.rule != "parameter-context"));
     }
 }
 
@@ -142,7 +142,9 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     let record = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             source.observation.snapshot().unwrap().sources[0].source.clone(),
-            ObjectDefinitionFact::MssqlRetainedPlan(Box::new(definition)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
+            )),
         )
         .unwrap(),
     );
@@ -152,7 +154,12 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     let second = ExportedRecord::new(&source, &capture, first.record.clone()).unwrap();
     assert_eq!(first, second, "canonical export may not change the content-bound original proof");
     let TelemetryRecord::ObjectDefinition(record) = &first.record else { panic!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(retained) = &record.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+    )) = &record.fact
+    else {
+        panic!()
+    };
     assert_eq!(retained.parameter_context_proof.as_ref(), Some(&original_proof));
     assert_eq!(retained.batch_plan.native_sha256, original_native_sha);
     assert!(original_proof.matches_retained(&source, retained));

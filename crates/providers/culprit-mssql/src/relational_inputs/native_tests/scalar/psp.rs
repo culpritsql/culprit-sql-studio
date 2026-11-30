@@ -124,7 +124,7 @@ fn assert_native_parameter_comparison(plan: &Plan) {
     );
 }
 fn assert_no_causal_upgrade(plan: &Plan) {
-    assert!(culprit_core::insights::insights(plan).iter().filter(|insight| insight.rule == "parameter-context").all(
+    assert!(culprit_plans::insights::insights(plan).iter().filter(|insight| insight.rule == "parameter-context").all(
         |insight| insight.severity == culprit_core::Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none()
     ));
 }

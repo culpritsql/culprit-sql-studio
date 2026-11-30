@@ -58,7 +58,12 @@ pub async fn changed_native_handles_module_metadata_fingerprints_versions_or_key
             if pointer == "/module_parameters/table_parameters/@Rows/1" {
                 let TelemetryRecord::ObjectDefinition(original) = &records[0] else { panic!() };
                 let mut fact = original.fact.clone();
-                let ObjectDefinitionFact::MssqlCachedDefinition(definition) = &mut fact else { panic!() };
+                let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+                )) = &mut fact
+                else {
+                    panic!()
+                };
                 definition
                     .module_parameters
                     .as_mut()

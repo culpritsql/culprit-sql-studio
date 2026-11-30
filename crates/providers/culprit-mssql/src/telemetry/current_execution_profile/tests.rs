@@ -125,8 +125,8 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
         snapshot.sources = vec![StateSourceCoverage::observed(description.source.clone(), 1, false)];
     }
     if defect == Some("missing-plan") {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::CurrentRequestWork(point),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CurrentRequestWork(point),
             ..
         }) = &mut record
         else {
@@ -143,8 +143,9 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     let mut observation =
         DiagnosticEvidenceRef::from_export(&description, &digest(b"controlled-parallel-work-manifest"), &work, 0)
             .unwrap();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::CurrentRequestWork(point), ..
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::CurrentRequestWork(point),
+        ..
     }) = &work.record
     else {
         panic!()

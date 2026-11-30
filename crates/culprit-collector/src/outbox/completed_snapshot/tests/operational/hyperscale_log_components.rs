@@ -37,9 +37,9 @@ async fn component_conversion_refuses_rebound_body_namespace_and_ordinal_without
         match change {
             "body" => {
                 let TelemetryRecord::Operational(row) = &mut completed.records[0].record else { panic!() };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(
-                    point,
-                )) = &mut row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+                )) = &mut row.body
                 else {
                     panic!()
                 };

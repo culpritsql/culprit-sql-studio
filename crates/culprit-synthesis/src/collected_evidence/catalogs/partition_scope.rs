@@ -12,7 +12,10 @@ pub(super) fn complete(original: &dyn OriginalProjection) -> bool {
     let mut functions = BTreeMap::new();
     for row in original.records() {
         let TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-            fact: ObjectDefinitionFact::MssqlPartitionBoundary(value),
+            fact:
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlPartitionBoundary(value),
+                )),
             ..
         }) = &row.row().record
         else {

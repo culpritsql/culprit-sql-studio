@@ -5,20 +5,22 @@ use culprit_core::telemetry::{AvailabilityGroupContext, AvailabilityReplicaConte
 pub(super) fn availability_replica(row: &Rec) -> Result<ReplicationFact> {
     let group_id = text(row, "group_id")?;
     let replica_id = text(row, "replica_id")?;
-    Ok(ReplicationFact::AvailabilityGroup(Box::new(AvailabilityReplicaSample {
-        group: group_context(row, &group_id)?,
-        replica: replica_context(row, &replica_id)?,
-        group_id,
-        group_database_id: text(row, "group_database_id")?,
-        replica_id,
-        database_id: optional_integer(row, "database_id")?
-            .map(|id| id.try_into().map_err(|_| invalid_data()))
-            .transpose()?,
-        database_name: optional_text(row, "database_name")?,
-        native_name: optional_text(row, "native_name")?,
-        is_local: crate::read::optional_boolean(row, "is_local")?,
-        progress: database_progress(row)?,
-    })))
+    Ok(ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::AvailabilityGroup(Box::new(AvailabilityReplicaSample {
+            group: group_context(row, &group_id)?,
+            replica: replica_context(row, &replica_id)?,
+            group_id,
+            group_database_id: text(row, "group_database_id")?,
+            replica_id,
+            database_id: optional_integer(row, "database_id")?
+                .map(|id| id.try_into().map_err(|_| invalid_data()))
+                .transpose()?,
+            database_name: optional_text(row, "database_name")?,
+            native_name: optional_text(row, "native_name")?,
+            is_local: crate::read::optional_boolean(row, "is_local")?,
+            progress: database_progress(row)?,
+        })),
+    )))
 }
 
 pub(super) fn database_progress(row: &Rec) -> Result<culprit_core::telemetry::MssqlReplicaDatabaseProgress> {
@@ -164,18 +166,20 @@ pub(super) fn geo_link(row: &Rec) -> Result<ReplicationFact> {
     if role != Some(0) && (lag.is_some() || last_replication_at.is_some()) {
         return Err(invalid_data());
     }
-    Ok(ReplicationFact::GeoLink(Box::new(GeoReplicationSample {
-        link_id: text(row, "link_id")?,
-        partner_server: optional_text(row, "partner_server")?,
-        partner_database: optional_text(row, "partner_database")?,
-        role,
-        native_role: optional_text(row, "native_role")?,
-        state: native_code(row, "state")?,
-        native_state: optional_text(row, "native_state")?,
-        lag_seconds: lag,
-        last_replication_at,
-        secondary_allow_connections: native_code(row, "secondary_allow_connections")?,
-        native_secondary_allow_connections: optional_text(row, "native_secondary_allow_connections")?,
-        last_commit_at: optional_text(row, "last_commit_at")?.map(|value| canonical_time(&value)).transpose()?,
-    })))
+    Ok(ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
+        Box::new(GeoReplicationSample {
+            link_id: text(row, "link_id")?,
+            partner_server: optional_text(row, "partner_server")?,
+            partner_database: optional_text(row, "partner_database")?,
+            role,
+            native_role: optional_text(row, "native_role")?,
+            state: native_code(row, "state")?,
+            native_state: optional_text(row, "native_state")?,
+            lag_seconds: lag,
+            last_replication_at,
+            secondary_allow_connections: native_code(row, "secondary_allow_connections")?,
+            native_secondary_allow_connections: optional_text(row, "native_secondary_allow_connections")?,
+            last_commit_at: optional_text(row, "last_commit_at")?.map(|value| canonical_time(&value)).transpose()?,
+        }),
+    ))))
 }

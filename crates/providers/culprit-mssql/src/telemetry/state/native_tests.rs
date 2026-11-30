@@ -132,9 +132,9 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         records += page.len();
         for record in page {
             let row = ExportedRecord::new(&description, &capture, record).unwrap();
-            if let TelemetryRecord::Operational(OperationalObservation { source, fact, .. }) = row.record {
+            if let TelemetryRecord::Operational(culprit_core::Observation { source, body: fact, .. }) = row.record {
                 match fact {
-                    OperationalFact::CounterSet(set) => {
+                    culprit_core::ObservationBody::CounterSet(set) => {
                         assert_eq!(set.scope, MeasurementScope::Server);
                         assert!(set.is_valid());
                         if source == crate::sources::PERFORMANCE_COUNTERS.name && resource_governor_counter_set(&set) {
@@ -212,15 +212,15 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         }
                         counter_sources.insert(source);
                     }
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlInstanceResources(
-                        point,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlInstanceResources(point),
                     )) => {
                         assert_eq!(source, INSTANCE_RESOURCES_SOURCE);
                         assert!(point.is_valid());
                         assert!(point.matches_context(&NativeReadContext::from_snapshot(&description).unwrap()));
                         instance_points += 1;
                     }
-                    OperationalFact::Space(space) => {
+                    culprit_core::ObservationBody::OperationalSpace(space) => {
                         assert_eq!(space.scope, culprit_core::FileScope::Server);
                         assert_eq!(space.database, None);
                         match space.population {
@@ -388,7 +388,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
             assert_eq!(context.target.database().unwrap().database, fixture.database);
             assert!(context.target.database().unwrap().incarnation.is_none());
             assert_eq!(context.database_writable, Some(true));
-            let SourceObservation::DatabasePerformanceCounters { native_database, snapshot, .. } =
+            let SourceObservation::EngineSnapshot { snapshot, scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, .. }) } =
                 &source.observation
             else {
                 panic!("native selected population header")
@@ -401,7 +401,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
             assert_eq!(captured.records.len(), 1);
             let record = &captured.records[0].record;
             captured.reference(0)?.validate_canonical_record(source, record)?;
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
+            let TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::CounterSet(set), .. }) =
                 record
             else {
                 panic!("original native counters")

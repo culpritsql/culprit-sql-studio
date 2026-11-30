@@ -67,8 +67,13 @@ pub fn page_writer_evidence(case: PageWriterCase) -> (CollectionDescription, Vec
 /// the requested receipts. The fixed synthetic replay identities above never replace those new receipts.
 pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
     let (mut page_source, records) = page_wait_evidence_cases().remove(0);
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. }) =
-        &records[0]
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(page),
+            )),
+        ..
+    }) = &records[0]
     else {
         unreachable!()
     };
@@ -105,7 +110,13 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         statement_identity: page.statement_identity.clone().unwrap(),
     };
     let page_record = operational(page.clone());
-    let SourceObservation::PageWaitTargets { snapshot, .. } = &mut page_source.observation else { unreachable!() };
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+    } = &mut page_source.observation
+    else {
+        unreachable!()
+    };
     snapshot.records = 1;
     snapshot.sources = vec![StateSourceCoverage::observed(page.source.clone(), 1, false)];
     let page_recovery = retained(&page_source, std::slice::from_ref(&page_record), PAGE_SEQUENCE);
@@ -165,7 +176,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         partition: page_source.partition.clone(),
         source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PageWaitWriters {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitWriters,
                 observed_from: FROM.into(),
@@ -173,18 +184,29 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
                 records: 1,
                 sources: vec![coverage],
             },
-            focus: Box::new(focus),
-            database_writable: Some(true),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus: Box::new(focus),
+                database_writable: Some(true),
+            }),
         },
     };
     let context = NativeReadContext::from_snapshot(&source).unwrap();
-    let SourceObservation::PageWaitWriters { focus, .. } = &source.observation else { unreachable!() };
-    assert!(focus.accepts_observation(&context, &row), "{case:?}");
-    let record = OperationalObservation {
-        source: source.source.clone(),
-        key: row.key().unwrap(),
-        fact: OperationalFact::PageWaitWriters(Box::new(row)),
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+        ..
+    } = &source.observation
+    else {
+        unreachable!()
     };
+    assert!(focus.accepts_observation(&context, &row), "{case:?}");
+    let record = culprit_core::Observation::sample(
+        source.source.clone(),
+        row.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWaitWriters(Box::new(row)),
+        )),
+    );
     PageWriterFixture {
         activity_source: parent_source,
         activity_rows: originals,
@@ -371,11 +393,13 @@ fn move_page_point(page: &mut PageWaitObservation) {
 }
 
 fn operational(page: PageWaitObservation) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation {
-        source: page.source.clone(),
-        key: page.key().unwrap(),
-        fact: OperationalFact::PageWait(Box::new(page)),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+        )),
+    ))
 }
 
 pub(super) fn retained(source: &CollectionDescription, rows: &[TelemetryRecord], sequence: u64) -> Recovery {

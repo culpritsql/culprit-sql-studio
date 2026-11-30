@@ -15,8 +15,11 @@ async fn fixture(qualified: bool, boundary: bool) -> Harness {
 async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) -> Harness {
     let (source, mut records) = temporary_resource_basis();
     for record in &mut records {
-        if let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
+        if let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+                )),
             ..
         }) = record
             && let Some(transaction) = &mut horizon.oldest_confirmed
@@ -26,8 +29,11 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
     }
     if !boundary {
         for record in &mut records {
-            if let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(row)),
+            if let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(row),
+                    )),
                 ..
             }) = record
             {
@@ -109,8 +115,8 @@ pub(in crate::fleet::investigations) async fn latest_history_episode(
             (),
             move |capture| {
                 Ok(capture.records().iter().find_map(|row| match &row.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::DiagnosticRevision(revision),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                         ..
                     }) if revision.episode.id == expected => Some(revision.episode.clone()),
                     _ => None,
@@ -148,8 +154,11 @@ async fn complete(runtime: &mut Runtime) -> (DiagnosticCaptureRef, DiagnosticEpi
 async fn recover(runtime: &mut Runtime) {
     let activity = &mut runtime.fixture.backend.activity;
     for record in &mut activity.records {
-        if let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(row)),
+        if let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(row),
+                )),
             ..
         }) = record
         {
@@ -166,8 +175,10 @@ async fn recover(runtime: &mut Runtime) {
     activity.records.retain(|record| {
         matches!(
             record,
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_)),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
+                )),
                 ..
             })
         )

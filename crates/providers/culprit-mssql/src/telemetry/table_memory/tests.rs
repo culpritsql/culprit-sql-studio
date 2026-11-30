@@ -94,7 +94,9 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
         let description = source.describe().await.unwrap();
         let records = drain(&mut source).await;
         let [TelemetryRecord::Operational(row)] = records.as_slice() else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) = &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+        )) = &row.body
         else {
             panic!()
         };
@@ -123,12 +125,15 @@ async fn missing_dmv_row_preserves_original_selected_header_without_synthetic_me
     let (mut source, _) = memory_source(data, &request(), Some(1));
     let description = source.describe().await.unwrap();
     assert!(drain(&mut source).await.is_empty());
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-        target,
-        metadata,
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        ..
-    }) = &description.observation
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                target,
+                metadata,
+                ..
+            }),
+    } = &description.observation
     else {
         panic!()
     };

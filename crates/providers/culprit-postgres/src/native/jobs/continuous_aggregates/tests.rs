@@ -62,9 +62,9 @@ async fn original_public_configuration_uses_one_paid_select_and_preserves_unknow
         assert_eq!(io.calls.len(), 7);
         assert_eq!(read.sources[2].records, 1);
         assert!(read.sources[2].complete_scope);
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-            point,
-        )) = &read.observations[2].fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        )) = &read.observations[2].body
         else {
             panic!()
         };
@@ -208,9 +208,9 @@ async fn a_qualified_materialization_read_preserves_the_finite_pending_range_but
             cat[4] = replace(&cat[4], "materialization_catalog", (stable || index == 1).then_some("18001.1"));
         }
         let snapshot = captured(&mut io).await.unwrap();
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-            point,
-        )) = &snapshot.observations[2].fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        )) = &snapshot.observations[2].body
         else {
             panic!()
         };
@@ -246,9 +246,9 @@ async fn losing_optional_catalog_access_retries_only_the_public_configuration() 
     assert!(io.calls[4].contains("continuous_aggs_watermark"));
     assert!(!io.calls[5].contains("continuous_aggs_watermark"));
     assert_eq!(io.calls.len(), 8);
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-        aggregate,
-    )) = &snapshot.observations[2].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
+    )) = &snapshot.observations[2].body
     else {
         panic!()
     };

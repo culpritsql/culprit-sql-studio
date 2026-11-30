@@ -126,7 +126,7 @@ async fn process_cpu_counter_sets_replay_original_nullable_totals_source_clock_a
         let mut points = 0;
         for row in capture.records() {
             if let TelemetryRecord::Operational(observation) = &row.row().record
-                && let OperationalFact::CounterSet(sample) = &observation.fact
+                && let culprit_core::ObservationBody::CounterSet(sample) = &observation.body
             {
                 let point = MssqlProcessCpuPoint::from_original(sample, &context).unwrap();
                 assert_eq!(point.observed_at(), "2020-01-01T12:00:00.5Z");
@@ -183,7 +183,7 @@ async fn individual_schedulers_replay_the_same_original_identity_nullable_fields
                 TelemetryRecord::Operational(observation)
                     if observation.source == culprit_core::source_id::SCHEDULERS =>
                 {
-                    let OperationalFact::CounterSet(sample) = &observation.fact else { panic!() };
+                    let culprit_core::ObservationBody::CounterSet(sample) = &observation.body else { panic!() };
                     Some(sample.as_ref())
                 }
                 _ => None,

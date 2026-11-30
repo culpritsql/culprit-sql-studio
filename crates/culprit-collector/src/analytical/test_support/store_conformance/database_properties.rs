@@ -34,8 +34,11 @@ pub async fn genuine_collected_sealed_published_property_points_retain_all_origi
         assert_eq!(capture.source().partition, SourcePartition::Target);
         for (actual, native) in capture.records().iter().zip(&records) {
             assert_eq!(actual.row(), &ExportedRecord::new(&source, capture.capture(), native.clone()).unwrap());
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::DatabaseProperties(point),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::DatabaseProperties(point),
+                    )),
                 ..
             }) = &actual.row().record
             else {

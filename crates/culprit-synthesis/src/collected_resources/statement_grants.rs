@@ -10,8 +10,9 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
         .rows()?
         .into_iter()
         .map(|observation| {
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grant)) =
-                &observation.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
+            )) = &observation.body
             else {
                 return Err(invalid());
             };

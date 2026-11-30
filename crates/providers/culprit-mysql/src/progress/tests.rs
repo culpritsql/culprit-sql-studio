@@ -252,7 +252,7 @@ async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_pl
     assert_eq!(records.len(), 1);
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let OperationalFact::CurrentRequestWork(point) = &row.fact else { panic!() };
+    let culprit_core::ObservationBody::CurrentRequestWork(point) = &row.body else { panic!() };
     assert!(point.fits_source_scope(&description));
     assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified));
     assert_eq!(source.query_count(), count);

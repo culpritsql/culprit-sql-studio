@@ -263,7 +263,7 @@ fn integrity() -> Error {
     problem(OutboxProblem::Integrity)
 }
 
-fn operational_observations(records: Vec<ExportedRecord>) -> Result<Vec<OperationalObservation>> {
+fn operational_observations(records: Vec<ExportedRecord>) -> Result<Vec<culprit_core::Observation>> {
     records
         .into_iter()
         .map(|row| match row.record {

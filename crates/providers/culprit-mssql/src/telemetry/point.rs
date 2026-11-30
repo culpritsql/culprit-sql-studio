@@ -244,13 +244,13 @@ impl Family {
                 facts
                     .into_iter()
                     .map(|fact| {
-                        Ok(TelemetryRecord::Operational(OperationalObservation {
-                            source: self.source().name.into(),
-                            key: fact.key()?,
-                            fact: OperationalFact::Mssql(
-                                culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(Box::new(fact)),
-                            ),
-                        }))
+                        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                            self.source().name,
+                            fact.key()?,
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::MssqlOutOfMemory(Box::new(fact)),
+                            )),
+                        )))
                     })
                     .collect::<Result<Vec<_>>>()?
             }
@@ -263,13 +263,13 @@ impl Family {
                     .map_err(ReadError::into_error)?
                     .observation()?;
                 let complete_scope = point.has_complete_population();
-                let row = OperationalObservation {
-                    source: self.source().name.into(),
-                    key: point.key()?,
-                    fact: OperationalFact::Mssql(
-                        culprit_core::telemetry::MssqlOperationalFact::MssqlInstanceResources(Box::new(point)),
-                    ),
-                };
+                let row = culprit_core::Observation::sample(
+                    self.source().name,
+                    point.key()?,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlInstanceResources(Box::new(point)),
+                    )),
+                );
                 return Ok(ReadOutcome::Observed(Records {
                     values: vec![TelemetryRecord::Operational(row)],
                     complete_scope,
@@ -325,13 +325,13 @@ impl Family {
                     .into_iter()
                     .map(|native| {
                         let index = native.sample;
-                        Ok(TelemetryRecord::Operational(OperationalObservation {
-                            source: self.source().name.into(),
-                            key: index.key()?,
-                            fact: OperationalFact::Mssql(
-                                culprit_core::telemetry::MssqlOperationalFact::MssqlMissingIndex(Box::new(index)),
-                            ),
-                        }))
+                        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                            self.source().name,
+                            index.key()?,
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::MssqlMissingIndex(Box::new(index)),
+                            )),
+                        )))
                     })
                     .collect::<Result<Vec<_>>>()?;
                 return Ok(ReadOutcome::Observed(Records {
@@ -503,7 +503,7 @@ impl Family {
 fn counter_sets(source: &str, counters: Vec<NativeCounterSet>) -> Result<Vec<TelemetryRecord>> {
     counters
         .into_iter()
-        .map(|counters| OperationalObservation::from_counters(source, counters).map(TelemetryRecord::Operational))
+        .map(|counters| culprit_core::Observation::from_counters(source, counters).map(TelemetryRecord::Operational))
         .collect()
 }
 

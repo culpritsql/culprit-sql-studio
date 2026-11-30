@@ -14,9 +14,9 @@ async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_origina
                     ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record.clone()).unwrap();
                 let fields = row.record.definition_payloads().collect::<Vec<_>>();
                 assert_eq!(fields.len(), 1);
-                assert_eq!(fields[0].pointer, "/record/data/fact/data/statement");
+                assert_eq!(fields[0].pointer, "/record/data/body/data/fact/data/statement");
                 let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &row).unwrap();
-                assert!(input.pointer("/record/data/fact/data/statement/text").is_none());
+                assert!(input.pointer("/record/data/body/data/fact/data/statement/text").is_none());
                 let values = schema
                     .fields()
                     .iter()
@@ -39,8 +39,9 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
     let catalog = LogicalCatalog::new().unwrap();
     let (source, mut records) = test_support::statement_grant_evidence(test_support::StatementGrantCase::Complete);
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grant)) =
-        &mut observation.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
+    )) = &mut observation.body
     else {
         panic!()
     };
@@ -69,6 +70,6 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
         decode::Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)
     ));
     values.get_mut("DefinitionPayloads").unwrap()[0]["pointer"] =
-        serde_json::json!("/record/data/fact/data/not-the-statement");
+        serde_json::json!("/record/data/body/data/fact/data/not-the-statement");
     assert!(decode::record(&range, batch.stream, &values, &batch.rows[0]).is_err());
 }

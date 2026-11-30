@@ -97,11 +97,11 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
             totals,
             distributions: vec![],
         };
-        let records = vec![TelemetryRecord::Operational(OperationalObservation {
-            source: source.into(),
-            key: sample.key().unwrap(),
-            fact: OperationalFact::StatementCounters(Box::new(sample)),
-        })];
+        let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            source,
+            sample.key().unwrap(),
+            culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+        ))];
         let description = CollectionDescription {
             target: culprit_core::DatabaseIdentity::server(
                 culprit_core::Engine::Mysql,
@@ -185,11 +185,11 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
                     distributions: vec![],
                 };
                 assert!(sample.is_valid());
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: source_name.into(),
-                    key: sample.key().unwrap(),
-                    fact: OperationalFact::StatementCounters(Box::new(sample)),
-                })
+                TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    source_name,
+                    sample.key().unwrap(),
+                    culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+                ))
             })
             .collect::<Vec<_>>();
         let source = CollectionDescription {
@@ -243,9 +243,9 @@ fn record(index: usize, totals: Vec<StatementCounter>) -> TelemetryRecord {
         distributions: vec![],
     };
     assert!(sample.is_valid());
-    TelemetryRecord::Operational(OperationalObservation {
-        source: "native-statement-counters".into(),
-        key: sample.key().unwrap(),
-        fact: OperationalFact::StatementCounters(Box::new(sample)),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "native-statement-counters",
+        sample.key().unwrap(),
+        culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+    ))
 }

@@ -117,11 +117,11 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
                 }),
             },
         };
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
+        ))]
     } else {
         vec![]
     };

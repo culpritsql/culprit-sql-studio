@@ -5,9 +5,9 @@ use crate::operations::native::{self, Kind};
 fn allocation(rows: &[TelemetryRecord]) -> &OperationalSpace {
     rows.iter()
         .find_map(|row| match row {
-            TelemetryRecord::Operational(OperationalObservation {
+            TelemetryRecord::Operational(culprit_core::Observation {
                 source,
-                fact: OperationalFact::Space(space),
+                body: culprit_core::ObservationBody::OperationalSpace(space),
                 ..
             }) if source == culprit_core::source_id::TEMP_CAPACITY => Some(space),
             _ => None,

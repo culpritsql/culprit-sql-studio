@@ -21,7 +21,7 @@ async fn change_feed_reuses_original_lifecycle_twelve_reads_plus_one_reserved_se
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(description.observation.snapshot().unwrap().dataset, SnapshotDataset::ChangeFeed);
     assert_eq!(rows.len(), 3);
-    assert!(rows.iter().all(|row|matches!(row,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(point)) if point.fits_source(&description)))));
+    assert!(rows.iter().all(|row|matches!(row,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(point))) if point.fits_source(&description)))));
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
     let calls = trace.calls.lock().unwrap();
     assert!(!calls.iter().any(|(sql, _)| sql.contains("sys.dm_cdc_")));

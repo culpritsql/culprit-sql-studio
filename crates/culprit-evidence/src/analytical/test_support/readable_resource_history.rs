@@ -22,14 +22,13 @@ pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescri
     source.source = MSSQL_READABLE_RESOURCE_HISTORY_SOURCE.into();
     source.partition = SourcePartition::Target;
     source.continuity = SourceContinuity::Unverified;
-    source.observation =
-        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReadableResources(Box::new(
-            MssqlReadableResourceHistory {
-                history,
-                current_reader: Box::new(reader),
-                observed_role: Some(MssqlResourceReplicaRole::HighAvailabilitySecondary),
-            },
-        )));
+    source.observation = SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
+            history,
+            current_reader: Box::new(reader),
+            observed_role: Some(MssqlResourceReplicaRole::HighAvailabilitySecondary),
+        })),
+    ));
     for row in &mut records {
         let TelemetryRecord::ResourceSample(row) = row else { panic!() };
         row.replica_id = None;

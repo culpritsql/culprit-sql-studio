@@ -104,7 +104,7 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
             }
             assert!(MssqlNumaNodePoint::from_sample(&sample).is_ok());
             rows.push(TelemetryRecord::Operational(
-                OperationalObservation::from_counters(kind.source(), sample).unwrap(),
+                culprit_core::Observation::from_counters(kind.source(), sample).unwrap(),
             ));
         }
         sources.push(StateSourceCoverage::observed(

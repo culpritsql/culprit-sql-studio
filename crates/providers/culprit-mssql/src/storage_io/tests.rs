@@ -140,7 +140,7 @@ async fn native_file_page_units_and_catalog_sentinels_remain_distinct_from_unkno
         assert_eq!(app[0].logical_size, counters[0].logical_size);
         assert_eq!(app[0].maximum_size, counters[0].maximum_size);
         assert_eq!(reader.calls.len(), 1);
-        assert!(observations(counters).iter().all(OperationalObservation::is_valid));
+        assert!(observations(counters).iter().all(culprit_core::Observation::is_valid));
     }
 }
 
@@ -245,7 +245,7 @@ async fn native_hyperscale_directions_and_replica_roles_survive_both_projection_
         assert_eq!((context.read, context.write), expected);
         assert_eq!(context.replica_id.as_deref(), Some("91487244-730d-4b83-8e49-d482241c7288"));
         assert_eq!(display(&counters)[0].context, *context);
-        assert!(observations(counters).iter().all(OperationalObservation::is_valid));
+        assert!(observations(counters).iter().all(culprit_core::Observation::is_valid));
     }
 }
 

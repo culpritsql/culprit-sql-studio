@@ -15,23 +15,36 @@ pub(super) fn project_execution_profile(input: &mut Value, point: &MssqlCurrentE
     if !point.is_valid() {
         return Err(invalid());
     }
-    project_request(input, SourceReadQuestion::CurrentExecutionProfile, &point.context, &point.focus)
+    project_request(
+        input,
+        "/record/data/body/data/fact/data",
+        SourceReadQuestion::CurrentExecutionProfile,
+        &point.context,
+        &point.focus,
+    )
 }
 pub(super) fn project_recovery(input: &mut Value, point: &ReadableSecondaryRecoveryPoint) -> Result<()> {
     if !point.is_valid() {
         return Err(invalid());
     }
-    project_request(input, SourceReadQuestion::ReadableSecondaryRecovery, &point.context, &point.focus)
+    project_request(
+        input,
+        "/record/data/body/data",
+        SourceReadQuestion::ReadableSecondaryRecovery,
+        &point.context,
+        &point.focus,
+    )
 }
 fn project_request(
     input: &mut Value,
+    details_pointer: &str,
     question: SourceReadQuestion,
     context: &NativeReadContext,
     focus: &ActivityRequestFocus,
 ) -> Result<()> {
     let execution = SourceReadExecutionScope::from_context(question, context)?;
-    withhold_focus_payloads(input)?;
-    let details = input.pointer_mut("/record/data/fact/data").ok_or_else(invalid)?;
+    withhold_focus_payloads(input, details_pointer)?;
+    let details = input.pointer_mut(details_pointer).ok_or_else(invalid)?;
     *details.get_mut("context").ok_or_else(invalid)? =
         json!({"key":execution.key()?,"observed_from":context.observed_from,"observed_until":context.observed_until});
     // Public pointers retain one recovery association, not another private request/source authority.
@@ -42,14 +55,14 @@ fn project_request(
 
 /// Removing private request authority also removes its public payload locators. The original record and
 /// its complete payload inventory remain intact for authenticated recovery; dangling locators are invalid.
-fn withhold_focus_payloads(input: &mut Value) -> Result<()> {
-    const PRIVATE_FOCUS: &str = "/record/data/fact/data/focus";
+fn withhold_focus_payloads(input: &mut Value, details_pointer: &str) -> Result<()> {
+    let private_focus = format!("{details_pointer}/focus");
     let payloads = input.pointer_mut("/_projection/payloads").and_then(Value::as_array_mut).ok_or_else(invalid)?;
     let mut public = Vec::with_capacity(payloads.len());
     for payload in std::mem::take(payloads) {
         let pointer = payload.get("pointer").and_then(Value::as_str).ok_or_else(invalid)?;
-        if pointer != PRIVATE_FOCUS
-            && !pointer.strip_prefix(PRIVATE_FOCUS).is_some_and(|suffix| suffix.starts_with('/'))
+        if pointer != private_focus
+            && !pointer.strip_prefix(&private_focus).is_some_and(|suffix| suffix.starts_with('/'))
         {
             public.push(payload);
         }
@@ -92,9 +105,11 @@ mod tests {
     fn public_worker_details_retain_values_and_clocks_without_native_target_member_or_authority() {
         for shared in [false, true] {
             let (source, records) = crate::analytical::test_support::worker_starvation_evidence(shared);
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact:
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+                    )),
                 ..
             }) = &records[0]
             else {

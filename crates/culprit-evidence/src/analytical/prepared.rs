@@ -2,7 +2,7 @@
 use culprit_core::{Result, telemetry::*};
 use serde_json::{Value, json};
 
-pub const PREPARATION_VERSION: u32 = 64;
+pub const PREPARATION_VERSION: u32 = 65;
 const MAX_PREVIEW_BYTES: usize = 1024;
 const MAX_INLINE_DETAIL_BYTES: usize = 128 * 1024;
 
@@ -87,40 +87,56 @@ fn preview(text: &str) -> &str {
 }
 fn fact(input: &mut Value, key: &str) -> Result<()> {
     input["_projection"]["fact_key"] = json!(key);
-    let details = input["record"]["data"]["fact"]["data"].clone();
+    let (fact_kind, details) = tagged_payload(&input["record"]["data"]["fact"])?;
+    input["_projection"]["fact_kind"] = json!(fact_kind);
     detail(input, details)
 }
-fn operational(input: &mut Value, row: &OperationalObservation) -> Result<()> {
-    if let OperationalFact::ReadableSecondaryRecovery(point) = &row.fact {
+fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
+    let kind = tagged.get("kind").and_then(Value::as_str).ok_or_else(invalid)?;
+    if kind == "engine" {
+        let engine = tagged.pointer("/data/engine").and_then(Value::as_str).ok_or_else(invalid)?;
+        let inner_kind = tagged.pointer("/data/fact/kind").and_then(Value::as_str).ok_or_else(invalid)?;
+        let details = tagged.pointer("/data/fact/data").ok_or_else(invalid)?.clone();
+        Ok((format!("{engine}:{inner_kind}"), details))
+    } else {
+        let details = tagged.get("data").ok_or_else(invalid)?.clone();
+        Ok((kind.to_owned(), details))
+    }
+}
+fn operational(input: &mut Value, row: &culprit_core::Observation) -> Result<()> {
+    use culprit_core::{
+        ObservationBody,
+        facts::{EngineFact, MssqlFact},
+    };
+    if let ObservationBody::ReadableSecondaryRecovery(point) = &row.body {
         super::worker_contexts::project_recovery(input, point)?;
     }
-    if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)) =
-        &row.fact
-    {
+    if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCurrentExecutionProfile(point))) = &row.body {
         super::worker_contexts::project_execution_profile(input, point)?;
     }
-    if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)) =
-        &row.fact
-    {
-        super::worker_contexts::project(input.pointer_mut("/record/data/fact/data").ok_or_else(invalid)?, point)?;
+    if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlWorkerStarvation(point))) = &row.body {
+        super::worker_contexts::project(
+            input.pointer_mut("/record/data/body/data/fact/data").ok_or_else(invalid)?,
+            point,
+        )?;
     }
-    if let OperationalFact::CounterSet(sample) = &row.fact
+    if let ObservationBody::CounterSet(sample) = &row.body
         && database_performance_candidate(sample)
     {
-        *input.pointer_mut("/record/data/fact/data/identity").ok_or_else(invalid)? =
+        *input.pointer_mut("/record/data/body/data/identity").ok_or_else(invalid)? =
             super::database_counter_contexts::project(&sample.identity)?;
     }
-    if let OperationalFact::PageWait(page) = &row.fact
+    if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWait(page))) = &row.body
         && let Some(target) = &page.target
         && let PageTargetScope::SharedResource { context } = &target.scope
     {
-        *input.pointer_mut("/record/data/fact/data/target/scope/context").ok_or_else(invalid)? =
+        *input.pointer_mut("/record/data/body/data/fact/data/target/scope/context").ok_or_else(invalid)? =
             super::page_target_contexts::project(context)?;
     }
-    if let OperationalFact::DiagnosticRevision(revision) = &row.fact {
+    if let ObservationBody::DiagnosticRevision(revision) = &row.body {
         // The authenticated recovery description owns every original native scope. This opaque reference also
         // preserves older replica epochs without duplicating private database or compute-member identity.
-        *input.pointer_mut("/record/data/fact/data/episode/scope").ok_or_else(invalid)? =
+        *input.pointer_mut("/record/data/body/data/episode/scope").ok_or_else(invalid)? =
             json!({"key": revision.episode.scope.key()?});
         let stages = revision
             .episode
@@ -128,13 +144,21 @@ fn operational(input: &mut Value, row: &OperationalObservation) -> Result<()> {
             .iter()
             .map(|stage| super::investigations::source_stage(&revision.episode, stage))
             .collect::<Result<Vec<_>>>()?;
-        *input.pointer_mut("/record/data/fact/data/episode/source_reads").ok_or_else(invalid)? = Value::Array(stages);
+        *input.pointer_mut("/record/data/body/data/episode/source_reads").ok_or_else(invalid)? = Value::Array(stages);
         if let Some(investigation) = &revision.investigation {
-            *input.pointer_mut("/record/data/fact/data/investigation").ok_or_else(invalid)? =
+            *input.pointer_mut("/record/data/body/data/investigation").ok_or_else(invalid)? =
                 super::investigations::event(investigation)?;
         }
     }
-    fact(input, &row.key)
+    input["_projection"]["fact_key"] = json!(&row.key);
+    input["_projection"]["envelope"] = if row.identity.is_none() && row.window.is_none() && row.coverage.is_none() {
+        Value::Null
+    } else {
+        json!({"identity": &row.identity, "window": &row.window, "coverage": &row.coverage})
+    };
+    let (fact_kind, details) = tagged_payload(&input["record"]["data"]["body"])?;
+    input["_projection"]["fact_kind"] = json!(fact_kind);
+    detail(input, details)
 }
 fn deadlock(input: &mut Value, row: &DeadlockEvent) -> Result<()> {
     input["_projection"]["process_count"] = json!(row.processes.len());

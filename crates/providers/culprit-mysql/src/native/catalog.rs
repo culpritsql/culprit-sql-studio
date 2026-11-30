@@ -140,11 +140,11 @@ impl Kind {
             if !record.is_valid() {
                 return Err(invalid());
             }
-            Ok(TelemetryRecord::Operational(OperationalObservation {
-                source: self.source().into(),
-                key: record.catalog.key()?,
-                fact: OperationalFact::CatalogCounters(Box::new(record)),
-            }))
+            Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                self.source(),
+                record.catalog.key()?,
+                culprit_core::ObservationBody::CatalogCounters(Box::new(record)),
+            )))
         } else {
             Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 self.source().into(),

@@ -169,7 +169,7 @@ fn completed_plan_retention_redacts_values_without_rebinding_or_rewriting_native
     let payload: DefinitionPayload = serde_json::from_value(value["redacted_native_plans"][0].clone()).unwrap();
     assert!(payload.is_valid());
     let DefinitionPayload::Available { text, .. } = payload else { panic!("valid redacted native body retained") };
-    culprit_core::xml::read(&text, |doc| {
+    culprit_plans::xml::read(&text, |doc| {
         let doc = doc.unwrap();
         assert!(doc.descendants().any(|node| node.attribute("ActualLogicalReads") == Some("777")));
         assert!(

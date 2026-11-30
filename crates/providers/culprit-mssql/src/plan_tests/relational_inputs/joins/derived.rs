@@ -12,7 +12,7 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     assert_eq!(input.facts().table_alias.as_deref(), Some("r"));
     assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
-    let insights = culprit_core::insights::insights(&plan);
+    let insights = culprit_plans::insights::insights(&plan);
     let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
@@ -43,7 +43,7 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
         .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-    assert!(!culprit_core::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
 }
 
 #[test]

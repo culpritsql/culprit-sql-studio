@@ -19,12 +19,12 @@ async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_file
     );
     let mut io = FakeRead::new(vec![Ok(vec![group, readonly])]);
     let rows = read(&mut io, Kind::Filegroups, 10).await.unwrap().observations(Kind::Filegroups).unwrap();
-    let culprit_core::telemetry::OperationalFact::Space(space) = &rows[0].fact else { panic!() };
+    let culprit_core::ObservationBody::OperationalSpace(space) = &rows[0].body else { panic!() };
     assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
     assert_eq!(space.used_bytes.as_deref(), Some("0"));
-    let culprit_core::telemetry::OperationalFact::Mssql(
-        culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file),
-    ) = &rows[1].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+    )) = &rows[1].body
     else {
         panic!()
     };

@@ -198,7 +198,7 @@ impl QualificationSession for ReadSession {
             || accounting.metrics.active_tasks != 0
             || accounting.metrics.untracked_tasks != 0
             || accounting.metrics.has_unconfirmed_work()
-            || matches!(accounting.metrics.native_session_work.as_deref(), Some(NativeSessionReadWork::MssqlSession(work)) if work.issue.is_some())
+            || matches!(accounting.metrics.native_session_work.as_deref(), Some(culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlSessionReadWork(work)))) if work.issue.is_some())
             || accounting.metrics.templates.iter().any(|template| template.failures > 0)
             || accounting.session_setup.has_unconfirmed_work()
             || accounting.session_setup.templates.iter().any(|template| template.failures > 0)
@@ -335,7 +335,10 @@ impl<R: QualificationSession> QualificationRead<R> {
             generation,
         );
         let metrics = source.read_metrics().ok_or_else(invalid_data)?;
-        let Some(NativeSessionReadWork::MssqlSession(work)) = metrics.native_session_work.as_deref() else {
+        let Some(culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        ))) = metrics.native_session_work.as_deref()
+        else {
             return Err(invalid_data());
         };
         if work.issue.is_some() {
@@ -402,14 +405,19 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
         let mut metrics =
             if self.preparation.is_some() { self.owner.as_ref()?.read_metrics()? } else { empty_metrics() };
         let native = metrics.native_session_work.get_or_insert_with(|| {
-            Box::new(NativeSessionReadWork::MssqlSession(Box::new(MssqlSessionReadWork {
+            Box::new(culprit_core::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
                 qualification_work: None,
                 settlement: NativeReadSettlement::Pending,
                 issue: Some(NativeReadWorkIssue::MissingSession),
                 interval: None,
-            })))
+            }))
         });
-        let NativeSessionReadWork::MssqlSession(work) = native.as_mut();
+        let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        )) = native.as_mut()
+        else {
+            return None;
+        };
         if self.shutdown == Some(SourceShutdown::Unconfirmed) {
             work.settlement = NativeReadSettlement::Unconfirmed;
         }

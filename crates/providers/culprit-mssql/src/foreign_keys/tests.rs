@@ -27,9 +27,13 @@ async fn native_column_pairs_preserve_names_and_order_through_app_and_export_pro
     assert_eq!(native.columns[1].parent_column_id, 1);
     assert!(native.disabled && !native.trusted);
     assert_eq!(native.schema, "archive");
-    let definition =
-        ObjectDefinitionRecord::new("foreign_keys".into(), ObjectDefinitionFact::MssqlForeignKey(Box::new(native)))
-            .unwrap();
+    let definition = ObjectDefinitionRecord::new(
+        "foreign_keys".into(),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(native)),
+        )),
+    )
+    .unwrap();
     assert!(definition.is_valid());
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
     let app = application(&mut reader).await.unwrap().pop().unwrap();
@@ -63,14 +67,20 @@ fn definitions_keep_object_identity_while_versions_follow_native_properties() {
     let native = decode(&row()).unwrap();
     let first = ObjectDefinitionRecord::new(
         "foreign_keys".into(),
-        ObjectDefinitionFact::MssqlForeignKey(Box::new(native.clone())),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(native.clone())),
+        )),
     )
     .unwrap();
     let mut changed = native;
     changed.disabled = false;
-    let second =
-        ObjectDefinitionRecord::new("foreign_keys".into(), ObjectDefinitionFact::MssqlForeignKey(Box::new(changed)))
-            .unwrap();
+    let second = ObjectDefinitionRecord::new(
+        "foreign_keys".into(),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(changed)),
+        )),
+    )
+    .unwrap();
     assert_eq!(first.key, second.key);
     assert_ne!(first.version, second.version);
     let mut corrupt = first;
@@ -103,7 +113,9 @@ fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in
     let fact = decode(&row()).unwrap();
     let definition = ObjectDefinitionRecord::new(
         "foreign_keys".into(),
-        ObjectDefinitionFact::MssqlForeignKey(Box::new(fact.clone())),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(fact.clone())),
+        )),
     )
     .unwrap();
     let record = TelemetryRecord::ObjectDefinition(definition);
@@ -123,8 +135,13 @@ fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in
     let mut changed = fact;
     changed.disabled = false;
     let version = TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new("foreign_keys".into(), ObjectDefinitionFact::MssqlForeignKey(Box::new(changed)))
-            .unwrap(),
+        ObjectDefinitionRecord::new(
+            "foreign_keys".into(),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(changed)),
+            )),
+        )
+        .unwrap(),
     );
     assert_eq!(
         record.native_identity(),

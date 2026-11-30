@@ -86,7 +86,7 @@ impl Harness {
             target: self.intent.focus.target().clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedPageWait {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: "2026-11-14T08:00:02Z".into(),
@@ -94,13 +94,15 @@ impl Harness {
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source, 0, false)],
                 },
-                result: Box::new(ActivityWaitFocusResult {
-                    focus: self.intent.focus.page_wait().unwrap().clone(),
-                    observed_from: "2026-11-14T08:00:02Z".into(),
-                    observed_until: "2026-11-14T08:00:03Z".into(),
-                    source: FocusSourceState::Matched,
-                    request: PageWaitRequestState::Missing,
-                    wait: PageWaitRelation::Unqualified,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result: Box::new(ActivityWaitFocusResult {
+                        focus: self.intent.focus.page_wait().unwrap().clone(),
+                        observed_from: "2026-11-14T08:00:02Z".into(),
+                        observed_until: "2026-11-14T08:00:03Z".into(),
+                        source: FocusSourceState::Matched,
+                        request: PageWaitRequestState::Missing,
+                        wait: PageWaitRelation::Unqualified,
+                    }),
                 }),
             },
         };

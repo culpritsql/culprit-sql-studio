@@ -29,15 +29,15 @@ async fn native_host_capacity_is_distinct_from_online_sql_user_schedulers() {
     assert_eq!(topology.application(), (Some(8.0), Some(2.0)));
     let observations = topology.observations().unwrap();
     assert_eq!(observations.len(), 4);
-    assert!(observations.iter().all(OperationalObservation::is_valid));
+    assert!(observations.iter().all(culprit_core::Observation::is_valid));
     let counter = |index: usize| {
-        let OperationalFact::Counter(value) = &observations[index].fact else { panic!("counter") };
+        let culprit_core::ObservationBody::CounterSample(value) = &observations[index].body else { panic!("counter") };
         value
     };
     assert_eq!(counter(0).value, culprit_core::telemetry::MeasurementValue::Integer("64".into()));
     assert_eq!(counter(1).value, culprit_core::telemetry::MeasurementValue::Integer("8".into()));
     assert_eq!(counter(2).value, culprit_core::telemetry::MeasurementValue::Integer("2".into()));
-    assert!(observations[..3].iter().all(|row|matches!(&row.fact,OperationalFact::Counter(value) if value.scope==MeasurementScope::Server && value.nature==CounterNature::Gauge && value.unit==CounterUnit::Count && value.reset==ResetMarker::Unknown)));
+    assert!(observations[..3].iter().all(|row|matches!(&row.body,culprit_core::ObservationBody::CounterSample(value) if value.scope==MeasurementScope::Server && value.nature==CounterNature::Gauge && value.unit==CounterUnit::Count && value.reset==ResetMarker::Unknown)));
 }
 #[tokio::test]
 async fn no_visible_schedulers_does_not_become_an_available_zero_processor_configuration() {
@@ -48,7 +48,7 @@ async fn no_visible_schedulers_does_not_become_an_available_zero_processor_confi
     let topology = read(&mut reader, true).await.unwrap();
     assert_eq!(topology.application(), (None, None));
     let counters = topology.observations().unwrap();
-    let OperationalFact::Counter(value) = &counters[1].fact else { panic!("counter") };
+    let culprit_core::ObservationBody::CounterSample(value) = &counters[1].body else { panic!("counter") };
     assert_eq!(
         value.value,
         culprit_core::telemetry::MeasurementValue::Integer("0".into()),

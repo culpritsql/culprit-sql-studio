@@ -175,7 +175,7 @@ pub fn request_memory(original: &dyn OriginalProjection, position: usize) -> Res
         .collect::<Vec<_>>();
     for (candidate_position, row) in original.records().iter().enumerate() {
         let TelemetryRecord::Operational(candidate) = &row.row().record else { continue };
-        let OperationalFact::ExecutionGrant(grant) = &candidate.fact else { continue };
+        let culprit_core::ObservationBody::ExecutionGrant(grant) = &candidate.body else { continue };
         if grant.state != ExecutionGrantState::Granted
             || !peers.iter().any(|peer| peer.observation_key == candidate.key)
         {
@@ -224,7 +224,7 @@ pub fn compilation(original: &dyn OriginalProjection, position: usize) -> Result
     let outcome = source(&read, &point.source)?;
     let report = culprit_checks::compiler_admission::explain(
         &CompilerAdmissionSnapshot {
-            source: point.source.clone(),
+            source: point.source.to_string(),
             context: Some(context),
             observations: read.observations.clone(),
         },
@@ -248,8 +248,10 @@ fn page(original: &dyn OriginalProjection, position: usize) -> Result<Explanatio
     let rows = read
         .observations
         .iter()
-        .map(|row| match &row.fact {
-            OperationalFact::PageWait(page) => Ok(page.as_ref()),
+        .map(|row| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(page),
+            )) => Ok(page.as_ref()),
             _ => Err(invalid()),
         })
         .collect::<Result<Vec<_>>>()?;
@@ -265,7 +267,12 @@ fn page(original: &dyn OriginalProjection, position: usize) -> Result<Explanatio
     Ok(explanation)
 }
 pub fn writers(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let SourceObservation::PageWaitWriters { focus, .. } = &original.source().observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+        ..
+    } = &original.source().observation
+    else {
         return Err(invalid());
     };
     let read = native_rows(original)?;
@@ -274,7 +281,12 @@ pub fn writers(original: &dyn OriginalProjection, position: usize) -> Result<Exp
         TelemetryRecord::Operational(point) => point,
         _ => return Err(invalid()),
     };
-    let OperationalFact::PageWaitWriters(observation) = &point.fact else { return Err(invalid()) };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWaitWriters(observation),
+    )) = &point.body
+    else {
+        return Err(invalid());
+    };
     let outcome = source(&read, &point.source)?;
     let report = culprit_checks::page_waits::explain_writers(focus, &context, Some(observation), Some(&outcome))?;
     let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&report.original_target)];
@@ -320,7 +332,12 @@ pub fn writers(original: &dyn OriginalProjection, position: usize) -> Result<Exp
     Ok(explanation)
 }
 pub fn holders(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let SourceObservation::PageTaskHolders { focus, .. } = &original.source().observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+        ..
+    } = &original.source().observation
+    else {
         return Err(invalid());
     };
     let read = native_rows(original)?;
@@ -329,7 +346,12 @@ pub fn holders(original: &dyn OriginalProjection, position: usize) -> Result<Exp
         TelemetryRecord::Operational(point) => point,
         _ => return Err(invalid()),
     };
-    let OperationalFact::PageTaskHolders(observation) = &point.fact else { return Err(invalid()) };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageTaskHolders(observation),
+    )) = &point.body
+    else {
+        return Err(invalid());
+    };
     let outcome = source(&read, &point.source)?;
     let report = culprit_checks::page_waits::explain_task_holders(focus, &context, Some(observation), Some(&outcome))?;
     let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&focus.target)];
@@ -636,12 +658,13 @@ fn deadlock_observation(original: &dyn OriginalProjection, position: usize) -> R
 }
 
 fn memory_failure_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
-        &match &original.records().get(position).ok_or_else(invalid)?.row().record {
-            TelemetryRecord::Operational(point) => point,
-            _ => return Err(invalid()),
-        }
-        .fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
+    )) = &match &original.records().get(position).ok_or_else(invalid)?.row().record {
+        TelemetryRecord::Operational(point) => point,
+        _ => return Err(invalid()),
+    }
+    .body
     else {
         return Err(invalid());
     };
@@ -660,16 +683,16 @@ fn native_failure_observation(original: &dyn OriginalProjection, position: usize
         TelemetryRecord::Operational(point) => point,
         _ => return Err(invalid()),
     };
-    let (row_position, candidate_sql, candidate_client) = match &point.fact {
-        OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)) => {
-            (row.position, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, None)
-        }
-        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresLog(row)) => {
-            (row.position, row.statement.clone(), None)
-        }
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)) => {
-            (row.position, row.statement.clone(), row.client.clone())
-        }
+    let (row_position, candidate_sql, candidate_client) = match &point.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlErrorLog(row),
+        )) => (row.position, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, None),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::PostgresLog(row),
+        )) => (row.position, row.statement.clone(), None),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlExtendedEvent(row),
+        )) => (row.position, row.statement.clone(), row.client.clone()),
         _ => return Err(invalid()),
     };
     let report = crate::collected_resources::native_failures_from_original(original)?;
@@ -718,8 +741,10 @@ fn cleanup_observation(original: &dyn OriginalProjection, position: usize) -> Re
     let point = match &original.records().get(position).ok_or_else(invalid)?.row().record {
         TelemetryRecord::Operational(point)
             if matches!(
-                point.fact,
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
+                point.body,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
+                ))
             ) =>
         {
             point
@@ -777,8 +802,13 @@ fn task_space_request(
     entry: &TaskSpaceExplanation,
 ) -> Result<Option<DerivedIncidentQuery>> {
     let Some(qualified) = &entry.current_request else { return Ok(None) };
-    let Some(TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(task), .. })) =
-        original.records().get(position).map(|row| &row.row().record)
+    let Some(TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::TaskSpace(task),
+            )),
+        ..
+    })) = original.records().get(position).map(|row| &row.row().record)
     else {
         return Err(invalid());
     };

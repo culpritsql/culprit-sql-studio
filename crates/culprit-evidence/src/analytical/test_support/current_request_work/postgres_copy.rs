@@ -101,11 +101,11 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 }),
             },
         };
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: "pg_stat_progress_copy".into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "pg_stat_progress_copy",
+            point.key().unwrap(),
+            culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
+        ))]
     } else {
         vec![]
     };

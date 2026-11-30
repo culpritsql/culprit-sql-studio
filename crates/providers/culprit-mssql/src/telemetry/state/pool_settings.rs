@@ -61,17 +61,20 @@ pub(super) fn observation(
     if !membership.matches_target(&identity.target()) || !membership.matches_snapshot(&snapshot) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+    Ok(SourceObservation::EngineSnapshot {
         snapshot,
-        membership: Box::new(membership),
-    }))
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+            membership: Box::new(membership),
+        }),
+    })
 }
 
 pub(super) fn confirmed_by(source: &CollectionDescription, identity: &Identity) -> bool {
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        membership,
-    }) = &source.observation
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope { membership }),
+    } = &source.observation
     else {
         return true;
     };

@@ -138,7 +138,12 @@ pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRec
 pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (plan_source, definitions) = parameter_evidence(ParameterEvidenceCase::AccessMismatch);
     let TelemetryRecord::ObjectDefinition(definition) = &definitions[0] else { unreachable!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(native) = &definition.fact else { unreachable!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+    )) = &definition.fact
+    else {
+        unreachable!()
+    };
     let context = &native.context;
     let mut waiter = activity_observation(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     waiter.key.session.generation = "2020-01-01T11:00:00.0030000".into();

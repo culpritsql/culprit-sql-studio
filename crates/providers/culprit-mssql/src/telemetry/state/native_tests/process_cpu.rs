@@ -59,7 +59,7 @@ async fn capture_original_profile() {
         })
         .collect::<Vec<_>>();
     for row in rows.iter().filter(|row| row.source == MSSQL_CPU_POOLS_SOURCE) {
-        let OperationalFact::CounterSet(sample) = &row.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { panic!() };
         let point = MssqlCpuPoolPoint::from_original(sample, &context).unwrap();
         assert!(point.total_ms().is_some());
         assert!(sample.counters.iter().all(|counter| counter.reset == culprit_core::ResetMarker::Unknown));
@@ -69,7 +69,7 @@ async fn capture_original_profile() {
     assert!(history.complete_scope);
     assert!(history.records <= 1);
     for row in rows.iter().filter(|row| row.source == MSSQL_CPU_HISTORY_SOURCE) {
-        let OperationalFact::CounterSet(sample) = &row.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { panic!() };
         let point = MssqlCpuHistoryPoint::from_original(sample, &context).unwrap();
         if point.platform() == Some("Linux") {
             assert_eq!(point.idle_percent(), None);

@@ -29,8 +29,10 @@ pub fn resource_governor_counter_evidence(
     let CollectionTarget::Shared(owner) = &source.target else { panic!() };
     let instance = owner.telemetry_id().unwrap();
     if case != ResourceGovernorCounterCase::Denied {
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(base), .. }) =
-            &mut rows[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(base),
+            ..
+        }) = &mut rows[0]
         else {
             panic!()
         };
@@ -47,7 +49,7 @@ pub fn resource_governor_counter_evidence(
             {
                 let sample = sample(kind, case, &instance, &epoch);
                 rows.push(TelemetryRecord::Operational(
-                    OperationalObservation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample)
+                    culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample)
                         .unwrap(),
                 ));
             }

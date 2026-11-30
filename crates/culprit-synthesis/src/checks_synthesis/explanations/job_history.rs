@@ -11,13 +11,13 @@ impl<'a> JobHistory<'a> {
     }
     pub fn annotate(&self, original: &dyn OriginalProjection, position: usize, answer: &mut Explanation) -> Result<()> {
         let TelemetryRecord::Operational(row) = &original.records()[position].row().record else { return Ok(()) };
-        match &row.fact {
-            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(_)) => {
-                self.policies.annotate_failed_run(original, position, answer)
-            }
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(_)) => {
-                self.steps.annotate(original, position, answer)
-            }
+        match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::TimescaleJobRun(_),
+            )) => self.policies.annotate_failed_run(original, position, answer),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentHistory(_),
+            )) => self.steps.annotate(original, position, answer),
             _ => Ok(()),
         }
     }

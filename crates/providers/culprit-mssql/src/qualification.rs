@@ -16,7 +16,10 @@ pub fn assess_recipe_qualification(
     match measured_interval(manifest, source) {
         Some(interval) => {
             let paid_window = manifest.read_metrics.as_ref().is_some_and(|metrics| {
-                let Some(NativeSessionReadWork::MssqlSession(work)) = metrics.native_session_work.as_deref() else {
+                let Some(culprit_core::telemetry::NativeSessionReadWork::Engine(
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlSessionReadWork(work)),
+                )) = metrics.native_session_work.as_deref()
+                else {
                     return false;
                 };
                 work.qualification_work.as_ref().is_some_and(|paid| {
@@ -42,7 +45,7 @@ pub fn assess_recipe_qualification(
 fn measured_interval(
     manifest: &CollectionManifest,
     source: &CollectionDescription,
-) -> Option<Box<MssqlSessionIntervalSummary>> {
+) -> Option<Box<NativeSessionIntervalSummary>> {
     if manifest.description.as_ref() != Some(source) {
         return None;
     }
@@ -51,7 +54,12 @@ fn measured_interval(
         return None;
     }
     let native = metrics.native_session_work.as_deref()?;
-    let NativeSessionReadWork::MssqlSession(work) = native;
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = native
+    else {
+        return None;
+    };
     let database = work.interval.as_ref()?.context.target.database()?;
     let original = source.target.database()?;
     // Query Store owns a logical database; the independently qualified reader owns its physical session.
@@ -62,7 +70,7 @@ fn measured_interval(
     {
         return None;
     }
-    let NativeSessionReadSummary::MssqlSession { state, interval, .. } =
+    let NativeSessionReadSummary { state, interval, .. } =
         metrics.summary(Some(source)).ok()?.native_session_work.map(|work| *work)?;
     if state != NativeReadWorkState::Settled {
         return None;

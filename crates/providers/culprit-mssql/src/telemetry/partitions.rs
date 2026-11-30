@@ -19,11 +19,15 @@ impl SnapshotRecipe for Partitions {
     fn decode(&self, row: &Rec, maximum_bytes: &usize, _source: &CollectionDescription) -> Result<TelemetryRecord> {
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
-            ObjectDefinitionFact::MssqlPartitionBoundary(Box::new(partitions::decode(row, *maximum_bytes)?.definition)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(
+                    partitions::decode(row, *maximum_bytes)?.definition,
+                )),
+            )),
         )?))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::MssqlPartitionBoundary(boundary),..})
+        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPartitionBoundary(boundary))),..})
             if boundary.value_identity_complete())
     }
 }

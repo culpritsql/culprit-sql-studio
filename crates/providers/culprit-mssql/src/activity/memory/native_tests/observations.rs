@@ -178,7 +178,7 @@ pub(super) async fn capture(
     if accounting["measurement_complete"] != true
         || !matches!(
             summary.native_session_work.as_deref(),
-            Some(NativeSessionReadSummary::MssqlSession {
+            Some(NativeSessionReadSummary {
                 binding: NativeReadOwnerBinding::Matched,
                 state: NativeReadWorkState::Settled,
                 ..

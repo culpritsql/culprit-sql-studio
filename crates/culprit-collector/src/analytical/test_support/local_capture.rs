@@ -323,24 +323,35 @@ impl LocalCaptureFixture {
 
 fn selection(source: &CollectionDescription) -> CollectionSelection {
     match &source.observation {
-        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
-            history,
+        SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
         )) => CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() },
-        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings { .. }) => {
-            CollectionSelection::ResourcePoolSettings
-        }
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope { .. }),
+            ..
+        } => CollectionSelection::ResourcePoolSettings,
         SourceObservation::Activity(_) => CollectionSelection::Activity,
-        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { target, .. }) => {
-            CollectionSelection::TableMemory { target: target.clone() }
-        }
-        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
-            target,
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope { target, .. }),
             ..
-        }) => CollectionSelection::FullTextPopulations { target: target.clone() },
-        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
-            target,
+        } => CollectionSelection::TableMemory { target: target.clone() },
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                    target,
+                    ..
+                }),
             ..
-        }) => CollectionSelection::ColumnstoreRowgroups { target: target.clone() },
+        } => CollectionSelection::FullTextPopulations { target: target.clone() },
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                    target,
+                    ..
+                }),
+            ..
+        } => CollectionSelection::ColumnstoreRowgroups { target: target.clone() },
         SourceObservation::FocusedBlocking { result, .. } => {
             CollectionSelection::FocusedBlocking { focus: Box::new(result.focus.clone()) }
         }

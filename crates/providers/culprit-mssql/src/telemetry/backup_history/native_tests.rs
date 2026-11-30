@@ -63,8 +63,9 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
     let TelemetryRecord::Operational(observation) = &populated.records[0].record else {
         panic!("original native backup point")
     };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(point)) =
-        &observation.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+    )) = &observation.body
     else {
         panic!("MSDB native backup observation")
     };
@@ -94,8 +95,9 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
     let TelemetryRecord::Operational(later_row) = &later.records[0].record else {
         panic!("later original native point")
     };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(later_point)) =
-        &later_row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlBackupHistory(later_point),
+    )) = &later_row.body
     else {
         panic!("later backup point")
     };
@@ -124,11 +126,10 @@ async fn capture(captures: &mut OwnedCaptures, cancellation: &CollectionCancella
 fn native_header(capture: &Captured) -> Result<(&MssqlBackupHistoryScope, &StateSnapshotDescription)> {
     let source = capture.source()?;
     backup_history_context(source)?;
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
-        scope,
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        ..
-    }) = &source.observation
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+    } = &source.observation
     else {
         return Err(invalid_data());
     };

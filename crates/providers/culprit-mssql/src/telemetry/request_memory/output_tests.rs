@@ -85,8 +85,10 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
         records[0].clone(),
     )
     .unwrap();
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) =
-        &exported.record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        ..
+    }) = &exported.record
     else {
         panic!()
     };

@@ -113,7 +113,6 @@ fn decode(row: &Rec, at: &str) -> Result<DatabasePropertiesObservation> {
         return Err(CollectionStop::SourceChanged.error());
     }
     let point = DatabasePropertiesObservation {
-        profile: DatabasePropertiesProfile::MssqlSysDatabases,
         database,
         native_database_id: current_id.to_string(),
         catalog_database_id: catalog_id.to_string(),
@@ -165,12 +164,14 @@ fn unavailable(code: ErrorCode) -> Error {
     Error::new(code, culprit_core::t!("view.database_properties.unavailable"))
 }
 
-pub(crate) fn observation(point: DatabasePropertiesObservation) -> Result<OperationalObservation> {
-    Ok(OperationalObservation {
-        source: DATABASE_PROPERTIES_SOURCE.into(),
-        key: point.key()?,
-        fact: OperationalFact::DatabaseProperties(Box::new(point)),
-    })
+pub(crate) fn observation(point: DatabasePropertiesObservation) -> Result<culprit_core::Observation> {
+    Ok(culprit_core::Observation::sample(
+        DATABASE_PROPERTIES_SOURCE,
+        point.key()?,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(point)),
+        )),
+    ))
 }
 
 #[cfg(test)]

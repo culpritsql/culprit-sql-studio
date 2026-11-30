@@ -262,7 +262,10 @@ fn mssql_endpoint(original: &ActivityRequestFocus, after: bool, case: ReadableSe
         .into_iter()
         .find_map(|row| match row {
             TelemetryRecord::Replication(ReplicationObservation {
-                fact: ReplicationFact::AvailabilityGroup(point),
+                fact:
+                    ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::AvailabilityGroup(point),
+                    )),
                 ..
             }) => Some(point),
             _ => None,
@@ -386,8 +389,8 @@ pub fn readable_secondary_answer(
     )
     .unwrap();
     let point = exports.first().map(|row| {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::ReadableSecondaryRecovery(point),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
             ..
         }) = &row.record
         else {

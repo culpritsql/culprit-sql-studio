@@ -28,7 +28,7 @@ pub(super) fn classify(
     {
         return Err(CollectionStop::InvalidPage.error());
     }
-    let accesses = culprit_core::xml::read(xml, |document| {
+    let accesses = culprit_plans::xml::read(xml, |document| {
         let document = document.ok()?;
         let selected = culprit_plans::mssql::select_native_statement(&document, None).ok()?;
         if !tag(selected, "StmtSimple")

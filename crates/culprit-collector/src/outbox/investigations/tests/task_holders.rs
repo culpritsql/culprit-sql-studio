@@ -117,7 +117,15 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
     let input = original(&mut files, None);
     let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
-    let SourceObservation::PageWaitTargets { original_activity, .. } = &mut fixture.page_source.observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity,
+                ..
+            }),
+        ..
+    } = &mut fixture.page_source.observation
+    else {
         panic!()
     };
     *original_activity = Some(input.parent.clone());
@@ -133,8 +141,13 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
         None,
     );
     let page = files.diagnostic_input(&page.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-        &page.rows[0].row.record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(point),
+            )),
+        ..
+    }) = &page.rows[0].row.record
     else {
         panic!()
     };

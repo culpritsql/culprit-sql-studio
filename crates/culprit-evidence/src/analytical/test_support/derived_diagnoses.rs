@@ -37,7 +37,7 @@ pub fn first_observation_evidence(
     let (source, mut records) = diagnostic_evidence_cases().remove(if shared { 2 } else { 0 });
     if matches!(case, FirstObservationCase::LaterActive) {
         let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
-        let OperationalFact::DiagnosticRevision(previous) = &row.fact else { unreachable!() };
+        let culprit_core::ObservationBody::DiagnosticRevision(previous) = &row.body else { unreachable!() };
         let mut next = previous.episode.clone();
         next.analysis = DiagnosticAnalysisStatus::Deferred;
         next.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
@@ -45,7 +45,7 @@ pub fn first_observation_evidence(
         assert_eq!(next.episode.lifecycle, DiagnosticLifecycle::Active);
         row.key = next.id.clone();
         let episode = next.episode.clone();
-        row.fact = OperationalFact::DiagnosticRevision(Box::new(next));
+        row.body = culprit_core::ObservationBody::DiagnosticRevision(Box::new(next));
         let Some(TelemetryRecord::DiagnosticCheckpoint(checkpoint)) = records.get_mut(1) else { unreachable!() };
         checkpoint.episodes = vec![episode];
         checkpoint.id = checkpoint.expected_id().unwrap();
@@ -100,7 +100,7 @@ fn from_history(
 ) -> (CollectionDescription, DerivedDiagnosis) {
     let record = records.into_iter().find(|row| matches!(row, TelemetryRecord::Operational(_))).unwrap();
     let TelemetryRecord::Operational(original) = &record else { unreachable!() };
-    let OperationalFact::DiagnosticRevision(revision) = &original.fact else { unreachable!() };
+    let culprit_core::ObservationBody::DiagnosticRevision(revision) = &original.body else { unreachable!() };
     let mut capture = fixture().0.capture;
     capture.observation_id = format!("controlled-gold-revision-{}", source.target.telemetry_id().unwrap());
     capture.revision.as_mut().unwrap().sequence = "2".into();

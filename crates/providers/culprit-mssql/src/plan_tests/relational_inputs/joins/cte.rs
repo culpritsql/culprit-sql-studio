@@ -14,7 +14,7 @@ fn one_closed_cte_keeps_original_native_alias_module_namespace_and_measured_rows
     assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
     assert_eq!(input.act_rows, Some(10000.0));
-    let insights = culprit_core::insights::insights(&plan);
+    let insights = culprit_plans::insights::insights(&plan);
     let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
@@ -42,7 +42,7 @@ fn one_closed_cte_keeps_original_native_alias_module_namespace_and_measured_rows
         .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-    assert!(!culprit_core::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
 }
 
 #[test]
@@ -123,8 +123,8 @@ fn two_closed_ctes_preserve_original_native_tvp_alias_counts_advice_and_a_health
     assert_eq!(input.act_rows, Some(10_000.0));
     let original = parse(SQL, &join(SQL, &scan(1, ROWS), &scan(2, ITEMS), ""), Some(&read));
     assert_eq!(
-        serde_json::to_value(culprit_core::insights::insights(&plan)).unwrap(),
-        serde_json::to_value(culprit_core::insights::insights(&original)).unwrap(),
+        serde_json::to_value(culprit_plans::insights::insights(&plan)).unwrap(),
+        serde_json::to_value(culprit_plans::insights::insights(&original)).unwrap(),
         "a second passthrough does not invent new advice or change existing output"
     );
     let healthy = xml
@@ -133,7 +133,7 @@ fn two_closed_ctes_preserve_original_native_tvp_alias_counts_advice_and_a_health
     let healthy = parse(CHAIN_SQL, &healthy, Some(&read));
     assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
     assert!(
-        culprit_core::insights::insights(&healthy)
+        culprit_plans::insights::insights(&healthy)
             .iter()
             .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
     );
@@ -285,7 +285,7 @@ fn a_second_cte_cannot_supply_missing_eof_access_or_serial_ancestor_proof() {
         let plan = parse(sql, &xml, None);
         let input = &plan.root.children[0];
         assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
-        let insights = culprit_core::insights::insights(&plan);
+        let insights = culprit_plans::insights::insights(&plan);
         let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
         assert_eq!(concern.detail.contains(&expressions::completed_counts()), complete);
         assert!(concern.fix_sql.is_none());

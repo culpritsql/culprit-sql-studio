@@ -94,7 +94,7 @@ impl CapturedInvestigation {
             target: intent.focus.target().clone(),
             source: "focused-pages".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedPageWait {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: result.observed_from.clone(),
@@ -102,7 +102,9 @@ impl CapturedInvestigation {
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
-                result: Box::new(result),
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result: Box::new(result),
+                }),
             },
         };
         let mut capture = committed.manifest().capture.clone();
@@ -121,11 +123,13 @@ impl CapturedInvestigation {
             },
             owned.then(|| DiagnosticInvestigationLineage::from_intent(&intent).unwrap()),
             source,
-            vec![TelemetryRecord::Operational(OperationalObservation {
-                source: page.source.clone(),
-                key: page.key().unwrap(),
-                fact: OperationalFact::PageWait(Box::new(page)),
-            })],
+            vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+                page.source.clone(),
+                page.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+                )),
+            ))],
         );
         let native = stage_and_commit(&store, owner.fence(), Some(&committed.manifest().range_id), &native)
             .await
@@ -198,11 +202,11 @@ impl CapturedInvestigation {
             None,
             source,
             vec![
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: DIAGNOSTICS_SOURCE.into(),
-                    key: revision.id.clone(),
-                    fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-                }),
+                TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    DIAGNOSTICS_SOURCE,
+                    revision.id.clone(),
+                    culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+                )),
                 TelemetryRecord::DiagnosticCheckpoint(checkpoint),
             ],
         )

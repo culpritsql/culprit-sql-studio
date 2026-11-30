@@ -13,7 +13,7 @@ pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatio
     let samples = rows
         .iter()
         .map(|row| {
-            let OperationalFact::CounterSet(sample) = &row.fact else {
+            let culprit_core::ObservationBody::CounterSet(sample) = &row.body else {
                 return Err(invalid());
             };
             if sample.ratios.iter().any(|ratio| ratio.observed_at.as_deref().is_some_and(|at| !bounds.contains(at))) {

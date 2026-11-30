@@ -53,13 +53,13 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
     let records = if empty {
         vec![]
     } else {
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(Box::new(
-                point,
-            ))),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            MYSQL_SCHEDULED_EVENTS_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                culprit_core::facts::MysqlFact::MysqlScheduledEvent(Box::new(point)),
+            )),
+        ))]
     };
     let mut coverage = if matches!(case, MysqlEventsCase::Unavailable) {
         StateSourceCoverage::unavailable(
@@ -91,7 +91,7 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
         },
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::MysqlEvents {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: "2026-11-20T12:00:00Z".into(),
@@ -99,23 +99,25 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            metadata: Box::new(MysqlEventsMetadata {
-                scheduler_setting: Some(if matches!(case, MysqlEventsCase::Enabled) {
-                    MysqlEventSchedulerSetting::On
-                } else {
-                    MysqlEventSchedulerSetting::Off
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope {
+                metadata: Box::new(MysqlEventsMetadata {
+                    scheduler_setting: Some(if matches!(case, MysqlEventsCase::Enabled) {
+                        MysqlEventSchedulerSetting::On
+                    } else {
+                        MysqlEventSchedulerSetting::Off
+                    }),
+                    scheduler_observed_at: "2026-11-20T12:00:00Z".into(),
+                    database_event_visibility: !unknown,
+                    layout: if matches!(case, MysqlEventsCase::Unavailable) {
+                        MysqlEventCatalogLayout::PermissionDenied
+                    } else {
+                        MysqlEventCatalogLayout::Available
+                    },
+                    session_time_zone: Some("+00:00".into()),
+                    database_writable: true,
                 }),
-                scheduler_observed_at: "2026-11-20T12:00:00Z".into(),
-                database_event_visibility: !unknown,
-                layout: if matches!(case, MysqlEventsCase::Unavailable) {
-                    MysqlEventCatalogLayout::PermissionDenied
-                } else {
-                    MysqlEventCatalogLayout::Available
-                },
-                session_time_zone: Some("+00:00".into()),
-                database_writable: true,
             }),
-        }),
+        },
     };
     let rows = records
         .iter()
@@ -124,6 +126,6 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
             row.clone()
         })
         .collect();
-    assert!(JobsSnapshot::from_source(&source, rows, true).unwrap().is_valid());
+    assert!(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap().is_valid_jobs_read());
     (source, records)
 }

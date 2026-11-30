@@ -268,7 +268,13 @@ pub fn assert_page_wait_capture(
     assert_operational_capture(capture, source, records);
     assert_eq!(source.observation.snapshot().unwrap().dataset, SnapshotDataset::PageWaitTargets);
     for record in records {
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. }) = record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(page),
+                )),
+            ..
+        }) = record
         else {
             panic!()
         };
@@ -770,11 +776,11 @@ pub fn cumulative_queries(destination: &str, schema: &str) -> Recovery {
             },
         ],
     };
-    let row = TelemetryRecord::Operational(OperationalObservation {
-        source: "native-query-counters".into(),
-        key: sample.key().unwrap(),
-        fact: OperationalFact::StatementCounters(Box::new(sample)),
-    });
+    let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "native-query-counters",
+        sample.key().unwrap(),
+        culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+    ));
     Recovery::capture(destination, schema, manifest.source, vec![row], 10)
 }
 
@@ -833,21 +839,24 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
         seconds_since_first_compile: 21600,
         reset: culprit_core::ResetMarker::Unknown,
     };
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: source.into(),
-        key: compilation.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(
-            compilation,
-        ))),
-    });
+    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source,
+        compilation.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(Box::new(compilation)),
+        )),
+    ));
     (manifest.source, vec![record])
 }
 
 /// Models a scan retaining its already-acquired exact definition, not a standalone counter reader fetching SQL.
 pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = query_compilation_evidence();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+            )),
         ..
     }) = &mut records[0]
     else {
@@ -912,11 +921,11 @@ pub fn native_counter_sets() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 ]
                 .into(),
             };
-            TelemetryRecord::Operational(OperationalObservation {
-                source: source.into(),
-                key: set.key().unwrap(),
-                fact: OperationalFact::CounterSet(Box::new(set)),
-            })
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                source,
+                set.key().unwrap(),
+                culprit_core::ObservationBody::CounterSet(Box::new(set)),
+            ))
         })
         .collect::<Vec<_>>();
     manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
@@ -936,10 +945,10 @@ pub fn counter_sets(destination: &str, schema: &str) -> Recovery {
 
 pub fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut records) = native_counter_sets();
-    records.push(TelemetryRecord::Operational(OperationalObservation {
-        source: "native-performance-counters".into(),
-        key: "connections".into(),
-        fact: OperationalFact::Counter(NativeCounterSample::gauge(
+    records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "native-performance-counters",
+        "connections",
+        culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
             "connections",
             0,
             CounterUnit::Count,
@@ -947,11 +956,11 @@ pub fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecord>) {
             "native-instance",
             "connections",
         )),
-    }));
-    records.push(TelemetryRecord::Operational(OperationalObservation {
-        source: "native-tempdb-space".into(),
-        key: "tempdb:data".into(),
-        fact: OperationalFact::Space(OperationalSpace {
+    )));
+    records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "native-tempdb-space",
+        "tempdb:data",
+        culprit_core::ObservationBody::OperationalSpace(OperationalSpace {
             kind: culprit_core::FileKind::Temp,
             population: StoragePopulation::SharedTempdbDataFiles,
             observed_at: "2020-01-01T12:00:00Z".into(),
@@ -968,7 +977,7 @@ pub fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
             ],
         }),
-    }));
+    )));
     let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
     snapshot.records = records.len() as u32;
     snapshot.sources.extend([

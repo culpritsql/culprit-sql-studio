@@ -133,13 +133,13 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
         let records = point
             .into_iter()
             .map(|point| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: MSSQL_TABLE_MEMORY_SOURCE.into(),
-                    key: point.key()?,
-                    fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(
-                        Box::new(point),
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    MSSQL_TABLE_MEMORY_SOURCE,
+                    point.key()?,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlTableMemory(Box::new(point)),
                     )),
-                }))
+                )))
             })
             .collect::<Result<Vec<_>>>()?;
         let mut outcome = coverage(&selected.metadata, records.len() as u32);
@@ -151,10 +151,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
             partition: context.partition,
             source: MSSQL_TABLE_MEMORY_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-                target: Box::new(self.target.clone()),
-                metadata: Box::new(selected.metadata.clone()),
-                database_writable: context.database_writable.ok_or_else(invalid_data)?,
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::TableMemory,
                     observed_from: context.observed_from,
@@ -162,7 +159,12 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
                     records: records.len() as u32,
                     sources: vec![outcome],
                 },
-            }),
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                    target: Box::new(self.target.clone()),
+                    metadata: Box::new(selected.metadata.clone()),
+                    database_writable: context.database_writable.ok_or_else(invalid_data)?,
+                }),
+            },
         };
         json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),

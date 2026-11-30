@@ -130,9 +130,14 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
             NativeReadContext::from_snapshot(source)?
         };
         let same_role = match &source.observation {
-            SourceObservation::FocusedPageWait { result, .. } => {
-                focused_role_matches(result, &focus.waiter, original_page, window.context().database_writable)
-            }
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                        result,
+                        ..
+                    }),
+                ..
+            } => focused_role_matches(result, &focus.waiter, original_page, window.context().database_writable),
             _ => context.database_writable == window.context().database_writable,
         };
         if context.target != window.context().target
@@ -239,7 +244,10 @@ fn page(captured: &Captured) -> Result<Option<&PageWaitObservation>> {
     let TelemetryRecord::Operational(row) = &row.record else {
         return Err(invalid("native focused page changed stream"));
     };
-    let OperationalFact::PageWait(page) = &row.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(page),
+    )) = &row.body
+    else {
         return Err(invalid("native focused page changed fact"));
     };
     if captured.records.len() != 1 || page.task_wait.is_some() {
@@ -256,7 +264,10 @@ fn writers<'a>(captured: &'a Captured, focus: &PageWaitWriterFocus) -> Result<&'
     let TelemetryRecord::Operational(row) = &row.record else {
         return Err(invalid("native writer source changed stream"));
     };
-    let OperationalFact::PageWaitWriters(current) = &row.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWaitWriters(current),
+    )) = &row.body
+    else {
         return Err(invalid("native writer source changed fact"));
     };
     if !focus.accepts_observation(&context, current) {
@@ -403,7 +414,7 @@ mod tests {
             partition: focused.capture.source_partition().unwrap(),
             source: crate::sources::PAGE_WAIT_TARGETS.name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedPageWait {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: focused.capture.snapshot.observed_from.clone(),
@@ -415,7 +426,9 @@ mod tests {
                         false,
                     )],
                 },
-                result: Box::new(result.clone()),
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result: Box::new(result.clone()),
+                }),
             },
         };
         let generic = NativeReadContext::from_snapshot(&source).unwrap();

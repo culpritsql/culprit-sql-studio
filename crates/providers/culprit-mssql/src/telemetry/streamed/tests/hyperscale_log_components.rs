@@ -42,8 +42,9 @@ async fn one_native_stream_preserves_exact_components_and_full_eight_query_roste
     let completed = initial.completed(completion).unwrap().unwrap();
     assert_eq!(source.query_count(), crate::telemetry::hyperscale_log_components::STANDALONE_QUERY_COUNT);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
-        &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+    )) = &row.body
     else {
         panic!()
     };
@@ -187,8 +188,9 @@ async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execu
     assert!(read.context().unwrap().database_writable.is_none());
     assert!(read.description.observation.execution_context().unwrap().database_writable == Some(true));
     let [row] = read.observations.as_slice() else { panic!("one native component") };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
-        &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+    )) = &row.body
     else {
         panic!("native component")
     };

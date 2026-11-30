@@ -247,7 +247,12 @@ async fn one_native_batch_repairs_multiple_rows_once_with_original_one_based_ord
     let (mut source, mut records) = test_support::object_definition_recovery_only_evidence();
     let mut second = records[0].clone();
     let TelemetryRecord::ObjectDefinition(definition) = &mut second else { panic!() };
-    let ObjectDefinitionFact::MssqlCachedDefinition(native) = &mut definition.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+    )) = &mut definition.fact
+    else {
+        panic!()
+    };
     native.context.identity.plan_generation = "7".into();
     *definition = ObjectDefinitionRecord::new(definition.source.clone(), definition.fact.clone()).unwrap();
     records.push(second);
@@ -374,7 +379,9 @@ async fn native_unavailable_payloads_remain_native_facts_without_raw_retries() {
     assert_eq!(capture.metrics().recovery_bytes, 0);
     assert!(capture.records().iter().any(|row| match &row.row().record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {
-            ObjectDefinitionFact::MssqlCachedDefinition(definition) => matches!(
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+            )) => matches!(
                 definition.estimated_plan.payload,
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
             ),

@@ -164,7 +164,7 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     assert_eq!(plan.kind, PlanKind::Estimated);
     assert_eq!(plan.root.est_rows, 100.0);
     assert_eq!(plan.root.act_rows, None);
-    assert!(!culprit_core::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
     let mut foreign = definition;
     foreign.module_parameters.as_mut().unwrap().sql_handle = "0x0506".into();
     assert!(
@@ -298,7 +298,12 @@ fn selected_retained_source_read_uses_the_existing_native_parser_and_original_bi
     use culprit_evidence::analytical::test_support::{TvpLoopCase, relational_input_question_fixture};
     let fixture = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
     let [TelemetryRecord::ObjectDefinition(record)] = fixture.records.as_slice() else { panic!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(definition) = &record.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+    )) = &record.fact
+    else {
+        panic!()
+    };
     assert!(definition.native_plan_proofs_match(&fixture.source));
     let parsed = parse_retained_definition(definition, &fixture.source).unwrap();
     assert!(parsed.nodes().iter().any(|node| {
@@ -317,7 +322,12 @@ fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_
     use culprit_evidence::analytical::test_support::{TvpLoopCase, relational_input_question_fixture};
     let fixture = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
     let [TelemetryRecord::ObjectDefinition(record)] = fixture.records.as_slice() else { panic!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(definition) = &record.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+    )) = &record.fact
+    else {
+        panic!()
+    };
     for defect in ["focus", "epoch", "role", "dataset"] {
         let mut source = fixture.source.clone();
         let SourceObservation::SourceRead { focus_key, execution, snapshot } = &mut source.observation else {

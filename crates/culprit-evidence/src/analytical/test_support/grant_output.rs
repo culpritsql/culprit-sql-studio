@@ -18,8 +18,9 @@ pub fn output_wait_counter_evidence() -> (CollectionDescription, Vec<TelemetryRe
 pub fn output_wait_grant_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = request_memory_evidence_cases().remove(0);
     for record in &mut records {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::ExecutionGrant(grant), ..
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            ..
         }) = record
         else {
             panic!("native current grant fixture")
@@ -87,8 +88,8 @@ pub fn assert_grant_output_capture(
                 .records()
                 .iter()
                 .map(|record| match &record.row().record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::ExecutionGrant(grant),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::ExecutionGrant(grant),
                         ..
                     }) => grant.as_ref(),
                     _ => panic!("native current grant"),
@@ -180,11 +181,11 @@ pub fn grant_output_evidence(case: GrantOutputCase) -> (CollectionDescription, V
             native: None,
         }));
         assert!(grant.is_valid());
-        peer = TelemetryRecord::Operational(OperationalObservation {
-            key: grant.key().unwrap(),
-            source: grant.source.clone(),
-            fact: OperationalFact::ExecutionGrant(Box::new(grant.clone())),
-        });
+        peer = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            grant.source.clone(),
+            grant.key().unwrap(),
+            culprit_core::ObservationBody::ExecutionGrant(Box::new(grant.clone())),
+        ));
         records.push(peer);
     }
     let holder = grant_mut(&mut records[0]);
@@ -212,8 +213,10 @@ pub fn grant_output_evidence(case: GrantOutputCase) -> (CollectionDescription, V
 }
 
 fn grant_mut(record: &mut TelemetryRecord) -> &mut ExecutionGrantObservation {
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) =
-        record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        ..
+    }) = record
     else {
         panic!("native current grant fixture")
     };

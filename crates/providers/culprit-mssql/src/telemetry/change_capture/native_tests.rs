@@ -68,13 +68,13 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
     captures.verify_retained(&capture).await?;
     let availability = rows
         .iter()
-        .find_map(|row| match &row.fact {
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(p)) => {
-                match &p.data {
-                    MssqlChangeFeedData::Availability(a) => Some(a),
-                    _ => None,
-                }
-            }
+        .find_map(|row| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlChangeFeed(p),
+            )) => match &p.data {
+                MssqlChangeFeedData::Availability(a) => Some(a),
+                _ => None,
+            },
             _ => None,
         })
         .ok_or_else(invalid_data)?;
@@ -97,7 +97,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
                 | culprit_core::SourceState::Partial
         )
         || report.entries.len() + 1 != capture.records.len()
-        || !rows.iter().all(|row| matches!(&row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(p)) if p.fits_source(source)))
+        || !rows.iter().all(|row| matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(p))) if p.fits_source(source)))
         || source.target.database().is_none_or(|db| db.database != fixture.database || db.incarnation.is_some())
         || !source.is_partition_qualified()
         || source.continuity != SourceContinuity::Unverified

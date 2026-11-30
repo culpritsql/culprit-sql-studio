@@ -13,7 +13,7 @@ pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan
     let DefinitionPayload::Available { text: xml, .. } = &definition.batch_plan.payload else {
         panic!("canonical retained XML")
     };
-    culprit_core::xml::read(xml, |document| {
+    culprit_plans::xml::read(xml, |document| {
         let document = document.unwrap();
         let statement =
             culprit_plans::mssql::select_native_statement(&document, definition.context.query_hash.as_deref()).unwrap();
@@ -51,7 +51,7 @@ pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan
     });
     if context.parameters.iter().all(|parameter| parameter.comparison == PlanParameterComparison::Unavailable) {
         assert!(
-            !culprit_core::insights::insights(plan).iter().any(|insight| insight.rule == "parameter-context"),
+            !culprit_plans::insights::insights(plan).iter().any(|insight| insight.rule == "parameter-context"),
             "missing source runtime values never become a difference finding"
         );
     }

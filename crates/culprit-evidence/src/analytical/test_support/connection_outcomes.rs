@@ -196,7 +196,7 @@ fn counter(
     }
 }
 fn point(source: &str, counters: NativeCounterSet) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation::from_counters(source, counters).unwrap())
+    TelemetryRecord::Operational(culprit_core::Observation::from_counters(source, counters).unwrap())
 }
 
 fn capture(
@@ -207,7 +207,7 @@ fn capture(
     let mut counts = BTreeMap::<String, u32>::new();
     for record in &records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        *counts.entry(row.source.clone()).or_default() += 1;
+        *counts.entry(row.source.to_string()).or_default() += 1;
     }
     if counts.is_empty() {
         counts.insert(if engine == Engine::Postgres { "pg_stat_database" } else { "global-status" }.into(), 0);

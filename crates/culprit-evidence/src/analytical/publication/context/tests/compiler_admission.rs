@@ -16,7 +16,16 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = super::super::super::input(&catalog, &range).unwrap();
     let public = &published["source"]["observation"];
-    let SourceObservation::FocusedCompilationAdmission { snapshot, result } = &source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result,
+            }),
+    } = &source.observation
+    else {
+        panic!()
+    };
     assert_eq!(public["kind"], "focused-compilation-admission-context");
     assert_eq!(public["data"]["snapshot"], serde_json::to_value(snapshot).unwrap());
     assert_eq!(public["data"]["focus_key"], result.focus.key().unwrap());
@@ -64,7 +73,14 @@ async fn another_valid_compiler_question_cannot_reuse_the_sealed_investigation_o
     let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
     let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records, 240_001);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
-    let SourceObservation::FocusedCompilationAdmission { result, .. } = &mut recovery.manifest.source.observation
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result,
+                ..
+            }),
+        ..
+    } = &mut recovery.manifest.source.observation
     else {
         panic!()
     };

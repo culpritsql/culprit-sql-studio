@@ -27,14 +27,14 @@ async fn shared_gateway_policy_is_exact_and_never_becomes_a_database_allocation_
     let second = samples[1].observation().unwrap();
     assert!(first.is_valid() && second.is_valid());
     assert_ne!(first.key, second.key, "different native pools cannot share observation identity");
-    let OperationalFact::CounterSet(counters) = &first.fact else { panic!("gateway counters") };
+    let culprit_core::ObservationBody::CounterSet(counters) = &first.body else { panic!("gateway counters") };
     assert_eq!(counters.scope, MeasurementScope::Server);
     assert_eq!(counters.identity.qualifiers["resource_pool_id"], "2");
     assert_eq!(counters.properties["threshold_factor"], "8");
     let threshold = counters.counters.iter().find(|counter| counter.native_name == "threshold").unwrap();
     assert_eq!(threshold.unit, CounterUnit::Bytes);
     assert_eq!(threshold.value, MeasurementValue::Integer("9007199254740993".into()));
-    let OperationalFact::CounterSet(counters) = second.fact else { panic!("gateway counters") };
+    let culprit_core::ObservationBody::CounterSet(counters) = second.body else { panic!("gateway counters") };
     assert_eq!(counters.properties["threshold"], "-1");
     assert_eq!(counters.properties["is_active"], "0");
     assert!(!counters.counters.iter().any(|counter| counter.native_name == "threshold"));

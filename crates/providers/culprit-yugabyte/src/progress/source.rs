@@ -42,11 +42,11 @@ impl<R: NativeRead + culprit_pgwire::NoticeRead> ObservationReader for Reader<R>
             .observations
             .into_iter()
             .map(|row| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: captured.source.clone(),
-                    key: row.key()?,
-                    fact: OperationalFact::MaintenanceProgress(Box::new(row)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    captured.source.clone(),
+                    row.key()?,
+                    culprit_core::ObservationBody::MaintenanceProgress(Box::new(row)),
+                )))
             })
             .collect::<Result<Vec<_>>>()?;
         let description = CollectionDescription {

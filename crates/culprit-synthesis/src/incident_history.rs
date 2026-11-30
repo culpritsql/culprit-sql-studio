@@ -4,7 +4,7 @@ use culprit_core::{IncidentHistoryProvenance, IncidentHistoryReport, Result, tel
 
 pub fn revision(row: &ExportedRecord) -> Result<&DiagnosticRevision> {
     let TelemetryRecord::Operational(observation) = &row.record else { return Err(invalid()) };
-    let OperationalFact::DiagnosticRevision(revision) = &observation.fact else { return Err(invalid()) };
+    let culprit_core::ObservationBody::DiagnosticRevision(revision) = &observation.body else { return Err(invalid()) };
     if observation.source != DIAGNOSTICS_SOURCE || observation.key != revision.id || !revision.is_valid() {
         return Err(invalid());
     }

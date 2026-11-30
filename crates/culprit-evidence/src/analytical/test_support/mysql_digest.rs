@@ -66,11 +66,11 @@ pub fn mysql_digest_sample(
     };
     (
         source,
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: MYSQL_DIGEST_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::StatementCounters(Box::new(point)),
-        })],
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            MYSQL_DIGEST_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::StatementCounters(Box::new(point)),
+        ))],
     )
 }
 

@@ -39,7 +39,7 @@ async fn operational_capture_owns_the_innodb_wait_counters_and_the_native_window
             .iter()
             .find_map(|row| {
                 let TelemetryRecord::Operational(row) = row else { return None };
-                let OperationalFact::CounterSet(set) = &row.fact else { return None };
+                let culprit_core::ObservationBody::CounterSet(set) = &row.body else { return None };
                 (row.source == INNODB_METRICS_SOURCE && set.identity.id == name).then_some(set)
             })
             .expect("mapped metric");

@@ -5,7 +5,12 @@ use culprit_core::telemetry::TelemetryRecord;
 async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_and_connection_metadata() {
     let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![availability()])]);
     let rows = observed(read(&mut reader, 3, Selection::AvailabilityGroup, 100).await.unwrap());
-    let ReplicationFact::AvailabilityGroup(row) = &rows[0] else { panic!() };
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::AvailabilityGroup(row),
+    )) = &rows[0]
+    else {
+        panic!()
+    };
     assert_eq!(row.database_id, Some(5));
     assert_eq!(row.database_name.as_deref(), Some("shop"));
     assert_eq!(row.progress.recovery_lsn.as_deref(), Some("9999999999999999999999999"));
@@ -90,7 +95,12 @@ async fn optional_versioned_columns_are_decided_before_the_native_read_without_s
     ] {
         assert!(!sql.contains(unsupported), "unsupported column {unsupported} must not be bound by SQL Server");
     }
-    let ReplicationFact::AvailabilityGroup(row) = &rows[0] else { panic!() };
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::AvailabilityGroup(row),
+    )) = &rows[0]
+    else {
+        panic!()
+    };
     assert!(row.group.as_ref().unwrap().is_distributed.is_none());
     assert!(row.replica.as_ref().unwrap().seeding_mode.is_none());
     assert!(row.progress.last_sent_lsn.is_some(), "known older-layout fields remain available");
@@ -115,7 +125,12 @@ async fn hidden_group_and_replica_contexts_preserve_database_facts_without_compl
     assert_eq!(sources[0].state, culprit_core::SourceState::Partial);
     assert!(!sources[0].complete_scope);
     let TelemetryRecord::Replication(row) = &records[0] else { panic!() };
-    let ReplicationFact::AvailabilityGroup(row) = &row.fact else { panic!() };
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::AvailabilityGroup(row),
+    )) = &row.fact
+    else {
+        panic!()
+    };
     assert!(row.group.is_none() && row.replica.is_none());
     assert_eq!(row.progress.last_commit_lsn.as_deref(), Some("41"));
     assert_eq!(reader.calls.len(), 2);
@@ -159,7 +174,11 @@ async fn geo_commit_and_read_access_are_available_on_secondary_without_primary_l
     );
     let mut reader = FakeRead::new(vec![Ok(vec![row])]);
     let rows = observed(read(&mut reader, 5, Selection::GeoLinks, 100).await.unwrap());
-    let ReplicationFact::GeoLink(row) = &rows[0] else { panic!() };
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(row))) =
+        &rows[0]
+    else {
+        panic!()
+    };
     assert_eq!(row.last_commit_at.as_deref(), Some("2020-01-01T00:00:00.123456700Z"));
     assert_eq!(row.secondary_allow_connections, Some(0));
     assert!(row.lag_seconds.is_none() && row.last_replication_at.is_none());
@@ -189,7 +208,12 @@ async fn scan_retains_the_same_raw_read_with_actual_family_visibility_but_no_bor
     assert_eq!(raw.sources[0].state, culprit_core::SourceState::Collected);
     assert!(raw.sources[0].complete_scope, "native query visibility is independent of process identity authority");
     assert_eq!(raw.observations.len(), 2);
-    let ReplicationFact::AvailabilityGroup(remote) = &raw.observations[1].fact else { panic!() };
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::AvailabilityGroup(remote),
+    )) = &raw.observations[1].fact
+    else {
+        panic!()
+    };
     assert_eq!(remote.progress.recovery_lsn.as_deref(), Some("9999999999999999999999999"));
     assert_eq!(pressure.replicas.len(), 1);
     assert_eq!(reader.calls.len(), 2);

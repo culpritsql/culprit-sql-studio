@@ -52,7 +52,7 @@ async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_
             .filter(|row| matches!(&row.record,TelemetryRecord::Operational(record) if record.source==kind.source()))
         {
             let TelemetryRecord::Operational(record) = &row.record else { panic!() };
-            let OperationalFact::CounterSet(sample) = &record.fact else { panic!() };
+            let culprit_core::ObservationBody::CounterSet(sample) = &record.body else { panic!() };
             let point = MssqlNumaNodePoint::from_sample(sample).unwrap();
             assert_eq!(point.kind(), kind);
             assert_eq!(sample.scope, MeasurementScope::Server);

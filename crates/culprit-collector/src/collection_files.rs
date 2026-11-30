@@ -434,13 +434,13 @@ mod tests {
                         .map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap())
                         .collect::<Vec<_>>();
                     let TelemetryRecord::Operational(row) = &mut rows[0].record else { panic!() };
-                    let OperationalFact::StatementCounters(point) = &mut row.fact else { panic!() };
+                    let culprit_core::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
                     match change {
                         "clock" => point.observed_at = "2020-01-01T12:00:02Z".into(),
                         "member" => {
                             point.member = culprit_core::engines::ysql_node_member("11111111111111111111111111111111")
                         }
-                        "source" => row.source.push_str("-tampered"),
+                        "source" => row.source.0.push_str("-tampered"),
                         _ => unreachable!(),
                     }
                     assert!(rows[0].record.is_valid());
@@ -501,10 +501,10 @@ mod tests {
                 })
                 .unwrap();
             let record = |key: &str| {
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: "fixture".into(),
-                    key: key.into(),
-                    fact: OperationalFact::Counter(NativeCounterSample::gauge(
+                TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    "fixture",
+                    key,
+                    culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
                         key,
                         7,
                         CounterUnit::Count,
@@ -512,7 +512,7 @@ mod tests {
                         "native",
                         "count",
                     )),
-                })
+                ))
             };
             files.begin_page(0).unwrap();
             assert!(files.write_page(0, &[record("one")]).unwrap().is_none());
@@ -566,10 +566,19 @@ mod tests {
             (
                 SnapshotDataset::ForeignKeys,
                 "foreign_keys",
-                ObjectDefinitionFact::MssqlForeignKey(Box::new(foreign_key)),
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(foreign_key)),
+                )),
                 0,
             ),
-            (SnapshotDataset::Columns, "columns", ObjectDefinitionFact::MssqlColumn(Box::new(column)), 1),
+            (
+                SnapshotDataset::Columns,
+                "columns",
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
+                )),
+                1,
+            ),
         ] {
             let temporary = tempfile::TempDir::new().unwrap();
             let capture = CaptureIdentity { observation_id: durable_fs::random_id().unwrap(), revision: None };

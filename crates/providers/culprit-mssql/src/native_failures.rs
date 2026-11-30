@@ -15,10 +15,9 @@ use culprit_core::{
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
         CollectionSubject, CollectionTarget, MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE,
-        MssqlExtendedEventObservation, NativeFailureRecord, NativeFailureSnapshot, ObservationBounds, OperationalFact,
-        OperationalObservation, ReadWorkMetrics, SharedResourceKind, SnapshotDataset, SourceContinuity,
-        SourceObservation, SourcePartition, SourceShutdown, StateSnapshotDescription, StateSourceCoverage,
-        TelemetryRecord, TelemetrySource, canonical_time, digest,
+        MssqlExtendedEventObservation, ObservationBounds, ReadWorkMetrics, SharedResourceKind, SnapshotDataset,
+        SourceContinuity, SourceObservation, SourcePartition, SourceShutdown, StateSnapshotDescription,
+        StateSourceCoverage, TelemetryRecord, TelemetrySource, canonical_time, digest,
     },
 };
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
@@ -602,11 +601,15 @@ pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16, snapshot: &m
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = ReadSession::new(pool, budget);
     let (captured, coverage) = collect_from(&mut io, host, port).await;
-    snapshot.set_native_failures(captured);
+    culprit_core::facts::mssql::set_extended_events(snapshot, captured);
     coverage.append_to(snapshot);
 }
 
-async fn collect_from<R: NativeRead>(io: &mut R, host: &str, port: u16) -> (Option<NativeFailureSnapshot>, Coverage) {
+async fn collect_from<R: NativeRead>(
+    io: &mut R,
+    host: &str,
+    port: u16,
+) -> (Option<culprit_core::telemetry::MssqlExtendedEventsSnapshot>, Coverage) {
     let mut coverage = Coverage::default();
     let outcome = collect_staged(io, host, port).await;
     let outcome = if io.close().await == SourceShutdown::Unconfirmed {
@@ -636,7 +639,11 @@ async fn collect_from<R: NativeRead>(io: &mut R, host: &str, port: u16) -> (Opti
     }
 }
 
-async fn collect_staged<R: NativeRead>(io: &mut R, host: &str, port: u16) -> Result<(NativeFailureSnapshot, bool)> {
+async fn collect_staged<R: NativeRead>(
+    io: &mut R,
+    host: &str,
+    port: u16,
+) -> Result<(culprit_core::telemetry::MssqlExtendedEventsSnapshot, bool)> {
     let edition = read_edition(io).await?;
     if edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
         let before = database_identity::read_azure(io).await?;
@@ -645,16 +652,12 @@ async fn collect_staged<R: NativeRead>(io: &mut R, host: &str, port: u16) -> Res
         if before != after {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let snapshot = NativeFailureSnapshot {
+        let snapshot = culprit_core::telemetry::MssqlExtendedEventsSnapshot {
             source: sources::NATIVE_FAILURES.name.into(),
             observed_from: captured.observed_from,
             observed_until: captured.observed_until,
             resource: None,
-            observations: captured
-                .observations
-                .into_iter()
-                .map(|row| NativeFailureRecord::MssqlExtendedEvent(Box::new(row)))
-                .collect(),
+            observations: captured.observations,
         };
         if !snapshot.is_valid() {
             return Err(invalid_data());
@@ -678,16 +681,12 @@ async fn collect_staged<R: NativeRead>(io: &mut R, host: &str, port: u16) -> Res
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let snapshot = NativeFailureSnapshot {
+    let snapshot = culprit_core::telemetry::MssqlExtendedEventsSnapshot {
         source: sources::NATIVE_FAILURES.name.into(),
         observed_from,
         observed_until,
         resource: Some(before_instance.identity),
-        observations: batch
-            .observations
-            .into_iter()
-            .map(|row| NativeFailureRecord::MssqlExtendedEvent(Box::new(row)))
-            .collect(),
+        observations: batch.observations,
     };
     if !snapshot.is_valid() {
         return Err(invalid_data());
@@ -702,13 +701,13 @@ fn to_operational_records(observations: Vec<MssqlExtendedEventObservation>) -> R
             if let culprit_core::telemetry::DefinitionPayload::Available { text, .. } = &observation.statement {
                 observation.statement = culprit_core::telemetry::DefinitionPayload::sql(text, Engine::Mssql);
             }
-            Ok(TelemetryRecord::Operational(OperationalObservation {
-                source: sources::NATIVE_FAILURES.name.into(),
-                key: observation.key()?,
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(
-                    Box::new(observation),
+            Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                sources::NATIVE_FAILURES.name,
+                observation.key()?,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlExtendedEvent(Box::new(observation)),
                 )),
-            }))
+            )))
         })
         .collect()
 }

@@ -15,7 +15,12 @@ impl CatalogContext {
         position: usize,
     ) -> bool {
         match (dataset, fact) {
-            (SnapshotDataset::ForeignKeys, ObjectDefinitionFact::MssqlForeignKey(key)) => {
+            (
+                SnapshotDataset::ForeignKeys,
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlForeignKey(key),
+                )),
+            ) => {
                 if let Some(issue) = key.constraint_issue() {
                     super::super::record_provenance(
                         &mut self.provenance,
@@ -43,7 +48,12 @@ impl CatalogContext {
                 self.foreign_keys.push(fk);
                 true
             }
-            (SnapshotDataset::CheckConstraints, ObjectDefinitionFact::MssqlCheckConstraint(check)) => {
+            (
+                SnapshotDataset::CheckConstraints,
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCheckConstraint(check),
+                )),
+            ) => {
                 if let Some(issue) = check.constraint_issue() {
                     super::super::record_provenance(
                         &mut self.provenance,
@@ -59,7 +69,12 @@ impl CatalogContext {
                 }
                 true
             }
-            (SnapshotDataset::Triggers, ObjectDefinitionFact::MssqlDmlTrigger(trigger)) => {
+            (
+                SnapshotDataset::Triggers,
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlDmlTrigger(trigger),
+                )),
+            ) => {
                 if !trigger.event_metadata_complete() {
                     self.issue(Issue::PartialCatalog);
                     return false;
@@ -69,7 +84,12 @@ impl CatalogContext {
                 }
                 true
             }
-            (SnapshotDataset::Partitions, ObjectDefinitionFact::MssqlPartitionBoundary(boundary)) => {
+            (
+                SnapshotDataset::Partitions,
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlPartitionBoundary(boundary),
+                )),
+            ) => {
                 if boundary.index_id > 1 || boundary.boundary_id.is_none() {
                     return true;
                 }
@@ -87,7 +107,12 @@ impl CatalogContext {
             }
             // This metadata supplies exact subject kind/generation for the shared coherence guard only.
             // It supplies neither SQL module definitions nor a UTC create/alter event.
-            (SnapshotDataset::Objects, ObjectDefinitionFact::MssqlObject(_)) => true,
+            (
+                SnapshotDataset::Objects,
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlObject(_),
+                )),
+            ) => true,
             _ => false,
         }
     }

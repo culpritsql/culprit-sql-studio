@@ -182,8 +182,10 @@ fn bounds(original: &mut CommitPipelineOriginalFixture, from: &str, until: &str)
     header.observed_until = until.into();
 }
 fn set(original: &mut CommitPipelineOriginalFixture) -> &mut NativeCounterSet {
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
-        &mut original.records[0]
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::CounterSet(set),
+        ..
+    }) = &mut original.records[0]
     else {
         unreachable!()
     };
@@ -290,7 +292,14 @@ fn mssql(case: CommitPipelineIntervalCase) -> CommitPipelineFixture {
     actor.database = Some(source.target.database().unwrap().database.clone());
     let before = CommitPipelineOriginalFixture { source: source.clone(), records: records.clone() };
     let mut after = CommitPipelineOriginalFixture { source, records };
-    let SourceObservation::DatabasePerformanceCounters { snapshot, .. } = &mut after.source.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+                ..
+            }),
+    } = &mut after.source.observation
+    else {
         unreachable!()
     };
     snapshot.observed_from = "2020-01-01T12:00:02Z".into();

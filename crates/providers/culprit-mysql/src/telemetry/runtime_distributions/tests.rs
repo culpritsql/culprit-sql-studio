@@ -118,8 +118,8 @@ async fn independent_native_populations_keep_own_clocks_and_freeze_before_paging
     else {
         panic!("first population")
     };
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::RuntimeDistribution(summary),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::RuntimeDistribution(summary),
         ..
     }) = &records[0]
     else {
@@ -133,8 +133,8 @@ async fn independent_native_populations_keep_own_clocks_and_freeze_before_paging
     else {
         panic!("histogram population")
     };
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::RuntimeDistribution(histogram),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::RuntimeDistribution(histogram),
         ..
     }) = &records[0]
     else {
@@ -212,8 +212,9 @@ async fn histogram_permission_failure_preserves_only_the_independent_summary_and
     else {
         panic!("summary only")
     };
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::RuntimeDistribution(point), ..
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::RuntimeDistribution(point),
+        ..
     }) = &records[0]
     else {
         panic!("summary")

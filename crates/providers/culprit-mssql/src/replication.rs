@@ -254,10 +254,16 @@ fn counter(row: &Rec, name: &str) -> Result<Option<String>> {
 }
 pub(crate) fn application(fact: &ReplicationFact) -> Option<Replica> {
     match fact {
-        ReplicationFact::Native(_) | ReplicationFact::HyperscaleReplica(_) | ReplicationFact::AzureReplicaState(_) => {
-            None
-        }
-        ReplicationFact::AvailabilityGroup(row) => {
+        ReplicationFact::Native(_)
+        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::HyperscaleReplica(_),
+        ))
+        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AzureReplicaState(_),
+        )) => None,
+        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AvailabilityGroup(row),
+        )) => {
             let (local, primary) = (row.is_local?, row.progress.is_primary?);
             if local && primary {
                 return None;
@@ -284,7 +290,9 @@ pub(crate) fn application(fact: &ReplicationFact) -> Option<Replica> {
                 )
             })
         }
-        ReplicationFact::GeoLink(row) => {
+        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
+            row,
+        ))) => {
             let role = match row.role {
                 Some(0) => ReplicaRole::Replica,
                 Some(1) => ReplicaRole::ThisServer,
@@ -301,6 +309,7 @@ pub(crate) fn application(fact: &ReplicationFact) -> Option<Replica> {
                 ..Replica::new(name, role)
             })
         }
+        ReplicationFact::Engine(_) => None,
     }
 }
 fn number(value: &Option<String>) -> Option<f64> {
@@ -311,11 +320,20 @@ fn bytes(value: &Option<String>) -> Option<f64> {
 }
 fn direction_known(fact: &ReplicationFact) -> bool {
     match fact {
-        ReplicationFact::Native(_) | ReplicationFact::HyperscaleReplica(_) | ReplicationFact::AzureReplicaState(_) => {
-            false
-        }
-        ReplicationFact::AvailabilityGroup(row) => row.is_local.is_some() && row.progress.is_primary.is_some(),
-        ReplicationFact::GeoLink(row) => matches!(row.role, Some(0 | 1)),
+        ReplicationFact::Native(_)
+        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::HyperscaleReplica(_),
+        ))
+        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AzureReplicaState(_),
+        )) => false,
+        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AvailabilityGroup(row),
+        )) => row.is_local.is_some() && row.progress.is_primary.is_some(),
+        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
+            row,
+        ))) => matches!(row.role, Some(0 | 1)),
+        ReplicationFact::Engine(_) => false,
     }
 }
 fn record_application_result(coverage: &mut Coverage, result: Result<Vec<ReplicationFact>>) -> Vec<Replica> {
@@ -330,11 +348,20 @@ fn record_application_result(coverage: &mut Coverage, result: Result<Vec<Replica
 }
 fn record_local_role(settings: &mut Vec<culprit_core::Setting>, facts: &[ReplicationFact]) {
     let secondary = facts.iter().any(|fact| match fact {
-        ReplicationFact::Native(_) | ReplicationFact::HyperscaleReplica(_) | ReplicationFact::AzureReplicaState(_) => {
-            false
-        }
-        ReplicationFact::AvailabilityGroup(row) => row.is_local == Some(true) && row.progress.is_primary == Some(false),
-        ReplicationFact::GeoLink(row) => row.role == Some(1),
+        ReplicationFact::Native(_)
+        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::HyperscaleReplica(_),
+        ))
+        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AzureReplicaState(_),
+        )) => false,
+        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AvailabilityGroup(row),
+        )) => row.is_local == Some(true) && row.progress.is_primary == Some(false),
+        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
+            row,
+        ))) => row.role == Some(1),
+        ReplicationFact::Engine(_) => false,
     });
     if secondary && !settings.iter().any(|value| value.name == culprit_core::REPLICA_SETTING) {
         settings.push(culprit_core::Setting {
@@ -451,7 +478,9 @@ pub(crate) async fn local_secondary<R: NativeRead>(
     let (part, at) = read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, true).await?;
     let row = match part {
         selection::Part::Observed { mut facts, .. } if facts.len() == 1 => match facts.remove(0) {
-            ReplicationFact::AvailabilityGroup(row) => row,
+            ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::AvailabilityGroup(row),
+            )) => row,
             _ => return Err(invalid_data()),
         },
         selection::Part::Unavailable { error, .. } => return Err(error),

@@ -26,7 +26,7 @@ pub fn cache_entry_memory(
 
 struct CapturedEntries<'a> {
     context: NativeReadContext,
-    observations: Vec<&'a OperationalObservation>,
+    observations: Vec<&'a culprit_core::Observation>,
     source: SourceOutcome,
     read_complete: bool,
 }
@@ -35,9 +35,13 @@ impl<'a> CapturedEntries<'a> {
     fn new(capture: &'a EvidenceCapture) -> Result<Self> {
         let input = CapturedState::new(capture, SnapshotDataset::CacheEntryMemory)?;
         input.database()?;
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
-            focus, ..
-        }) = &capture.source().observation
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    focus, ..
+                }),
+            ..
+        } = &capture.source().observation
         else {
             return Err(invalid());
         };
@@ -47,8 +51,9 @@ impl<'a> CapturedEntries<'a> {
         context.database_writable = focus.context.database_writable;
         let observations = input.rows()?;
         for observation in &observations {
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-                &observation.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+            )) = &observation.body
             else {
                 return Err(invalid());
             };

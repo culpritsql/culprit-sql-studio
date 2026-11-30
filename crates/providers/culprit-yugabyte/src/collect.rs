@@ -81,9 +81,18 @@ async fn observe(
     snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     catalog::details(session, &mut snapshot, &mut coverage).await;
     crate::index_usage::read(session, &probe, &mut snapshot, &mut coverage).await;
-    snapshot.set_node_resources(crate::resources::collect(session, &mut coverage).await);
-    snapshot.set_activity_history(crate::ash::collect(session, &probe, options, &mut coverage).await);
-    snapshot.set_termination_history(crate::terminations::collect(session, &probe, options, &mut coverage).await);
+    culprit_core::facts::yugabyte::set_node_resources(
+        &mut snapshot,
+        crate::resources::collect(session, &mut coverage).await,
+    );
+    culprit_core::facts::yugabyte::set_activity_history(
+        &mut snapshot,
+        crate::ash::collect(session, &probe, options, &mut coverage).await,
+    );
+    culprit_core::facts::yugabyte::set_termination_history(
+        &mut snapshot,
+        crate::terminations::collect(session, &probe, options, &mut coverage).await,
+    );
     snapshot.statistics = snapshot
         .tables
         .iter()

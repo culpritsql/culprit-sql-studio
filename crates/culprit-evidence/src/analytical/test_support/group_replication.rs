@@ -104,13 +104,13 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
     let records = points
         .into_iter()
         .map(|point| {
-            TelemetryRecord::Operational(OperationalObservation {
-                source: point.source().into(),
-                key: point.key().unwrap(),
-                fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(
-                    Box::new(point),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                point.source(),
+                point.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
                 )),
-            })
+            ))
         })
         .collect::<Vec<_>>();
     let sources = [MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE]
@@ -145,8 +145,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
         },
         source: MYSQL_GROUP_REPLICATION_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
-            metadata: Box::new(metadata),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::GroupReplication,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -154,7 +153,10 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
                 records: records.len() as u32,
                 sources,
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope {
+                metadata: Box::new(metadata),
+            }),
+        },
     };
     assert!(group_replication_context(&description).is_ok());
     for record in &records {

@@ -5,7 +5,7 @@ use super::*;
 pub(crate) struct CompilerAdmissionCapture {
     pub owner: crate::local_source::Context,
     pub context: NativeReadContext,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<culprit_core::Observation>,
     pub result: ActivityCompilationAdmissionFocusResult,
     pub gateway_failure: Option<Error>,
 }
@@ -79,11 +79,13 @@ impl<R: NativeRead> ActivityReader<R> {
                 let at = frame.context.at.clone();
                 let record = frame.records.into_iter().next().ok_or_else(invalid_data)?;
                 let waiter = CompilerWaiterObservation { observed_at: at, request: record.into_redacted_observation() };
-                observations.push(OperationalObservation {
-                    source: crate::sources::COMPILATION_GATEWAYS.name.into(),
-                    key: waiter.key()?,
-                    fact: OperationalFact::CompilerWaiter(Box::new(waiter)),
-                });
+                observations.push(culprit_core::Observation::sample(
+                    crate::sources::COMPILATION_GATEWAYS.name,
+                    waiter.key()?,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
+                    )),
+                ));
             }
         }
         let mut gateway_failure = None;
@@ -116,8 +118,8 @@ impl<R: NativeRead> ActivityReader<R> {
             membership,
             gateways: observations
                 .iter()
-                .filter_map(|row| match &row.fact {
-                    OperationalFact::CounterSet(counters) => Some(counters.identity.clone()),
+                .filter_map(|row| match &row.body {
+                    culprit_core::ObservationBody::CounterSet(counters) => Some(counters.identity.clone()),
                     _ => None,
                 })
                 .collect(),

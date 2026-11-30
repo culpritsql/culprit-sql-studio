@@ -69,11 +69,11 @@ fn evidence(
                 _ => unreachable!("fixture engines are explicit"),
             },
         };
-        records.push(TelemetryRecord::Operational(OperationalObservation {
-            source: "pg_stat_progress_create_index".into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::MaintenanceProgress(Box::new(point)),
-        }));
+        records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "pg_stat_progress_create_index",
+            point.key().unwrap(),
+            culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)),
+        )));
     }
     let coverage = if membership == FocusedRequestMembership::Unavailable {
         StateSourceCoverage::unavailable(

@@ -17,7 +17,7 @@ pub(crate) struct Point {
     pub data: MssqlCdcData,
 }
 impl Point {
-    pub fn bind(self, context: &NativeReadContext, position: u32) -> Result<OperationalObservation> {
+    pub fn bind(self, context: &NativeReadContext, position: u32) -> Result<culprit_core::Observation> {
         let point = MssqlCdcObservation {
             context: context.clone(),
             database_id: self.database_id,
@@ -26,11 +26,13 @@ impl Point {
             reset: culprit_core::ResetMarker::Unknown,
             data: self.data,
         };
-        Ok(OperationalObservation {
-            source: point.source().into(),
-            key: point.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(Box::new(point))),
-        })
+        Ok(culprit_core::Observation::sample(
+            point.source(),
+            point.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCdc(Box::new(point)),
+            )),
+        ))
     }
 }
 

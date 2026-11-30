@@ -89,9 +89,9 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
 
 fn record(observation: SessionMemoryObservation) -> TelemetryRecord {
     assert!(observation.is_valid());
-    TelemetryRecord::Operational(OperationalObservation {
-        source: observation.source.clone(),
-        key: observation.key().unwrap(),
-        fact: OperationalFact::SessionMemory(Box::new(observation)),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        observation.source.clone(),
+        observation.key().unwrap(),
+        culprit_core::ObservationBody::SessionMemory(Box::new(observation)),
+    ))
 }

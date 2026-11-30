@@ -100,14 +100,14 @@ fn decode(row: &Rec) -> Result<MssqlPersistentVersionStore> {
         pages_skipped_for_oldest_aborted_transaction: counter(row, "pvs_off_row_page_skipped_oldest_aborted_xdesid")?,
     })
 }
-pub(crate) fn observation(sample: MssqlPersistentVersionStore) -> OperationalObservation {
-    OperationalObservation {
-        source: crate::sources::PERSISTENT_VERSION_STORE.name.into(),
-        key: "persistent-version-store".into(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
-            Box::new(sample),
+pub(crate) fn observation(sample: MssqlPersistentVersionStore) -> culprit_core::Observation {
+    culprit_core::Observation::sample(
+        crate::sources::PERSISTENT_VERSION_STORE.name,
+        "persistent-version-store",
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(Box::new(sample)),
         )),
-    }
+    )
 }
 pub(crate) fn signal(sample: &MssqlPersistentVersionStore) -> Option<culprit_core::Signal> {
     if !sample.is_valid() {

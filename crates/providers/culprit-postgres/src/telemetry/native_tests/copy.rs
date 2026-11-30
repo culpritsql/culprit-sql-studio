@@ -38,7 +38,7 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
             assert_eq!(snapshot.records, 1);
             assert_eq!(point.records.len(), 1);
             let TelemetryRecord::Operational(row) = &point.records[0].record else { panic!() };
-            let OperationalFact::CurrentRequestWork(work) = &row.fact else { panic!() };
+            let culprit_core::ObservationBody::CurrentRequestWork(work) = &row.body else { panic!() };
             assert_eq!(work.actor, original.focus.original.key);
             assert_eq!(work.statement_identity, original.focus.statement_identity);
             assert!(work.fits_source_scope(source));

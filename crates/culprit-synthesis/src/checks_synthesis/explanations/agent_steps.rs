@@ -7,10 +7,11 @@ impl<'a> FailedSteps<'a> {
     pub fn new(originals: &[&'a dyn OriginalProjection]) -> Self {
         let mut steps = BTreeMap::new();
         for &original in originals {
-            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+            let SourceObservation::EngineSnapshot {
                 snapshot,
-                metadata,
-            }) = &original.source().observation
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { metadata }),
+            } = &original.source().observation
             else {
                 continue;
             };
@@ -23,8 +24,9 @@ impl<'a> FailedSteps<'a> {
             }
             let history = original.records().iter().enumerate().filter_map(|(position, record)| {
                 let TelemetryRecord::Operational(row) = &record.row().record else { return None };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) =
-                    &row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+                )) = &row.body
                 else {
                     return None;
                 };
@@ -42,8 +44,9 @@ impl<'a> FailedSteps<'a> {
     pub fn annotate(&self, original: &dyn OriginalProjection, position: usize, answer: &mut Explanation) -> Result<()> {
         let Some(&step) = self.0.get(&(original.capture_manifest_sha256(), position)) else { return Ok(()) };
         let TelemetryRecord::Operational(row) = &original.records()[step].row().record else { return Err(invalid()) };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(history)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentHistory(history),
+        )) = &row.body
         else {
             return Err(invalid());
         };

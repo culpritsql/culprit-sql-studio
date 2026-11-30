@@ -61,7 +61,11 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
     let detail = captures.capture(CollectionSelection::FocusedPageWait { focus: Box::new(focus.clone()) }).await?;
     require_readable_capture(&detail)?;
     let source = detail.source()?;
-    let SourceObservation::FocusedPageWait { snapshot, result } = &source.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+    } = &source.observation
+    else {
         return Err(invalid("native followup lost its original typed focus"));
     };
     require_ended_focus(&focus, result, snapshot.records, detail.records.len())?;

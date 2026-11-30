@@ -36,7 +36,7 @@ pub(super) fn record(
         | TelemetryStream::ObjectDefinitions
         | TelemetryStream::ReplicationSamples
         | TelemetryStream::TuningObservations => {
-            let mut details = match fact_details(values, &payloads)? {
+            let mut details = match fact_details(stream, values, &payloads)? {
                 Decoded::Record(details) => details,
                 Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
             };
@@ -56,7 +56,7 @@ pub(super) fn record(
                 }
                 *scope = serde_json::to_value(original).map_err(|_| invalid())?;
             }
-            if stream == TelemetryStream::OperationalSamples && text(values, "FactKind")? == "page-wait" {
+            if stream == TelemetryStream::OperationalSamples && text(values, "FactKind")? == "mssql:page-wait" {
                 crate::analytical::page_target_contexts::restore(&mut details, &range.manifest().source)?;
             }
             if stream == TelemetryStream::OperationalSamples && text(values, "FactKind")? == "counter-set" {
@@ -100,11 +100,22 @@ pub(super) fn record(
     Ok(Decoded::Record(Box::new(row)))
 }
 
-fn fact_details(values: &Map<String, Value>, references: &payloads::References<'_>) -> Result<Decoded<Value>> {
+fn fact_details(
+    stream: TelemetryStream,
+    values: &Map<String, Value>,
+    references: &payloads::References<'_>,
+) -> Result<Decoded<Value>> {
     if text(values, "DetailState")? != "inline" {
         return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery));
     }
-    payloads::details(values, references)
+    let engine_fact = text(values, "FactKind")?.contains(':');
+    let prefix = match (stream, engine_fact) {
+        (TelemetryStream::OperationalSamples, true) => "/record/data/body/data/fact/data",
+        (TelemetryStream::OperationalSamples, false) => "/record/data/body/data",
+        (_, true) => "/record/data/fact/data/fact/data",
+        (_, false) => "/record/data/fact/data",
+    };
+    payloads::details(values, references, prefix)
 }
 
 fn fact_record(
@@ -112,16 +123,51 @@ fn fact_record(
     values: &Map<String, Value>,
     details: Value,
 ) -> Result<Decoded<TelemetryRecord>> {
-    let mut data = json!({
-        "source": text(values, "NativeSource")?,
-        "fact": { "kind": text(values, "FactKind")?, "data": details },
-    });
-    if !matches!(stream, TelemetryStream::TuningObservations | TelemetryStream::ReplicationSamples) {
-        data["key"] = json!(text(values, "FactKey")?);
-    }
-    if stream == TelemetryStream::ObjectDefinitions {
-        data["version"] = json!(text(values, "DefinitionVersion")?);
-    }
+    let fact_kind = text(values, "FactKind")?;
+    let tagged = match fact_kind.split_once(':') {
+        Some((engine, kind)) => json!({
+            "kind": "engine",
+            "data": { "engine": engine, "fact": { "kind": kind, "data": details } },
+        }),
+        None => json!({ "kind": fact_kind, "data": details }),
+    };
+    let data = if stream == TelemetryStream::OperationalSamples {
+        let mut data = json!({
+            "source": text(values, "NativeSource")?,
+            "scope": text(values, "MeasurementScope")?,
+            "body": tagged,
+        });
+        let key = text(values, "FactKey")?;
+        if !key.is_empty() {
+            data["key"] = json!(key);
+        }
+        match values.get("ObservationEnvelope") {
+            Some(Value::Null) | None => {}
+            Some(Value::Object(envelope)) => {
+                for field in ["identity", "window", "coverage"] {
+                    if let Some(value) = envelope.get(field)
+                        && !value.is_null()
+                    {
+                        data[field] = value.clone();
+                    }
+                }
+            }
+            _ => return Err(invalid()),
+        }
+        data
+    } else {
+        let mut data = json!({
+            "source": text(values, "NativeSource")?,
+            "fact": tagged,
+        });
+        if !matches!(stream, TelemetryStream::TuningObservations | TelemetryStream::ReplicationSamples) {
+            data["key"] = json!(text(values, "FactKey")?);
+        }
+        if stream == TelemetryStream::ObjectDefinitions {
+            data["version"] = json!(text(values, "DefinitionVersion")?);
+        }
+        data
+    };
     Ok(match serde_json::from_value(json!({"stream": stream, "data": data})) {
         Ok(record) => {
             let fact_key = match &record {

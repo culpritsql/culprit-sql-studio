@@ -165,7 +165,12 @@ async fn native_ag_identity_direction_units_and_optional_layout_are_shared_with_
         assert!(reader.calls[1].sql.contains("WHERE drs.database_id=DB_ID()"));
         assert!(reader.calls[1].sql.contains("LEFT JOIN sys.availability_replicas"));
         assert_eq!(reader.calls[1].sql.contains("drs.secondary_lag_seconds"), lag == 1);
-        let ReplicationFact::AvailabilityGroup(raw) = &facts[0] else { panic!("AG") };
+        let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AvailabilityGroup(raw),
+        )) = &facts[0]
+        else {
+            panic!("AG")
+        };
         assert_eq!(raw.progress.log_send_queue_kb.as_deref(), Some("9007199254740993"));
         assert_eq!(raw.progress.log_send_rate_kb_per_second, None);
         assert_eq!(raw.progress.redo_rate_kb_per_second.as_deref(), Some("0"));
@@ -234,7 +239,12 @@ async fn geo_direction_and_primary_only_lag_keep_their_native_meaning() {
         let rows = observed(read(&mut reader, 5, Selection::GeoLinks, 100).await.unwrap());
         assert_eq!(reader.calls.len(), 1);
         assert!(reader.calls[0].sql.contains("CASE WHEN role=0 THEN replication_lag_sec END"));
-        let ReplicationFact::GeoLink(raw) = &rows[0] else { panic!("geo") };
+        let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
+            raw,
+        ))) = &rows[0]
+        else {
+            panic!("geo")
+        };
         assert_eq!(raw.role, Some(role as u8));
         if role == 7 {
             assert!(application(&rows[0]).is_none());

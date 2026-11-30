@@ -32,8 +32,10 @@ async fn real_sealed_restarted_published_counter_sets_keep_exact_inputs_and_qual
         assert_eq!(capture.captured_rows(TelemetryStream::OperationalSamples), Some(records.len() as u32));
         for (actual, native) in capture.records().iter().zip(&records) {
             assert_eq!(actual.row(), &ExportedRecord::new(&source, capture.capture(), native.clone()).unwrap());
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
-                &actual.row().record
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::CounterSet(set),
+                ..
+            }) = &actual.row().record
             else {
                 panic!()
             };

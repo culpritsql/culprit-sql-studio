@@ -92,7 +92,7 @@ fn decode(row: &Rec) -> Result<Event> {
         );
     }
     // Invalid/unparseable native XML must not look like an empty successful event.
-    culprit_core::xml::read(&xml, |doc| doc.map(|_| ()).map_err(|_| invalid_data()))?;
+    culprit_plans::xml::read(&xml, |doc| doc.map(|_| ()).map_err(|_| invalid_data()))?;
     Ok(Event { position, file_id: digest(file.as_bytes()), offset: offset.to_string(), at, graphs })
 }
 

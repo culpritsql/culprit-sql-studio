@@ -48,7 +48,13 @@ fn stop_rewriting(files: &mut Files) {
 fn change_elapsed(record: &mut TelemetryRecord) {
     match record {
         TelemetryRecord::Activity(row) => row.elapsed_ms = Some("90001".into()),
-        TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. }) => {
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(page),
+                )),
+            ..
+        }) => {
             page.request.elapsed_ms = Some("90001".into());
         }
         _ => panic!("elapsed counter fixture"),
@@ -116,8 +122,10 @@ fn a_shared_owner_never_resigns_a_changed_counter_under_the_original_manifest_re
     assert_eq!(reference.row_ordinal, 0);
     let path = body(&files, &capture);
     let (fired, changed) = rewrite_after_verification(&mut files, path, &source, |record| {
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
-            record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(set),
+            ..
+        }) = record
         else {
             panic!()
         };
@@ -163,11 +171,13 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         index_operations: None,
     };
     let rows = if with_row {
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: page.source.clone(),
-            key: page.key().unwrap(),
-            fact: OperationalFact::PageWait(Box::new(page)),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            page.source.clone(),
+            page.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+            )),
+        ))]
     } else {
         vec![]
     };
@@ -176,7 +186,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         partition: original.source.partition,
         source: "focused-page-reader".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -184,7 +194,9 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
                 records: rows.len() as u32,
                 sources: vec![StateSourceCoverage::observed("native-page-point".into(), rows.len() as u32, !with_row)],
             },
-            result: Box::new(result),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     };
     shared::seal(
@@ -226,7 +238,14 @@ fn missing_changed_and_empty_focus_results_remain_exact_empty_points_not_origina
         let capture = focused(&mut files, request, false);
         let input = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         assert!(input.rows.is_empty());
-        let SourceObservation::FocusedPageWait { result, snapshot } = &input.source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+        } = &input.source.observation
+        else {
+            panic!()
+        };
         assert_eq!(snapshot.records, 0);
         assert_eq!(result.request, request);
         assert_eq!(result.wait, PageWaitRelation::Unqualified);

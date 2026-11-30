@@ -53,13 +53,13 @@ pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>
     let records = (0..2)
         .map(|position| {
             let row = memory_failure_observation(position);
-            TelemetryRecord::Operational(OperationalObservation {
-                source: source.into(),
-                key: row.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(
-                    Box::new(row),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                source,
+                row.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlOutOfMemory(Box::new(row)),
                 )),
-            })
+            ))
         })
         .collect();
     (manifest.source, records)
@@ -141,11 +141,11 @@ pub fn request_memory_evidence(
     };
     assert!(grant.is_valid());
     let key = grant.key().unwrap();
-    let records = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: source.into(),
+    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source,
         key,
-        fact: OperationalFact::ExecutionGrant(Box::new(grant)),
-    })];
+        culprit_core::ObservationBody::ExecutionGrant(Box::new(grant)),
+    ))];
     manifest.source.source = source.into();
     manifest.source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
@@ -221,18 +221,18 @@ fn retention_capture(
     let source = "pg_replication_slots";
     let coverage = RetentionCoverage { native_sources: vec![source.into()], qualified_horizons };
     assert!(coverage.is_valid());
-    let mut records = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: RetentionCoverage::SOURCE.into(),
-        key: coverage.key().unwrap(),
-        fact: OperationalFact::RetentionCoverage(coverage),
-    })];
+    let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        RetentionCoverage::SOURCE,
+        coverage.key().unwrap(),
+        culprit_core::ObservationBody::RetentionCoverage(coverage),
+    ))];
     let native_rows = u32::from(holder.is_some());
     if let Some(holder) = holder {
-        records.push(TelemetryRecord::Operational(OperationalObservation {
-            source: holder.source.clone(),
-            key: holder.key().unwrap(),
-            fact: OperationalFact::Retention(Box::new(holder)),
-        }));
+        records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            holder.source.clone(),
+            holder.key().unwrap(),
+            culprit_core::ObservationBody::Retention(Box::new(holder)),
+        )));
     }
     manifest.source.source = "cleanup-holders".into();
     manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {

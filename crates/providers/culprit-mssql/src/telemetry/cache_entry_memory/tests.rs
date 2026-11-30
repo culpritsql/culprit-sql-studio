@@ -76,7 +76,9 @@ async fn the_same_selected_source_freezes_one_whole_entry_and_checks_ownership_b
     let records = pages(&mut source).await;
     assert_eq!(records.len(), 1);
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) = &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+    )) = &row.body
     else {
         panic!()
     };
@@ -146,8 +148,11 @@ async fn unknown_original_role_stays_unknown_and_does_not_block_a_new_qualified_
     let mut source =
         CacheEntryMemorySource::with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory { focus, .. }) =
-        &description.observation
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus, .. }),
+        ..
+    } = &description.observation
     else {
         panic!()
     };
@@ -231,8 +236,9 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
         let recorded = pages(&mut source).await;
         assert_eq!(recorded.len(), 1);
         let TelemetryRecord::Operational(row) = &recorded[0] else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+        )) = &row.body
         else {
             panic!()
         };

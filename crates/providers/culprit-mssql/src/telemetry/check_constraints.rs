@@ -19,7 +19,9 @@ impl SnapshotRecipe for CheckConstraints {
     fn decode(&self, row: &Rec, limit: &usize, _source: &CollectionDescription) -> Result<TelemetryRecord> {
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
-            ObjectDefinitionFact::MssqlCheckConstraint(Box::new(check_constraints::decode(row, *limit)?)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(check_constraints::decode(row, *limit)?)),
+            )),
         )?))
     }
 }

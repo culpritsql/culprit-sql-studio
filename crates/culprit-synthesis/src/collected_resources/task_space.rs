@@ -10,7 +10,12 @@ pub fn task_space(capture: &EvidenceCapture) -> Result<CollectedTaskSpaceAnalysi
         .rows()?
         .into_iter()
         .map(|row| {
-            let OperationalFact::TaskSpace(observation) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::TaskSpace(observation),
+            )) = &row.body
+            else {
+                return Err(invalid());
+            };
             if !bounds.contains(&observation.observed_at)
                 || [&observation.before_check, &observation.after_check]
                     .into_iter()

@@ -25,8 +25,8 @@ async fn cache_entry_counts_and_bytes_keep_precision_scope_and_the_same_app_proj
     assert_eq!(summary.prepared_lookup_one_bytes, 9_007_199_254_739_969);
     let facts = summary.observations();
     assert_eq!(facts.len(), 6);
-    assert!(facts.iter().all(OperationalObservation::is_valid));
-    let OperationalFact::Counter(bytes) = &facts[1].fact else { panic!("counter") };
+    assert!(facts.iter().all(culprit_core::Observation::is_valid));
+    let culprit_core::ObservationBody::CounterSample(bytes) = &facts[1].body else { panic!("counter") };
     assert_eq!(bytes.value, culprit_core::telemetry::MeasurementValue::Integer("9007199254740993".into()));
     assert_eq!(bytes.unit, CounterUnit::Bytes);
     assert_eq!(bytes.scope, MeasurementScope::Database);

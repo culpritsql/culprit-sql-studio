@@ -38,13 +38,13 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
             sources: vec![StateSourceCoverage::observed(source_name.into(), 1, true)],
         }),
     };
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: source_name.into(),
-        key: failure.identity().key().unwrap(),
-        fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(Box::new(
-            failure,
-        ))),
-    });
+    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source_name,
+        failure.identity().key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+            culprit_core::facts::ClickhouseFact::Observation(Box::new(failure)),
+        )),
+    ));
     (source, record)
 }
 
@@ -101,13 +101,13 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
     let source_name = family.source_name();
     header.records += 1;
     header.sources.push(StateSourceCoverage::observed(source_name.into(), 1, true));
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: source_name.into(),
-        key: family.identity().key().unwrap(),
-        fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(Box::new(
-            family,
-        ))),
-    });
+    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source_name,
+        family.identity().key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+            culprit_core::facts::ClickhouseFact::Observation(Box::new(family)),
+        )),
+    ));
     (source, vec![failure, record])
 }
 
@@ -130,13 +130,13 @@ pub fn clickhouse_incident_capture() -> (CollectionDescription, Vec<TelemetryRec
     let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
     header.records += 1;
     header.sources.push(StateSourceCoverage::collected(sibling.source_name().into(), 1));
-    records.push(TelemetryRecord::Operational(OperationalObservation {
-        source: sibling.source_name().into(),
-        key: sibling.identity().key().unwrap(),
-        fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(Box::new(
-            sibling,
-        ))),
-    }));
+    records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        sibling.source_name(),
+        sibling.identity().key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+            culprit_core::facts::ClickhouseFact::Observation(Box::new(sibling)),
+        )),
+    )));
     (source, records)
 }
 
@@ -162,13 +162,13 @@ pub fn clickhouse_archive_capture() -> (CollectionDescription, Vec<TelemetryReco
             event,
             value: event.minimum() + 1,
         });
-        records.push(TelemetryRecord::Operational(OperationalObservation {
-            source: point.source_name().into(),
-            key: point.identity().key().unwrap(),
-            fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(
-                Box::new(point),
+        records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            point.source_name(),
+            point.identity().key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+                culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
             )),
-        }));
+        )));
     }
     (source, records)
 }

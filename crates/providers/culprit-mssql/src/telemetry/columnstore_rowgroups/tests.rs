@@ -107,8 +107,9 @@ async fn actual_selected_owner_known_updateability_and_eleven_dispatches_remain_
         let records = drain(&mut source).await;
         assert_eq!(records.len(), 1);
         let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+        )) = &row.body
         else {
             panic!()
         };

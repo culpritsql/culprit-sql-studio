@@ -32,7 +32,7 @@ pub fn append(
         .collect::<Vec<_>>();
     for (position, row) in original.records().iter().enumerate() {
         let TelemetryRecord::Operational(observation) = &row.row().record else { return Err(invalid()) };
-        let OperationalFact::ExecutionGrant(grant) = &observation.fact else { return Err(invalid()) };
+        let culprit_core::ObservationBody::ExecutionGrant(grant) = &observation.body else { return Err(invalid()) };
         if &observation.key == subject_key
             || grant.state != ExecutionGrantState::Granted
             || !grant

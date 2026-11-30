@@ -57,13 +57,13 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             .rows
             .into_iter()
             .map(|observation| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: source_name.into(),
-                    key: observation.key()?,
-                    fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(
-                        Box::new(observation),
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    source_name,
+                    observation.key()?,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                        culprit_core::facts::MysqlFact::MysqlErrorLog(Box::new(observation)),
                     )),
-                }))
+                )))
             })
             .collect::<Result<_>>()?;
         self.context = Some(captured.context);

@@ -265,8 +265,9 @@ async fn native_rows_stream_once_and_only_drained_final_counts_can_complete_cove
     };
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(value) = &records[0] else { panic!("operational record") };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grants)) =
-        &value.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlStatementGrants(grants),
+    )) = &value.body
     else {
         panic!("grant record")
     };
@@ -358,7 +359,9 @@ async fn unknown_local_grant_owner_keeps_raw_entries_and_partial_coverage_withou
     };
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(row) = &records[0] else { panic!("operational grant") };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grant)) = &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
+    )) = &row.body
     else {
         panic!("cached grant")
     };
@@ -433,8 +436,9 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
     assert!(next_cursor.is_none());
     assert_eq!(source.inner.reader().io.starts, 1);
     let TelemetryRecord::Operational(observation) = &records[0] else { panic!("operational") };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndexOperations(index)) =
-        &observation.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlIndexOperations(index),
+    )) = &observation.body
     else {
         panic!("index")
     };
@@ -468,8 +472,9 @@ async fn table_capture_shares_native_decoding_and_requires_full_metadata_visibil
         };
         assert!(next_cursor.is_none());
         let TelemetryRecord::Operational(observation) = &records[0] else { panic!("operational") };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) =
-            &observation.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTable(table),
+        )) = &observation.body
         else {
             panic!("table")
         };
@@ -505,7 +510,9 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         let bytes = serde_json::to_vec(&records[0]).unwrap();
         let retained: TelemetryRecord = serde_json::from_slice(&bytes).unwrap();
         let TelemetryRecord::Operational(observation) = retained else { panic!("operational") };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = observation.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTable(table),
+        )) = observation.body
         else {
             panic!("table")
         };
@@ -566,7 +573,12 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
         panic!("definition page")
     };
     let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("definition") };
-    let ObjectDefinitionFact::MssqlColumn(column) = &record.fact else { panic!("column") };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlColumn(column),
+    )) = &record.fact
+    else {
+        panic!("column")
+    };
     assert!(matches!(
         column.default.as_ref().unwrap().payload,
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
@@ -575,7 +587,12 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
         source.inner.reader().io.native.calls.iter().any(|call| call.sql.contains("DATALENGTH(dc.definition)<=1024"))
     );
     let mut fact = record.fact.clone();
-    let ObjectDefinitionFact::MssqlColumn(column) = &mut fact else { unreachable!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlColumn(column),
+    )) = &mut fact
+    else {
+        unreachable!()
+    };
     let raw = "(N'export-boundary-secret')";
     column.default = Some(CatalogExpression {
         native_sha256: Some(digest(raw.as_bytes())),
@@ -622,8 +639,9 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
         panic!("statistics page")
     };
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("observation") };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(statistics)) =
-        &record.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlStatistics(statistics),
+    )) = &record.body
     else {
         panic!("statistics")
     };
@@ -648,7 +666,10 @@ async fn index_capture_uses_native_column_identities_and_preserves_counter_avail
         panic!("index page")
     };
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("observation") };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) = &record.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlIndex(index),
+    )) = &record.body
+    else {
         panic!("index")
     };
     assert_eq!(record.key, index.key().unwrap());
@@ -694,7 +715,12 @@ async fn check_definitions_keep_native_trust_and_body_availability_in_the_defini
         panic!("definition page")
     };
     let TelemetryRecord::ObjectDefinition(definition) = &records[0] else { panic!("definition") };
-    let ObjectDefinitionFact::MssqlCheckConstraint(constraint) = &definition.fact else { panic!("check constraint") };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCheckConstraint(constraint),
+    )) = &definition.fact
+    else {
+        panic!("check constraint")
+    };
     assert!(constraint.disabled && !constraint.trusted);
     assert!(definition.is_valid());
     assert_eq!(definition.fact.definition_payloads().count(), 1);
@@ -737,8 +763,9 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
     };
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("operational record") };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(compilation)) =
-        &record.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlQueryCompilation(compilation),
+    )) = &record.body
     else {
         panic!("compilation")
     };
@@ -787,8 +814,9 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
         };
         assert!(next_cursor.is_none());
         let TelemetryRecord::Operational(record) = &records[0] else { panic!("runtime observation") };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
-            &record.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+        )) = &record.body
         else {
             panic!("cache runtime")
         };
@@ -861,12 +889,22 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
         };
         assert!(next_cursor.is_none());
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("object definition") };
-        let ObjectDefinitionFact::MssqlObject(object) = &record.fact else { panic!("native object") };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlObject(object),
+        )) = &record.fact
+        else {
+            panic!("native object")
+        };
         assert_eq!(object.identity.created_without_offset, "2020-01-01T08:00:00.0030000");
         let mut changed = object.clone();
         changed.modified_without_offset = "2020-01-01T09:01:00.0070000".into();
-        let second =
-            ObjectDefinitionRecord::new(record.source.clone(), ObjectDefinitionFact::MssqlObject(changed)).unwrap();
+        let second = ObjectDefinitionRecord::new(
+            record.source.clone(),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlObject(changed),
+            )),
+        )
+        .unwrap();
         assert_eq!(record.key, second.key);
         assert_ne!(record.version, second.version);
         ExportedRecord::new(
@@ -1007,7 +1045,12 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
             panic!()
         };
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!() };
-        let ObjectDefinitionFact::MssqlCachedDefinition(definition) = &record.fact else { panic!() };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+        )) = &record.fact
+        else {
+            panic!()
+        };
         let proof = definition
             .relational_input_proof
             .as_ref()
@@ -1151,7 +1194,12 @@ async fn retained_plan_payloads_require_the_same_independent_post_stream_module_
         assert_eq!(records.len(), 1);
         assert!(next_cursor.is_none());
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("definition") };
-        let ObjectDefinitionFact::MssqlRetainedPlan(plan) = &record.fact else { panic!("retained plan") };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlRetainedPlan(plan),
+        )) = &record.fact
+        else {
+            panic!("retained plan")
+        };
         assert_eq!(plan.context, context);
         assert_eq!(plan.statement_executions.as_deref(), Some("2"));
         assert_eq!(
@@ -1198,7 +1246,12 @@ async fn unqualified_retained_plan_tokens_keep_raw_counters_with_partial_scope_a
         panic!("retained plan page")
     };
     let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("definition") };
-    let ObjectDefinitionFact::MssqlRetainedPlan(plan) = &record.fact else { panic!("retained plan") };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(plan),
+    )) = &record.fact
+    else {
+        panic!("retained plan")
+    };
     assert_eq!(plan.statement_executions.as_deref(), Some("2"));
     assert!(matches!(
         plan.batch_plan.payload,

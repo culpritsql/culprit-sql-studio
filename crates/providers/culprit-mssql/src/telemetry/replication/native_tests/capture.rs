@@ -90,7 +90,14 @@ impl Capture {
             let exported = ExportedRecord::new(source, &capture, record.clone()).unwrap();
             assert!(exported.record_id.is_some());
             let TelemetryRecord::Replication(row) = &exported.record else { panic!("replication row") };
-            assert!(matches!(&row.fact, ReplicationFact::AvailabilityGroup(_)) && row.is_valid());
+            assert!(
+                matches!(
+                    &row.fact,
+                    ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::AvailabilityGroup(_)
+                    ))
+                ) && row.is_valid()
+            );
         }
         let metrics: ReadWorkMetrics = serde_json::from_value(self.accounting["source_read_metrics"].clone()).unwrap();
         assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());

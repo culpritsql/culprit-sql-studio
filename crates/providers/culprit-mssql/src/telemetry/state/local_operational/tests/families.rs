@@ -53,7 +53,7 @@ fn full_request() -> CollectionRequest {
 fn source_state<'a>(description: &'a CollectionDescription, source: &str) -> &'a StateSourceCoverage {
     description.observation.snapshot().unwrap().sources.iter().find(|coverage| coverage.source == source).unwrap()
 }
-fn operational(rows: &[TelemetryRecord]) -> Vec<OperationalObservation> {
+fn operational(rows: &[TelemetryRecord]) -> Vec<culprit_core::Observation> {
     rows.iter()
         .map(|row| {
             let TelemetryRecord::Operational(row) = row else { panic!() };
@@ -87,7 +87,7 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         let rows = drain(&mut source).await;
         assert_eq!(rows.len(), 8);
         for row in operational(&rows) {
-            if let OperationalFact::FileIo(file) = row.fact {
+            if let culprit_core::ObservationBody::FileIo(file) = row.body {
                 assert_eq!(file.scope, FileScope::Database);
                 assert_eq!(file.reset, ResetMarker::Unknown, "a point cannot manufacture a native interval reset");
             }
@@ -147,7 +147,7 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         assert_eq!(report.source_state, SourceState::Collected);
         let versions =
             operational(&rows).into_iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
-        let OperationalFact::Counter(version) = versions.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSample(version) = versions.body else { panic!() };
         assert_eq!(version.value.integer(), Some(9_007_199_254_740_993));
         assert_eq!(
             (version.scope, version.unit, version.reset),
@@ -213,9 +213,9 @@ async fn unknown_or_disabled_versions_remain_distinct_from_observed_zero_and_ind
             let samples = operational(&rows);
             let row =
                 samples.iter().find(|row| row.source == culprit_core::source_id::PERSISTENT_VERSION_STORE).unwrap();
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
-                sample,
-            )) = &row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(sample),
+            )) = &row.body
             else {
                 panic!()
             };
@@ -237,7 +237,7 @@ async fn unknown_or_disabled_versions_remain_distinct_from_observed_zero_and_ind
     assert_eq!(source_state(&description, culprit_core::source_id::VERSION_STORE).state, SourceState::Collected);
     let sample =
         operational(&rows).into_iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
-    let OperationalFact::Counter(counter) = sample.fact else { panic!() };
+    let culprit_core::ObservationBody::CounterSample(counter) = sample.body else { panic!() };
     assert_eq!(
         counter.value.integer(),
         Some(0),
@@ -269,7 +269,7 @@ async fn foreign_log_or_file_database_and_shared_io_never_cross_the_local_origin
     source.describe().await.unwrap();
     let rows = drain(&mut source).await;
     let row = operational(&rows).into_iter().find(|row| row.source == culprit_core::source_id::FILE_LATENCY).unwrap();
-    let OperationalFact::FileIo(file) = row.fact else { panic!() };
+    let culprit_core::ObservationBody::FileIo(file) = row.body else { panic!() };
     assert_eq!(file.native_database_id, "7");
     assert_eq!(file.database, None);
     assert_eq!(file.native_name, None);

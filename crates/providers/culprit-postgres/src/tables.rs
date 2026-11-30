@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(plan.root.table_rows, Some(2_000_000.0));
         assert_eq!(plan.root.rows_read, Some(2_000_000.0));
         // And the plan's insights now see a scan that throws almost everything away.
-        let found = culprit_core::insights::insights(&plan);
+        let found = culprit_plans::insights::insights(&plan);
         assert!(
             found.iter().any(|i| i.rule == "scan-filter"),
             "{:?}",
@@ -227,7 +227,7 @@ mod tests {
             assert_eq!(scan.rows_read, None);
             assert!(scan.props.contains_key("Partition Pruning"));
         }
-        let found = culprit_core::insights::insights(&plan);
+        let found = culprit_plans::insights::insights(&plan);
         assert!(
             !found.iter().any(|i| i.rule == "scan-filter"),
             "{:?}",
@@ -346,7 +346,7 @@ mod tests {
                "Total Cost": 30000.0, "Filter": "(orders.created_at > (now() - $1))"}]}]}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let rules = |plan: &culprit_core::Plan| {
-            culprit_core::insights::insights(plan).into_iter().map(|i| i.rule).collect::<Vec<_>>()
+            culprit_plans::insights::insights(plan).into_iter().map(|i| i.rule).collect::<Vec<_>>()
         };
         assert!(rules(&plan).contains(&"big-sort".to_string()), "{:?}", rules(&plan));
         apply(&mut plan.root, &sizes(&[("public.orders", 2_000_000.0, false)]), false);

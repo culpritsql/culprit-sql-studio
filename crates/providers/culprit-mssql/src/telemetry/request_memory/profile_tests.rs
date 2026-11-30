@@ -53,8 +53,10 @@ async fn grant(source: &mut MemorySource<FakeRead>, description: &CollectionDesc
         records.into_iter().next().unwrap(),
     )
     .unwrap();
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) =
-        exported.record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        ..
+    }) = exported.record
     else {
         panic!()
     };

@@ -53,7 +53,10 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
     assert!(description.matches_request(&request()));
     let rows = page(&mut source).await;
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(point)) = &row.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::SuspectPageHistory(point),
+    )) = &row.body
+    else {
         panic!()
     };
     assert_eq!((point.count.as_str(), point.retained_rows.as_str()), ("0", "3"));
@@ -120,7 +123,9 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
             let [TelemetryRecord::Operational(row)] = records.as_slice() else {
                 panic!("{change}: exactly one original provisional fact must be retained");
             };
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(point)) = &row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::SuspectPageHistory(point),
+            )) = &row.body
             else {
                 panic!("{change}: the original fact must retain its native kind");
             };

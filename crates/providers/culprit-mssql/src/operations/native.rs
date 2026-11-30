@@ -91,9 +91,8 @@ impl Facts {
             Self::SuspectPages(_) => 1,
         }
     }
-    pub fn observations(self, kind: Kind) -> Result<Vec<culprit_core::telemetry::OperationalObservation>> {
-        use culprit_core::telemetry::{OperationalFact, OperationalObservation};
-        let wrap = |key, fact| OperationalObservation { source: kind.source().name.into(), key, fact };
+    pub fn observations(self, kind: Kind) -> Result<Vec<culprit_core::Observation>> {
+        let wrap = |key, fact| culprit_core::Observation::sample(kind.source().name, key, fact);
         Ok(match self {
             Self::Spaces(facts) => {
                 facts.into_iter().map(|space| space.observation(kind)).collect::<Result<Vec<_>>>()?
@@ -104,18 +103,21 @@ impl Facts {
                 .chain(files.into_iter().map(|file| {
                     Ok(wrap(
                         file.key()?,
-                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(
-                            Box::new(file),
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)),
                         )),
                     ))
                 }))
                 .collect::<Result<Vec<_>>>()?,
-            Self::Sequences(facts) => {
-                facts.into_iter().map(|fact| wrap(fact.key, OperationalFact::Sequence(fact.capacity))).collect()
-            }
+            Self::Sequences(facts) => facts
+                .into_iter()
+                .map(|fact| wrap(fact.key, culprit_core::ObservationBody::Sequence(fact.capacity)))
+                .collect(),
             Self::SuspectPages(fact) => vec![wrap(
                 fact.key()?,
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(Box::new(fact))),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::SuspectPageHistory(Box::new(fact)),
+                )),
             )],
         })
     }
@@ -219,12 +221,12 @@ fn space(row: &Rec, kind: Kind) -> Result<SpaceFact> {
     })
 }
 impl SpaceFact {
-    pub(crate) fn observation(self, kind: Kind) -> Result<culprit_core::telemetry::OperationalObservation> {
+    pub(crate) fn observation(self, kind: Kind) -> Result<culprit_core::Observation> {
         use culprit_core::telemetry::*;
-        let observation = OperationalObservation {
-            source: kind.source().name.into(),
-            key: self.key,
-            fact: OperationalFact::Space(OperationalSpace {
+        let observation = culprit_core::Observation::sample(
+            kind.source().name,
+            self.key,
+            culprit_core::ObservationBody::OperationalSpace(OperationalSpace {
                 kind: self.kind,
                 scope: self.scope,
                 population: self.population,
@@ -249,7 +251,7 @@ impl SpaceFact {
                     })
                     .collect(),
             }),
-        };
+        );
         observation.is_valid().then_some(observation).ok_or_else(invalid_data)
     }
 }

@@ -42,7 +42,9 @@ impl SourceDiagnostics {
 fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value {
     let kind = match record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {
-            ObjectDefinitionFact::MssqlRetainedPlan(_) => "mssql-retained-plan",
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(_),
+            )) => "mssql-retained-plan",
             _ => "other-object-definition",
         },
         _ => "other-record",
@@ -55,7 +57,9 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
     };
     let retained = match record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {
-            ObjectDefinitionFact::MssqlRetainedPlan(value) => Some(json!({
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(value),
+            )) => Some(json!({
                 "context_valid":value.context.is_valid(),
                 "statement_valid":value.statement.is_valid(),
                 "plan_valid":value.batch_plan.is_valid(),

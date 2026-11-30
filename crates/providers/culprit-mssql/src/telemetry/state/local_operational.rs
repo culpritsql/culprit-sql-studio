@@ -30,32 +30,39 @@ pub(super) fn validate(
         if row.source != family.source().name || !row.is_valid() {
             return Err(invalid_data());
         }
-        let matches = match (family, &row.fact) {
+        let matches = match (family, &row.body) {
             (
                 point::Family::Operation(native::Kind::Filegroups),
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+                )),
             ) => file.native_database_id == database_id && file.database == database,
-            (point::Family::Operation(native::Kind::Filegroups), OperationalFact::Space(space)) => {
+            (
+                point::Family::Operation(native::Kind::Filegroups),
+                culprit_core::ObservationBody::OperationalSpace(space),
+            ) => {
                 space.population == StoragePopulation::WritableOnlineDataFilegroups
                     && space.database.as_deref() == Some(database)
             }
-            (point::Family::Operation(native::Kind::Log), OperationalFact::Space(space)) => {
+            (point::Family::Operation(native::Kind::Log), culprit_core::ObservationBody::OperationalSpace(space)) => {
                 space.population == StoragePopulation::DatabaseTransactionLog
                     && space.database.as_deref() == Some(database)
             }
-            (point::Family::FileIo, OperationalFact::FileIo(file)) => {
+            (point::Family::FileIo, culprit_core::ObservationBody::FileIo(file)) => {
                 file.scope == FileScope::Database
                     && file.native_database_id == database_id
                     && file.database.as_deref().is_none_or(|name| name == database)
             }
-            (point::Family::VersionStore, OperationalFact::Counter(sample)) => {
+            (point::Family::VersionStore, culprit_core::ObservationBody::CounterSample(sample)) => {
                 sample.scope == MeasurementScope::Database
                     && sample.nature == CounterNature::Gauge
                     && sample.unit == CounterUnit::Kibibytes
             }
             (
                 point::Family::PersistentVersions,
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_),
+                )),
             ) => true,
             _ => false,
         };

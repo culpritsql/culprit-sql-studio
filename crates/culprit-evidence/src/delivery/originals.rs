@@ -154,10 +154,11 @@ impl OriginalGroupHeads {
 }
 
 pub fn original_revision(record: &TelemetryRecord) -> Option<&DiagnosticRevision> {
-    let TelemetryRecord::Operational(OperationalObservation {
+    let TelemetryRecord::Operational(culprit_core::Observation {
         source,
         key,
-        fact: OperationalFact::DiagnosticRevision(revision),
+        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+        ..
     }) = record
     else {
         return None;

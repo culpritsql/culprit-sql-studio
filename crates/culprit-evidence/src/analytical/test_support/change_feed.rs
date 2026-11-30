@@ -139,13 +139,13 @@ pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec
                 reset: culprit_core::ResetMarker::Unknown,
                 data,
             };
-            TelemetryRecord::Operational(OperationalObservation {
-                source: point.source().into(),
-                key: point.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(Box::new(
-                    point,
-                ))),
-            })
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                point.source(),
+                point.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlChangeFeed(Box::new(point)),
+                )),
+            ))
         })
         .collect::<Vec<_>>();
     let source = CollectionDescription {

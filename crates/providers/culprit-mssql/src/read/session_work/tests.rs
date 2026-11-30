@@ -28,14 +28,19 @@ fn sample(authority: &Context, row: &Rec, ordinal: u32, generation: u64) -> Obse
 }
 fn body(work: &SessionWork) -> MssqlSessionReadWork {
     let native = work.snapshot().unwrap();
-    let NativeSessionReadWork::MssqlSession(body) = *native;
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(body),
+    )) = *native
+    else {
+        panic!()
+    };
     *body
 }
 fn public(work: &SessionWork) -> NativeSessionReadSummary {
     work.snapshot().unwrap().summary(None).unwrap()
 }
 fn measured(work: &SessionWork) -> Option<String> {
-    let NativeSessionReadSummary::MssqlSession { interval, .. } = public(work);
+    let NativeSessionReadSummary { interval, .. } = public(work);
     interval.and_then(|interval| interval.cpu_ms)
 }
 fn completed() -> SessionWork {

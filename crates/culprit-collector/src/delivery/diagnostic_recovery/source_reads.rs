@@ -12,7 +12,15 @@ pub(super) async fn authenticate(store: &dyn RecoveryRead, intent: &DiagnosticIn
     let advertised = store.capture_manifest(&prerequisite.observation.capture).await?;
     verify_reference(&advertised, &prerequisite.observation)?;
     // Guard the native family before opening its body. This helper cannot recurse through another SourceRead.
-    if !matches!(advertised.source.observation, SourceObservation::FocusedCompilationAdmission { .. }) {
+    if !matches!(
+        advertised.source.observation,
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. }
+            ),
+            ..
+        }
+    ) {
         return Err(invalid());
     }
     let range = culprit_evidence::delivery::recovery::reopen(store, &advertised.range_id).await?;
@@ -23,7 +31,14 @@ pub(super) async fn authenticate(store: &dyn RecoveryRead, intent: &DiagnosticIn
     }
     let rows = input_body(store, range.manifest()).await?;
     let input = RecoveredDiagnosticInput { range, rows };
-    let SourceObservation::FocusedCompilationAdmission { result, .. } = &input.range.manifest().source.observation
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result,
+                ..
+            }),
+        ..
+    } = &input.range.manifest().source.observation
     else {
         return Err(invalid());
     };

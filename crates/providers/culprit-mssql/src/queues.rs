@@ -2,7 +2,7 @@
 use crate::read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_integer};
 use culprit_core::{
     Coverage, MeasurementScope, Result, Signal,
-    telemetry::{CollectionStop, OperationalFact, OperationalObservation, QueueKind, QueueSample},
+    telemetry::{CollectionStop, QueueKind, QueueSample},
 };
 
 const MIN_WORKER_WAIT_MS: u32 = 100;
@@ -94,17 +94,16 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R, kind: QueueKind) -> Resu
     }
     Ok(sample)
 }
-pub(crate) fn observation(sample: QueueSample) -> OperationalObservation {
-    OperationalObservation {
-        source: source(sample.kind).name.into(),
-        key: match sample.kind {
+pub(crate) fn observation(sample: QueueSample) -> culprit_core::Observation {
+    culprit_core::Observation::sample(
+        source(sample.kind).name,
+        match sample.kind {
             QueueKind::MemoryGrants => "memory-grants",
             QueueKind::WorkerTasks => "worker-tasks",
             QueueKind::CompilationRequests => "compilation-requests",
-        }
-        .into(),
-        fact: OperationalFact::Queue(sample),
-    }
+        },
+        culprit_core::ObservationBody::Queue(sample),
+    )
 }
 fn record_application_result(coverage: &mut Coverage, kind: QueueKind, result: Result<QueueSample>) -> Option<Signal> {
     let sample = coverage.read(source(kind), result)?;

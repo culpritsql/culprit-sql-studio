@@ -52,7 +52,7 @@ pub async fn altered_native_outcome_clock_or_reported_label_is_rejected_before_a
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
     let kind = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();
-    let index = fixture.rows.iter().position(|row| row[kind] == json!("timescale-job-run")).unwrap();
+    let index = fixture.rows.iter().position(|row| row[kind] == json!("postgres:timescale-job-run")).unwrap();
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     for (pointer, value) in [
         ("/succeeded", json!(true)),
@@ -101,7 +101,7 @@ pub async fn agent_job_guid_local_time_and_history_status_tamper_fail_before_rec
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details_column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
     let kind_column = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();
-    let history = fixture.rows.iter().position(|row| row[kind_column] == json!("mssql-agent-history")).unwrap();
+    let history = fixture.rows.iter().position(|row| row[kind_column] == json!("mssql:mssql-agent-history")).unwrap();
     for (pointer, replacement) in [
         ("/job_id", json!("dddddddd-1111-2222-3333-eeeeeeeeeeee")),
         ("/run_status", json!(1)),

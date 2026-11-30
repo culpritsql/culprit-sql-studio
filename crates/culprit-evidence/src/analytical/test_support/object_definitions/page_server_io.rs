@@ -85,7 +85,9 @@ pub fn page_server_io_evidence(case: PageServerIoCase) -> (CollectionDescription
     assert!(native.is_valid());
     let record = ObjectDefinitionRecord::new(
         "native-object-definitions".into(),
-        ObjectDefinitionFact::MssqlRetainedPlan(Box::new(native)),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(native)),
+        )),
     )
     .unwrap();
     (source, vec![TelemetryRecord::ObjectDefinition(record)])

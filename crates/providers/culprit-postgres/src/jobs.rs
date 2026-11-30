@@ -20,10 +20,7 @@ pub(crate) async fn collect(
     let budget = native::jobs::bounded_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone()).under_scope(scope);
     let (captured, coverage) = collect_from(&mut reader, &connector.host, connector.port, &budget, freshness).await;
-    snapshot.set_jobs(
-        captured
-            .map(|snapshot| Box::new(JobsSnapshot::Timescale { snapshot: Box::new(snapshot), read_complete: true })),
-    );
+    culprit_core::facts::postgres::set_timescale_jobs(snapshot, captured.map(|snapshot| (Box::new(snapshot), true)));
     coverage.append_to(snapshot);
 }
 async fn collect_from<R: NativeRead>(
@@ -112,8 +109,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
             partition: captured.context.partition,
             source: TIMESCALE_JOBS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs {
-                metadata: Box::new(captured.metadata),
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::Jobs,
                     observed_from: captured.context.observed_from,
@@ -121,7 +117,10 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
                     records: captured.observations.len() as u32,
                     sources: captured.sources,
                 },
-            }),
+                scope: culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
+                ),
+            },
         };
         if !description.matches_request(request) {
             return Err(CollectionStop::SourceChanged.error());

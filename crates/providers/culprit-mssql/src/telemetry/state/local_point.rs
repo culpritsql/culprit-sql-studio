@@ -41,16 +41,19 @@ pub(super) fn observation(snapshot: StateSnapshotDescription, identity: &Identit
     let native_database = Box::new(owner.native_identity()?);
     let database_writable = owner.activity.writable.ok_or_else(crate::read::invalid_data)?;
     Ok(match snapshot.dataset {
-        SnapshotDataset::DatabasePerformanceCounters => {
-            SourceObservation::DatabasePerformanceCounters { snapshot, native_database, database_writable }
-        }
-        SnapshotDataset::SuspectPages => {
-            SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::SuspectPages {
-                snapshot,
+        SnapshotDataset::DatabasePerformanceCounters => SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, database_writable },
+            ),
+        },
+        SnapshotDataset::SuspectPages => SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesScope {
                 native_database,
                 database_writable,
-            })
-        }
+            }),
+        },
         _ => return Err(crate::read::invalid_data()),
     })
 }

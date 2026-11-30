@@ -162,7 +162,12 @@ fn assert_populated_topology(capture: &capture::Capture) {
     let mut local = 0;
     for record in &observed.records {
         let TelemetryRecord::Replication(point) = record else { panic!("replication fact") };
-        let ReplicationFact::AvailabilityGroup(sample) = &point.fact else { panic!("native AG fact") };
+        let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AvailabilityGroup(sample),
+        )) = &point.fact
+        else {
+            panic!("native AG fact")
+        };
         assert_eq!(sample.group.as_ref().and_then(|group| group.name.as_deref()), Some(group));
         if sample.is_local == Some(true) {
             local += 1;

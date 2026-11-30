@@ -43,8 +43,13 @@ async fn unavailable_task_visibility_keeps_frozen_coordinator_rows_and_empty_sco
         assert!(next_cursor.is_none());
         assert_eq!(records.len(), usize::from(present));
         if present {
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(row), .. }) =
-                &records[0]
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWait(row),
+                    )),
+                ..
+            }) = &records[0]
             else {
                 panic!()
             };
@@ -98,7 +103,11 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
     .unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request));
-    let SourceObservation::FocusedPageWait { snapshot, result } = &description.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+    } = &description.observation
+    else {
         panic!("focused result")
     };
     assert_eq!(snapshot.records, 0);
@@ -138,7 +147,12 @@ async fn focused_page_rows_and_parent_descriptor_have_exact_export_identity() {
     .unwrap();
     assert!(exported.record.is_valid());
     let TelemetryRecord::Operational(row) = exported.record else { panic!() };
-    let OperationalFact::PageWait(page) = row.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(page),
+    )) = row.body
+    else {
+        panic!()
+    };
     assert!(page.target.is_some());
     assert_eq!(page.statement_identity.as_ref(), page.request.statement_identity.as_ref());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -248,7 +262,12 @@ async fn explicit_page_dataset_exports_the_same_waiters_targets_and_redacted_sql
         )
         .unwrap();
         let TelemetryRecord::Operational(operational) = exported.record else { panic!() };
-        let OperationalFact::PageWait(row) = operational.fact else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWait(row),
+        )) = operational.body
+        else {
+            panic!()
+        };
         assert!(row.is_valid());
         assert_eq!(row.resolution, PageWaitResolution::ObservedAtBothBounds);
         assert_eq!(row.request.client.as_ref().unwrap().application.as_deref(), Some("app"));
@@ -303,7 +322,12 @@ async fn scans_and_frozen_collection_export_the_same_exact_index_point_and_quali
     )
     .unwrap();
     let TelemetryRecord::Operational(operational) = exported.record else { panic!() };
-    let OperationalFact::PageWait(point) = operational.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(point),
+    )) = operational.body
+    else {
+        panic!()
+    };
     assert_eq!(*point, scan.observations[0]);
     assert!(matches!(
         point.index_operations,
@@ -337,7 +361,15 @@ async fn original_page_source_retains_only_the_already_read_native_database_role
         let description = source.describe().await.unwrap_or_else(|error| {
             panic!("empty native role {expected:?}, queries {}: {error:?}", source.query_count())
         });
-        let SourceObservation::PageWaitTargets { snapshot, database_writable, .. } = &description.observation else {
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    database_writable,
+                    ..
+                }),
+        } = &description.observation
+        else {
             panic!("native page role header")
         };
         assert_eq!(*database_writable, expected);
@@ -367,7 +399,13 @@ async fn original_mapped_page_body_and_its_native_role_share_the_existing_final_
     let description = source.describe().await.unwrap();
     assert!(matches!(
         description.observation,
-        SourceObservation::PageWaitTargets { database_writable: Some(true), .. }
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                database_writable: Some(true),
+                ..
+            }),
+            ..
+        }
     ));
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -416,7 +454,7 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
     assert_eq!(source.query_count(), 0);
     let description = source.describe().await.unwrap();
     assert!(
-        matches!(&description.observation, SourceObservation::PageWaitTargets { original_activity: Some(original), .. } if original == &activity)
+        matches!(&description.observation, SourceObservation::EngineSnapshot { scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(original), .. }), .. } if original == &activity)
     );
     assert!(description.matches_request(&request));
     assert!(matches!(description.observation.range().unwrap(), TelemetryRange::Focused { .. }));

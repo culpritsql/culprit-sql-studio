@@ -91,7 +91,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
             assert_eq!(row.capture, manifest.capture);
             assert_eq!(row, ExportedRecord::new(description, &manifest.capture, row.record.clone()).unwrap());
             let TelemetryRecord::Operational(observation) = row.record else { panic!("counter point only") };
-            let OperationalFact::StatementCounters(sample) = &observation.fact else {
+            let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {
                 panic!("no SQL or synthetic runtime")
             };
             assert!(bounds.contains(&sample.observed_at));

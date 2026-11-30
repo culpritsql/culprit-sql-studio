@@ -90,11 +90,11 @@ fn point(distribution: RuntimeDistribution, observed_at: &str) -> TelemetryRecor
         distribution,
     };
     assert!(point.is_valid());
-    TelemetryRecord::Operational(OperationalObservation {
-        source: point.distribution.source.clone(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::RuntimeDistribution(Box::new(point)),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        point.distribution.source.clone(),
+        point.key().unwrap(),
+        culprit_core::ObservationBody::RuntimeDistribution(Box::new(point)),
+    ))
 }
 
 fn frame(

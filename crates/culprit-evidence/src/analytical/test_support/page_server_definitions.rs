@@ -15,8 +15,9 @@ pub fn query_store_statement_evidence_cases() -> Vec<QueryStoreStatementCase> {
     super::compilation_definition_evidence_cases()
         .into_iter()
         .map(|case| {
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-                &operational(&case.current.1[0]).fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+            )) = &operational(&case.current.1[0]).body
             else {
                 panic!()
             };
@@ -94,7 +95,7 @@ pub fn query_store_statement_evidence_cases() -> Vec<QueryStoreStatementCase> {
         .collect()
 }
 
-fn operational(record: &TelemetryRecord) -> &OperationalObservation {
+fn operational(record: &TelemetryRecord) -> &culprit_core::Observation {
     let TelemetryRecord::Operational(row) = record else { panic!() };
     row
 }

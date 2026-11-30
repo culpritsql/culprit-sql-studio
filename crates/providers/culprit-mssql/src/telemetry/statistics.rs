@@ -17,16 +17,16 @@ impl SnapshotRecipe for Statistics {
         statistics::select_sql()
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(OperationalObservation { fact:OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(statistics)),.. }) if statistics.properties_available)
+        matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlStatistics(statistics))), .. }) if statistics.properties_available)
     }
     fn decode(&self, row: &Rec, _: &(), _source: &CollectionDescription) -> Result<TelemetryRecord> {
         let statistics = statistics::decode(row)?;
-        Ok(TelemetryRecord::Operational(OperationalObservation {
-            source: Self::SOURCE.name.into(),
-            key: statistics.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(Box::new(
-                statistics,
-            ))),
-        }))
+        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            Self::SOURCE.name,
+            statistics.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlStatistics(Box::new(statistics)),
+            )),
+        )))
     }
 }

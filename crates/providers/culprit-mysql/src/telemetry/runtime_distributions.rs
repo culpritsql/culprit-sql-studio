@@ -155,11 +155,11 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
         let records = points
             .into_iter()
             .map(|point| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: point.distribution.source.clone(),
-                    key: point.key()?,
-                    fact: OperationalFact::RuntimeDistribution(Box::new(point)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    point.distribution.source.clone(),
+                    point.key()?,
+                    culprit_core::ObservationBody::RuntimeDistribution(Box::new(point)),
+                )))
             })
             .collect::<Result<Vec<_>>>()?;
         let description = CollectionDescription {

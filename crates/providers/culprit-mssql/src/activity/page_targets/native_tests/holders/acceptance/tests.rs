@@ -140,7 +140,13 @@ async fn sampled_native_coverage_is_allowed_but_a_failed_or_stopped_source_read_
         },
     ] {
         let mut source = scenario.page_source.clone();
-        let SourceObservation::PageWaitTargets { snapshot, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         snapshot.sources = vec![coverage];
         assert!(require_readable_source(&source).is_err());
     }

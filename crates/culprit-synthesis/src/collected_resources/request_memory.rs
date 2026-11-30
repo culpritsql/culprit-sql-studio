@@ -10,7 +10,7 @@ pub fn request_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryPartic
         .rows()?
         .into_iter()
         .map(|row| {
-            let OperationalFact::ExecutionGrant(grant) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body else { return Err(invalid()) };
             Ok(grant.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;

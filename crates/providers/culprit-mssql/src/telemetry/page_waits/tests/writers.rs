@@ -49,7 +49,15 @@ async fn writer_source_publishes_one_partial_aggregate_and_verifies_the_same_own
     let mut source = PageWaitSource::from_reader(reader(replies), &request).unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request));
-    let SourceObservation::PageWaitWriters { snapshot, focus, database_writable } = &description.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus,
+                database_writable,
+            }),
+    } = &description.observation
+    else {
         panic!("writer header")
     };
     assert_eq!(snapshot.records, 1);
@@ -65,7 +73,7 @@ async fn writer_source_publishes_one_partial_aggregate_and_verifies_the_same_own
     assert!(next_cursor.is_none());
     assert_eq!(source.query_count(), 17);
     assert!(
-        matches!(&records[0],TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::PageWaitWriters(row),..}) if row.candidates[0].relation==PageWriterRelation::TargetObjectWrite)
+        matches!(&records[0],TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWriters(row))), .. }) if row.candidates[0].relation==PageWriterRelation::TargetObjectWrite)
     );
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 18);

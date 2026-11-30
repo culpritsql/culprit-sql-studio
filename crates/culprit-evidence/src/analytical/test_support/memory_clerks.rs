@@ -50,13 +50,13 @@ fn clerk_evidence(case: MemoryClerkCase, target: ClerkTarget) -> (CollectionDesc
         .into_iter()
         .map(|set| {
             TelemetryRecord::Operational(
-                OperationalObservation::from_counters(culprit_core::source_id::MEMORY_CLERKS, set).unwrap(),
+                culprit_core::Observation::from_counters(culprit_core::source_id::MEMORY_CLERKS, set).unwrap(),
             )
         })
         .collect::<Vec<_>>();
     let native_rows = records.len() as u32;
     records.push(TelemetryRecord::Operational(
-        OperationalObservation::from_counters(
+        culprit_core::Observation::from_counters(
             "independent-native-counters",
             NativeCounterSet {
                 identity: NativeIdentity::new("unrelated"),

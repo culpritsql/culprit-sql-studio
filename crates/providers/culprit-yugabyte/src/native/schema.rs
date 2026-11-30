@@ -160,14 +160,14 @@ impl Kind {
                 properties: BTreeMap::from([("object_type".into(), definition.object_type.clone())]),
             };
             let key = definition.key()?;
-            Ok(TelemetryRecord::Operational(OperationalObservation {
-                source: self.source().into(),
+            Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                self.source(),
                 key,
-                fact: OperationalFact::CatalogCounters(Box::new(NativeCatalogCounters {
+                culprit_core::ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters {
                     catalog: definition,
                     counters: measurements,
                 })),
-            }))
+            )))
         } else {
             Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 self.source().into(),

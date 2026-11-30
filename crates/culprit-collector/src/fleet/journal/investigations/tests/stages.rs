@@ -47,7 +47,7 @@ fn paired_intents() -> (DiagnosticInvestigationIntent, DiagnosticInvestigationIn
     };
     let mut owner_record = fixture.record.record;
     let TelemetryRecord::Operational(observation) = &mut owner_record else { panic!() };
-    let OperationalFact::CounterSet(counters) = &mut observation.fact else { panic!() };
+    let culprit_core::ObservationBody::CounterSet(counters) = &mut observation.body else { panic!() };
     counters.scope = MeasurementScope::Server;
     for sample in &mut counters.counters {
         sample.scope = MeasurementScope::Server;

@@ -501,8 +501,8 @@ async fn a_real_pending_diagnostic_follows_exact_native_ancestry_and_missing_arc
                 .records()
                 .iter()
                 .find_map(|row| match &row.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::DiagnosticRevision(revision),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                         ..
                     }) => Some(revision),
                     _ => None,

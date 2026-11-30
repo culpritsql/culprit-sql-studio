@@ -47,7 +47,7 @@ impl<'a> CapturedState<'a> {
         ObservationBounds::new(&self.native.observed_from, &self.native.observed_until).ok_or_else(invalid)
     }
 
-    pub fn rows(&self) -> Result<Vec<&'a OperationalObservation>> {
+    pub fn rows(&self) -> Result<Vec<&'a culprit_core::Observation>> {
         if self.family != EvidenceFamily::OperationalSamples {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
@@ -67,7 +67,7 @@ impl<'a> CapturedState<'a> {
     }
 
     /// A focused aggregate keeps its one native row or its independent read gap, never a selected prefix.
-    pub fn single_row(&self) -> Result<Option<&'a OperationalObservation>> {
+    pub fn single_row(&self) -> Result<Option<&'a culprit_core::Observation>> {
         let rows = self.rows()?;
         match rows.as_slice() {
             [] => Ok(None),
@@ -191,11 +191,11 @@ fn native_state(
         return Err(invalid());
     }
     for record in capture.records() {
-        let source = match (&record.row().record, family) {
+        let source: &str = match (&record.row().record, family) {
             (TelemetryRecord::Operational(observation), EvidenceFamily::OperationalSamples)
                 if observation.is_valid() =>
             {
-                &observation.source
+                observation.source.as_str()
             }
             (TelemetryRecord::ObjectDefinition(definition), EvidenceFamily::ObjectDefinitions)
                 if definition.is_valid() =>
@@ -218,7 +218,7 @@ fn native_state(
             }
             _ => return Err(invalid()),
         };
-        if !native.sources.iter().any(|coverage| &coverage.source == source) {
+        if !native.sources.iter().any(|coverage| coverage.source == source) {
             return Err(invalid());
         }
     }

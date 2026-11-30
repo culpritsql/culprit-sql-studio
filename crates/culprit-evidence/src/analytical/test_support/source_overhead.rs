@@ -50,32 +50,33 @@ pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
         observed_until: "2020-01-01T12:00:01.000000009Z".into(),
         database_writable: Some(true),
     };
-    metrics.native_session_work = Some(Box::new(NativeSessionReadWork::MssqlSession(Box::new(MssqlSessionReadWork {
-        qualification_work: None,
-        settlement: NativeReadSettlement::Quiescent,
-        issue: None,
-        interval: Some(Box::new(MssqlSessionReadInterval {
-            context,
-            session: NativeActivityIdentity { id: "81".into(), generation: "2020-01-01T11:30:00.0030000".into() },
-            reader_generation: "1".into(),
-            initial: MssqlSessionReadPoint {
-                query_ordinal: 3,
-                cpu_ms: Some("10".into()),
-                reads: Some("9007199254740993".into()),
-                logical_reads: Some("100".into()),
-                dirty_marks: Some("2".into()),
-                memory_pages: Some("30".into()),
-            },
-            latest: Some(MssqlSessionReadPoint {
-                query_ordinal: 90,
-                cpu_ms: Some("17".into()),
-                reads: Some("9007199254740996".into()),
-                logical_reads: Some("110".into()),
-                dirty_marks: Some("3".into()),
-                memory_pages: Some("20".into()),
-            }),
-        })),
-    }))));
+    metrics.native_session_work =
+        Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
+            qualification_work: None,
+            settlement: NativeReadSettlement::Quiescent,
+            issue: None,
+            interval: Some(Box::new(MssqlSessionReadInterval {
+                context,
+                session: NativeActivityIdentity { id: "81".into(), generation: "2020-01-01T11:30:00.0030000".into() },
+                reader_generation: "1".into(),
+                initial: MssqlSessionReadPoint {
+                    query_ordinal: 3,
+                    cpu_ms: Some("10".into()),
+                    reads: Some("9007199254740993".into()),
+                    logical_reads: Some("100".into()),
+                    dirty_marks: Some("2".into()),
+                    memory_pages: Some("30".into()),
+                },
+                latest: Some(MssqlSessionReadPoint {
+                    query_ordinal: 90,
+                    cpu_ms: Some("17".into()),
+                    reads: Some("9007199254740996".into()),
+                    logical_reads: Some("110".into()),
+                    dirty_marks: Some("3".into()),
+                    memory_pages: Some("20".into()),
+                }),
+            })),
+        })));
     assert!(metrics.is_valid());
     metrics
 }

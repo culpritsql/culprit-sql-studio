@@ -25,10 +25,10 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
     assert_eq!(plan.root.act_rows, Some(10_000.0));
     let direct = "SELECT r.id FROM @Rows AS r";
     let direct = parse(direct, &native(direct, ROWS, ""), None);
-    let insights = culprit_core::insights::insights(&plan);
+    let insights = culprit_plans::insights::insights(&plan);
     assert_eq!(
         serde_json::to_value(&insights).unwrap(),
-        serde_json::to_value(culprit_core::insights::insights(&direct)).unwrap()
+        serde_json::to_value(culprit_plans::insights::insights(&direct)).unwrap()
     );
     let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert!(concern.fix_sql.is_none());
@@ -39,7 +39,7 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
     let healthy = parse(SQL, &healthy, None);
     assert_eq!(kind(&healthy), Kind::TableValuedParameter);
     assert!(
-        culprit_core::insights::insights(&healthy)
+        culprit_plans::insights::insights(&healthy)
             .iter()
             .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
     );
@@ -64,7 +64,7 @@ fn direct_projection_never_promotes_local_scalar_typed_local_or_unknown_inputs_t
         assert_eq!(kind(&plan), expected, "{declaration}");
         assert_eq!(plan.root.facts().table_alias.as_deref(), Some("r"));
         assert_eq!(plan.root.facts().access_rows.unwrap().actual_total, Some(20_000.0));
-        let insights = culprit_core::insights::insights(&plan);
+        let insights = culprit_plans::insights::insights(&plan);
         assert!(insights.iter().all(|insight| insight.fix_sql.is_none()));
     }
 }

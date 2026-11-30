@@ -95,8 +95,8 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
             assert!(!rows.is_empty(), "{dataset:?}");
         }
         for row in rows {
-            if let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::StatementCounters(sample),
+            if let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::StatementCounters(sample),
                 ..
             }) = row
             {

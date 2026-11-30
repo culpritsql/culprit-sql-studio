@@ -52,11 +52,11 @@ fn derived_page_and_whole_output_limits_reject_before_appending_the_oversized_pa
         let records = revisions
             .into_iter()
             .map(|revision| {
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: DIAGNOSTICS_SOURCE.into(),
-                    key: revision.id.clone(),
-                    fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-                })
+                TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    DIAGNOSTICS_SOURCE,
+                    revision.id.clone(),
+                    culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+                ))
             })
             .collect::<Vec<_>>();
         let sizes = records

@@ -277,8 +277,9 @@ async fn retained_memory_failures_keep_duplicate_native_rows_signed_values_and_u
         assert_eq!(actual.row(), &expected);
         assert_eq!(actual.row_ordinal() as usize, index + 1);
         let TelemetryRecord::Operational(observation) = &actual.row().record else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(row)) =
-            &observation.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlOutOfMemory(row),
+        )) = &observation.body
         else {
             panic!()
         };
@@ -345,8 +346,8 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
             let expected = ExportedRecord::new(&source, result.capture(), native.clone()).unwrap();
             let actual = result.records().iter().find(|record| record.row() == &expected).unwrap();
             let TelemetryRecord::Operational(observation) = &actual.row().record else { panic!() };
-            match &observation.fact {
-                OperationalFact::ExecutionGrant(grant) => {
+            match &observation.body {
+                culprit_core::ObservationBody::ExecutionGrant(grant) => {
                     assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
                     assert_eq!(grant.used_kibibytes.as_deref(), Some("0"));
                     assert!(grant.resource.is_none());
@@ -363,7 +364,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                         assert!(!source.observation.snapshot().unwrap().sources[0].complete_scope);
                     }
                 }
-                OperationalFact::Retention(holder) => {
+                culprit_core::ObservationBody::Retention(holder) => {
                     assert_eq!(holder.scope, culprit_core::MeasurementScope::Server);
                     assert_eq!(holder.unresolved_session_id.as_deref(), Some("99"));
                     assert!(holder.session.is_none() && holder.age_seconds.is_none());
@@ -380,7 +381,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                     assert!(!native_source.complete_scope);
                     assert_eq!(native_source.records, 1);
                 }
-                OperationalFact::RetentionCoverage(coverage) => {
+                culprit_core::ObservationBody::RetentionCoverage(coverage) => {
                     assert!(!coverage.qualified_horizons.contains(&CleanupHorizon::SharedCatalog));
                     if !coverage.qualified_horizons.is_empty() {
                         assert_eq!(coverage.qualified_horizons, vec![CleanupHorizon::Data, CleanupHorizon::Catalog]);
@@ -438,7 +439,7 @@ async fn changed_payload_inventory_pointer_type_or_digest_cannot_hide_behind_a_n
         let mut rows = fixture.rows.clone();
         let mut references: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         match changed {
-            "pointer" => references[0]["pointer"] = json!("/record/data/fact/data/request/client"),
+            "pointer" => references[0]["pointer"] = json!("/record/data/body/data/request/client"),
             "type" => references[0]["preview"] = json!(true),
             _ => references[0]["sha256"] = json!(digest(b"another-payload")),
         }

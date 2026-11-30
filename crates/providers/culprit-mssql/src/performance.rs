@@ -3,8 +3,7 @@ use crate::read::{NativeRead, ReadError, invalid_data, optional_text, signed_int
 use culprit_core::{
     MeasurementScope, ResetMarker, Result,
     telemetry::{
-        CollectionStop, CounterNature, MAX_NATIVE_COUNTERS, NativeCounterSample, OperationalObservation,
-        PerformanceCounterSpec, digest,
+        CollectionStop, CounterNature, MAX_NATIVE_COUNTERS, NativeCounterSample, PerformanceCounterSpec, digest,
     },
 };
 use std::collections::{BTreeSet, HashMap};
@@ -172,10 +171,10 @@ pub(crate) fn sampled_rates(
         })
         .collect()
 }
-pub(crate) fn observations(read: PerformanceRead) -> Result<Vec<OperationalObservation>> {
+pub(crate) fn observations(read: PerformanceRead) -> Result<Vec<culprit_core::Observation>> {
     std::iter::once(read.sample)
         .chain(read.resource_governor)
-        .map(|sample| OperationalObservation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample))
+        .map(|sample| culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample))
         .collect()
 }
 

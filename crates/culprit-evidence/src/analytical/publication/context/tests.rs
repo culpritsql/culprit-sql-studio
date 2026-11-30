@@ -74,7 +74,7 @@ fn focused_source() -> CollectionDescription {
         target: baseline.target,
         source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -86,7 +86,9 @@ fn focused_source() -> CollectionDescription {
                     false,
                 )],
             },
-            result: Box::new(result),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     }
 }
@@ -104,7 +106,14 @@ async fn public_focus_context_keeps_exact_work_identity_without_private_target_o
         serde_json::from_value::<SourceObservation>(public.clone()).is_err(),
         "public projection is a separate declared shape"
     );
-    let SourceObservation::FocusedPageWait { result, .. } = &source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &source.observation
+    else {
+        panic!()
+    };
     assert_eq!(public["data"]["result"]["focus"]["key"], result.focus.key().unwrap());
     assert_eq!(
         public["data"]["result"]["focus"]["parent"],
@@ -168,7 +177,14 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
 #[test]
 fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sql() {
     let mut source = focused_source();
-    let SourceObservation::FocusedPageWait { result, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     let mut intent = test_support::investigation_fixture().intent;
     intent.focus = result.focus.clone().into();
     let RecipeCostScope::Activity(scope) = &mut intent.qualification.measured_mut().unwrap().scope else { panic!() };

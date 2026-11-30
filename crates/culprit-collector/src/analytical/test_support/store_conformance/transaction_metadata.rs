@@ -27,11 +27,11 @@ pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_n
         assert!(capture.is_read_complete(), "canonical EOF and native source partiality stay independent: {case:?}");
         assert!(!serde_json::to_string(&capture).unwrap().contains("transaction-private-canary"));
         if let Some(row) = capture.records().first() {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact:
-                    OperationalFact::Postgres(
-                        culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point),
-                    ),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                    )),
                 ..
             }) = &row.row().record
             else {
@@ -104,11 +104,11 @@ pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independe
                 .unwrap();
             test_support::assert_operational_capture(&capture, &source, &records);
             assert!(capture.is_read_complete());
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact:
-                    OperationalFact::Postgres(
-                        culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point),
-                    ),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                    )),
                 ..
             }) = &capture.records()[0].row().record
             else {
@@ -144,8 +144,8 @@ pub async fn bounded_continuation_history_uses_the_same_canonical_native_body_de
             .unwrap();
         test_support::assert_diagnostic_capture(&capture, &source, &records);
         assert!(capture.is_read_complete(), "{case:?}");
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::DiagnosticRevision(revision),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::DiagnosticRevision(revision),
             ..
         }) = &capture.records()[0].row().record
         else {

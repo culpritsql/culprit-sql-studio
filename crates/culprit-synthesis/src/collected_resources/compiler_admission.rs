@@ -20,7 +20,14 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompiler
         context: Some(NativeReadContext::from_snapshot(capture.source()).map_err(|_| invalid())?),
         observations: rows.into_iter().cloned().collect(),
     };
-    if let SourceObservation::FocusedCompilationAdmission { result, .. } = &capture.source().observation
+    if let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result,
+                ..
+            }),
+        ..
+    } = &capture.source().observation
         && (!result.focus.matches_capture_scope(capture.source())
             || snapshot.observations.iter().any(|row| !result.accepts_observation(row))
             || capture.is_read_complete() && !result.matches_observations(&snapshot.observations))

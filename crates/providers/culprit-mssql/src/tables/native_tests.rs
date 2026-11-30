@@ -211,13 +211,13 @@ async fn stream_tables(
                 );
             }
         }
-        let record = TelemetryRecord::Operational(OperationalObservation {
-            source: crate::sources::TABLES.name.into(),
-            key: table.identity.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(Box::new(
-                table.clone(),
-            ))),
-        });
+        let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            crate::sources::TABLES.name,
+            table.identity.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(Box::new(table.clone())),
+            )),
+        ));
         assert_eq!(serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&record).unwrap()).unwrap(), record);
         retained.push((table.name, table.full_text));
     }

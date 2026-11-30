@@ -74,7 +74,7 @@ fn original_module_and_captured_database_bind_a_tvp_beside_an_exact_named_join_i
     assert_eq!(input.facts.access_rows.unwrap().actual_total, Some(20000.0));
     assert_eq!(input.act_rows, Some(10000.0));
     assert!(input.facts.scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
-    let insights = culprit_core::insights::insights(&plan);
+    let insights = culprit_plans::insights::insights(&plan);
     assert!(insights.iter().any(|insight| insight.rule == "misestimate"));
     assert!(
         insights.iter().all(|insight| !insight.detail.contains(&culprit_core::t!(
@@ -161,7 +161,7 @@ fn healthy_cardinality_and_competing_native_tvf_keep_their_own_evidence() {
         .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-    assert!(!culprit_core::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
     let sql = SQL.replace("dbo.Items i", "dbo.Items(r.id) i");
     let tvf = scan(2, ITEMS)
         .replace("<TableScan>", "<TableValuedFunction>")
@@ -179,7 +179,7 @@ fn a_proven_tvp_does_not_suppress_native_cartesian_evidence_or_establish_full_in
     let plan = parse(sql, &xml, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
     assert!(plan.root.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate));
-    let insights = culprit_core::insights::insights(&plan);
+    let insights = culprit_plans::insights::insights(&plan);
     assert!(insights.iter().any(|insight| insight.rule == "no-join-predicate"));
     let full_input =
         culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
@@ -242,7 +242,7 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
                 plan.kind,
                 if retained { culprit_core::PlanKind::Actual } else { culprit_core::PlanKind::Estimated }
             );
-            let insights = culprit_core::insights::insights(&plan);
+            let insights = culprit_plans::insights::insights(&plan);
             assert!(insights.iter().any(|insight| insight.rule == "no-join-predicate"));
             assert!(insights.iter().all(|insight| !insight.detail.contains(&culprit_core::t!(
                 "insight.relational_input.completed_input_counts",
@@ -345,7 +345,7 @@ fn native_conversion_of_a_bound_tvp_column_uses_its_structured_type_contract() {
     assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20_000.0));
     assert_eq!(plan.facts().conversions[0].expression, expression);
-    let insight = culprit_core::insights::insights(&plan)
+    let insight = culprit_plans::insights::insights(&plan)
         .into_iter()
         .find(|insight| insight.rule == "implicit-conversion")
         .expect("the native input column is converted");
@@ -360,16 +360,16 @@ fn native_missing_or_foreign_input_proof_keeps_generic_conversion_advice() {
     for read in [None, Some(culprit_plans::mssql::test_support::test_read_context("other"))] {
         let plan = parse(SQL, &native_conversion_join(expression), read.as_ref());
         assert_eq!(plan.root.children[0].facts().relational_input.unwrap().qualified_kind(), Kind::Unknown);
-        let insight = culprit_core::insights::insights(&plan)
+        let insight = culprit_plans::insights::insights(&plan)
             .into_iter()
             .find(|insight| insight.rule == "implicit-conversion")
             .unwrap();
-        assert_eq!(insight.fix, culprit_core::insights::mismatch_fix(Some("r.id"), Some("nvarchar(64)")));
+        assert_eq!(insight.fix, culprit_plans::insights::mismatch_fix(Some("r.id"), Some("nvarchar(64)")));
     }
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let healthy = "[r].[id]=CONVERT_IMPLICIT(nvarchar(64),[@needle],0)";
     let plan = parse(SQL, &native_conversion_join(healthy), Some(&read));
-    assert!(!culprit_core::insights::insights(&plan).iter().any(|insight| insight.rule == "implicit-conversion"));
+    assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "implicit-conversion"));
 }
 
 #[test]
@@ -387,14 +387,14 @@ fn native_tvp_conversion_as_format_keeps_only_a_complete_plain_same_input_refere
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             Kind::TableValuedParameter
         );
-        let insight = culprit_core::insights::insights(&plan)
+        let insight = culprit_plans::insights::insights(&plan)
             .into_iter()
             .find(|insight| insight.rule == "implicit-conversion")
             .unwrap();
         let expected = if qualified {
             culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "@Rows.id")
         } else {
-            culprit_core::insights::mismatch_fix(Some("@Rows.id"), Some("nvarchar(64)"))
+            culprit_plans::insights::mismatch_fix(Some("@Rows.id"), Some("nvarchar(64)"))
         };
         assert_eq!(insight.fix, expected, "{suffix}");
     }
@@ -421,9 +421,9 @@ fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             Kind::TableValuedParameter
         );
-        let evidence = culprit_core::insights::conversion_evidence(&plan).unwrap();
+        let evidence = culprit_plans::insights::conversion_evidence(&plan).unwrap();
         assert_eq!(evidence.node().unwrap().id, 2);
-        let advice = culprit_core::insights::MismatchAdvice::from_evidence(&evidence);
+        let advice = culprit_plans::insights::MismatchAdvice::from_evidence(&evidence);
         assert_eq!(
             advice.fix(Some(evidence.column()), Some(evidence.target())),
             culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "r.id")
@@ -446,18 +446,18 @@ fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_t
     let comparison = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[r].[id]";
     for read in [None, Some(culprit_plans::mssql::test_support::test_read_context("other"))] {
         let plan = parse(SQL, &native_counterpart_join(comparison, comparison), read.as_ref());
-        let evidence = culprit_core::insights::conversion_evidence(&plan).unwrap();
+        let evidence = culprit_plans::insights::conversion_evidence(&plan).unwrap();
         assert!(!matches!(
-            culprit_core::insights::MismatchAdvice::from_evidence(&evidence),
-            culprit_core::insights::MismatchAdvice::TableValuedParameterCounterpart { .. }
+            culprit_plans::insights::MismatchAdvice::from_evidence(&evidence),
+            culprit_plans::insights::MismatchAdvice::TableValuedParameterCounterpart { .. }
         ));
     }
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[@needle]";
     let plan = parse(SQL, &native_counterpart_join(scalar, scalar), Some(&read));
-    let evidence = culprit_core::insights::conversion_evidence(&plan).unwrap();
+    let evidence = culprit_plans::insights::conversion_evidence(&plan).unwrap();
     assert_eq!(
-        culprit_core::insights::MismatchAdvice::from_evidence(&evidence).fix(Some("i.id"), Some("nvarchar(64)")),
-        culprit_core::insights::mismatch_fix(Some("i.id"), Some("nvarchar(64)"))
+        culprit_plans::insights::MismatchAdvice::from_evidence(&evidence).fix(Some("i.id"), Some("nvarchar(64)")),
+        culprit_plans::insights::mismatch_fix(Some("i.id"), Some("nvarchar(64)"))
     );
 }

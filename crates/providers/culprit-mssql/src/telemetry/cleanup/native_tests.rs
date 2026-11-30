@@ -286,10 +286,10 @@ fn horizon(captured: &Captured) -> &MssqlCleanupHorizon {
         .records
         .iter()
         .find_map(|row| match &row.record {
-            TelemetryRecord::Operational(row) => match &row.fact {
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) => {
-                    Some(horizon)
-                }
+            TelemetryRecord::Operational(row) => match &row.body {
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+                )) => Some(horizon),
                 _ => None,
             },
             _ => None,
@@ -301,8 +301,8 @@ fn version_kibibytes(captured: &Captured) -> u64 {
         .records
         .iter()
         .find_map(|row| match &row.record {
-            TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE => match &row.fact {
-                OperationalFact::Counter(counter) => counter.value.integer(),
+            TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE => match &row.body {
+                culprit_core::ObservationBody::CounterSample(counter) => counter.value.integer(),
                 _ => None,
             },
             _ => None,
@@ -311,8 +311,12 @@ fn version_kibibytes(captured: &Captured) -> u64 {
 }
 fn source_session(captured: &Captured) -> &NativeActivityIdentity {
     let metrics = captured.manifest.read_metrics.as_ref().expect("original source metrics");
-    let NativeSessionReadWork::MssqlSession(work) =
-        metrics.native_session_work.as_deref().expect("native source-session facts");
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = metrics.native_session_work.as_deref().expect("native source-session facts")
+    else {
+        panic!()
+    };
     assert_eq!(work.settlement, NativeReadSettlement::Quiescent);
     let interval = work.interval.as_ref().expect("native self-observation interval");
     assert_eq!(interval.initial.query_ordinal, 3);
@@ -340,11 +344,12 @@ fn report(captured: &Captured) -> culprit_core::Result<CleanupReport> {
         .filter_map(|row| match &row.record {
             TelemetryRecord::Operational(row)
                 if matches!(
-                    row.fact,
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
-                        | OperationalFact::Mssql(
-                            culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)
-                        )
+                    row.body,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
+                    )) | culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_)
+                    ))
                 ) =>
             {
                 Some(row)

@@ -57,11 +57,11 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
     let maintenance_rows = if case == MaintenanceBlockingCase::ProgressUnavailable {
         vec![]
     } else {
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: "pg_stat_progress_create_index".into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::MaintenanceProgress(Box::new(point)),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "pg_stat_progress_create_index",
+            point.key().unwrap(),
+            culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)),
+        ))]
     };
     let coverage = if case == MaintenanceBlockingCase::ProgressUnavailable {
         StateSourceCoverage::unavailable(

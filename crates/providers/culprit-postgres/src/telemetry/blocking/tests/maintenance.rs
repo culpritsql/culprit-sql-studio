@@ -180,7 +180,7 @@ async fn maintenance(outbox: &mut Outbox, focus: &ActivityRequestFocus) -> Captu
 fn native_progress(captured: &Captured) -> &MaintenanceProgressObservation {
     let [row] = captured.rows.as_slice() else { panic!("one actual native progress record") };
     let TelemetryRecord::Operational(row) = &row.record else { panic!() };
-    let OperationalFact::MaintenanceProgress(point) = &row.fact else { panic!() };
+    let culprit_core::ObservationBody::MaintenanceProgress(point) = &row.body else { panic!() };
     point
 }
 

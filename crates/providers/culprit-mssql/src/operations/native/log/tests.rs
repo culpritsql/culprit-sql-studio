@@ -4,14 +4,14 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::{OperationalFact, StoragePopulation};
+use culprit_core::telemetry::StoragePopulation;
 
 #[tokio::test]
 async fn shared_log_uses_the_original_bounded_projection_with_native_database_two_and_exact_quantities() {
     let mut io = FakeRead::new(vec![Ok(vec![temp_log_layout_row()]), Ok(vec![temp_log_row()])]);
     let rows = read(&mut io, Kind::TempLog, 1).await.unwrap().observations(Kind::TempLog).unwrap();
     let [row] = rows.as_slice() else { panic!("one exact shared log population") };
-    let OperationalFact::Space(space) = &row.fact else { unreachable!() };
+    let culprit_core::ObservationBody::OperationalSpace(space) = &row.body else { unreachable!() };
     assert_eq!(space.population, StoragePopulation::SharedTempdbTransactionLog);
     assert_eq!((space.kind, space.scope), (FileKind::Log, FileScope::Server));
     assert_eq!(space.database, None);

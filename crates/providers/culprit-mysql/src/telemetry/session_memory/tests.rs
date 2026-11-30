@@ -89,7 +89,7 @@ async fn collection_uses_the_same_native_projection_as_scan_then_freezes_rows_wi
     assert_eq!(records.len(), 1);
     let TelemetryRecord::Operational(row) = &records[0] else { panic!("native memory fact") };
     assert_eq!(row.key, expected.key().unwrap());
-    assert_eq!(row.fact, OperationalFact::SessionMemory(Box::new(expected)));
+    assert_eq!(row.body, culprit_core::ObservationBody::SessionMemory(Box::new(expected)));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 14);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

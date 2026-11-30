@@ -77,7 +77,7 @@ async fn explicit_request_memory_pages_export_the_same_typed_participants_and_gu
             )
             .unwrap();
             let TelemetryRecord::Operational(row) = exported.record else { panic!() };
-            let OperationalFact::ExecutionGrant(grant) = row.fact else { panic!() };
+            let culprit_core::ObservationBody::ExecutionGrant(grant) = row.body else { panic!() };
             assert_eq!(grant.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(), Some("app"));
             assert!(grant.is_valid());
             states.push(grant.state);

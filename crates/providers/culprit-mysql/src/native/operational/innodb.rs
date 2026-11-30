@@ -19,7 +19,7 @@ pub(super) fn query(flavor: Flavor, version: &str, limit: usize) -> String {
     )
 }
 
-pub(super) fn observation(row: &Rec, flavor: Flavor) -> Result<OperationalObservation> {
+pub(super) fn observation(row: &Rec, flavor: Flavor) -> Result<culprit_core::Observation> {
     let name = text(row, "name")?;
     let enabled = text(row, "enabled")?;
     let mut properties =
@@ -116,7 +116,7 @@ mod tests {
 
     fn read(row: &Rec, flavor: Flavor) -> NativeCounterSet {
         let observation = observation(row, flavor).unwrap();
-        let OperationalFact::CounterSet(set) = observation.fact else { panic!("counter row") };
+        let culprit_core::ObservationBody::CounterSet(set) = observation.body else { panic!("counter row") };
         *set
     }
 

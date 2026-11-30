@@ -11,7 +11,7 @@ pub fn runtime_distributions(capture: &EvidenceCapture) -> Result<CollectedRunti
         let bounds = input.bounds()?;
         let rows = input.rows()?;
         for row in &rows {
-            let OperationalFact::RuntimeDistribution(point) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::RuntimeDistribution(point) = &row.body else { return Err(invalid()) };
             if point.scope != culprit_core::MeasurementScope::Database || !bounds.contains(&point.observed_at) {
                 return Err(invalid());
             }

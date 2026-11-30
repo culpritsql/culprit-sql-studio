@@ -5,7 +5,11 @@ use culprit_core::collected_resource_analysis::CollectedPageWaitAnalysis;
 
 pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>) -> Result<CollectedPageWaitAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::PageWaitTargets)?;
-    if let SourceObservation::FocusedPageWait { result, .. } = &capture.source().observation
+    if let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &capture.source().observation
         && !result.focus.matches_capture_scope(capture.source())
     {
         return Err(invalid());
@@ -26,12 +30,24 @@ pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>)
         .rows()?
         .into_iter()
         .map(|row| {
-            let OperationalFact::PageWait(observation) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(observation),
+            )) = &row.body
+            else {
+                return Err(invalid());
+            };
             // The authenticated source binds shared authority, original request scope and native bounds together.
             if !observation.fits_source_scope(capture.source()) {
                 return Err(invalid());
             }
-            if let SourceObservation::FocusedPageWait { result, .. } = &capture.source().observation
+            if let SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                        result,
+                        ..
+                    }),
+                ..
+            } = &capture.source().observation
                 && !result.accepts_observation(observation)
             {
                 return Err(invalid());
@@ -41,7 +57,13 @@ pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>)
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome(observations.len())?;
     let participation = frame.as_ref().map(|frame| match &capture.source().observation {
-        SourceObservation::FocusedPageWait { result, .. } => {
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result, ..
+                }),
+            ..
+        } => {
             PageWaitActivityEvidence::Focused { source: capture.source(), original: result.focus.participant(), frame }
         }
         _ => PageWaitActivityEvidence::Tasks { source: capture.source(), frame },

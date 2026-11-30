@@ -175,7 +175,7 @@ impl Family {
             Self::History => MAX_HISTORY_ROWS,
         }
     }
-    fn decode(self, row: &Rec) -> Result<OperationalFact> {
+    fn decode(self, row: &Rec) -> Result<culprit_core::ObservationBody> {
         match self {
             Self::Jobs => decode::job(row),
             Self::Steps => decode::step(row),
@@ -189,7 +189,7 @@ async fn read_family<R: NativeRead>(
     family: Family,
     before: Option<&MssqlAgentContext>,
     remaining: u32,
-) -> Result<(StateSourceCoverage, Vec<OperationalObservation>)> {
+) -> Result<(StateSourceCoverage, Vec<culprit_core::Observation>)> {
     if !metadata.available(family.object()) {
         return Ok((unavailable_source(family.source(), metadata.capability(family.object()).unwrap().access), vec![]));
     }
@@ -218,8 +218,9 @@ async fn read_family<R: NativeRead>(
                 .take(limit as usize)
                 .map(|row| {
                     let fact = family.decode(&row)?;
-                    if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) =
-                        &fact
+                    if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlAgentJob(point),
+                    )) = &fact
                     {
                         let matches_selected_session = point.activity.as_ref().is_none_or(|actual| {
                             session.is_some_and(|expected| expected.session_id == actual.agent_session_id)
@@ -229,18 +230,18 @@ async fn read_family<R: NativeRead>(
                         }
                     }
                     let key = match &fact {
-                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
-                            point.key()
-                        }
-                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(
-                            point,
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlAgentJob(point),
                         )) => point.key(),
-                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(
-                            point,
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlAgentStep(point),
+                        )) => point.key(),
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
                         )) => point.key(),
                         _ => return Err(invalid_data()),
                     }?;
-                    Ok(OperationalObservation { source: family.source().into(), key, fact })
+                    Ok(culprit_core::Observation::sample(family.source(), key, fact))
                 })
                 .collect::<Result<Vec<_>>>()?;
             Ok((limited, values))
@@ -279,7 +280,7 @@ async fn read_context<R: NativeRead>(
     io: &mut R,
     metadata: &MssqlAgentJobsMetadata,
     bound: MssqlAgentContextBound,
-    rows: &mut Vec<OperationalObservation>,
+    rows: &mut Vec<culprit_core::Observation>,
     limit: u32,
 ) -> Result<ContextRead> {
     if !metadata.available(MssqlAgentObject::Sessions) && !metadata.available(MssqlAgentObject::Services) {
@@ -295,13 +296,13 @@ async fn read_context<R: NativeRead>(
         Err(error) if terminal(&error) => return Err(error),
         Err(error) => return Ok(ContextRead::Failed(error.code)),
     };
-    rows.push(OperationalObservation {
-        source: MSSQL_AGENT_CONTEXT_SOURCE.into(),
-        key: point.key()?,
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(Box::new(
-            point.clone(),
-        ))),
-    });
+    rows.push(culprit_core::Observation::sample(
+        MSSQL_AGENT_CONTEXT_SOURCE,
+        point.key()?,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentContext(Box::new(point.clone())),
+        )),
+    ));
     Ok(ContextRead::Observed(Box::new(point)))
 }
 fn context_coverage(

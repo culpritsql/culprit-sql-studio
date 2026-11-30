@@ -36,7 +36,7 @@ async fn scan_and_operational_stream_reuse_the_same_exact_points_only_after_conf
     assert_eq!(io.calls.len(), 5);
     assert_eq!(io.closed, 1);
     assert_eq!(snapshot.spaces().count(), 3);
-    let read = snapshot.storage_read().unwrap();
+    let read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.observations.len(), 4);
     assert!(read.context.native().is_none());
@@ -54,7 +54,7 @@ async fn uncertain_shutdown_discards_staged_positives_and_preserves_explicit_una
     let history = culprit_core::facts::mssql::suspect_pages(&snapshot).unwrap();
     assert!(history.observation.is_none());
     assert!(!history.read_complete);
-    let read = snapshot.storage_read().unwrap();
+    let read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
     assert!(read.observations.is_empty());
     assert!(!read.read_complete);
     assert!(read.sources.iter().all(|source| source.state == SourceState::Unavailable
@@ -69,7 +69,11 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     assert_eq!(io.calls.len(), 1);
     assert_eq!(io.closed, 1);
     assert!(
-        snapshot.storage_read().unwrap().sources.iter().all(|source| source.stopped == Some(CollectionStop::TimedOut))
+        culprit_core::facts::mssql::storage_read(&snapshot)
+            .unwrap()
+            .sources
+            .iter()
+            .all(|source| source.stopped == Some(CollectionStop::TimedOut))
     );
     let mut responses = replies();
     responses[1] = Err(crate::read::ReadError::Source(culprit_core::Error::new(
@@ -81,7 +85,7 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     collect_with(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.calls.len(), 5);
     assert_eq!(io.closed, 1);
-    let read = snapshot.storage_read().unwrap();
+    let read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
     assert_eq!(read.observations.len(), 2);
     assert_eq!(
         read.sources.iter().find(|source| source.source == culprit_core::source_id::FILE_CAPACITY).unwrap().state,

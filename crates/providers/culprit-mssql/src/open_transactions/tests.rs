@@ -169,8 +169,11 @@ async fn scan_retains_confirmed_and_unattributed_native_transactions_separately_
     let end = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until).unwrap();
     assert!(before <= start && start <= end && end <= after);
     let [
-        OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
+        culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+                )),
             ..
         },
     ] = snapshot.observations.as_slice()

@@ -1,6 +1,6 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::*;
-use culprit_core::insights::{RetainedParameterMechanism, retained_parameter_mechanism};
+use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism};
 
 pub fn append(
     originals: &[&dyn OriginalProjection],
@@ -20,7 +20,12 @@ pub fn append(
     let TelemetryRecord::ObjectDefinition(definition) = &original.records()[position].row().record else {
         return Err(invalid());
     };
-    let ObjectDefinitionFact::MssqlRetainedPlan(native) = &definition.fact else { return Err(invalid()) };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+    )) = &definition.fact
+    else {
+        return Err(invalid());
+    };
     if native.relational_input_proof.as_ref() != input_proof.as_deref() {
         return Err(invalid());
     }

@@ -123,20 +123,22 @@ impl<R: NativeRead> culprit_read::ObservationReader for PopulationReader<R> {
             partition: context.partition,
             source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Mssql(
-                culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
-                    metadata,
-                    target: Box::new(self.target.clone()),
-                    database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                    snapshot: StateSnapshotDescription {
-                        dataset: SnapshotDataset::FullTextPopulations,
-                        observed_from: context.observed_from,
-                        observed_until: context.observed_until,
-                        records: records.len() as u32,
-                        sources: vec![coverage],
-                    },
+            observation: SourceObservation::EngineSnapshot {
+                snapshot: StateSnapshotDescription {
+                    dataset: SnapshotDataset::FullTextPopulations,
+                    observed_from: context.observed_from,
+                    observed_until: context.observed_until,
+                    records: records.len() as u32,
+                    sources: vec![coverage],
                 },
-            ),
+                scope: culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                        metadata,
+                        target: Box::new(self.target.clone()),
+                        database_writable: context.database_writable.ok_or_else(invalid_data)?,
+                    },
+                ),
+            },
         };
         json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),

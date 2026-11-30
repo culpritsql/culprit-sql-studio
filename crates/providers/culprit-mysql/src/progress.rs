@@ -116,11 +116,11 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             .observations
             .into_iter()
             .map(|row| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: SOURCE.into(),
-                    key: row.key()?,
-                    fact: OperationalFact::CurrentRequestWork(Box::new(row)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    SOURCE,
+                    row.key()?,
+                    culprit_core::ObservationBody::CurrentRequestWork(Box::new(row)),
+                )))
             })
             .collect::<Result<Vec<_>>>()?;
         self.generation = self.io.connection_generation();

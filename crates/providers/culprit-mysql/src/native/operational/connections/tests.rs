@@ -56,7 +56,7 @@ async fn measured_zero_and_missing_optional_variables_remain_distinct_server_cou
     let mut reader = Read::with(vec![Ok(vec![row("Aborted_clients", Value::UInt(0))])]);
     let points = read(&mut reader).await.unwrap();
     assert_eq!(points.len(), 1);
-    let OperationalFact::CounterSet(set) = &points[0].fact else { panic!() };
+    let culprit_core::ObservationBody::CounterSet(set) = &points[0].body else { panic!() };
     assert_eq!(set.scope, MeasurementScope::Server);
     assert_eq!(set.counters[0].value.integer(), Some(0));
     assert_eq!(set.counters[0].reset, ResetMarker::Unknown);

@@ -121,8 +121,8 @@ async fn missing_output_counter_or_grant_holder_remains_an_original_counted_gap_
             let surviving = &capture.records()[0];
             assert_eq!(surviving.row_ordinal(), 2);
             assert_eq!(surviving.row(), &ExportedRecord::new(&source, capture.capture(), records[1].clone()).unwrap());
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(waiter),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(waiter),
                 ..
             }) = &surviving.row().record
             else {

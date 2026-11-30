@@ -93,7 +93,9 @@ impl SnapshotRecipe for RetainedPlans {
         }
         let record = ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
-            ObjectDefinitionFact::MssqlRetainedPlan(Box::new(definition)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
+            )),
         )
         .inspect_err(|_error| {
             #[cfg(test)]
@@ -102,7 +104,7 @@ impl SnapshotRecipe for RetainedPlans {
         Ok(TelemetryRecord::ObjectDefinition(record))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::MssqlRetainedPlan(definition),..}) if definition.context.identity.has_plan_handle() && !matches!(definition.batch_plan.payload,DefinitionPayload::Unavailable{reason:PayloadUnavailable::NotCollected}))
+        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition))),..}) if definition.context.identity.has_plan_handle() && !matches!(definition.batch_plan.payload,DefinitionPayload::Unavailable{reason:PayloadUnavailable::NotCollected}))
     }
     fn observe_batch(&self, rows: &[Rec], layout: &mut Self::Layout) -> Result<()> {
         layout.bindings.observe(rows)

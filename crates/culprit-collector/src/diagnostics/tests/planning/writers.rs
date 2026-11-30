@@ -35,7 +35,12 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
     let mut source = fixture.page_source;
     let mut records = fixture.page_rows;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::PageWait(page) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(page),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     page.request = focus.participant.original.clone();
     page.resource = focus.resource.clone();
     if kind == "outside" {
@@ -57,19 +62,28 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
     // question bounds, so re-observe those header fields together rather than mixing the two descriptions.
     snapshot.observed_from = page.observed_from.clone();
     snapshot.observed_until = page.observed_until.clone();
-    source.observation = SourceObservation::FocusedPageWait {
+    source.observation = SourceObservation::EngineSnapshot {
         snapshot,
-        result: Box::new(ActivityWaitFocusResult {
-            focus: *focus,
-            observed_from: page.observed_from.clone(),
-            observed_until: page.observed_until.clone(),
-            source: FocusSourceState::Matched,
-            request: PageWaitRequestState::SameStatement,
-            wait: PageWaitRelation::OriginalObserved,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            result: Box::new(ActivityWaitFocusResult {
+                focus: *focus,
+                observed_from: page.observed_from.clone(),
+                observed_until: page.observed_until.clone(),
+                source: FocusSourceState::Matched,
+                request: PageWaitRequestState::SameStatement,
+                wait: PageWaitRelation::OriginalObserved,
+            }),
         }),
     };
     row.key = page.key().unwrap();
-    let SourceObservation::FocusedPageWait { result, .. } = &source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &source.observation
+    else {
+        panic!()
+    };
     assert!(
         source.matches_request(&CollectionRequest {
             subject: CollectionSubject::Database,

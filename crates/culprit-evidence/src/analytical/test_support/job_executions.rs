@@ -80,13 +80,19 @@ pub fn job_execution_evidence(case: JobExecutionCase) -> (CollectionDescription,
         refresh_key(record);
     }
     let snapshot = match &mut source.observation {
-        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs {
-            snapshot, ..
-        })
-        | SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs { snapshot, .. })
-        | SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::MysqlEvents { snapshot, .. }) => {
-            snapshot
+        SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { .. }),
         }
+        | SourceObservation::EngineSnapshot {
+            snapshot,
+            scope:
+                culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope { .. }),
+        }
+        | SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { .. }),
+        } => snapshot,
         _ => unreachable!(),
     };
     snapshot.records = records.len() as u32;
@@ -103,14 +109,15 @@ pub fn job_execution_evidence(case: JobExecutionCase) -> (CollectionDescription,
             row.clone()
         })
         .collect();
-    assert!(JobsSnapshot::from_source(&source, rows, true).unwrap().is_valid());
+    assert!(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap().is_valid_jobs_read());
     (source, records)
 }
 fn mark_agent_activity_stopped(records: &mut [TelemetryRecord]) {
     for record in records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) =
-            &mut row.fact
+        if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentJob(point),
+        )) = &mut row.body
             && let Some(activity) = &mut point.activity
         {
             activity.stopped_without_offset = Some("2026-11-15T14:00:00.000".into());
@@ -123,8 +130,10 @@ fn add_summary_and_retry(records: &mut Vec<TelemetryRecord>) {
         .find(|row| {
             matches!(
                 row,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(_)),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlAgentHistory(_)
+                    )),
                     ..
                 })
             )
@@ -133,7 +142,9 @@ fn add_summary_and_retry(records: &mut Vec<TelemetryRecord>) {
         .clone();
     let mut summary = original.clone();
     let TelemetryRecord::Operational(row) = &mut summary else { unreachable!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) = &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -142,7 +153,9 @@ fn add_summary_and_retry(records: &mut Vec<TelemetryRecord>) {
     point.stored_step_name = None;
     let mut retry = original;
     let TelemetryRecord::Operational(row) = &mut retry else { unreachable!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) = &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -157,9 +170,9 @@ fn duplicate_run(records: &mut Vec<TelemetryRecord>) {
         .find(|row| {
             matches!(
                 row,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(
-                        _
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::TimescaleJobRun(_)
                     )),
                     ..
                 })
@@ -168,8 +181,9 @@ fn duplicate_run(records: &mut Vec<TelemetryRecord>) {
         .unwrap()
         .clone();
     let TelemetryRecord::Operational(row) = &mut duplicate else { unreachable!() };
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -179,27 +193,35 @@ fn duplicate_run(records: &mut Vec<TelemetryRecord>) {
 fn mutate_records(case: JobExecutionCase, records: &mut [TelemetryRecord]) {
     for record in records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        match (&mut row.fact, case) {
+        match (&mut row.body, case) {
             (
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentJob(point),
+                )),
                 JobExecutionCase::AgentEditedDefinition,
             ) => {
                 point.name = "Changed current job".into();
                 point.version_number = "77".into();
             }
             (
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(point)),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentStep(point),
+                )),
                 JobExecutionCase::AgentEditedDefinition,
             ) => point.name = "Changed current step".into(),
             (
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+                )),
                 JobExecutionCase::AgentDst,
             ) => {
                 point.run_date = "20261025".into();
                 point.run_time = "33000".into();
             }
             (
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+                )),
                 JobExecutionCase::AgentZeroDate,
             ) => {
                 point.run_date = "0".into();
@@ -207,11 +229,15 @@ fn mutate_records(case: JobExecutionCase, records: &mut [TelemetryRecord]) {
                 point.run_duration = "0".into();
             }
             (
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+                )),
                 JobExecutionCase::AgentUnknownStatus,
             ) => point.run_status = 42,
             (
-                OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+                )),
                 JobExecutionCase::TimescaleSucceeded,
             ) => point.succeeded = Some(true),
             _ => {}
@@ -220,23 +246,31 @@ fn mutate_records(case: JobExecutionCase, records: &mut [TelemetryRecord]) {
 }
 fn refresh_key(record: &mut TelemetryRecord) {
     let TelemetryRecord::Operational(row) = record else { unreachable!() };
-    row.key = match &row.fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => point.key(),
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(point)) => point.key(),
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) => point.key(),
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => point.key(),
-        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) => {
-            point.key()
-        }
-        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point)) => {
-            point.key()
-        }
-        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-            point,
+    row.key = match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentJob(point),
         )) => point.key(),
-        OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(point)) => {
-            point.key()
-        }
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentStep(point),
+        )) => point.key(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+        )) => point.key(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentContext(point),
+        )) => point.key(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+        )) => point.key(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobState(point),
+        )) => point.key(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        )) => point.key(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlScheduledEvent(point),
+        )) => point.key(),
         _ => unreachable!(),
     }
     .unwrap();

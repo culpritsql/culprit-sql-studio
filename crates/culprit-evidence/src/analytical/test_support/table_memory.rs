@@ -69,13 +69,13 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
             allocated_indexes_kibibytes: quantity("0"),
             used_indexes_kibibytes: quantity("4"),
         };
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: MSSQL_TABLE_MEMORY_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(Box::new(
-                point,
-            ))),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            MSSQL_TABLE_MEMORY_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTableMemory(Box::new(point)),
+            )),
+        ))]
     } else {
         vec![]
     };
@@ -112,10 +112,7 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
         },
         source: MSSQL_TABLE_MEMORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-            target: Box::new(target),
-            metadata: Box::new(metadata),
-            database_writable: case != TableMemoryCase::ReadOnly,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::TableMemory,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -123,7 +120,12 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                target: Box::new(target),
+                metadata: Box::new(metadata),
+                database_writable: case != TableMemoryCase::ReadOnly,
+            }),
+        },
     };
     assert!(source.partition_is_consistent());
     for record in &records {

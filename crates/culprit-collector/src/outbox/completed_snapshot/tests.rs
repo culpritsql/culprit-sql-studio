@@ -65,8 +65,9 @@ impl Fixture {
             .map(|index| {
                 let mut record = first[0].clone();
                 let TelemetryRecord::Operational(row) = &mut record else { panic!() };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)) =
-                    &mut row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
+                )) = &mut row.body
                 else {
                     panic!()
                 };

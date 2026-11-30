@@ -217,8 +217,8 @@ impl Runtime {
             .await
             .into_iter()
             .filter_map(|row| match row.record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::DiagnosticRevision(revision),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                     ..
                 }) => Some(*revision),
                 TelemetryRecord::DiagnosticCheckpoint(_) => None,
@@ -271,7 +271,11 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let result = runtime.execute(&job).await;
     assert_eq!(runtime.native_calls(), [2; 5], "both real capture owners must close their source");
     assert_eq!(result.event.status, CollectionStatus::Complete);
-    let SourceObservation::FocusedPageWait { snapshot, result: focused } = &result.source.as_ref().unwrap().observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: focused }),
+    } = &result.source.as_ref().unwrap().observation
     else {
         panic!()
     };
@@ -352,7 +356,13 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     assert_eq!(replayed, vec![original.1]);
     let restored =
         reopened.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
-    assert!(matches!(restored.source.observation, SourceObservation::FocusedPageWait { .. }));
+    assert!(matches!(
+        restored.source.observation,
+        SourceObservation::EngineSnapshot {
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+            ..
+        }
+    ));
     assert_eq!(
         reopened.verify(&capture.capture.observation_id).await.unwrap().investigation_intent().unwrap(),
         Some(intent.clone())

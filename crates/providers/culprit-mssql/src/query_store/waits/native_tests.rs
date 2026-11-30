@@ -43,7 +43,7 @@ async fn qualify_runtime_plan(client: &mut crate::conn::MsClient, window: &super
                     std::fs::write(path, xml).unwrap();
                 }
                 plans += 1;
-                culprit_core::xml::read(xml, |document| {
+                culprit_plans::xml::read(xml, |document| {
                     let document = document.unwrap();
                     let mut cpu_ms = None;
                     let mut granted_kib = None;

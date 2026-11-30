@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 fn non_index_cases() -> impl Iterator<Item = (CollectionDescription, Vec<TelemetryRecord>)> {
     test_support::maintenance_progress_evidence_cases().into_iter().filter(|(_, rows)| {
         rows.iter().any(|row| matches!(row,
-            TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::MaintenanceProgress(point), .. })
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::MaintenanceProgress(point), .. })
                 if matches!(point.work,
                     MaintenanceProgressWork::PostgreSqlVacuum { .. }
                     | MaintenanceProgressWork::PostgreSqlAnalyze { .. }
@@ -19,8 +19,8 @@ pub async fn non_index_command_work_counter_and_original_request_tampering_fail_
 >() {
     let mut seen = BTreeSet::new();
     for (source, records) in non_index_cases() {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MaintenanceProgress(point),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::MaintenanceProgress(point),
             ..
         }) = &records[0]
         else {

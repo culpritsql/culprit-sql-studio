@@ -149,10 +149,22 @@ impl Harness {
             SourceObservation::FocusedBlocking { result, .. } => {
                 CollectionSelection::FocusedBlocking { focus: Box::new(result.focus.clone()) }
             }
-            SourceObservation::FocusedPageWait { result, .. } => {
-                CollectionSelection::FocusedPageWait { focus: Box::new(result.focus.clone()) }
-            }
-            SourceObservation::PageWaitTargets { original_activity: Some(activity), .. } => {
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                        result,
+                        ..
+                    }),
+                ..
+            } => CollectionSelection::FocusedPageWait { focus: Box::new(result.focus.clone()) },
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                        original_activity: Some(activity),
+                        ..
+                    }),
+                ..
+            } => {
                 let original = self
                     .outbox
                     .diagnostic_input(&activity.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
@@ -165,12 +177,19 @@ impl Harness {
                     original_context: Box::new(frame.context()),
                 }
             }
-            SourceObservation::PageWaitTargets { .. } => {
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets }
-            }
-            SourceObservation::PageTaskHolders { focus, .. } => {
-                CollectionSelection::PageTaskHolders { focus: focus.clone() }
-            }
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+                ..
+            } => CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                        focus,
+                        ..
+                    }),
+                ..
+            } => CollectionSelection::PageTaskHolders { focus: focus.clone() },
             observation if observation.snapshot().is_some() => {
                 CollectionSelection::Snapshot { dataset: observation.snapshot().unwrap().dataset }
             }
@@ -272,8 +291,8 @@ impl Harness {
         let rows = replay(&self.path, &capture, &directory).await;
         rows.into_iter()
             .filter_map(|row| match row.record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::DiagnosticRevision(revision),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                     ..
                 }) => Some(*revision),
                 TelemetryRecord::DiagnosticCheckpoint(_) => None,
@@ -325,7 +344,7 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
             target: focus.participant().target.clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedPageWait {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: clock(second),
@@ -333,13 +352,15 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source, 0, false)],
                 },
-                result: Box::new(ActivityWaitFocusResult {
-                    focus,
-                    observed_from: clock(second),
-                    observed_until: clock(second + 1),
-                    source: FocusSourceState::Matched,
-                    request: PageWaitRequestState::Missing,
-                    wait: PageWaitRelation::Unqualified,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result: Box::new(ActivityWaitFocusResult {
+                        focus,
+                        observed_from: clock(second),
+                        observed_until: clock(second + 1),
+                        source: FocusSourceState::Matched,
+                        request: PageWaitRequestState::Missing,
+                        wait: PageWaitRelation::Unqualified,
+                    }),
                 }),
             },
         },

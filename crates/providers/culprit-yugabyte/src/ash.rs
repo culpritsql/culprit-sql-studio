@@ -60,7 +60,7 @@ pub(crate) async fn read_from(
 
 pub(crate) struct AshReading {
     pub history: ActivityHistory,
-    pub storage_waits: Vec<culprit_core::telemetry::OperationalObservation>,
+    pub storage_waits: Vec<culprit_core::Observation>,
 }
 
 pub(crate) async fn read_local_requests(

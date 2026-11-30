@@ -55,7 +55,7 @@ enum Point {
     ChangeFeed(change_feed::Point),
 }
 impl Point {
-    fn bind(self, context: &NativeReadContext, position: u32) -> Result<OperationalObservation> {
+    fn bind(self, context: &NativeReadContext, position: u32) -> Result<culprit_core::Observation> {
         match self {
             Self::Cdc(point) => point.bind(context, position),
             Self::ChangeFeed(point) => point.bind(context, position),

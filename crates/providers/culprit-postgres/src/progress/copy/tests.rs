@@ -209,7 +209,7 @@ async fn stricter_limits_and_close_ownership_are_preserved_through_the_existing_
     };
     assert_eq!(records.len(), 1);
     let TelemetryRecord::Operational(point) = &records[0] else { panic!() };
-    let OperationalFact::CurrentRequestWork(point) = &point.fact else { panic!() };
+    let culprit_core::ObservationBody::CurrentRequestWork(point) = &point.body else { panic!() };
     assert!(point.fits_source_scope(&descriptor));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

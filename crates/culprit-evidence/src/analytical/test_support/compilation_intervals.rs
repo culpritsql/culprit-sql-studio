@@ -15,8 +15,11 @@ fn point(from: &str, until: &str, count: &str, last: &str) -> (CollectionDescrip
     let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!("compilation snapshot") };
     snapshot.observed_from = from.into();
     snapshot.observed_until = until.into();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+            )),
         ..
     }) = &mut rows[0]
     else {

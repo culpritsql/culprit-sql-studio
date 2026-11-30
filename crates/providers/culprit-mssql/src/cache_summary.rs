@@ -34,7 +34,7 @@ impl Summary {
             single_use_bytes: self.adhoc_lookup_one_bytes as f64,
         }
     }
-    pub fn observations(&self) -> Vec<OperationalObservation> {
+    pub fn observations(&self) -> Vec<culprit_core::Observation> {
         [
             ("plan-cache-total-entries", "total_plans", self.total_plans, CounterUnit::Count),
             ("plan-cache-total-bytes", "total_bytes", self.total_bytes, CounterUnit::Bytes),
@@ -64,17 +64,19 @@ impl Summary {
             ),
         ]
         .into_iter()
-        .map(|(key, name, value, unit)| OperationalObservation {
-            source: crate::sources::PLAN_CACHE_USE.name.into(),
-            key: key.into(),
-            fact: OperationalFact::Counter(NativeCounterSample::gauge(
+        .map(|(key, name, value, unit)| {
+            culprit_core::Observation::sample(
+                crate::sources::PLAN_CACHE_USE.name,
                 key,
-                value,
-                unit,
-                MeasurementScope::Database,
-                "sys.dm_exec_cached_plans",
-                name,
-            )),
+                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
+                    key,
+                    value,
+                    unit,
+                    MeasurementScope::Database,
+                    "sys.dm_exec_cached_plans",
+                    name,
+                )),
+            )
         })
         .collect()
     }

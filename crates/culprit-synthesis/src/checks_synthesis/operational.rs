@@ -47,31 +47,40 @@ fn references(
     for (position, row) in original.records().iter().enumerate() {
         let matches = match (&row.row().record, finding.check.as_str()) {
             (TelemetryRecord::Operational(obs), "storage-capacity" | "log-reuse-blocked") => {
-                matches!(obs.fact, OperationalFact::Space(_))
+                matches!(obs.body, culprit_core::ObservationBody::OperationalSpace(_))
             }
             (TelemetryRecord::Operational(obs), "query-family") => obs.source == source_id::PLAN_CACHE_USE,
             (TelemetryRecord::Operational(obs), "held-cleanup") => {
                 matches!(
-                    obs.fact,
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
+                    obs.body,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
+                    ))
                 )
             }
             (TelemetryRecord::Operational(obs), "integrity-check-overdue") => {
-                matches!(obs.fact, OperationalFact::DatabaseProperties(_))
+                matches!(
+                    obs.body,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::DatabaseProperties(_)
+                    ))
+                )
             }
             (TelemetryRecord::Operational(obs), "backup-retention-short") => {
                 matches!(
-                    obs.fact,
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(_))
+                    obs.body,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlBackupHistory(_)
+                    ))
                 )
             }
             (TelemetryRecord::Operational(obs), "sequence-capacity") => {
                 obs.source == source_id::SEQUENCE_CAPACITY
-                    || matches!(&obs.fact, OperationalFact::CatalogCounters(c)
+                    || matches!(&obs.body, culprit_core::ObservationBody::CatalogCounters(c)
                         if matches!(c.catalog.object_type.as_str(), "sequence" | "auto-increment"))
             }
             (TelemetryRecord::Operational(obs), "operational-errors") => {
-                matches!(obs.fact, OperationalFact::Counter(_))
+                matches!(obs.body, culprit_core::ObservationBody::CounterSample(_))
             }
             (TelemetryRecord::WaitCounter(obs), "sync-stats-refresh") => {
                 obs.wait_type == "WAIT_ON_SYNC_STATISTICS_REFRESH"

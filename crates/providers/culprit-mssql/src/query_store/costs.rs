@@ -92,15 +92,15 @@ impl Compilation {
             reset: culprit_core::ResetMarker::Unknown,
         }
     }
-    pub fn record(&self) -> Result<culprit_core::telemetry::OperationalObservation> {
+    pub fn record(&self) -> Result<culprit_core::Observation> {
         let observed = self.observation();
-        Ok(culprit_core::telemetry::OperationalObservation {
-            source: crate::sources::QUERY_COMPILATION.name.into(),
-            key: observed.key()?,
-            fact: culprit_core::telemetry::OperationalFact::Mssql(
-                culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(observed)),
-            ),
-        })
+        Ok(culprit_core::Observation::sample(
+            crate::sources::QUERY_COMPILATION.name,
+            observed.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(Box::new(observed)),
+            )),
+        ))
     }
     pub fn within_window(&self, minutes: u32) -> bool {
         self.count > 0 && self.seconds_since_first >= 0 && self.seconds_since_first <= i64::from(minutes) * 60

@@ -202,13 +202,13 @@ pub(crate) async fn capture<R: QueryRead>(
     let observations = events
         .into_iter()
         .map(|event| {
-            Ok(OperationalObservation {
-                source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-                key: event.key()?,
-                fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(
-                    Box::new(event),
+            Ok(culprit_core::Observation::sample(
+                MYSQL_SCHEDULED_EVENTS_SOURCE,
+                event.key()?,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::MysqlScheduledEvent(Box::new(event)),
                 )),
-            })
+            ))
         })
         .collect::<Result<Vec<_>>>()?;
     let snapshot = MysqlEventsSnapshot { context, metadata, sources: vec![coverage], observations };

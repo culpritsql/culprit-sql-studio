@@ -93,8 +93,11 @@ pub(super) fn holder(
         return Ok(None);
     }
     let Some(request) = &entry.request else { return Err(invalid()) };
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::PageTaskHolders(observation),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageTaskHolders(observation),
+            )),
         ..
     }) = &original.records().get(position).ok_or_else(invalid)?.row().record
     else {

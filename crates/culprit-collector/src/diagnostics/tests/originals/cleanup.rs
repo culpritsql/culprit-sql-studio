@@ -45,21 +45,21 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
         native_sources: NATIVE.map(str::to_owned).to_vec(),
         qualified_horizons: if primary { vec![CleanupHorizon::Data, CleanupHorizon::Catalog] } else { vec![] },
     };
-    let mut rows = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: RetentionCoverage::SOURCE.into(),
-        key: coverage.key().unwrap(),
-        fact: OperationalFact::RetentionCoverage(coverage),
-    })];
+    let mut rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        RetentionCoverage::SOURCE,
+        coverage.key().unwrap(),
+        culprit_core::ObservationBody::RetentionCoverage(coverage),
+    ))];
     let mut sources = vec![StateSourceCoverage::collected(RetentionCoverage::SOURCE.into(), 1)];
     sources.extend(NATIVE.map(|name| {
         StateSourceCoverage::collected(name.into(), holders.iter().filter(|h| h.source == name).count() as u32)
     }));
     rows.extend(holders.into_iter().map(|h| {
-        TelemetryRecord::Operational(OperationalObservation {
-            source: h.source.clone(),
-            key: h.key().unwrap(),
-            fact: OperationalFact::Retention(Box::new(h)),
-        })
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            h.source.clone(),
+            h.key().unwrap(),
+            culprit_core::ObservationBody::Retention(Box::new(h)),
+        ))
     }));
     (
         CollectionDescription {

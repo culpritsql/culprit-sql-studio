@@ -380,7 +380,7 @@ impl<'a> Assembly<'a> {
         let TelemetryRecord::Operational(observation) = &row.row().record else {
             return Err(invalid());
         };
-        let OperationalFact::DiagnosticRevision(revision) = &observation.fact else {
+        let culprit_core::ObservationBody::DiagnosticRevision(revision) = &observation.body else {
             return Err(invalid());
         };
         let source = selected.source(&original)?.ok_or_else(invalid)?;

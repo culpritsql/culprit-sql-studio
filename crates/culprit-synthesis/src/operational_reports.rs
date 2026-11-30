@@ -63,8 +63,8 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
             let coverage = required_source(read, CONFIGURED_LOG_RATES_SOURCE)?;
             let point = match rows_for(read, coverage).as_slice() {
                 [] => None,
-                [row] => match &row.fact {
-                    OperationalFact::ConfiguredLogRateLimits(point) => Some(point.as_ref().clone()),
+                [row] => match &row.body {
+                    culprit_core::ObservationBody::ConfiguredLogRateLimits(point) => Some(point.as_ref().clone()),
                     _ => return Err(invalid()),
                 },
                 _ => return Err(invalid()),
@@ -83,7 +83,11 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
             )?)))
         }
         LocalCaptureAnalysisKind::Jobs => {
-            let native = JobsSnapshot::from_source(source, read.observations.clone(), read.read_complete)?;
+            let native = culprit_core::facts::EngineFact::jobs_from_source(
+                source,
+                read.observations.clone(),
+                read.read_complete,
+            )?;
             Ok(LocalSnapshotReport::Jobs(Box::new(culprit_checks::jobs::explain(&native)?)))
         }
         LocalCaptureAnalysisKind::Galera => {
@@ -156,10 +160,10 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
 fn required_source<'a>(read: &'a CapturedOperationalRead, name: &str) -> Result<&'a StateSourceCoverage> {
     read.source_coverage(name).ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
 }
-fn rows_for<'a>(read: &'a CapturedOperationalRead, source: &StateSourceCoverage) -> Vec<&'a OperationalObservation> {
+fn rows_for<'a>(read: &'a CapturedOperationalRead, source: &StateSourceCoverage) -> Vec<&'a culprit_core::Observation> {
     read.observations.iter().filter(|row| row.source == source.source).collect()
 }
-fn single_source(read: &CapturedOperationalRead) -> Result<(&StateSourceCoverage, Vec<&OperationalObservation>)> {
+fn single_source(read: &CapturedOperationalRead) -> Result<(&StateSourceCoverage, Vec<&culprit_core::Observation>)> {
     let header = read.description.observation.snapshot().ok_or_else(invalid)?;
     let [coverage] = header.sources.as_slice() else { return Err(invalid()) };
     Ok((coverage, rows_for(read, coverage)))
@@ -171,7 +175,7 @@ fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport>
     let observations = rows
         .iter()
         .map(|row| {
-            let OperationalFact::ExecutionGrant(point) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::ExecutionGrant(point) = &row.body else { return Err(invalid()) };
             Ok(point.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
@@ -191,7 +195,12 @@ fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     let observations = rows
         .iter()
         .map(|row| {
-            let OperationalFact::TaskSpace(point) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::TaskSpace(point),
+            )) = &row.body
+            else {
+                return Err(invalid());
+            };
             if !bounds.contains(&point.observed_at)
                 || [&point.before_check, &point.after_check]
                     .into_iter()
@@ -220,7 +229,7 @@ fn current_request_work(read: &CapturedOperationalRead) -> Result<LocalSnapshotR
     let observations = rows
         .iter()
         .map(|row| {
-            let OperationalFact::CurrentRequestWork(point) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::CurrentRequestWork(point) = &row.body else { return Err(invalid()) };
             if point.key()? != row.key || !point.fits_source_scope(source) {
                 return Err(invalid());
             }
@@ -253,7 +262,7 @@ fn maintenance_progress(read: &CapturedOperationalRead) -> Result<LocalSnapshotR
     let observations = rows
         .iter()
         .map(|row| {
-            let OperationalFact::MaintenanceProgress(point) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::MaintenanceProgress(point) = &row.body else { return Err(invalid()) };
             if point.key()? != row.key || !point.fits_source_scope(source) {
                 return Err(invalid());
             }

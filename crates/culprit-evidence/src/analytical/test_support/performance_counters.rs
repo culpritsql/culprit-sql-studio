@@ -36,12 +36,13 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
     let mut records = Vec::new();
     if case != PerformanceCounterCase::Denied {
         records.push(TelemetryRecord::Operational(
-            OperationalObservation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample(case)).unwrap(),
+            culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample(case))
+                .unwrap(),
         ));
     }
     let count = records.len() as u32;
     records.push(TelemetryRecord::Operational(
-        OperationalObservation::from_counters(
+        culprit_core::Observation::from_counters(
             "independent-native-counters",
             NativeCounterSet {
                 identity: NativeIdentity::new("unrelated"),

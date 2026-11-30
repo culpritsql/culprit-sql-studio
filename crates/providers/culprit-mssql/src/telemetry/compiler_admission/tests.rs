@@ -78,7 +78,14 @@ async fn an_absent_or_unverified_waiter_never_declares_an_unread_gateway_populat
         )
         .unwrap();
         let description = source.describe().await.unwrap();
-        let SourceObservation::FocusedCompilationAdmission { snapshot, result } = &description.observation else {
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result,
+                }),
+        } = &description.observation
+        else {
             panic!()
         };
         assert_eq!(

@@ -38,13 +38,13 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             };
             assert!(native.is_valid());
             let source_id = "native-completed-statement-work";
-            let record = TelemetryRecord::Operational(OperationalObservation {
-                source: source_id.into(),
-                key: native.context.identity.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(
-                    Box::new(native),
+            let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+                source_id,
+                native.context.identity.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(Box::new(native)),
                 )),
-            });
+            ));
             let (manifest, _) = fixture();
             let source = CollectionDescription {
                 partition: culprit_core::telemetry::SourcePartition::Target,

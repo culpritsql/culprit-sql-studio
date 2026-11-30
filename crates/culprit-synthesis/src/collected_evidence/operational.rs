@@ -111,7 +111,7 @@ fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapsh
         let storage = StorageRead::from_source(&read.description, read.observations.clone(), read.read_complete)?;
         let mut spaces = Vec::new();
         for row in &storage.observations {
-            let OperationalFact::Space(native) = &row.fact else { continue };
+            let culprit_core::ObservationBody::OperationalSpace(native) = &row.body else { continue };
             let (Some(total), Some(used)) = (
                 native.total_bytes.as_deref().and_then(|v| v.parse::<u64>().ok()),
                 native.used_bytes.as_deref().and_then(|v| v.parse::<u64>().ok()),
@@ -131,7 +131,7 @@ fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapsh
                 _ => native.database.clone().unwrap_or_else(|| "Data files".into()),
             };
             spaces.push(SpaceUsage {
-                origin: Some(StoragePointRef { source: row.source.clone(), key: row.key.clone() }),
+                origin: Some(StoragePointRef { source: row.source.to_string(), key: row.key.clone() }),
                 name,
                 kind: native.kind,
                 scope: native.scope,
@@ -147,15 +147,15 @@ fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapsh
             set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
         }
         snapshot.set_spaces(spaces);
-        snapshot.set_storage_read(Some(Box::new(storage)));
+        culprit_core::facts::mssql::set_storage_read(snapshot, Some(Box::new(storage)));
     }
     apply_mssql_cleanup_facts(&read.observations, snapshot);
     if original.is_read_complete() {
         let is_azure_sql_db = original.source().partition == SourcePartition::Target;
-        if let Some(days) = read.observations.iter().find_map(|row| match &row.fact {
-            OperationalFact::DatabaseProperties(props) => {
-                culprit_core::posture::mssql_integrity_check_age_days(props, is_azure_sql_db)
-            }
+        if let Some(days) = read.observations.iter().find_map(|row| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::DatabaseProperties(props),
+            )) => culprit_core::posture::mssql_integrity_check_age_days(props, is_azure_sql_db),
             _ => None,
         }) {
             snapshot.posture_or_insert_default().last_integrity_check_days = Some(days);
@@ -239,7 +239,7 @@ fn populate_plan_cache(original: &dyn OriginalProjection, snapshot: &mut Snapsho
         if row.source != source_id::PLAN_CACHE_USE {
             continue;
         }
-        let OperationalFact::Counter(sample) = &row.fact else { return Err(invalid()) };
+        let culprit_core::ObservationBody::CounterSample(sample) = &row.body else { return Err(invalid()) };
         let value = sample.value.integer().ok_or_else(invalid)?;
         if gauges.insert(row.key.as_str(), value).is_some() {
             return Err(invalid());
@@ -374,20 +374,22 @@ fn populate_deadlocks(
     Ok(())
 }
 
-fn apply_mssql_cleanup_facts(observations: &[OperationalObservation], snapshot: &mut Snapshot) {
+fn apply_mssql_cleanup_facts(observations: &[culprit_core::Observation], snapshot: &mut Snapshot) {
     if snapshot.server.engine != culprit_core::Engine::Mssql {
         return;
     }
-    let version_store_bytes = observations.iter().find_map(|row| match &row.fact {
-        OperationalFact::Counter(sample)
+    let version_store_bytes = observations.iter().find_map(|row| match &row.body {
+        culprit_core::ObservationBody::CounterSample(sample)
             if row.source == source_id::VERSION_STORE && sample.unit == CounterUnit::Kibibytes =>
         {
             sample.value.integer().map(|kib| (kib as f64) * 1024.0)
         }
         _ => None,
     });
-    let oldest = observations.iter().find_map(|row| match &row.fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) => {
+    let oldest = observations.iter().find_map(|row| match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+        )) => {
             let candidate = horizon.oldest_confirmed.as_ref()?;
             let seconds = candidate.age_seconds.as_deref()?.parse::<u64>().ok()? as f64;
             let wrote = candidate

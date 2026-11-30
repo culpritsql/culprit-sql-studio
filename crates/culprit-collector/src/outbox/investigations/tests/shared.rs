@@ -138,18 +138,20 @@ impl SharedInvestigation {
                 target: None,
                 index_operations: None,
             };
-            vec![TelemetryRecord::Operational(OperationalObservation {
-                source: page.source.clone(),
-                key: page.key().unwrap(),
-                fact: OperationalFact::PageWait(Box::new(page)),
-            })]
+            vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+                page.source.clone(),
+                page.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+                )),
+            ))]
         };
         let source = CollectionDescription {
             target: self.intent.qualification.scope().target(),
             partition: self.intent.qualification.scope().partition().clone(),
             source: "fixture-focused-shared".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedPageWait {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: result.observed_from.clone(),
@@ -161,7 +163,9 @@ impl SharedInvestigation {
                         false,
                     )],
                 },
-                result: Box::new(result),
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result: Box::new(result),
+                }),
             },
         };
         seal(

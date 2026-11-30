@@ -16,7 +16,7 @@ fn shared_canonical_history_uses_one_walk_for_temporary_answers_recovery_and_inv
             let TelemetryRecord::Operational(observation) = record else {
                 continue;
             };
-            let OperationalFact::DiagnosticRevision(revision) = observation.fact else {
+            let culprit_core::ObservationBody::DiagnosticRevision(revision) = observation.body else {
                 continue;
             };
             assert!(revision.is_valid());

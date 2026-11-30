@@ -5,7 +5,7 @@ use crate::read::{
 use crate::value::Rec;
 use culprit_core::{
     FileIo, FileKind, FileScope, ResetMarker, Result,
-    telemetry::{CollectionStop, FileIoCounters, FileSize, FileSizeLimit, OperationalFact, OperationalObservation},
+    telemetry::{CollectionStop, FileIoCounters, FileSize, FileSizeLimit},
 };
 use std::collections::BTreeSet;
 
@@ -143,12 +143,14 @@ fn file_bytes(pages: i64) -> Result<String> {
     let pages = u64::try_from(i32::try_from(pages).map_err(|_| invalid_data())?).map_err(|_| invalid_data())?;
     pages.checked_mul(BYTES_PER_FILE_PAGE).map(|bytes| bytes.to_string()).ok_or_else(invalid_data)
 }
-pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<OperationalObservation> {
+pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<culprit_core::Observation> {
     rows.into_iter()
-        .map(|row| OperationalObservation {
-            source: culprit_core::source_id::FILE_LATENCY.into(),
-            key: format!("{}:{}", row.native_database_id, row.file_id),
-            fact: OperationalFact::FileIo(Box::new(row)),
+        .map(|row| {
+            culprit_core::Observation::sample(
+                culprit_core::source_id::FILE_LATENCY,
+                format!("{}:{}", row.native_database_id, row.file_id),
+                culprit_core::ObservationBody::FileIo(Box::new(row)),
+            )
         })
         .collect()
 }

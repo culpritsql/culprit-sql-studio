@@ -91,16 +91,25 @@ fn focused_source(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let focus = request.focus().unwrap();
     match &mut source.observation {
-        SourceObservation::FocusedCompilationAdmission { result, .. } => result.focus = focus.clone(),
+        SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result,
+                    ..
+                }),
+            ..
+        } => result.focus = focus.clone(),
         SourceObservation::FocusedRequestMemory { result, .. } => result.focus = focus.clone(),
         _ => panic!(),
     }
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { panic!() };
-        match &mut row.fact {
-            OperationalFact::CompilerWaiter(waiter) => waiter.request = focus.original.clone(),
-            OperationalFact::ExecutionGrant(grant) => grant.request = Some(focus.original.clone()),
-            OperationalFact::CounterSet(_) => (),
+        match &mut row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
+            )) => waiter.request = focus.original.clone(),
+            culprit_core::ObservationBody::ExecutionGrant(grant) => grant.request = Some(focus.original.clone()),
+            culprit_core::ObservationBody::CounterSet(_) => (),
             _ => panic!(),
         }
     }

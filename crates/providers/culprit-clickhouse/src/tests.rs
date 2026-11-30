@@ -123,10 +123,10 @@ async fn disposable_http_source() {
         match source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap() {
             CollectionRead::Page { records, next_cursor } => {
                 for record in records {
-                    if let TelemetryRecord::Operational(OperationalObservation {
-                        fact:
-                            OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(
-                                point,
+                    if let TelemetryRecord::Operational(culprit_core::Observation {
+                        body:
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+                                culprit_core::facts::ClickhouseFact::Observation(point),
                             )),
                         ..
                     }) = &record
@@ -138,7 +138,7 @@ async fn disposable_http_source() {
                         assert!(family.population.executions >= family.executions);
                         saw_redacted_sample = true;
                     }
-                    if matches!(&record,TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(fact)),..}) if matches!(fact.as_ref(),ClickHouseObservation::Failure(row) if row.exception_code==252))
+                    if matches!(&record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(fact))), .. }) if matches!(fact.as_ref(),ClickHouseObservation::Failure(row) if row.exception_code==252))
                     {
                         assert!(matches!(
                             DiagnosticOriginalCondition::from_record(&description, &record),
@@ -159,7 +159,7 @@ async fn disposable_http_source() {
                         );
                         spill_request = Some(pressure.request.clone());
                     }
-                    if matches!(record,TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(ref fact)),..}) if matches!(fact.as_ref(),ClickHouseObservation::Failure(_)))
+                    if matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(ref fact))), .. }) if matches!(fact.as_ref(),ClickHouseObservation::Failure(_)))
                     {
                         failures += 1;
                     }
@@ -224,7 +224,7 @@ async fn disposable_http_source() {
         panic!()
     };
     assert!(
-        matches!(records.as_slice(),[TelemetryRecord::Operational(row)] if matches!(&row.fact,OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(point)) if matches!(point.as_ref(), ClickHouseObservation::Execution(e) if e == sample)))
+        matches!(records.as_slice(),[TelemetryRecord::Operational(row)] if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(point))) if matches!(point.as_ref(), ClickHouseObservation::Execution(e) if e == sample)))
     );
     reader.finish().await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -264,8 +264,8 @@ async fn disposable_http_source() {
     else {
         panic!()
     };
-    assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(o)) if matches!(o.as_ref(),ClickHouseObservation::Execution(_))))));
-    assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(o)) if matches!(o.as_ref(),ClickHouseObservation::PartEvent(_))))));
+    assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(o))) if matches!(o.as_ref(),ClickHouseObservation::Execution(_))))));
+    assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(o))) if matches!(o.as_ref(),ClickHouseObservation::PartEvent(_))))));
     assert!(focused.finish().await.is_ok());
     assert_eq!(focused.close().await, SourceShutdown::Quiescent);
 

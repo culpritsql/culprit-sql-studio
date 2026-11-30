@@ -11,7 +11,7 @@ pub(super) async fn read<R: QueryRead>(
     reader: &mut R,
     catalog: &Discovery,
     limit: u32,
-    output: &mut Vec<OperationalObservation>,
+    output: &mut Vec<culprit_core::Observation>,
     materialization: MaterializationRead<'_>,
 ) -> Result<StateSourceCoverage> {
     let Some(view) = catalog.available(TimescaleJobViewKind::ContinuousAggregates) else {
@@ -68,13 +68,13 @@ pub(super) async fn read<R: QueryRead>(
                     materialization_id: text(row, "mat_hypertable_id")?.parse().map_err(|_| invalid())?,
                 });
             }
-            Ok(OperationalObservation {
-                source: TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
-                key: point.key()?,
-                fact: OperationalFact::Postgres(
-                    culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(Box::new(point)),
-                ),
-            })
+            Ok(culprit_core::Observation::sample(
+                TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+                point.key()?,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
+                )),
+            ))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut coverage =

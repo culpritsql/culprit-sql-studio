@@ -15,10 +15,25 @@ pub(in crate::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocu
     let fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let mut source = fixture.source;
     let mut records = fixture.records;
-    let SourceObservation::PageTaskHolders { focus: declared, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                focus: declared,
+                ..
+            }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     **declared = focus.clone();
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::PageTaskHolders(point) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageTaskHolders(point),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     point.focus_key = focus.key().unwrap();
     row.key = point.key().unwrap();
     assert!(focus.accepts_observation(&NativeReadContext::from_snapshot(&source).unwrap(), point));
@@ -42,7 +57,17 @@ pub(in crate::fleet::investigations) async fn paired_harness() -> Harness {
     let original =
         harness.outbox.diagnostic_input(&original.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     let mut page_source = fixture.page_source;
-    let SourceObservation::PageWaitTargets { original_activity, .. } = &mut page_source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity,
+                ..
+            }),
+        ..
+    } = &mut page_source.observation
+    else {
+        panic!()
+    };
     *original_activity = Some(original.parent.clone());
     capture_frame(&mut harness.outbox, Frame { source: page_source, records: fixture.page_rows }).await;
     let policies =

@@ -575,11 +575,11 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     if self.rows.len() >= self.request.budget.max_snapshot_rows as usize {
                         return Err(CollectionStop::RowLimit.error());
                     }
-                    self.rows.push(TelemetryRecord::Operational(OperationalObservation {
-                        source: CONFIGURED_LOG_RATES_SOURCE.into(),
-                        key: point.key()?,
-                        fact: OperationalFact::ConfiguredLogRateLimits(Box::new(point)),
-                    }));
+                    self.rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                        CONFIGURED_LOG_RATES_SOURCE,
+                        point.key()?,
+                        culprit_core::ObservationBody::ConfiguredLogRateLimits(Box::new(point)),
+                    )));
                     StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), 1, false)
                 }
                 Ok(None) => {
@@ -749,11 +749,12 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         let mut description = description;
         if let Some(authority) = pool_authority {
             let snapshot = description.observation.snapshot().ok_or_else(invalid_data)?.clone();
-            description.observation =
-                SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
-                    snapshot,
+            description.observation = SourceObservation::EngineSnapshot {
+                snapshot,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
                     authority: Box::new(authority),
-                });
+                }),
+            };
             mssql_pool_current_authority(&description)?;
         }
         if !description.matches_request(&self.request) {

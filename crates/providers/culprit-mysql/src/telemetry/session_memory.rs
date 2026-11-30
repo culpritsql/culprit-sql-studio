@@ -52,11 +52,11 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             .observations
             .into_iter()
             .map(|observation| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: sources::SESSION_MEMORY.name.into(),
-                    key: observation.key()?,
-                    fact: OperationalFact::SessionMemory(Box::new(observation)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    sources::SESSION_MEMORY.name,
+                    observation.key()?,
+                    culprit_core::ObservationBody::SessionMemory(Box::new(observation)),
+                )))
             })
             .collect::<Result<_>>()?;
         self.context = Some(captured.context);

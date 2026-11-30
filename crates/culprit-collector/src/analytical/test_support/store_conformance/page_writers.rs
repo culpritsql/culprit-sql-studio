@@ -102,7 +102,7 @@ pub async fn writer_native_tail_corruption_or_late_read_failure_never_releases_a
 fn has_plan(records: &[TelemetryRecord]) -> bool {
     records.iter().any(|record| {
         matches!(record, TelemetryRecord::Operational(row)
-        if matches!(&row.fact, OperationalFact::PageWaitWriters(writers)
+        if matches!(&row.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWriters(writers)))
             if writers.candidates.iter().any(|candidate| candidate.plan.is_available())))
     })
 }

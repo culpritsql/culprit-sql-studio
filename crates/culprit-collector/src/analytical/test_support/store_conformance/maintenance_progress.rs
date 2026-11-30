@@ -22,8 +22,8 @@ pub async fn native_maintenance_progress_preserves_original_actor_scope_role_pha
         assert!(result.focus.is_some());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
         for row in capture.records() {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MaintenanceProgress(point),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::MaintenanceProgress(point),
                 ..
             }) = &row.row().record
             else {

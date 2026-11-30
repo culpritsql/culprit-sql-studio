@@ -88,7 +88,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> test_support::Reco
         target: intent.qualification.scope().target(),
         source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -100,7 +100,9 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> test_support::Reco
                     false,
                 )],
             },
-            result: Box::new(result),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     };
     let mut recovery = test_support::Recovery::capture("fixture:test", &digest(b"schema"), source, vec![], 3);
@@ -179,11 +181,11 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             DiagnosticRevision::with_investigation(&episode, episode.clone(), event.clone(), "2020-01-01T12:00:03Z")
                 .unwrap()
                 .unwrap();
-        let record = TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        });
+        let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        ));
         assert!(record.is_valid());
         let original = serde_json::to_value(&record).unwrap();
         let original_bytes = serde_json::to_vec(&record).unwrap();
@@ -201,16 +203,16 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             "outcome": event.outcome,
         });
         let mut expected = original.clone();
-        expected["data"]["fact"]["data"]["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
-        expected["data"]["fact"]["data"]["investigation"] = public_event.clone();
+        expected["data"]["body"]["data"]["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
+        expected["data"]["body"]["data"]["investigation"] = public_event.clone();
         assert_eq!(prepared["record"], expected);
-        assert_eq!(prepared["record"]["data"]["fact"]["data"]["investigation"], public_event);
-        assert_eq!(prepared["record"]["data"]["fact"]["data"]["episode"]["investigation_event"], event.key().unwrap());
+        assert_eq!(prepared["record"]["data"]["body"]["data"]["investigation"], public_event);
+        assert_eq!(prepared["record"]["data"]["body"]["data"]["episode"]["investigation_event"], event.key().unwrap());
         assert_private_values_absent(&prepared);
 
         let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
         let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
-        assert_eq!(details, expected["data"]["fact"]["data"]);
+        assert_eq!(details, expected["data"]["body"]["data"]);
         assert_eq!(projected["DetailState"], "inline");
         assert_private_values_absent(&projected);
         assert_eq!(

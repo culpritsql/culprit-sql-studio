@@ -121,11 +121,11 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
                 }),
             },
         },
-        records: vec![TelemetryRecord::Operational(OperationalObservation {
+        records: vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
             source,
-            key: point.key().unwrap(),
-            fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-        })],
+            point.key().unwrap(),
+            culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
+        ))],
     }
 }
 

@@ -5,15 +5,20 @@ const DATA_FILES_LARGE: u32 = 300;
 
 pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, original) = storage_evidence(StorageCase::Exact);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(template)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlDatabaseFile(template),
+            )),
         ..
     }) = &original[1]
     else {
         unreachable!()
     };
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::Space(mut group), .. }) =
-        original[0].clone()
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::OperationalSpace(mut group),
+        ..
+    }) = original[0].clone()
     else {
         unreachable!()
     };
@@ -101,10 +106,18 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
     let mut rows = if case == StorageCase::FileCensusLogDenied {
         vec![]
     } else {
-        vec![point(culprit_core::source_id::LOG_CAPACITY, "database".into(), OperationalFact::Space(log_point))]
+        vec![point(
+            culprit_core::source_id::LOG_CAPACITY,
+            "database".into(),
+            culprit_core::ObservationBody::OperationalSpace(log_point),
+        )]
     };
     if case != StorageCase::FileCensusDenied {
-        rows.push(point(culprit_core::source_id::FILE_CAPACITY, "filegroup:1".into(), OperationalFact::Space(group)));
+        rows.push(point(
+            culprit_core::source_id::FILE_CAPACITY,
+            "filegroup:1".into(),
+            culprit_core::ObservationBody::OperationalSpace(group),
+        ));
         for file in files {
             if case == StorageCase::FileCensusPartial && file.file_id != "1" {
                 continue;
@@ -112,9 +125,9 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
             rows.push(point(
                 culprit_core::source_id::FILE_CAPACITY,
                 file.key().unwrap(),
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(Box::new(
-                    file,
-                ))),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)),
+                )),
             ));
         }
     }
@@ -152,8 +165,8 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
     ];
     (source, rows)
 }
-fn point(source: &str, key: String, fact: OperationalFact) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation { source: source.into(), key, fact })
+fn point(source: &str, key: String, fact: culprit_core::ObservationBody) -> TelemetryRecord {
+    TelemetryRecord::Operational(culprit_core::Observation::sample(source, key, fact))
 }
 
 /// Consumer acceptance over the exact same canonical original; no source query or aggregation is duplicated.

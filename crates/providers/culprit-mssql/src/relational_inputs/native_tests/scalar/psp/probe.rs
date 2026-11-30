@@ -134,7 +134,7 @@ impl<'a> Probe<'a> {
                     skew::expected_result(bucket),
                     "neither routing nor intervention may change query semantics"
                 );
-                let plan = culprit_core::redact::redact_plan(&plan);
+                let plan = culprit_plans::redact_plan(&plan);
                 Run {
                     recorded: Box::new(super::super::probe::RecordedRun {
                         plan,

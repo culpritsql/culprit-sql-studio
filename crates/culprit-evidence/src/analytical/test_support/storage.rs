@@ -89,18 +89,18 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
         vec![]
     } else {
         vec![
-            TelemetryRecord::Operational(OperationalObservation {
-                source: culprit_core::source_id::FILE_CAPACITY.into(),
-                key: "filegroup:1".into(),
-                fact: OperationalFact::Space(space),
-            }),
-            TelemetryRecord::Operational(OperationalObservation {
-                source: culprit_core::source_id::FILE_CAPACITY.into(),
-                key: file.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(
-                    Box::new(file),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                culprit_core::source_id::FILE_CAPACITY,
+                "filegroup:1",
+                culprit_core::ObservationBody::OperationalSpace(space),
+            )),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                culprit_core::source_id::FILE_CAPACITY,
+                file.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)),
                 )),
-            }),
+            )),
         ]
     };
     let coverage = if case == StorageCase::Denied {
@@ -141,8 +141,10 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
 
 fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, rows) = storage_evidence(StorageCase::Exact);
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::Space(mut data), .. }) =
-        rows.into_iter().next().unwrap()
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::OperationalSpace(mut data),
+        ..
+    }) = rows.into_iter().next().unwrap()
     else {
         unreachable!()
     };
@@ -172,17 +174,17 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
         log.growth_enabled = None;
         log.reuse_wait = None;
     }
-    let mut rows = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: culprit_core::source_id::TEMP_CAPACITY.into(),
-        key: "shared-tempdb".into(),
-        fact: OperationalFact::Space(data),
-    })];
+    let mut rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        culprit_core::source_id::TEMP_CAPACITY,
+        "shared-tempdb",
+        culprit_core::ObservationBody::OperationalSpace(data),
+    ))];
     if case != StorageCase::SharedTempdbLogDenied {
-        rows.push(TelemetryRecord::Operational(OperationalObservation {
-            source: culprit_core::source_id::LOG_CAPACITY.into(),
-            key: "shared-tempdb-log".into(),
-            fact: OperationalFact::Space(log),
-        }));
+        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            culprit_core::source_id::LOG_CAPACITY,
+            "shared-tempdb-log",
+            culprit_core::ObservationBody::OperationalSpace(log),
+        )));
     }
     let owner = SharedResourceIdentity {
         engine: culprit_core::Engine::Mssql,

@@ -59,7 +59,7 @@ pub async fn missing_feature_body_retains_original_population_and_present_consum
     assert_eq!(capture.records().len(), 2);
     assert_eq!(source.observation.snapshot().unwrap().sources[0].records, 2);
     let TelemetryRecord::Operational(row) = &capture.records()[0].row().record else { panic!("native consumer") };
-    let OperationalFact::CounterSet(set) = &row.fact else { panic!("native counters") };
+    let culprit_core::ObservationBody::CounterSet(set) = &row.body else { panic!("native counters") };
     let context = NativeReadContext::from_snapshot(&source).unwrap();
     assert_eq!(
         TempdbMetadataConsumer::from_original(set, &context).unwrap().allocated_bytes(),

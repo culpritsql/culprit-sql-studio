@@ -142,11 +142,11 @@ fn evidence(
         selection: CollectionSelection::MaintenanceProgress { focus: Box::new(focus) },
         budget: CollectionBudget::default(),
     }));
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: native_source.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::MaintenanceProgress(Box::new(point)),
-    });
+    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        native_source,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)),
+    ));
     ExportedRecord::new(&source, &fixture().0.capture, record.clone()).unwrap();
     (source, vec![record])
 }
@@ -235,7 +235,7 @@ mod tests {
                 }
                 _ => {
                     let TelemetryRecord::Operational(row) = &mut record else { panic!() };
-                    let OperationalFact::MaintenanceProgress(point) = &mut row.fact else { panic!() };
+                    let culprit_core::ObservationBody::MaintenanceProgress(point) = &mut row.body else { panic!() };
                     if change == "command" {
                         point.command = MaintenanceCommand::Analyze;
                     } else {

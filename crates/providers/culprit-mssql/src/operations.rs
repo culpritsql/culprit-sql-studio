@@ -163,7 +163,7 @@ async fn collect_with<R: crate::read::NativeRead>(
         read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
     });
     match result {
-        Ok(read) => snapshot.set_storage_read(Some(Box::new(read))),
+        Ok(read) => culprit_core::facts::mssql::set_storage_read(snapshot, Some(Box::new(read))),
         Err(error) => {
             coverage.source_failed(&crate::sources::FILE_CAPACITY, &error);
         }
@@ -174,18 +174,20 @@ async fn read_kind<R: crate::read::NativeRead>(
     reader: &mut R,
     kind: native::Kind,
     database: &str,
-) -> culprit_core::Result<(native::Facts, Vec<culprit_core::telemetry::OperationalObservation>)> {
+) -> culprit_core::Result<(native::Facts, Vec<culprit_core::Observation>)> {
     use culprit_core::telemetry::*;
     let facts = native::read(reader, kind, 10_000).await?;
     let observations = facts.clone().observations(kind)?;
-    if observations.iter().any(|row| match &row.fact {
-        OperationalFact::Space(point) => point.database.as_deref().is_some_and(|name| name != database),
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(point)) => {
-            point.database != database
+    if observations.iter().any(|row| match &row.body {
+        culprit_core::ObservationBody::OperationalSpace(point) => {
+            point.database.as_deref().is_some_and(|name| name != database)
         }
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(point)) => {
-            point.database != database
-        }
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlDatabaseFile(point),
+        )) => point.database != database,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::SuspectPageHistory(point),
+        )) => point.database != database,
         _ => false,
     }) {
         return Err(CollectionStop::SourceChanged.error());
@@ -199,7 +201,7 @@ mod tests;
 // Source failure remains independent of the other operation families; native positive clocks come from the row.
 fn retain_suspect_pages(
     target: &culprit_core::telemetry::CollectionTarget,
-    result: &culprit_core::Result<(native::Facts, Vec<culprit_core::telemetry::OperationalObservation>)>,
+    result: &culprit_core::Result<(native::Facts, Vec<culprit_core::Observation>)>,
     started: std::time::SystemTime,
     settled: bool,
 ) -> Option<Box<culprit_core::telemetry::SuspectPageHistoryRead>> {

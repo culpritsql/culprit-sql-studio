@@ -162,9 +162,12 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
     };
     let mut record = original.clone();
     let context = match &mut record {
-        TelemetryRecord::Operational(OperationalObservation {
+        TelemetryRecord::Operational(culprit_core::Observation {
             source,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+                )),
             ..
         }) => {
             *source = "plan-cache".into();
@@ -182,14 +185,18 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
             &mut runtime.context
         }
         TelemetryRecord::ObjectDefinition(definition) => match &mut definition.fact {
-            ObjectDefinitionFact::MssqlCachedDefinition(native) => {
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+            )) => {
                 native.module_parameters = None;
                 native.relational_input_proof = None;
                 native.statement = workload_payload(sql, DefinitionPayload::sql);
                 native.estimated_plan = workload_payload(&workload_plan(sql, false, index), DefinitionPayload::plan);
                 &mut native.context
             }
-            ObjectDefinitionFact::MssqlRetainedPlan(native) => {
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+            )) => {
                 native.module_parameters = None;
                 native.relational_input_proof = None;
                 native.parameter_context_proof = None;
@@ -210,8 +217,9 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
     context.source_text_complete = true;
     match record {
         TelemetryRecord::Operational(mut row) => {
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
-                &row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+            )) = &row.body
             else {
                 unreachable!()
             };

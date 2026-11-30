@@ -145,8 +145,9 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     if matches!(case, CommitPipelineCase::FileReplaced | CommitPipelineCase::DuplicateFile) {
         for row in &mut files_after.records {
             if let TelemetryRecord::Operational(point) = row
-                && let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
-                    &mut point.fact
+                && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+                )) = &mut point.body
                 && file.kind == FileKind::Log
             {
                 if case == CommitPipelineCase::FileReplaced {
@@ -174,16 +175,16 @@ fn transaction_point(
     point: &MssqlCleanupTransaction,
     at: &str,
 ) -> CommitPipelineOriginalFixture {
-    let row = OperationalObservation {
-        source: culprit_core::source_id::OPEN_TRANSACTIONS.into(),
-        key: "oldest-cleanup-transaction".into(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
-            MssqlCleanupHorizon {
+    let row = culprit_core::Observation::sample(
+        culprit_core::source_id::OPEN_TRANSACTIONS,
+        "oldest-cleanup-transaction",
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
                 oldest_confirmed: Some(Box::new(point.clone())),
                 oldest_unattributed_versioning: None,
-            },
+            }),
         )),
-    };
+    );
     let source = CollectionDescription {
         target: primary.target.clone(),
         partition: primary.partition.clone(),
@@ -195,7 +196,7 @@ fn transaction_point(
                 observed_from: at.into(),
                 observed_until: at.into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(row.source.clone(), 1)],
+                sources: vec![StateSourceCoverage::collected(row.source.to_string(), 1)],
             },
             database_writable: true,
         },
@@ -211,14 +212,16 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
     header.observed_until = if after { "2020-01-01T12:00:02.9Z" } else { "2020-01-01T12:00:00.9Z" }.into();
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        match &mut row.fact {
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => {
+        match &mut row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+            )) => {
                 file.observed_at = if after { "2020-01-01T12:00:02.5Z" } else { "2020-01-01T12:00:00.5Z" }.into();
                 if after && file.kind == FileKind::Log {
                     file.size_pages = "48".into();
                 }
             }
-            OperationalFact::Space(space) => {
+            culprit_core::ObservationBody::OperationalSpace(space) => {
                 // Filegroup aggregates and file rows share their original catalog batch clock.
                 // The independent DMV log-space point keeps its separate later native timestamp.
                 space.observed_at = match space.population {
@@ -358,11 +361,11 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
         set.properties.insert("object".into(), "wal".into());
         set.properties.insert("backend_type".into(), "client backend".into());
     }
-    let row = OperationalObservation {
-        source: native_source.into(),
-        key: set.key().unwrap(),
-        fact: OperationalFact::CounterSet(Box::new(set)),
-    };
+    let row = culprit_core::Observation::sample(
+        native_source,
+        set.key().unwrap(),
+        culprit_core::ObservationBody::CounterSet(Box::new(set)),
+    );
     let SourcePartition::InstanceLocal { member: Some(owner), .. } = &source.partition else { unreachable!() };
     let context = CommitPipelineOriginalFixture {
         source: CollectionDescription {
@@ -375,7 +378,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(row.source.clone(), 1)],
+                sources: vec![StateSourceCoverage::collected(row.source.to_string(), 1)],
             }),
         },
         records: vec![TelemetryRecord::Operational(row)],

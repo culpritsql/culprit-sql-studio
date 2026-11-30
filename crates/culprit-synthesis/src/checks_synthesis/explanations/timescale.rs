@@ -22,10 +22,13 @@ impl<'a> PolicyCatalog<'a> {
         let mut definitions = BTreeMap::new();
         let mut aggregates = BTreeMap::new();
         for &original in originals {
-            let SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs {
+            let SourceObservation::EngineSnapshot {
                 snapshot,
-                metadata,
-            }) = &original.source().observation
+                scope:
+                    culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
+                        metadata,
+                    }),
+            } = &original.source().observation
             else {
                 continue;
             };
@@ -48,9 +51,9 @@ impl<'a> PolicyCatalog<'a> {
                     continue;
                 }
                 let manifest = original.capture_manifest_sha256();
-                if let OperationalFact::Postgres(
-                    culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point),
-                ) = &row.fact
+                if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+                )) = &row.body
                 {
                     if aggregates_complete && point.key().is_ok_and(|key| row.key == key) {
                         let key = (manifest, point.view.schema.as_str(), point.view.name.as_str());
@@ -59,9 +62,9 @@ impl<'a> PolicyCatalog<'a> {
                             .and_modify(|value| *value = None)
                             .or_insert(Some(Aggregate { point, position }));
                     }
-                } else if let OperationalFact::Postgres(
-                    culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(state),
-                ) = &row.fact
+                } else if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::TimescaleJobState(state),
+                )) = &row.body
                     && state.key().is_ok_and(|key| row.key == key)
                 {
                     let key = (manifest, state.job_id.as_str());
@@ -84,8 +87,9 @@ impl<'a> PolicyCatalog<'a> {
         let TelemetryRecord::Operational(row) = &original.records()[position].row().record else {
             return Err(invalid());
         };
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(run)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(run),
+        )) = &row.body
         else {
             return Err(invalid());
         };

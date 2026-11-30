@@ -14,8 +14,8 @@ fn loop_xml() -> String {
         .replace("ActualRows=\"100\" ActualExecutions=\"1\"", "ActualRows=\"10000\" ActualExecutions=\"1\"")
 }
 
-fn concern(plan: &Plan) -> Option<culprit_core::insights::PlanInsight> {
-    culprit_core::insights::insights(plan).into_iter().find(|insight| insight.rule == "nested-loops")
+fn concern(plan: &Plan) -> Option<culprit_plans::insights::PlanInsight> {
+    culprit_plans::insights::insights(plan).into_iter().find(|insight| insight.rule == "nested-loops")
 }
 
 fn wrapped_loop_xml() -> String {

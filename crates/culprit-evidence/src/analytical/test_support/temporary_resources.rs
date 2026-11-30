@@ -30,7 +30,12 @@ pub fn temporary_resource_result(
     snapshot.observed_until = "2020-01-01T12:00:11Z".into();
     for record in &mut records {
         let TelemetryRecord::Operational(native) = record else { panic!() };
-        let OperationalFact::TaskSpace(task) = &mut native.fact else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::TaskSpace(task),
+        )) = &mut native.body
+        else {
+            panic!()
+        };
         task.observed_at = "2020-01-01T12:00:10.250000000Z".into();
         if let Some(check) = &mut task.before_check {
             check.observed_at = "2020-01-01T12:00:10.300000000Z".into()
@@ -173,11 +178,11 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
         }),
     };
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: DIAGNOSTICS_SOURCE.into(),
-        key: revision.id.clone(),
-        fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-    });
+    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        DIAGNOSTICS_SOURCE,
+        revision.id.clone(),
+        culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+    ));
     assert!(record.is_valid() && checkpoint.is_valid());
     (source, vec![record, TelemetryRecord::DiagnosticCheckpoint(checkpoint)])
 }

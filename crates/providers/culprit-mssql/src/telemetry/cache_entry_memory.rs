@@ -98,21 +98,20 @@ impl<R: NativeRead> culprit_read::ObservationReader for EntryReader<R> {
                     return Err(CollectionStop::RowLimit.error());
                 }
             }
-            records.push(TelemetryRecord::Operational(OperationalObservation {
-                source: sources::CACHE_ENTRY_MEMORY.name.into(),
-                key: entry.key()?,
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(
-                    Box::new(entry.clone()),
+            records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                sources::CACHE_ENTRY_MEMORY.name,
+                entry.key()?,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(Box::new(entry.clone())),
                 )),
-            }));
+            )));
         }
         let description = CollectionDescription {
             target: before.activity.database.clone().into(),
             partition: before.source_partition()?,
             source: sources::CACHE_ENTRY_MEMORY.name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
-                focus: Box::new(self.focus.clone()),
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::CacheEntryMemory,
                     observed_from: point.at.clone(),
@@ -124,7 +123,10 @@ impl<R: NativeRead> culprit_read::ObservationReader for EntryReader<R> {
                         false,
                     )],
                 },
-            }),
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    focus: Box::new(self.focus.clone()),
+                }),
+            },
         };
         self.point = Some(point);
         self.before = Some(before);

@@ -65,22 +65,29 @@ impl WriterInvestigation {
             .unwrap();
         let mut page_source = fixture.page_source;
         let mut snapshot = page_source.observation.snapshot().unwrap().clone();
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page_row), .. }) =
-            &fixture.page_rows[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(page_row),
+                )),
+            ..
+        }) = &fixture.page_rows[0]
         else {
             unreachable!()
         };
         snapshot.observed_from = page_row.observed_from.clone();
         snapshot.observed_until = page_row.observed_until.clone();
-        page_source.observation = SourceObservation::FocusedPageWait {
+        page_source.observation = SourceObservation::EngineSnapshot {
             snapshot,
-            result: Box::new(ActivityWaitFocusResult {
-                focus: original_focus.clone(),
-                observed_from: page_row.observed_from.clone(),
-                observed_until: page_row.observed_until.clone(),
-                source: FocusSourceState::Matched,
-                request: PageWaitRequestState::SameStatement,
-                wait: PageWaitRelation::OriginalObserved,
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(ActivityWaitFocusResult {
+                    focus: original_focus.clone(),
+                    observed_from: page_row.observed_from.clone(),
+                    observed_until: page_row.observed_until.clone(),
+                    source: FocusSourceState::Matched,
+                    request: PageWaitRequestState::SameStatement,
+                    wait: PageWaitRelation::OriginalObserved,
+                }),
             }),
         };
         let page_request = request(CollectionSelection::FocusedPageWait { focus: Box::new(original_focus.clone()) });
@@ -91,7 +98,14 @@ impl WriterInvestigation {
         let page = seal(&mut files, page_request, page_source, fixture.page_rows, None);
         let page_input = files.diagnostic_input(&page.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         let mut focus = match &fixture.source.observation {
-            SourceObservation::PageWaitWriters { focus, .. } => focus.as_ref().clone(),
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        focus,
+                        ..
+                    }),
+                ..
+            } => focus.as_ref().clone(),
             _ => unreachable!(),
         };
         focus.waiter = original_focus;
@@ -105,8 +119,11 @@ impl WriterInvestigation {
             .rows
             .iter()
             .map(|row| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::PageWait(observation),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::PageWait(observation),
+                        )),
                     ..
                 }) = &row.row.record
                 else {
@@ -173,7 +190,15 @@ impl WriterInvestigation {
         )
         .unwrap();
         let mut source = fixture.source;
-        let SourceObservation::PageWaitWriters { focus: declared, .. } = &mut source.observation else {
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus: declared,
+                    ..
+                }),
+            ..
+        } = &mut source.observation
+        else {
             unreachable!()
         };
         **declared = focus.clone();
@@ -258,7 +283,12 @@ fn request(selection: CollectionSelection) -> CollectionRequest {
 
 fn rebind_writer(focus: &PageWaitWriterFocus, record: &mut TelemetryRecord) {
     let TelemetryRecord::Operational(row) = record else { unreachable!() };
-    let OperationalFact::PageWaitWriters(point) = &mut row.fact else { unreachable!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWaitWriters(point),
+    )) = &mut row.body
+    else {
+        unreachable!()
+    };
     point.focus_key = focus.key().unwrap();
     for (candidate, original) in point.candidates.iter_mut().zip(&focus.candidates) {
         candidate.parent = original.parent.clone();

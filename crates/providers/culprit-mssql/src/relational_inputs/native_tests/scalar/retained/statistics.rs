@@ -40,7 +40,7 @@ struct UsedStatistic {
 fn used_statistic(plan: &Plan) -> UsedStatistic {
     // The caller first established the pair through the original-native adapter, which requires one
     // unambiguous native statement/QueryPlan. Do not introduce a second statement-selection policy.
-    culprit_core::xml::read(plan.raw.as_deref().unwrap(), |document| {
+    culprit_plans::xml::read(plan.raw.as_deref().unwrap(), |document| {
         let document = document.unwrap();
         let matching = document
             .descendants()
@@ -155,7 +155,12 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     );
     let record = &retained.capture.records[retained.position];
     let TelemetryRecord::ObjectDefinition(record) = &record.record else { panic!("original retained source") };
-    let ObjectDefinitionFact::MssqlRetainedPlan(native) = &record.fact else { panic!("original retained body") };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+    )) = &record.fact
+    else {
+        panic!("original retained body")
+    };
     let DefinitionPayload::Available { text, .. } = &native.batch_plan.payload else { panic!("original native body") };
     assert!(text.contains("OptimizerStatsUsage"));
     crate::test_support::save_cost_receipt(

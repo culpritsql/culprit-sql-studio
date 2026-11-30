@@ -27,7 +27,7 @@ async fn concurrent_index_wait_is_generation_bound_and_the_reported_locker_remai
             assert!(source.partition.native_epoch().is_some());
             assert_eq!(point.records.len(), 1);
             let TelemetryRecord::Operational(row) = &point.records[0].record else { panic!() };
-            let OperationalFact::MaintenanceProgress(native) = &row.fact else { panic!() };
+            let culprit_core::ObservationBody::MaintenanceProgress(native) = &row.body else { panic!() };
             let wait = native.postgres_index_wait().unwrap();
             assert_eq!(native.actor.session.id, fixture.builder_pid.to_string());
             assert_eq!(native.command, MaintenanceCommand::CreateIndexConcurrently);

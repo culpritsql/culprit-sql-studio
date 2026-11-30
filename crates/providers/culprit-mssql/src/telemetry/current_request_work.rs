@@ -71,11 +71,11 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
             .observations
             .into_iter()
             .map(|point| {
-                Ok(TelemetryRecord::Operational(OperationalObservation {
-                    source: capture.source.clone(),
-                    key: point.key()?,
-                    fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-                }))
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    capture.source.clone(),
+                    point.key()?,
+                    culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
+                )))
             })
             .collect::<Result<Vec<_>>>()?;
         let description = CollectionDescription {

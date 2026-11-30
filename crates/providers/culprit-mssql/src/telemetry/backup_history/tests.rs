@@ -163,11 +163,11 @@ async fn hyperscale_and_unknown_deployment_never_query_a_false_empty_population(
         }
         let (mut source, trace) = source(rows, &request());
         let description = source.describe().await.unwrap();
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
-            scope,
+        let SourceObservation::EngineSnapshot {
             snapshot,
-            ..
-        }) = &description.observation
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+        } = &description.observation
         else {
             unreachable!()
         };

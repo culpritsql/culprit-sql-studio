@@ -90,7 +90,7 @@ fn counter_snapshot(original: &dyn OriginalProjection) -> Result<(StatementCount
     for (position, row) in original.records().iter().enumerate() {
         let exported = row.row();
         let TelemetryRecord::Operational(observation) = &exported.record else { return Err(invalid()) };
-        let OperationalFact::StatementCounters(sample) = &observation.fact else { return Err(invalid()) };
+        let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else { return Err(invalid()) };
         observations.push(observation.clone());
         rows.push(CounterRow { position, record_id: exported.record_id.clone(), sample });
     }
@@ -115,7 +115,7 @@ fn counter_only_limitations(
         limitations.push(CollectedAnalysisLimit::RuntimeBounds);
     }
     for row in &snapshot.observations {
-        let OperationalFact::StatementCounters(sample) = &row.fact else { return Err(invalid()) };
+        let culprit_core::ObservationBody::StatementCounters(sample) = &row.body else { return Err(invalid()) };
         if StatementQueryMetrics::from_sample(sample)?.is_none() {
             let reason = precision_or_duration_reason(sample);
             if !limitations.contains(&reason) {

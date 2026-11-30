@@ -59,8 +59,8 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     let mut kinds = std::collections::BTreeSet::new();
     for record in result.records() {
         let TelemetryRecord::Operational(observation) = &record.row().record else { panic!() };
-        match &observation.fact {
-            OperationalFact::CounterSet(set) => {
+        match &observation.body {
+            culprit_core::ObservationBody::CounterSet(set) => {
                 kinds.insert("counter-set");
                 assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
                 assert_eq!(set.counters[0].value, MeasurementValue::Integer("0".into()));
@@ -72,13 +72,13 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
                 assert_eq!(set.properties["native_nulls"], "committed_kb");
                 assert_eq!(set.properties["unavailable_columns"], "target_kb");
             }
-            OperationalFact::Counter(counter) => {
+            culprit_core::ObservationBody::CounterSample(counter) => {
                 kinds.insert("counter");
                 assert_eq!(counter.value, MeasurementValue::Integer("0".into()));
                 assert_eq!(counter.unit, CounterUnit::Count);
                 assert_eq!(counter.scope, culprit_core::MeasurementScope::Server);
             }
-            OperationalFact::Space(space) => {
+            culprit_core::ObservationBody::OperationalSpace(space) => {
                 kinds.insert("space");
                 assert_eq!(space.scope, culprit_core::FileScope::Server);
                 assert!(space.used_bytes.is_none());

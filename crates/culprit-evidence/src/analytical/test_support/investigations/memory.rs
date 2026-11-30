@@ -106,7 +106,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
     let (_, mut rows) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::ExecutionGrant(grant) = &mut row.fact else { unreachable!() };
+    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { unreachable!() };
     let at = "2020-01-01T12:00:01Z".to_owned();
     grant.identity = NativeIdentity::new("fixture-request-memory-grant")
         .qualified("request-generation", &focus.original.key.request.as_ref().unwrap().generation);
@@ -166,7 +166,10 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
 }
 
 fn grant_observation(row: &TelemetryRecord) -> &ExecutionGrantObservation {
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) = row
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        ..
+    }) = row
     else {
         unreachable!()
     };
@@ -197,9 +200,9 @@ fn peer(original: &TelemetryRecord, index: usize) -> TelemetryRecord {
     request.wait = None;
     grant.statement_relationship = GrantStatementRelationship::Unresolved;
     assert!(grant.is_valid());
-    TelemetryRecord::Operational(OperationalObservation {
-        source: grant.source.clone(),
-        key: grant.key().unwrap(),
-        fact: OperationalFact::ExecutionGrant(Box::new(grant)),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        grant.source.clone(),
+        grant.key().unwrap(),
+        culprit_core::ObservationBody::ExecutionGrant(Box::new(grant)),
+    ))
 }

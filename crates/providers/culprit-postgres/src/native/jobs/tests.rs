@@ -9,16 +9,18 @@ async fn installed_columns_and_exact_native_facts_survive_one_bounded_owner_with
     assert_eq!(captured.metadata.successful_runs_logged, Some(false));
     assert!(!captured.context.has_qualified_local_owner());
     assert!(!captured.sources[1].complete_scope);
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(state)) =
-        &captured.observations[0].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobState(state),
+    )) = &captured.observations[0].body
     else {
         panic!()
     };
     assert_eq!(state.statistics.as_ref().unwrap().total_runs.as_deref(), Some("9007199254740993"));
     assert_eq!(state.initial_start, Some(TimescaleJobTimestamp::NegativeInfinity));
     assert_eq!(state.next_start, Some(TimescaleJobTimestamp::PositiveInfinity));
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(run)) =
-        &captured.observations[1].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobRun(run),
+    )) = &captured.observations[1].body
     else {
         panic!()
     };
@@ -189,8 +191,9 @@ async fn only_the_verified_interface_strengthens_reported_procedure_label_proven
     );
     io.replies[3] = Ok(vec![row]);
     let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
-        &captured.observations[1].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+    )) = &captured.observations[1].body
     else {
         panic!()
     };
@@ -200,8 +203,9 @@ async fn only_the_verified_interface_strengthens_reported_procedure_label_proven
     io.replies[1] = Ok(unknown.clone());
     io.replies[5] = Ok(unknown);
     let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
-        &captured.observations[1].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+    )) = &captured.observations[1].body
     else {
         panic!()
     };

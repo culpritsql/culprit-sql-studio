@@ -126,7 +126,7 @@ pub(in crate::fleet::investigations) struct Backend {
     pub(in crate::fleet::investigations) shared: Option<Frame>,
     pub(in crate::fleet::investigations) current_work: Option<Frame>,
     pub(in crate::fleet::investigations) source_read_result: Option<Frame>,
-    pub(in crate::fleet::investigations) compiler_gateways: Option<Vec<OperationalObservation>>,
+    pub(in crate::fleet::investigations) compiler_gateways: Option<Vec<culprit_core::Observation>>,
     pub(in crate::fleet::investigations) page_tasks: Option<Frame>,
     pub(in crate::fleet::investigations) focus_request: PageWaitRequestState,
     pub(in crate::fleet::investigations) focus_resolution: Option<PageWaitResolution>,
@@ -520,7 +520,7 @@ impl Harness {
         if let Some(shared) = &shared {
             cost_frame.source.target = shared.source.target.clone();
             let TelemetryRecord::Operational(row) = &mut cost_frame.records[0] else { panic!() };
-            let OperationalFact::CounterSet(counters) = &mut row.fact else { panic!() };
+            let culprit_core::ObservationBody::CounterSet(counters) = &mut row.body else { panic!() };
             counters.scope = MeasurementScope::Server;
             for sample in &mut counters.counters {
                 sample.scope = MeasurementScope::Server;
@@ -656,11 +656,11 @@ fn shared_frame() -> Frame {
                 sources: vec![StateSourceCoverage::collected(source.clone(), 1)],
             }),
         },
-        records: vec![TelemetryRecord::Operational(OperationalObservation {
+        records: vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
             source,
-            key: counters.key().unwrap(),
-            fact: OperationalFact::CounterSet(Box::new(counters)),
-        })],
+            counters.key().unwrap(),
+            culprit_core::ObservationBody::CounterSet(Box::new(counters)),
+        ))],
     }
 }
 
@@ -700,11 +700,13 @@ fn focused_frame(
                 index_operations: None,
             };
             assert!(page.is_valid());
-            TelemetryRecord::Operational(OperationalObservation {
-                source: source.clone(),
-                key: page.key().unwrap(),
-                fact: OperationalFact::PageWait(Box::new(page)),
-            })
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                source.clone(),
+                page.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+                )),
+            ))
         })
         .into_iter()
         .collect::<Vec<_>>();
@@ -723,7 +725,7 @@ fn focused_frame(
             target: result.focus.participant().target.clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedPageWait {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: from,
@@ -731,7 +733,9 @@ fn focused_frame(
                     records: records.len() as u32,
                     sources: vec![StateSourceCoverage::observed(source, records.len() as u32, false)],
                 },
-                result: Box::new(result),
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result: Box::new(result),
+                }),
             },
         },
         records,
@@ -769,7 +773,14 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                 from: history.interval.from.clone(),
                 until: history.interval.until.clone(),
             },
-            SourceObservation::PageWaitTargets { original_activity: Some(activity), .. } => {
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                        original_activity: Some(activity),
+                        ..
+                    }),
+                ..
+            } => {
                 let original = outbox
                     .diagnostic_input(&activity.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
                     .await
@@ -781,9 +792,11 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                     original_context: Box::new(frame.context()),
                 }
             }
-            SourceObservation::PageWaitTargets { .. } => {
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets }
-            }
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+                ..
+            } => CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
             SourceObservation::Snapshot(snapshot) | SourceObservation::LocalResource { snapshot, .. } => {
                 CollectionSelection::Snapshot { dataset: snapshot.dataset }
             }

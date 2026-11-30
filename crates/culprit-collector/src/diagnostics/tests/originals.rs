@@ -508,8 +508,9 @@ fn a_shared_process_reset_or_changed_retained_slot_never_establishes_event_conti
     );
     let mut rolled = rows;
     let TelemetryRecord::Operational(row) = &mut rolled[0] else { unreachable!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -606,13 +607,13 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
             reason,
             history_complete: false,
         };
-        TelemetryRecord::Operational(OperationalObservation {
-            key: point.key().unwrap(),
-            source: YB_TERMINATED_QUERIES_SOURCE.into(),
-            fact: OperationalFact::Yugabyte(culprit_core::telemetry::YugabyteOperationalFact::YsqlTermination(
-                Box::new(point),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            YB_TERMINATED_QUERIES_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(
+                culprit_core::facts::YugabyteFact::Termination(Box::new(point)),
             )),
-        })
+        ))
     };
     for reason in [reason, culprit_core::TerminationReason::Sigkill, culprit_core::TerminationReason::Sigsegv] {
         let rows = [row_for(node, reason)];
@@ -702,8 +703,9 @@ fn tserver_limit_requires_the_same_node_clock_and_numeric_root_tracker_limit() {
             ratios: vec![],
             ratio_gaps: vec![],
         };
-        let row =
-            TelemetryRecord::Operational(OperationalObservation::from_counters("yb_servers_metrics", sample).unwrap());
+        let row = TelemetryRecord::Operational(
+            culprit_core::Observation::from_counters("yb_servers_metrics", sample).unwrap(),
+        );
         assert_eq!(!observe(&source, &[row], None, "tserver-point").revisions.is_empty(), expected);
     }
 }
@@ -733,7 +735,7 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
     assert!(!incident.original_detail(&source, &repeated[0]).unwrap().contains("conflicting transaction"));
     for change in ["wrong-node", "foreign-window", "coincident-label", "too-short", "duplicate"] {
         let mut invalid = row.clone();
-        let OperationalFact::CounterSet(point) = &mut invalid.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSet(point) = &mut invalid.body else { panic!() };
         match change {
             "wrong-node" => {
                 point.identity.qualifiers.insert("node".into(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
@@ -761,10 +763,13 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
     use culprit_evidence::analytical::test_support::{JobsCase, jobs_evidence};
     let sample = |second: u32, boundary: &str, mat_id: u32, minutes: u32| {
         let (mut source, mut rows) = jobs_evidence(JobsCase::AggregateConfiguration);
-        let SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs {
+        let SourceObservation::EngineSnapshot {
             snapshot,
-            metadata,
-        }) = &mut source.observation
+            scope:
+                culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
+                    metadata,
+                }),
+        } = &mut source.observation
         else {
             panic!()
         };
@@ -773,9 +778,9 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
         metadata.run_window.from = "2019-12-31T12:00:00Z".into();
         metadata.run_window.until = snapshot.observed_from.clone();
         let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { panic!() };
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-            point,
-        )) = &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        )) = &mut row.body
         else {
             panic!()
         };

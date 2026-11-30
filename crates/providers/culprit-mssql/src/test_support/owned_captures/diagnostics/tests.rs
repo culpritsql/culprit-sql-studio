@@ -47,7 +47,9 @@ fn row() -> TelemetryRecord {
     TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             source.observation.snapshot().unwrap().sources[0].source.clone(),
-            ObjectDefinitionFact::MssqlRetainedPlan(Box::new(fact)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(fact)),
+            )),
         )
         .unwrap(),
     )

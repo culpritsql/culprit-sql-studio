@@ -115,8 +115,11 @@ fn require_positive(report: &FullTextPopulationReport, records: &[&TelemetryReco
         return Err(CollectionStop::SourceUnavailable.error());
     }
     for record in records {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
+                )),
             ..
         }) = record
         else {

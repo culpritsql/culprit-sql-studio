@@ -101,8 +101,7 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
         partition: read.context.partition.clone(),
         source: MSSQL_AGENT_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs {
-            metadata: Box::new(read.metadata.clone()),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: read.context.observed_from.clone(),
@@ -110,7 +109,10 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
                 records: read.observations.len() as u32,
                 sources: read.sources.clone(),
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope {
+                metadata: Box::new(read.metadata.clone()),
+            }),
+        },
     }
 }
 
@@ -118,9 +120,7 @@ pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16, snapshot: &m
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = ReadSession::new(pool, budget.clone());
     let (read, coverage) = collect_from(&mut io, &budget, host, port).await;
-    snapshot.set_jobs(
-        read.map(|snapshot| Box::new(JobsSnapshot::MssqlAgent { snapshot: Box::new(snapshot), read_complete: true })),
-    );
+    culprit_core::facts::mssql::set_agent_jobs(snapshot, read.map(|snapshot| (Box::new(snapshot), true)));
     coverage.append_to(snapshot);
 }
 async fn collect_from<R: NativeRead>(

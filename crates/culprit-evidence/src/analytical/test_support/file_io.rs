@@ -130,11 +130,11 @@ fn capture(files: Vec<FileIoCounters>, state: SourceState) -> (CollectionDescrip
         .into_iter()
         .map(|file| {
             assert!(file.is_valid());
-            TelemetryRecord::Operational(OperationalObservation {
-                source: source_name.into(),
-                key: format!("{}:{}", file.native_database_id, file.file_id),
-                fact: OperationalFact::FileIo(Box::new(file)),
-            })
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                source_name,
+                format!("{}:{}", file.native_database_id, file.file_id),
+                culprit_core::ObservationBody::FileIo(Box::new(file)),
+            ))
         })
         .collect::<Vec<_>>();
     let coverage = if state == SourceState::Unavailable {

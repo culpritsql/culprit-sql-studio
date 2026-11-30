@@ -4,7 +4,7 @@ use culprit_core::{
     Coverage, MeasurementScope, Result,
     telemetry::{
         CleanupSnapshot, CollectionBudget, CollectionStop, CounterNature, CounterUnit, NativeCounterSample,
-        OperationalFact, OperationalObservation, SourceShutdown,
+        SourceShutdown,
     },
 };
 
@@ -35,12 +35,12 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Result<NativeCounterS
         "reserved_space_kb",
     ))
 }
-pub(crate) fn observation(sample: NativeCounterSample) -> OperationalObservation {
-    OperationalObservation {
-        source: culprit_core::source_id::VERSION_STORE.into(),
-        key: sample.key.clone(),
-        fact: OperationalFact::Counter(sample),
-    }
+pub(crate) fn observation(sample: NativeCounterSample) -> culprit_core::Observation {
+    culprit_core::Observation::sample(
+        culprit_core::source_id::VERSION_STORE,
+        sample.key.clone(),
+        culprit_core::ObservationBody::CounterSample(sample),
+    )
 }
 pub(crate) fn bytes(sample: &NativeCounterSample) -> Option<f64> {
     (sample.is_valid()
@@ -62,8 +62,9 @@ impl StoreContext {
     }
 
     pub fn persistent_signal(&self) -> Option<culprit_core::Signal> {
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(sample)) =
-            &self.persistent.as_ref()?.observations.first()?.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(sample),
+        )) = &self.persistent.as_ref()?.observations.first()?.body
         else {
             return None;
         };

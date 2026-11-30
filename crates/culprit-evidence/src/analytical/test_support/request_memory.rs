@@ -6,8 +6,10 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     let sql =
         DefinitionPayload::sql("SELECT payload FROM dbo.orders WHERE customer_id=9264", culprit_core::Engine::Mssql);
     let (source, rows) = request_memory_evidence(sql, true);
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(holder), .. }) =
-        &rows[0]
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(holder),
+        ..
+    }) = &rows[0]
     else {
         panic!("shared request-memory fixture")
     };
@@ -54,8 +56,9 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     };
     member.kind = SharedResourceKind::Instance;
     for record in &mut rows {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::ExecutionGrant(grant), ..
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            ..
         }) = record
         else {
             panic!("shared request-memory fixture")
@@ -78,8 +81,9 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     }
     cases.push((source.clone(), rows.clone()));
     for record in &mut rows {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::ExecutionGrant(grant), ..
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            ..
         }) = record
         else {
             unreachable!()
@@ -113,7 +117,7 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
         .find(|(_, rows)| {
             rows.iter().any(|row| {
                 matches!(row,
-            TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. })
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. })
                 if grant.resource_observation.is_some() && grant.workload_group_tempdb.is_none())
             })
         })
@@ -121,8 +125,8 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
     let grant = |state| {
         rows.iter()
             .find_map(|row| match row {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(grant),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
                     ..
                 }) if grant.state == state => Some(grant.as_ref().clone()),
                 _ => None,
@@ -171,11 +175,11 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
 
 fn record(grant: ExecutionGrantObservation) -> TelemetryRecord {
     assert!(grant.is_valid());
-    TelemetryRecord::Operational(OperationalObservation {
-        source: grant.source.clone(),
-        key: grant.key().unwrap(),
-        fact: OperationalFact::ExecutionGrant(Box::new(grant)),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        grant.source.clone(),
+        grant.key().unwrap(),
+        culprit_core::ObservationBody::ExecutionGrant(Box::new(grant)),
+    ))
 }
 
 /// The same original native resource roster distinguishes a rebuild's reservation from an affected rebuild.
@@ -187,8 +191,8 @@ pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
         .map(|(maintenance_state, complete)| {
             let mut records = rows.clone();
             for record in &mut records {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(grant),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
                     ..
                 }) = record
                 else {
@@ -214,7 +218,12 @@ pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
 pub fn scalar_grant_pressure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (plan_source, definitions) = parameter_evidence(ParameterEvidenceCase::RecordedGrantPressure);
     let TelemetryRecord::ObjectDefinition(definition) = &definitions[0] else { unreachable!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(native) = &definition.fact else { unreachable!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+    )) = &definition.fact
+    else {
+        unreachable!()
+    };
     let (mut source, records) = output_wait_grant_evidence();
     source.target = plan_source.target;
     source.partition = plan_source.partition;
@@ -224,8 +233,8 @@ pub fn scalar_grant_pressure_evidence() -> (CollectionDescription, Vec<Telemetry
     let rows = records
         .into_iter()
         .map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(grant),
                 ..
             }) = row
             else {

@@ -25,7 +25,14 @@ impl WriterArchive {
         let owner = store.acquire().await.unwrap();
         let mut fixture = page_writer_fixture(PageWriterCase::ReportedBlockingSession);
         let mut focus = match &fixture.source.observation {
-            SourceObservation::PageWaitWriters { focus, .. } => focus.as_ref().clone(),
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        focus,
+                        ..
+                    }),
+                ..
+            } => focus.as_ref().clone(),
             _ => unreachable!(),
         };
         let original_capture = focus.waiter.participant.parent.capture.clone();
@@ -81,7 +88,12 @@ impl WriterArchive {
         )
         .unwrap();
         let TelemetryRecord::Operational(row) = &mut fixture.records[0] else { unreachable!() };
-        let OperationalFact::PageWaitWriters(point) = &mut row.fact else { unreachable!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWaitWriters(point),
+        )) = &mut row.body
+        else {
+            unreachable!()
+        };
         point.focus_key = focus.key().unwrap();
         for (current, original) in point.candidates.iter_mut().zip(&focus.candidates) {
             current.parent = original.parent.clone();
@@ -99,7 +111,15 @@ impl WriterArchive {
             }
         }
         row.key = point.key().unwrap();
-        let SourceObservation::PageWaitWriters { focus: declared, .. } = &mut fixture.source.observation else {
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus: declared,
+                    ..
+                }),
+            ..
+        } = &mut fixture.source.observation
+        else {
             unreachable!()
         };
         **declared = focus.clone();

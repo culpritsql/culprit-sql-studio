@@ -104,13 +104,13 @@ impl Captured {
             if !point.is_valid() || point.source_name() != source {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            self.records.push(TelemetryRecord::Operational(OperationalObservation {
-                source: source.into(),
-                key: point.identity().key()?,
-                fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(
-                    Box::new(point),
+            self.records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                source,
+                point.identity().key()?,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+                    culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
                 )),
-            }));
+            )));
         }
         Ok(())
     }
@@ -195,12 +195,12 @@ impl ObservationReader for Reader {
             sources,
         };
         let observation = match &request.selection {
-            CollectionSelection::ClickHouseInvestigation { focus } => SourceObservation::ClickHouse(
-                culprit_core::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation {
-                    snapshot,
-                    focus: focus.clone(),
-                },
-            ),
+            CollectionSelection::ClickHouseInvestigation { focus } => SourceObservation::EngineSnapshot {
+                snapshot,
+                scope: culprit_core::facts::EngineFact::Clickhouse(
+                    culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus: focus.clone() },
+                ),
+            },
             _ => SourceObservation::Snapshot(snapshot),
         };
         Ok(FrozenObservation {

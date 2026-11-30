@@ -113,11 +113,11 @@ fn diagnostic_evidence_partition(
     checkpoint.id = checkpoint.expected_id().unwrap();
     assert!(checkpoint.is_valid());
     let scope_bindings = [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into();
-    let row = TelemetryRecord::Operational(OperationalObservation {
-        source: DIAGNOSTICS_SOURCE.into(),
-        key: revision.id.clone(),
-        fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-    });
+    let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        DIAGNOSTICS_SOURCE,
+        revision.id.clone(),
+        culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+    ));
     assert!(row.is_valid());
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,

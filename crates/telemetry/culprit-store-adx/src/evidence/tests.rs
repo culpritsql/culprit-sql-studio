@@ -156,7 +156,7 @@ async fn native_counter_pages_keep_exact_values_reset_epochs_and_nullable_field_
     assert_eq!(result.metrics().pages, 2);
     for record in result.records() {
         let TelemetryRecord::Operational(observation) = &record.row().record else { panic!() };
-        let OperationalFact::CounterSet(set) = &observation.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSet(set) = &observation.body else { panic!() };
         assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
         assert_eq!(set.counters[0].value, MeasurementValue::Integer("0".into()));
         assert_eq!(set.counters[1].value, MeasurementValue::Integer("9007199254740993".into()));
@@ -210,18 +210,18 @@ async fn shared_operational_reads_reconstruct_counter_sets_scalars_and_unknown_t
     let mut kinds = std::collections::BTreeSet::new();
     for record in result.records() {
         let TelemetryRecord::Operational(observation) = &record.row().record else { panic!() };
-        match &observation.fact {
-            OperationalFact::CounterSet(set) => {
+        match &observation.body {
+            culprit_core::ObservationBody::CounterSet(set) => {
                 kinds.insert("counter-set");
                 assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
             }
-            OperationalFact::Counter(counter) => {
+            culprit_core::ObservationBody::CounterSample(counter) => {
                 kinds.insert("counter");
                 assert_eq!(counter.value, MeasurementValue::Integer("0".into()));
                 assert_eq!(counter.unit, CounterUnit::Count);
                 assert_eq!(counter.scope, culprit_core::MeasurementScope::Server);
             }
-            OperationalFact::Space(space) => {
+            culprit_core::ObservationBody::OperationalSpace(space) => {
                 kinds.insert("space");
                 assert_eq!(space.scope, culprit_core::FileScope::Server);
                 assert!(space.used_bytes.is_none());
@@ -243,7 +243,7 @@ async fn corrupt_operational_shapes_or_counter_units_cannot_hide_behind_the_nati
     let kind = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
     let native_digest = schema.columns().iter().position(|column| column.name == "NativePayloadDigest").unwrap();
-    let counter = fixture.rows.iter().position(|row| row[kind].as_str() == Some("counter")).unwrap();
+    let counter = fixture.rows.iter().position(|row| row[kind].as_str() == Some("counter-sample")).unwrap();
     for malformed_shape in [true, false] {
         let mut rows = fixture.rows.clone();
         let mut value: Value = serde_json::from_str(rows[counter][details].as_str().unwrap()).unwrap();
@@ -381,7 +381,7 @@ async fn verified_large_details_require_recovery_instead_of_silently_dropping_co
     snapshot.records = 1;
     snapshot.sources[0].records = 1;
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
-    let OperationalFact::CounterSet(set) = &mut observation.fact else { panic!() };
+    let culprit_core::ObservationBody::CounterSet(set) = &mut observation.body else { panic!() };
     set.counters = (0..128)
         .map(|index| {
             NativeCounterSample::gauge(

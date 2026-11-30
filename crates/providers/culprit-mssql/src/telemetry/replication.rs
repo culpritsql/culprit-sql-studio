@@ -99,13 +99,13 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             sources,
         };
         let observation = match scope {
-            Some(scope) => {
-                SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReplication {
-                    snapshot,
+            Some(scope) => SourceObservation::EngineSnapshot {
+                snapshot,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
                     scope: Box::new(scope),
                     database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                })
-            }
+                }),
+            },
             None => SourceObservation::Snapshot(snapshot),
         };
         let description = CollectionDescription {

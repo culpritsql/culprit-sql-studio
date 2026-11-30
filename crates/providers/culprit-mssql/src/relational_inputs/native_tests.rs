@@ -148,7 +148,7 @@ fn qualified_input(plan: &Plan) -> bool {
 
 fn plan_work(plans: &[String]) {
     for xml in plans {
-        culprit_core::xml::read(xml, |document| {
+        culprit_plans::xml::read(xml, |document| {
             let document = document.unwrap();
             for node in document.descendants().filter(|node| node.is_element()) {
                 if matches!(node.tag_name().name(), "QueryTimeStats" | "RunTimeCountersPerThread" | "MemoryGrantInfo") {

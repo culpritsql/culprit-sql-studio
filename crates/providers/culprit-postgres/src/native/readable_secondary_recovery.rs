@@ -43,8 +43,9 @@ pub(crate) async fn read<R: crate::read::QueryRead>(
                         version: meta.version,
                     },
                 )?;
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::CounterSet(set), ..
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::CounterSet(set),
+                    ..
                 }) = record
                 else {
                     return Err(invalid());

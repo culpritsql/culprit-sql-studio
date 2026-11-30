@@ -48,7 +48,7 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
             for line in std::fs::read_to_string(dest.join(&file.file)).unwrap().lines() {
                 let exported: ExportedRecord = serde_json::from_str(line).unwrap();
                 let TelemetryRecord::Operational(row) = exported.record else { continue };
-                let OperationalFact::DiagnosticRevision(revision) = row.fact else { continue };
+                let culprit_core::ObservationBody::DiagnosticRevision(revision) = row.body else { continue };
                 let Some(interval) = revision.episode.signal.postgres_error_interval() else { continue };
                 assert_eq!(
                     interval.error,

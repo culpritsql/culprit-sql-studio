@@ -61,7 +61,7 @@ pub fn current_execution_profile_work(request: &ActivityRequestFocus) -> (Collec
     result.focus = Some(Box::new(request.clone()));
     result.database_writable = request.database_writable;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::CurrentRequestWork(point) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::CurrentRequestWork(point) = &mut row.body else { panic!() };
     point.actor = request.original.key.clone();
     point.database = request.original.database.clone().unwrap();
     point.statement_identity = request.statement_identity.clone();
@@ -145,7 +145,7 @@ pub fn current_execution_profile_result(
     };
     let (_, mut work_rows) = current_execution_profile_work(request);
     let TelemetryRecord::Operational(row) = work_rows.remove(0) else { panic!() };
-    let OperationalFact::CurrentRequestWork(row) = row.fact else { panic!() };
+    let culprit_core::ObservationBody::CurrentRequestWork(row) = row.body else { panic!() };
     let CurrentRequestWorkNative::Mssql { mut work } = row.native else { panic!() };
     work.checked_until = "2020-01-01T12:00:03.8Z".into();
     let MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context: cache, plan } =
@@ -283,13 +283,13 @@ pub fn current_execution_profile_result(
         },
     };
     assert!(point.fits_source(&source));
-    let records = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: source.source.clone(),
+    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source.source.clone(),
         key,
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(
-            Box::new(point),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(Box::new(point)),
         )),
-    })];
+    ))];
     (source, records)
 }
 fn capture(id: &str, sequence: &str) -> CaptureIdentity {
@@ -452,8 +452,11 @@ pub fn assert_current_execution_profile_capture(
     assert_eq!(original.source(), source);
     assert_eq!(original.records().len(), 1);
     assert_eq!(&original.records()[0].row().record, &records[0]);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+            )),
         ..
     }) = &records[0]
     else {

@@ -100,11 +100,13 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
     let records = if case == TableFullTextCase::SourceDenied {
         vec![]
     } else {
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: culprit_core::source_id::TABLES.into(),
-            key: table.identity.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(Box::new(table))),
-        })]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            culprit_core::source_id::TABLES,
+            table.identity.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(Box::new(table)),
+            )),
+        ))]
     };
     let coverage = if case == TableFullTextCase::SourceDenied {
         StateSourceCoverage::unavailable(

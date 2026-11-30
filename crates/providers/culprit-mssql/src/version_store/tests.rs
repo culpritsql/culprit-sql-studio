@@ -91,8 +91,9 @@ async fn scan_retains_original_pvs_facts_and_its_own_read_bounds_after_confirmed
     let start = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_from).unwrap();
     let end = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until).unwrap();
     assert!(before <= start && start <= end && end <= after);
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(sample)) =
-        &snapshot.observations[0].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(sample),
+    )) = &snapshot.observations[0].body
     else {
         panic!()
     };

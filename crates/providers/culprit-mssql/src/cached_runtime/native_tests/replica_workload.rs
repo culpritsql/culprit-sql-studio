@@ -103,16 +103,25 @@ async fn cache_contexts(client: &mut MsClient, sql: &str) -> Vec<CachedStatement
 
 fn native_context(record: &TelemetryRecord) -> &CachedStatementContext {
     match record {
-        TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(row)),
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(row),
+                )),
             ..
         }) => &row.context,
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-            fact: ObjectDefinitionFact::MssqlCachedDefinition(row),
+            fact:
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(row),
+                )),
             ..
         }) => &row.context,
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-            fact: ObjectDefinitionFact::MssqlRetainedPlan(row),
+            fact:
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlRetainedPlan(row),
+                )),
             ..
         }) => &row.context,
         _ => panic!("the selected original cache recipe must retain its declared native family"),
@@ -149,8 +158,11 @@ fn assert_original_cache(
         let rows = capture.records.iter().filter(|row| native_context(&row.record) == context).collect::<Vec<_>>();
         let [row] = rows.as_slice() else { panic!("one exact original native statement incarnation per owned SELECT") };
         match &row.record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+                    )),
                 ..
             }) => {
                 assert_eq!(runtime.executions.as_deref(), Some("1"));
@@ -158,7 +170,10 @@ fn assert_original_cache(
                 assert!(runtime.measured());
             }
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-                fact: ObjectDefinitionFact::MssqlCachedDefinition(definition),
+                fact:
+                    ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+                    )),
                 ..
             }) => {
                 assert!(definition.statement.payload.is_available());
@@ -168,7 +183,10 @@ fn assert_original_cache(
                 );
             }
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-                fact: ObjectDefinitionFact::MssqlRetainedPlan(definition),
+                fact:
+                    ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+                    )),
                 ..
             }) => {
                 assert!(definition.statement.payload.is_available());

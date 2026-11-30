@@ -91,7 +91,7 @@ impl Point {
         context: &NativeReadContext,
         scope: &MssqlBackupHistoryScope,
         position: u32,
-    ) -> Result<OperationalObservation> {
+    ) -> Result<culprit_core::Observation> {
         let point = MssqlBackupHistoryObservation {
             context: context.clone(),
             scope: scope.clone(),
@@ -99,13 +99,13 @@ impl Point {
             position,
             record: self.record,
         };
-        Ok(OperationalObservation {
-            source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
-            key: point.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(
-                point,
-            ))),
-        })
+        Ok(culprit_core::Observation::sample(
+            MSSQL_BACKUP_HISTORY_SOURCE,
+            point.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlBackupHistory(Box::new(point)),
+            )),
+        ))
     }
 }
 pub(crate) async fn read(

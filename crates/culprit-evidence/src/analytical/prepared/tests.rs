@@ -37,7 +37,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
         .find(|(_, records)| {
             records.iter().any(|record| {
                 matches!(record,
-            TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. })
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. })
                 if grant.resource_observation.is_some())
             })
         })
@@ -46,7 +46,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
         .into_iter()
         .find(|record| {
             matches!(record,
-        TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. })
+        TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. })
             if grant.state == ExecutionGrantState::Waiting)
         })
         .unwrap();
@@ -69,8 +69,10 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
         })
     );
     let mut changed = record;
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) =
-        &mut changed
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        ..
+    }) = &mut changed
     else {
         panic!()
     };
@@ -89,14 +91,14 @@ fn diagnostic_details_reference_private_scopes_while_native_recovery_evidence_st
         let prepared = input(record);
         let mut public_record = original.clone();
         let scope: DiagnosticScope =
-            serde_json::from_value(original["data"]["fact"]["data"]["episode"]["scope"].clone()).unwrap();
+            serde_json::from_value(original["data"]["body"]["data"]["episode"]["scope"].clone()).unwrap();
         let reference = json!({"key": scope.key().unwrap()});
-        public_record["data"]["fact"]["data"]["episode"]["scope"] = reference.clone();
+        public_record["data"]["body"]["data"]["episode"]["scope"] = reference.clone();
         assert_eq!(prepared["record"], public_record);
         assert_eq!(serde_json::to_vec(record).unwrap(), original_bytes);
         let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
         let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
-        let mut expected = original["data"]["fact"]["data"].clone();
+        let mut expected = original["data"]["body"]["data"].clone();
         assert_eq!(expected["episode"]["scope"]["target"], serde_json::to_value(&source.target).unwrap());
         expected["episode"]["scope"] = reference;
         assert_eq!(details, expected, "warehouse Details retain only the exact private scope reference");
@@ -210,7 +212,9 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
     let column =
         serde_json::from_str::<MssqlColumnDefinition>(include_str!("../../../../../fixtures/telemetry-column.json"))
             .unwrap();
-    let fact = ObjectDefinitionFact::MssqlColumn(Box::new(column));
+    let fact = ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
+    ));
     let row = ObjectDefinitionRecord::new("columns".into(), fact).unwrap();
     let projected = wire(schema::facts::objects(&[]).unwrap(), &input(&TelemetryRecord::ObjectDefinition(row.clone())));
     assert_eq!(projected["DefinitionVersion"], row.version);
@@ -308,11 +312,11 @@ fn cumulative_query_facts_keep_exact_totals_units_and_resets_in_the_analytical_c
             },
         ],
     };
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: "native-statement-counters".into(),
-        key: sample.key().unwrap(),
-        fact: OperationalFact::StatementCounters(Box::new(sample.clone())),
-    });
+    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "native-statement-counters",
+        sample.key().unwrap(),
+        culprit_core::ObservationBody::StatementCounters(Box::new(sample.clone())),
+    ));
     assert!(record.is_valid());
     let schema = schema::facts::operational(&[]).unwrap();
     let prepared = input(&record);

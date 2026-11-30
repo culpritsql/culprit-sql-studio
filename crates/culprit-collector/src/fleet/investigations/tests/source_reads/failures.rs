@@ -141,7 +141,9 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
     let template = rows
         .into_iter()
         .find_map(|row| match row {
-            TelemetryRecord::Operational(row) if matches!(row.fact, OperationalFact::CounterSet(_)) => Some(row),
+            TelemetryRecord::Operational(row) if matches!(row.body, culprit_core::ObservationBody::CounterSet(_)) => {
+                Some(row)
+            }
             _ => None,
         })
         .unwrap();
@@ -149,7 +151,7 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
         (0..MAX_FOCUSED_COMPILER_GATEWAYS)
             .map(|pool| {
                 let mut row = template.clone();
-                let OperationalFact::CounterSet(set) = &mut row.fact else { panic!() };
+                let culprit_core::ObservationBody::CounterSet(set) = &mut row.body else { panic!() };
                 set.identity.qualifiers.insert("resource_pool_id".into(), pool.to_string());
                 row.key = set.key().unwrap();
                 assert!(CompilerGatewayFacts::from_observation(&row).is_ok());

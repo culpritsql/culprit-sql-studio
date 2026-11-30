@@ -167,11 +167,11 @@ fn counter(source: &str, identity: NativeIdentity, counters: Vec<NativeCounterSa
         counters,
         properties: BTreeMap::new(),
     };
-    Ok(TelemetryRecord::Operational(OperationalObservation {
-        source: source.into(),
-        key: counters.key()?,
-        fact: OperationalFact::CounterSet(Box::new(counters)),
-    }))
+    Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source,
+        counters.key()?,
+        culprit_core::ObservationBody::CounterSet(Box::new(counters)),
+    )))
 }
 fn definition(
     kind: &str,
@@ -206,11 +206,11 @@ fn catalog_counters(catalog: NativeCatalogDefinition) -> Result<TelemetryRecord>
         counters: vec![],
         properties: BTreeMap::from([("object_type".into(), catalog.object_type.clone())]),
     };
-    Ok(TelemetryRecord::Operational(OperationalObservation {
-        source: SCHEMA_SOURCE.into(),
-        key: catalog.key()?,
-        fact: OperationalFact::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters })),
-    }))
+    Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        SCHEMA_SOURCE,
+        catalog.key()?,
+        culprit_core::ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters })),
+    )))
 }
 fn value(row: &NativeRow, index: usize) -> Result<&str> {
     row.get(index).and_then(Option::as_deref).ok_or_else(native::invalid)

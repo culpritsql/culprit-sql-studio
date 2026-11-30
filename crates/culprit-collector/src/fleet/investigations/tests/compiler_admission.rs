@@ -12,13 +12,21 @@ use culprit_evidence::analytical::test_support::compiler_admission_evidence;
 use culprit_evidence::analytical::test_support::compiler_admission_investigation_fixture;
 use culprit_read::cancellation::CollectionCancellation;
 
-pub(super) fn focused_frame(focus: &ActivityRequestFocus, native_gateways: Option<&[OperationalObservation]>) -> Frame {
+pub(super) fn focused_frame(
+    focus: &ActivityRequestFocus,
+    native_gateways: Option<&[culprit_core::Observation]>,
+) -> Frame {
     let (_, mut records) = compiler_admission_evidence();
     if let Some(gateways) = native_gateways {
         records.retain(|row| {
             matches!(
                 row,
-                TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CompilerWaiter(_), .. })
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::CompilerWaiter(_)
+                    )),
+                    ..
+                })
             )
         });
         records.extend(gateways.iter().cloned().map(TelemetryRecord::Operational));
@@ -29,13 +37,15 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus, native_gateways: Optio
     let mut gateways = Vec::new();
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { panic!() };
-        match &mut row.fact {
-            OperationalFact::CompilerWaiter(waiter) => {
+        match &mut row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
+            )) => {
                 waiter.request = focus.original.clone();
                 waiter.observed_at = at.clone();
                 row.key = waiter.key().unwrap();
             }
-            OperationalFact::CounterSet(counters) => gateways.push(counters.identity.clone()),
+            culprit_core::ObservationBody::CounterSet(counters) => gateways.push(counters.identity.clone()),
             _ => panic!(),
         }
     }
@@ -45,7 +55,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus, native_gateways: Optio
             partition: focus.partition.clone(),
             source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedCompilationAdmission {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::CompilerAdmission,
                     observed_from: at.clone(),
@@ -56,14 +66,18 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus, native_gateways: Optio
                         records.len() as u32,
                     )],
                 },
-                result: Box::new(ActivityCompilationAdmissionFocusResult {
-                    focus: focus.clone(),
-                    observed_from: at.clone(),
-                    observed_until: at,
-                    source: FocusSourceState::Matched,
-                    membership: CompilationAdmissionMembership::Observed,
-                    gateways,
-                }),
+                scope: culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                        result: Box::new(ActivityCompilationAdmissionFocusResult {
+                            focus: focus.clone(),
+                            observed_from: at.clone(),
+                            observed_until: at,
+                            source: FocusSourceState::Matched,
+                            membership: CompilationAdmissionMembership::Observed,
+                            gateways,
+                        }),
+                    },
+                ),
             },
         },
         records,

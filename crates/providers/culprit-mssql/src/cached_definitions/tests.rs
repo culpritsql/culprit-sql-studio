@@ -119,7 +119,9 @@ fn cache_definitions_retain_native_identity_and_literal_changes_without_exportin
     assert!(definition.estimated_plan.payload.is_available());
     let first = ObjectDefinitionRecord::new(
         crate::sources::PLAN_CACHE.name.into(),
-        ObjectDefinitionFact::MssqlCachedDefinition(Box::new(definition)),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
+        )),
     )
     .unwrap();
     let sql = "SELECT 'another-value' AS canary";
@@ -129,7 +131,9 @@ fn cache_definitions_retain_native_identity_and_literal_changes_without_exportin
     );
     let second = ObjectDefinitionRecord::new(
         first.source.clone(),
-        ObjectDefinitionFact::MssqlCachedDefinition(Box::new(decode(&changed, &limits, None).unwrap())),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(decode(&changed, &limits, None).unwrap())),
+        )),
     )
     .unwrap();
     assert_eq!(first.key, second.key);

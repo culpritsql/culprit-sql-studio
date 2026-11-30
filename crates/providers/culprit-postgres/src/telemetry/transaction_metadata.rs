@@ -226,13 +226,13 @@ async fn capture<R: NativeRead>(
             if !point.fits_source_scope(&description) {
                 return Err(native::invalid());
             }
-            Ok(TelemetryRecord::Operational(OperationalObservation {
-                source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
-                key: point.key()?,
-                fact: OperationalFact::Postgres(
-                    culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point),
-                ),
-            }))
+            Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                POSTGRES_TRANSACTION_METADATA_SOURCE,
+                point.key()?,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                )),
+            )))
         })
         .transpose()?
         .into_iter()

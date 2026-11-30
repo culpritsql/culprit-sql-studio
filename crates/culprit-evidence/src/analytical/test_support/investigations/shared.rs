@@ -46,11 +46,11 @@ pub fn shared_investigation_evidence() -> (CollectionDescription, Vec<TelemetryR
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
         }),
     };
-    let row = TelemetryRecord::Operational(OperationalObservation {
-        source: DIAGNOSTICS_SOURCE.into(),
-        key: revision.id.clone(),
-        fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-    });
+    let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        DIAGNOSTICS_SOURCE,
+        revision.id.clone(),
+        culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+    ));
     assert!(part.is_valid() && row.is_valid());
     (source, vec![row, TelemetryRecord::DiagnosticCheckpoint(part)])
 }
@@ -176,11 +176,11 @@ fn counter_record(source: &CollectionDescription, observation_id: &str, native: 
                 sequence: "1".into(),
             }),
         },
-        TelemetryRecord::Operational(OperationalObservation {
-            source: source.source.clone(),
-            key: counter.key().unwrap(),
-            fact: OperationalFact::CounterSet(Box::new(counter)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            source.source.clone(),
+            counter.key().unwrap(),
+            culprit_core::ObservationBody::CounterSet(Box::new(counter)),
+        )),
     )
     .unwrap()
 }

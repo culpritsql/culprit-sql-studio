@@ -102,7 +102,7 @@ pub async fn actor_event_stage_parent_scope_and_exact_counter_tampering_fail_bef
     let inventory = schema.columns().iter().position(|column| column.name == "DefinitionPayloads").unwrap();
     let mut rows = fixture.rows.clone();
     let mut payloads: Value = serde_json::from_str(rows[0][inventory].as_str().unwrap()).unwrap();
-    assert_eq!(payloads[0]["pointer"], "/record/data/fact/data/statement");
+    assert_eq!(payloads[0]["pointer"], "/record/data/body/data/statement");
     payloads[0]["sha256"] = json!(digest(b"different-selected-statement"));
     rows[0][inventory] = json!(serde_json::to_string(&payloads).unwrap());
     fixture.replies(vec![rows]);

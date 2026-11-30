@@ -74,8 +74,8 @@ pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> R
             if !history.is_valid() {
                 return Err(decode::malformed());
             }
-            Ok(SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReadableResources(
-                Box::new(history),
+            Ok(SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlReadableResources(Box::new(history)),
             )))
         }
     }

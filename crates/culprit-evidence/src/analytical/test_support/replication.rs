@@ -228,12 +228,13 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             epoch: Some("original-native-process".into()),
         };
         let SourceObservation::Snapshot(snapshot) = source.observation else { unreachable!() };
-        source.observation =
-            SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReplication {
-                snapshot,
+        source.observation = SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
                 scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: HS_OBSERVER.into() }),
                 database_writable: true,
-            });
+            }),
+        };
     }
     assert!(source.partition_is_consistent(), "{case:?}");
     let input = ReplicationSnapshot::from_source(&source, rows.clone()).unwrap();
@@ -271,21 +272,23 @@ fn hyperscale(nulls: bool) -> Vec<ReplicationObservation> {
             let id = if role == 0 { HS_OBSERVER.to_string() } else { format!("11111111-1111-1111-1111-{role:012}") };
             ReplicationObservation {
                 source: MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(),
-                fact: ReplicationFact::HyperscaleReplica(Box::new(MssqlHyperscaleReplica {
-                    selected_database_id: 7,
-                    observer_replica_id: HS_OBSERVER.into(),
-                    database_writable: true,
-                    observed_at: "2020-01-01T12:00:00.5Z".into(),
-                    replica_id: id,
-                    replica_server_name: (!nulls).then(|| "orders-logical-server".into()),
-                    replica_database_name: (!nulls).then(|| "app".into()),
-                    is_local: (!nulls).then_some(role == 0),
-                    replica_role: (!nulls).then_some(role),
-                    native_role: (!nulls)
-                        .then(|| ["PRIMARY", "HA SECONDARY", "GEO FORWARDER", "NAMED"][role as usize].into()),
-                    local_database_id: (!nulls).then_some(if role == 0 { 7 } else { 70 + u32::from(role) }),
-                    parent_replica_id: (role == 1 && !nulls).then(|| HS_OBSERVER.into()),
-                })),
+                fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::HyperscaleReplica(Box::new(MssqlHyperscaleReplica {
+                        selected_database_id: 7,
+                        observer_replica_id: HS_OBSERVER.into(),
+                        database_writable: true,
+                        observed_at: "2020-01-01T12:00:00.5Z".into(),
+                        replica_id: id,
+                        replica_server_name: (!nulls).then(|| "orders-logical-server".into()),
+                        replica_database_name: (!nulls).then(|| "app".into()),
+                        is_local: (!nulls).then_some(role == 0),
+                        replica_role: (!nulls).then_some(role),
+                        native_role: (!nulls)
+                            .then(|| ["PRIMARY", "HA SECONDARY", "GEO FORWARDER", "NAMED"][role as usize].into()),
+                        local_database_id: (!nulls).then_some(if role == 0 { 7 } else { 70 + u32::from(role) }),
+                        parent_replica_id: (role == 1 && !nulls).then(|| HS_OBSERVER.into()),
+                    })),
+                )),
             }
         })
         .collect()
@@ -294,35 +297,37 @@ fn hyperscale(nulls: bool) -> Vec<ReplicationObservation> {
 fn azure_local(nulls: bool) -> ReplicationObservation {
     ReplicationObservation {
         source: MSSQL_AZURE_REPLICA_STATE_SOURCE.into(),
-        fact: ReplicationFact::AzureReplicaState(Box::new(MssqlAzureReplicaState {
-            database_id: 7,
-            replica_id: HS_OBSERVER.into(),
-            is_local: true,
-            database_writable: true,
-            observed_at: "2020-01-01T12:00:00.5Z".into(),
-            group_id: None,
-            group_database_id: None,
-            progress: if nulls {
-                MssqlReplicaDatabaseProgress::default()
-            } else {
-                MssqlReplicaDatabaseProgress {
-                    is_primary: Some(true),
-                    state: Some(0),
-                    native_state: Some("NOT SYNCHRONIZING".into()),
-                    is_suspended: Some(true),
-                    suspend_reason: Some(0),
-                    native_suspend_reason: Some("SUSPEND_FROM_USER".into()),
-                    synchronization_health: Some(0),
-                    native_synchronization_health: Some("NOT_HEALTHY".into()),
-                    log_send_queue_kb: Some("9007199254740993".into()),
-                    redo_queue_kb: Some("0".into()),
-                    secondary_lag_seconds: None,
-                    recovery_lsn: Some("1234567890123456789012345".into()),
-                    last_commit_without_offset: Some("2020-01-01T11:59:00.0030000".into()),
-                    ..Default::default()
-                }
-            },
-        })),
+        fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AzureReplicaState(Box::new(MssqlAzureReplicaState {
+                database_id: 7,
+                replica_id: HS_OBSERVER.into(),
+                is_local: true,
+                database_writable: true,
+                observed_at: "2020-01-01T12:00:00.5Z".into(),
+                group_id: None,
+                group_database_id: None,
+                progress: if nulls {
+                    MssqlReplicaDatabaseProgress::default()
+                } else {
+                    MssqlReplicaDatabaseProgress {
+                        is_primary: Some(true),
+                        state: Some(0),
+                        native_state: Some("NOT SYNCHRONIZING".into()),
+                        is_suspended: Some(true),
+                        suspend_reason: Some(0),
+                        native_suspend_reason: Some("SUSPEND_FROM_USER".into()),
+                        synchronization_health: Some(0),
+                        native_synchronization_health: Some("NOT_HEALTHY".into()),
+                        log_send_queue_kb: Some("9007199254740993".into()),
+                        redo_queue_kb: Some("0".into()),
+                        secondary_lag_seconds: None,
+                        recovery_lsn: Some("1234567890123456789012345".into()),
+                        last_commit_without_offset: Some("2020-01-01T11:59:00.0030000".into()),
+                        ..Default::default()
+                    }
+                },
+            })),
+        )),
     }
 }
 
@@ -749,27 +754,31 @@ fn availability_group() -> Vec<ReplicationObservation> {
     };
     vec![ReplicationObservation {
         source: "availability-group-state".into(),
-        fact: ReplicationFact::AvailabilityGroup(Box::new(point)),
+        fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AvailabilityGroup(Box::new(point)),
+        )),
     }]
 }
 
 fn geo_links() -> Vec<ReplicationObservation> {
     vec![ReplicationObservation {
         source: "geo-replication-links".into(),
-        fact: ReplicationFact::GeoLink(Box::new(GeoReplicationSample {
-            link_id: "44444444-4444-4444-4444-444444444444".into(),
-            partner_server: Some("geo.fixture.invalid".into()),
-            partner_database: Some("app".into()),
-            role: Some(0),
-            native_role: Some("PRIMARY".into()),
-            state: Some(2),
-            native_state: Some("CATCH_UP".into()),
-            lag_seconds: Some("0".into()),
-            last_replication_at: Some("2026-11-16T01:02:03.123+02:00".into()),
-            secondary_allow_connections: Some(2),
-            native_secondary_allow_connections: Some("ALL".into()),
-            last_commit_at: Some("2026-11-16T01:02:04.127+02:00".into()),
-        })),
+        fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
+            Box::new(GeoReplicationSample {
+                link_id: "44444444-4444-4444-4444-444444444444".into(),
+                partner_server: Some("geo.fixture.invalid".into()),
+                partner_database: Some("app".into()),
+                role: Some(0),
+                native_role: Some("PRIMARY".into()),
+                state: Some(2),
+                native_state: Some("CATCH_UP".into()),
+                lag_seconds: Some("0".into()),
+                last_replication_at: Some("2026-11-16T01:02:03.123+02:00".into()),
+                secondary_allow_connections: Some(2),
+                native_secondary_allow_connections: Some("ALL".into()),
+                last_commit_at: Some("2026-11-16T01:02:04.127+02:00".into()),
+            }),
+        ))),
     }]
 }
 

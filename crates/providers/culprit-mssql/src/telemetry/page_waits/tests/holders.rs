@@ -72,7 +72,15 @@ async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verifie
     let mut source = PageWaitSource::from_reader(reader(with_verify()), &request).unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request));
-    let SourceObservation::PageTaskHolders { snapshot, focus, database_writable } = &description.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                focus,
+                database_writable,
+            }),
+    } = &description.observation
+    else {
         panic!("holder source")
     };
     assert_eq!(snapshot.dataset, SnapshotDataset::PageTaskHolders);
@@ -94,7 +102,12 @@ async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verifie
     )
     .unwrap();
     let TelemetryRecord::Operational(row) = &canonical.record else { panic!("operational row") };
-    let OperationalFact::PageTaskHolders(point) = &row.fact else { panic!("task holder body") };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageTaskHolders(point),
+    )) = &row.body
+    else {
+        panic!("task holder body")
+    };
     assert_eq!(point.before.holder.relation, PageTaskHolderRelation::QualifiedRequest);
     assert_eq!(point.before.holder.request.as_ref().unwrap().key.session.id, "43");
     assert_eq!(point.page.as_ref().unwrap().request.key.session.id, "42");
@@ -131,7 +144,12 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
             panic!("row")
         };
         let TelemetryRecord::Operational(row) = &records[0] else { panic!("operational") };
-        let OperationalFact::PageTaskHolders(point) = &row.fact else { panic!("holder") };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageTaskHolders(point),
+        )) = &row.body
+        else {
+            panic!("holder")
+        };
         assert_eq!(point.before.wait, PageWaitRelation::OriginalObserved);
         assert_eq!(point.before.holder.relation, PageTaskHolderRelation::QualifiedRequest);
         assert!(matches!(&point.before.holder.request.as_ref().unwrap().statement,
@@ -187,7 +205,12 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
         panic!("row")
     };
     let TelemetryRecord::Operational(row) = &records[0] else { panic!("operational") };
-    let OperationalFact::PageTaskHolders(point) = &row.fact else { panic!("holder") };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageTaskHolders(point),
+    )) = &row.body
+    else {
+        panic!("holder")
+    };
     assert_eq!(point.target_state, PageWriterTargetState::Unavailable);
     assert!(point.page.is_none());
     assert_eq!(point.before.wait, PageWaitRelation::Unqualified);

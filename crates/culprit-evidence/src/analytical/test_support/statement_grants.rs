@@ -66,13 +66,13 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
             .into_iter()
             .map(|row| {
                 assert!(row.is_valid());
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: source_id::GRANTS.into(),
-                    key: row.context.identity.key().unwrap(),
-                    fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(
-                        Box::new(row),
+                TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    source_id::GRANTS,
+                    row.context.identity.key().unwrap(),
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlStatementGrants(Box::new(row)),
                     )),
-                })
+                ))
             })
             .collect::<Vec<_>>()
     };
@@ -175,6 +175,6 @@ pub fn assert_statement_grant_capture(
     for row in capture.records() {
         let fields = row.row().record.definition_payloads().collect::<Vec<_>>();
         assert_eq!(fields.len(), 1);
-        assert_eq!(fields[0].pointer, "/record/data/fact/data/statement");
+        assert_eq!(fields[0].pointer, "/record/data/body/data/fact/data/statement");
     }
 }

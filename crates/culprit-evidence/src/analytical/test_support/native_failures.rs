@@ -10,7 +10,7 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         .into_iter()
         .enumerate()
         .map(|(position, thread_id)| {
-            NativeFailureRecord::MysqlErrorLog(MysqlErrorLogObservation {
+            let row = MysqlErrorLogObservation {
                 position: position as u32,
                 logged_at: "2020-01-01T12:00:00.123456Z".into(),
                 thread_id,
@@ -18,7 +18,13 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 error_code: if position == 3 { None } else { Some("MY-010935".into()) },
                 subsystem: if position == 3 { None } else { Some("Server".into()) },
                 message: None,
-            })
+            };
+            (
+                row.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::MysqlErrorLog(Box::new(row)),
+                )),
+            )
         })
         .collect();
     capture(culprit_core::Engine::Mysql, "native-error-buffer", rows, true)
@@ -93,8 +99,18 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
         culprit_core::Engine::Postgres,
         "native-structured-feed",
         vec![
-            NativeFailureRecord::PostgresLog(Box::new(allocation)),
-            NativeFailureRecord::PostgresLog(Box::new(deadlock)),
+            (
+                allocation.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::PostgresLog(Box::new(allocation)),
+                )),
+            ),
+            (
+                deadlock.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::PostgresLog(Box::new(deadlock)),
+                )),
+            ),
         ],
         false,
     )
@@ -103,7 +119,7 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
 fn capture(
     engine: culprit_core::Engine,
     native_source: &str,
-    native: Vec<NativeFailureRecord>,
+    native: Vec<(String, culprit_core::ObservationBody)>,
     complete_scope: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
@@ -123,23 +139,7 @@ fn capture(
     });
     let records = native
         .into_iter()
-        .map(|row| {
-            let (key, fact) = match row {
-                NativeFailureRecord::MysqlErrorLog(row) => (
-                    row.key().unwrap(),
-                    OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(Box::new(row))),
-                ),
-                NativeFailureRecord::PostgresLog(row) => (
-                    row.key().unwrap(),
-                    OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresLog(row)),
-                ),
-                NativeFailureRecord::MssqlExtendedEvent(row) => (
-                    row.key().unwrap(),
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)),
-                ),
-            };
-            TelemetryRecord::Operational(OperationalObservation { source: native_source.into(), key, fact })
-        })
+        .map(|(key, fact)| TelemetryRecord::Operational(culprit_core::Observation::sample(native_source, key, fact)))
         .collect();
     (manifest.source, records)
 }
@@ -160,7 +160,15 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         statement: DefinitionPayload::sql("SELECT 'private-xe-canary' WHERE 1=42", culprit_core::Engine::Mssql),
     };
     assert!(attention.is_valid());
-    let mut rows = vec![NativeFailureRecord::MssqlExtendedEvent(Box::new(attention.clone()))];
+    let wrap = |row: MssqlExtendedEventObservation| {
+        (
+            row.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlExtendedEvent(Box::new(row)),
+            )),
+        )
+    };
+    let mut rows = vec![wrap(attention.clone())];
     attention.position = 1;
     attention.kind = MssqlExtendedEventKind::ErrorReported {
         number: 701,
@@ -171,9 +179,9 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
     };
     attention.timestamp = Some("2020-01-01T12:00:00".into());
     attention.timestamp_utc = None;
-    rows.push(NativeFailureRecord::MssqlExtendedEvent(Box::new(attention.clone())));
+    rows.push(wrap(attention.clone()));
     attention.position = 2;
     attention.kind = MssqlExtendedEventKind::DeadlockReport { graphs: 1 };
-    rows.push(NativeFailureRecord::MssqlExtendedEvent(Box::new(attention)));
+    rows.push(wrap(attention));
     capture(culprit_core::Engine::Mssql, "retained-event-format-corpus", rows, false)
 }

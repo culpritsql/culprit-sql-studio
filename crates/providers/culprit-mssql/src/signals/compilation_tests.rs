@@ -100,9 +100,9 @@ async fn original_agreeing_population_definitions_supply_policy_only_after_quiet
             continue;
         }
         let snapshot = read.snapshot.unwrap();
-        let culprit_core::telemetry::OperationalFact::Mssql(
-            culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native),
-        ) = &snapshot.observations[0].fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &snapshot.observations[0].body
         else {
             panic!()
         };
@@ -153,9 +153,9 @@ async fn matching_native_identity_retains_compile_history_without_borrowing_runt
     let captured = signals.snapshot.unwrap();
     assert!(captured.is_valid());
     let [row] = captured.observations.as_slice() else { panic!("one native compilation") };
-    let culprit_core::telemetry::OperationalFact::Mssql(
-        culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native),
-    ) = &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+    )) = &row.body
     else {
         panic!()
     };

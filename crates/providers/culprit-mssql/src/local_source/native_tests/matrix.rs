@@ -90,8 +90,12 @@ async fn capture(
     assert_eq!(projection.failures, 0);
     assert_eq!(metrics.templates.len(), 3, "no workload/population query enters the source window");
     assert_eq!(accounting["measurement_complete"], true, "missing native counters cannot qualify a numeric sample");
-    let NativeSessionReadWork::MssqlSession(work) =
-        metrics.native_session_work.as_deref().expect("native self-session observations");
+    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = metrics.native_session_work.as_deref().expect("native self-session observations")
+    else {
+        panic!()
+    };
     assert_eq!(work.settlement, NativeReadSettlement::Quiescent);
     assert_eq!(work.issue, None);
     let interval = work.interval.as_ref().expect("original native owner interval");
@@ -177,7 +181,7 @@ async fn grant_control(fixture: &OwnedSourceFixture, detail: Detail) -> Result<V
     let plan_receipts = plans
         .iter()
         .map(|xml| {
-            culprit_core::xml::read(xml, |document| {
+            culprit_plans::xml::read(xml, |document| {
                 let document = document.expect("actual native metadata plan XML");
                 let executed = document.descendants().any(|node| {
                     node.has_tag_name("RunTimeCountersPerThread")

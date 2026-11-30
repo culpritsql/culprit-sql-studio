@@ -71,8 +71,9 @@ async fn counter_reader(
     (reader, active)
 }
 fn counter(record: &TelemetryRecord) -> &StatementCounterSample {
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::StatementCounters(sample), ..
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::StatementCounters(sample),
+        ..
     }) = record
     else {
         panic!("native counter point only")

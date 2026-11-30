@@ -2,9 +2,19 @@
 use super::*;
 use ScalarType::*;
 
+const OPERATIONAL: &[Field] = &[
+    Field::required("NativeSource", "/record/data/source", String),
+    Field::required("MeasurementScope", "/record/data/scope", String),
+    Field::required("FactKind", "/_projection/fact_kind", String),
+    Field::required("FactKey", "/_projection/fact_key", String),
+    Field::optional("ObservationEnvelope", "/_projection/envelope", JsonContainer),
+    Field::required("DetailState", "/_projection/detail_state", String),
+    Field::required("DetailSha256", "/_projection/detail_sha256", String),
+    Field::optional("Details", "/_projection/details", JsonContainer),
+];
 const FACT: &[Field] = &[
     Field::required("NativeSource", "/record/data/source", String),
-    Field::required("FactKind", "/record/data/fact/kind", String),
+    Field::required("FactKind", "/_projection/fact_kind", String),
     Field::required("FactKey", "/_projection/fact_key", String),
     Field::required("DetailState", "/_projection/detail_state", String),
     Field::required("DetailSha256", "/_projection/detail_sha256", String),
@@ -26,7 +36,7 @@ const DEADLOCK: &[Field] = &[
     Field::optional("Details", "/_projection/details", JsonContainer),
 ];
 pub fn operational(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritOperationalV1", common.iter().chain(FACT).copied())
+    LogicalSchema::new("CulpritOperationalV1", common.iter().chain(OPERATIONAL).copied())
 }
 pub fn replication(common: &[Field]) -> Result<LogicalSchema> {
     LogicalSchema::new("CulpritReplicationV1", common.iter().chain(FACT).copied())

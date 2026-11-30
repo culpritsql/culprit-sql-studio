@@ -107,7 +107,12 @@ async fn capture_retained_answer(runtime: &mut Runtime) -> (DiagnosticCaptureRef
     *focus_key = focus.key().unwrap();
     let mut records = original.records;
     let TelemetryRecord::ObjectDefinition(definition) = &mut records[0] else { panic!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(retained) = &mut definition.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+    )) = &mut definition.fact
+    else {
+        panic!()
+    };
     if let Some(proof) = retained.relational_input_proof.take() {
         retained.relational_input_proof =
             Some(MssqlRelationalInputProof::for_retained(&source, retained, proof.bindings).unwrap());

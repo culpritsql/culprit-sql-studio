@@ -74,7 +74,7 @@ impl SnapshotReader for Reader {
     }
     fn decode(&self, record: &Self::Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
         let TelemetryRecord::Operational(row) = record else { panic!() };
-        Ok(SnapshotRecord { source: row.source.clone(), record: record.clone(), complete_scope: true })
+        Ok(SnapshotRecord { source: row.source.to_string(), record: record.clone(), complete_scope: true })
     }
     async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
         self.called("recheck");
@@ -140,7 +140,7 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     let (source, mut rows) = test_support::statement_work_evidence_cases().remove(0);
     if matches!(mode, Mode::LateClock) {
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-        let OperationalFact::StatementCounters(point) = &mut row.fact else { panic!() };
+        let culprit_core::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
         point.observed_at = "2020-01-01T12:00:02Z".into();
     }
     if matches!(mode, Mode::LateError | Mode::CancelAfterPrefix) {

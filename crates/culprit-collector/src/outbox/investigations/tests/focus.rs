@@ -152,7 +152,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
         target: result.focus.participant().target.clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -160,7 +160,9 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
                 records: 0,
                 sources: vec![StateSourceCoverage::collected("page wait targets".into(), 0)],
             },
-            result: Box::new(result),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     };
     let mut writer = ObservationFiles::create(&directory, requested, identity.clone(), Some(owner.clone())).unwrap();
@@ -195,7 +197,14 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     let archived = crate::delivery::recovery::stage_and_commit(&store, lease.fence(), None, &prepared).await.unwrap();
     let reopened = culprit_evidence::delivery::recovery::reopen(&store, &archived.manifest().range_id).await.unwrap();
     let retained = reopened.manifest().investigation.as_ref().unwrap();
-    let SourceObservation::FocusedPageWait { result, .. } = &reopened.manifest().source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &reopened.manifest().source.observation
+    else {
+        panic!()
+    };
     assert_eq!(retained.reconstruct(&result.focus.clone().into()).unwrap().key().unwrap(), intent.key().unwrap());
     let mut wrong_source = reopened.manifest().clone();
     wrong_source.source.target =
@@ -464,7 +473,7 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
         target: input.source.target.clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -472,7 +481,9 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
             },
-            result: Box::new(result),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     };
     let requested = request(question.clone());
@@ -482,11 +493,13 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
     let mut writer = ObservationFiles::create(&reservation.directory, requested, capture.clone(), None).unwrap();
     writer.describe(source).unwrap();
     writer.begin_page(0).unwrap();
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: page.source.clone(),
-        key: page.key().unwrap(),
-        fact: OperationalFact::PageWait(Box::new(page)),
-    });
+    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+        )),
+    ));
     assert!(writer.write_page(0, &[record]).unwrap().is_none());
     writer.seal(0).unwrap();
     writer.confirm_source(SourceCompletion::Verified).unwrap();
@@ -567,7 +580,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
         target: input.source.target.clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -575,7 +588,9 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
                 records: 0,
                 sources: vec![StateSourceCoverage::not_applicable("page wait targets".into())],
             },
-            result: Box::new(result),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     };
     let capture = reservation.entry.identity.clone();

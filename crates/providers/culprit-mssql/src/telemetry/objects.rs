@@ -19,7 +19,9 @@ impl SnapshotRecipe for Objects {
     fn decode(&self, row: &Rec, _: &(), _source: &CollectionDescription) -> Result<TelemetryRecord> {
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
-            ObjectDefinitionFact::MssqlObject(Box::new(recorded::decode(row)?)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlObject(Box::new(recorded::decode(row)?)),
+            )),
         )?))
     }
 }

@@ -7,7 +7,7 @@ pub fn connection_outcomes(capture: &EvidenceCapture) -> Result<CollectedConnect
     let mut rows = Vec::new();
     for input in inputs {
         for row in input.rows()? {
-            if !matches!(row.fact, OperationalFact::CounterSet(_)) {
+            if !matches!(row.body, culprit_core::ObservationBody::CounterSet(_)) {
                 return Err(DeliveryProblem::UnsupportedSchema.error());
             }
             rows.push(row.clone());

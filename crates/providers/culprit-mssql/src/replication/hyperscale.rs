@@ -84,7 +84,9 @@ pub(crate) async fn read_with_authority(
                 .transpose()?,
             parent_replica_id: crate::replica::id(row, "parent_replica_id")?,
         };
-        let fact = ReplicationFact::HyperscaleReplica(Box::new(point));
+        let fact = ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::HyperscaleReplica(Box::new(point)),
+        ));
         if !fact.is_valid() || !keys.insert(fact.key()) {
             return Err(invalid_data());
         }

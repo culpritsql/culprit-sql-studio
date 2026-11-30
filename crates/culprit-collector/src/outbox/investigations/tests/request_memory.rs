@@ -66,8 +66,8 @@ impl MemoryInvestigation {
             .rows
             .iter()
             .map(|row| match &row.row.record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(observation),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ExecutionGrant(observation),
                     ..
                 }) => DiagnosticMemoryRow { reference: &row.reference, observation },
                 _ => panic!(),

@@ -260,8 +260,13 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert_eq!(snapshot.workload.as_ref().unwrap().counter_set.as_ref().unwrap().members.len(), 3);
     assert!(snapshot.server.has(culprit_core::Capability::IndexUsage));
     assert!(snapshot.indexes.iter().all(|i| i.reads.is_some() && i.counters_since.is_none()));
-    assert!(snapshot.activity_history().is_some_and(|h| !h.period.partial && h.period.nodes.len() == 3));
-    assert!(snapshot.termination_history().is_some_and(|h| !h.partial && h.nodes.len() == 3));
+    assert!(
+        culprit_core::facts::yugabyte::activity_history(&snapshot)
+            .is_some_and(|h| !h.period.partial && h.period.nodes.len() == 3)
+    );
+    assert!(
+        culprit_core::facts::yugabyte::termination_history(&snapshot).is_some_and(|h| !h.partial && h.nodes.len() == 3)
+    );
 }
 
 struct PausedNode(String);

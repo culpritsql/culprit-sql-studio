@@ -4,7 +4,12 @@ use culprit_core::collected_resource_analysis::CollectedPageTaskHolderAnalysis;
 
 pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskHolderAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::PageTaskHolders)?;
-    let SourceObservation::PageTaskHolders { focus, .. } = &capture.source().observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+        ..
+    } = &capture.source().observation
+    else {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     };
     if !capture.source().partition_is_consistent() || !capture.source().observation.covers_request() {
@@ -14,7 +19,12 @@ pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskH
     let context = NativeReadContext::from_snapshot(capture.source()).map_err(|_| invalid())?;
     let observation = row
         .map(|row| {
-            let OperationalFact::PageTaskHolders(point) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageTaskHolders(point),
+            )) = &row.body
+            else {
+                return Err(invalid());
+            };
             if !focus.accepts_observation(&context, point) {
                 return Err(invalid());
             }

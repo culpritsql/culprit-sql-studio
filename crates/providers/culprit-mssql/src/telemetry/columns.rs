@@ -19,7 +19,9 @@ impl SnapshotRecipe for Columns {
     fn decode(&self, row: &Rec, limit: &usize, _source: &CollectionDescription) -> Result<TelemetryRecord> {
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
-            ObjectDefinitionFact::MssqlColumn(Box::new(columns::decode(row, *limit)?.definition)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlColumn(Box::new(columns::decode(row, *limit)?.definition)),
+            )),
         )?))
     }
 }

@@ -65,13 +65,13 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
                 deleted_rows: (case != ColumnstoreRowgroupCase::NativeNull).then(|| "0".into()),
                 size_bytes: (case != ColumnstoreRowgroupCase::NativeNull).then(|| "9007199254740993".into()),
             };
-            TelemetryRecord::Operational(OperationalObservation {
-                source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
-                key: point.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(
-                    Box::new(point),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+                point.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point)),
                 )),
-            })
+            ))
         })
         .collect::<Vec<_>>();
     let mut coverage = if case == ColumnstoreRowgroupCase::Denied {
@@ -91,10 +91,7 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
         partition: context.partition,
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
-            target: Box::new(target),
-            index_type: if case == ColumnstoreRowgroupCase::Nonclustered { 6 } else { 5 },
-            database_writable: context.database_writable.unwrap(),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::ColumnstoreRowgroups,
                 observed_from: context.observed_from,
@@ -102,7 +99,12 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                target: Box::new(target),
+                index_type: if case == ColumnstoreRowgroupCase::Nonclustered { 6 } else { 5 },
+                database_writable: context.database_writable.unwrap(),
+            }),
+        },
     };
     assert!(source.partition_is_consistent());
     (source, records)

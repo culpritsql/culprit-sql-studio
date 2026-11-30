@@ -18,8 +18,8 @@ async fn owner_events(runtime: &Runtime) -> Vec<(DiagnosticEvidenceRef, Diagnost
         let manifest: CollectionManifest = serde_json::from_slice(&bytes).unwrap();
         let source = manifest.description.as_ref().unwrap();
         for (ordinal, row) in rows.iter().enumerate() {
-            if let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::DiagnosticRevision(revision),
+            if let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                 ..
             }) = &row.record
                 && let Some(event) = &revision.investigation
@@ -130,8 +130,8 @@ async fn authentication_and_description_failures_recover_full_owner_history_with
         assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Deferred);
         assert!(episode.analysis.needs_work());
         let (_, recovered) = load_diagnostic_evidence(&recovery, reference).await.unwrap().into_parts();
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::DiagnosticRevision(revision),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::DiagnosticRevision(revision),
             ..
         }) = recovered.record
         else {

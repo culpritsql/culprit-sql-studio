@@ -27,11 +27,11 @@ pub fn configured_log_rate_evidence_cases() -> Vec<(CollectionDescription, Vec<T
 fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut records = point
         .map(|point| {
-            TelemetryRecord::Operational(OperationalObservation {
-                source: CONFIGURED_LOG_RATES_SOURCE.into(),
-                key: point.key().unwrap(),
-                fact: OperationalFact::ConfiguredLogRateLimits(Box::new(point)),
-            })
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                CONFIGURED_LOG_RATES_SOURCE,
+                point.key().unwrap(),
+                culprit_core::ObservationBody::ConfiguredLogRateLimits(Box::new(point)),
+            ))
         })
         .into_iter()
         .collect::<Vec<_>>();
@@ -44,7 +44,7 @@ fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Ve
     } else {
         StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), 1, false)
     };
-    let unrelated = OperationalObservation::from_counters(
+    let unrelated = culprit_core::Observation::from_counters(
         "independent-native-counters",
         NativeCounterSet {
             identity: NativeIdentity::new("unrelated"),

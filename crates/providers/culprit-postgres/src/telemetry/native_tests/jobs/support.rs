@@ -124,12 +124,10 @@ pub(super) fn assert_settled(metrics: &ReadWorkMetrics, queries: u32) {
 }
 
 pub(super) fn state<'a>(snapshot: &'a TimescaleJobsSnapshot, id: &str) -> &'a TimescaleJobState {
-    let mut matches = snapshot.observations.iter().filter_map(|row| match &row.fact {
-        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point))
-            if point.job_id == id =>
-        {
-            Some(point.as_ref())
-        }
+    let mut matches = snapshot.observations.iter().filter_map(|row| match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobState(point),
+        )) if point.job_id == id => Some(point.as_ref()),
         _ => None,
     });
     let point = matches.next().expect("original fixture job state");
@@ -141,12 +139,10 @@ pub(super) fn runs<'a>(snapshot: &'a TimescaleJobsSnapshot, id: &str) -> Vec<&'a
     snapshot
         .observations
         .iter()
-        .filter_map(|row| match &row.fact {
-            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point))
-                if point.job_id == id =>
-            {
-                Some(point.as_ref())
-            }
+        .filter_map(|row| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+            )) if point.job_id == id => Some(point.as_ref()),
             _ => None,
         })
         .collect()

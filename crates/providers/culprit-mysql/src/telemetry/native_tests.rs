@@ -143,8 +143,8 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     let points = records
         .iter()
         .filter_map(|record| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::RuntimeDistribution(point),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::RuntimeDistribution(point),
                 ..
             }) = record
             else {
@@ -250,7 +250,7 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
         let (_, records) = capture(&provider, SnapshotDataset::Indexes).await;
         let exported = records.iter().any(|record| {
             matches!(record,
-            TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CatalogCounters(row), .. })
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::CatalogCounters(row), .. })
             if row.catalog.properties.get("index_name").is_some_and(|name|name=="culprit_visibility_probe")
                 && row.catalog.properties.get("visible").is_some_and(|visible|visible=="NO"))
         });
@@ -353,8 +353,8 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
             assert!(!records.is_empty(), "{dataset:?}");
         }
         for record in records {
-            if let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::StatementCounters(sample),
+            if let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::StatementCounters(sample),
                 ..
             }) = record
             {
@@ -748,7 +748,7 @@ async fn a_populated_replication_channel_and_open_transaction_preserve_scope_wit
     admin.disconnect().await.unwrap();
     assert!(description.observation.covers_request());
     assert!(!records.is_empty());
-    assert!(records.iter().all(|row|matches!(row,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::CounterSet(set),..}) if set.scope==MeasurementScope::Server)));
+    assert!(records.iter().all(|row|matches!(row,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::CounterSet(set), .. }) if set.scope==MeasurementScope::Server)));
 }
 
 #[tokio::test]
@@ -863,8 +863,11 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
         }
     );
     for record in records {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::MysqlErrorLog(row),
+                )),
             ..
         }) = record
         else {
@@ -1029,7 +1032,7 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     assert!(description.matches_request(&request));
     assert!(queries <= request.budget.max_queries);
     assert!(records.iter().all(|record| matches!(record,
-        TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::SessionMemory(row), .. })
+        TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::SessionMemory(row), .. })
         if row.is_valid() && row.source == crate::sources::SESSION_MEMORY.name)));
     assert_eq!(provider.connector.source_shutdown(), SourceShutdown::Quiescent);
 }

@@ -64,14 +64,18 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
 
         let TelemetryRecord::ObjectDefinition(original) = &row.record else { panic!("native definition") };
         let (current, context, proof) = match &original.fact {
-            ObjectDefinitionFact::MssqlCachedDefinition(value) => {
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(value),
+            )) => {
                 let proof = value.relational_input_proof.as_ref().unwrap();
                 let mut without_current = value.clone();
                 without_current.current_type_schema = None;
                 assert!(proof.matches_cached(&manifest.source, &without_current));
                 (value.current_type_schema.as_ref().unwrap(), &value.context, proof)
             }
-            ObjectDefinitionFact::MssqlRetainedPlan(value) => {
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(value),
+            )) => {
                 let proof = value.relational_input_proof.as_ref().unwrap();
                 let mut without_current = value.clone();
                 without_current.current_type_schema = None;
@@ -109,8 +113,12 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
 
         let mut changed_fact = original.fact.clone();
         let changed_current = match &mut changed_fact {
-            ObjectDefinitionFact::MssqlCachedDefinition(value) => value.current_type_schema.as_mut().unwrap(),
-            ObjectDefinitionFact::MssqlRetainedPlan(value) => value.current_type_schema.as_mut().unwrap(),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(value),
+            )) => value.current_type_schema.as_mut().unwrap(),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(value),
+            )) => value.current_type_schema.as_mut().unwrap(),
             _ => unreachable!(),
         };
         changed_current.types[0].columns[0].max_length = 64;

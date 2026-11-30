@@ -54,7 +54,9 @@ pub(crate) async fn read(
         if !point.fits_read(&layout.scope, &context) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        facts.push(ReplicationFact::AzureReplicaState(Box::new(point)));
+        facts.push(ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::AzureReplicaState(Box::new(point)),
+        )));
     } else if row.columns().any(|(name, value)| {
         !matches!(
             name,

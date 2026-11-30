@@ -89,7 +89,7 @@ async fn completed_scan_requires_confirmed_close_and_preserves_duplicate_rows_an
     assert_eq!(coverage.outcomes()[0].state, SourceState::Collected);
     for (position, native) in snapshot.observations.iter().enumerate() {
         let expected = error_log::decode(&row(AT, Value::UInt(55), Value::from("MY-010935")), position as u32).unwrap();
-        assert_eq!(native, &NativeFailureRecord::MysqlErrorLog(expected));
+        assert_eq!(native, &expected);
     }
     let mut reader = Read::with(frame(rows(2)));
     reader.shutdown = Some(SourceShutdown::Unconfirmed);

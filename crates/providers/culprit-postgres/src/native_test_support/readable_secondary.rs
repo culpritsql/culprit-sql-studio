@@ -391,8 +391,8 @@ impl ReadableSecondaryFixture {
                 return Err(CollectionStop::InvalidPage.error());
             };
             let [
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ReadableSecondaryRecovery(point),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
                     ..
                 }),
             ] = records.as_slice()

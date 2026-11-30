@@ -21,14 +21,16 @@ impl SnapshotRecipe for Indexes {
     }
     fn decode(&self, row: &Rec, layout: &Self::Layout, _source: &CollectionDescription) -> Result<TelemetryRecord> {
         let index = indexes::decode(row, layout)?.snapshot;
-        Ok(TelemetryRecord::Operational(OperationalObservation {
-            source: Self::SOURCE.name.into(),
-            key: index.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(index))),
-        }))
+        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            Self::SOURCE.name,
+            index.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
+            )),
+        )))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(value)),..})
+        matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlIndex(value))), .. })
             if value.configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete))
     }
 }

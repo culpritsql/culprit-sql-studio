@@ -52,8 +52,11 @@ fn has(originals: &[(u16, &dyn OriginalProjection)], dataset: SnapshotDataset) -
 impl<'a> Subjects<'a> {
     fn observe(&mut self, record: &'a TelemetryRecord) -> bool {
         match record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlTable(table),
+                    )),
                 ..
             }) => {
                 self.tables.insert((table.identity.database_id, table.identity.object_id))
@@ -65,8 +68,11 @@ impl<'a> Subjects<'a> {
                         native_type: "U",
                     })
             }
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlIndex(index),
+                    )),
                 ..
             }) => self.insert(Subject {
                 identity: &index.parent_object,
@@ -78,8 +84,11 @@ impl<'a> Subjects<'a> {
                     MssqlIndexParentKind::IndexedView => "V",
                 },
             }),
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(statistic)),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlStatistics(statistic),
+                    )),
                 ..
             }) => self.insert(Subject {
                 identity: &statistic.table,
@@ -94,7 +103,9 @@ impl<'a> Subjects<'a> {
     }
     fn definition(&mut self, fact: &'a ObjectDefinitionFact) -> bool {
         match fact {
-            ObjectDefinitionFact::MssqlColumn(column) => {
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlColumn(column),
+            )) => {
                 self.insert(Subject {
                     identity: &column.table,
                     schema: &column.schema,
@@ -106,11 +117,21 @@ impl<'a> Subjects<'a> {
                     .insert((column.table.database_id, column.table.object_id, column.column_id), &column.name)
                     .is_none()
             }
-            ObjectDefinitionFact::MssqlForeignKey(key) => self.foreign_key(key),
-            ObjectDefinitionFact::MssqlCheckConstraint(check) => self.check(check),
-            ObjectDefinitionFact::MssqlDmlTrigger(trigger) => self.trigger(trigger),
-            ObjectDefinitionFact::MssqlObject(object) => self.object(object),
-            ObjectDefinitionFact::MssqlPartitionBoundary(boundary) => self.insert(Subject {
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlForeignKey(key),
+            )) => self.foreign_key(key),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCheckConstraint(check),
+            )) => self.check(check),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlDmlTrigger(trigger),
+            )) => self.trigger(trigger),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlObject(object),
+            )) => self.object(object),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlPartitionBoundary(boundary),
+            )) => self.insert(Subject {
                 identity: &boundary.table,
                 schema: &boundary.schema,
                 name: &boundary.table_name,
@@ -235,8 +256,11 @@ impl<'a> Subjects<'a> {
     }
     fn columns_match(&self, record: &TelemetryRecord) -> bool {
         match record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlIndex(index),
+                    )),
                 ..
             }) => {
                 index.parent_kind == MssqlIndexParentKind::IndexedView
@@ -246,14 +270,20 @@ impl<'a> Subjects<'a> {
                         .all(|column| self.column(&index.parent_object, column.column_id, Some(&column.name)))
             }
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-                fact: ObjectDefinitionFact::MssqlForeignKey(key),
+                fact:
+                    ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlForeignKey(key),
+                    )),
                 ..
             }) => key.columns.iter().all(|column| {
                 self.column(&key.parent, column.parent_column_id, Some(&column.parent_column))
                     && self.column(&key.referenced, column.referenced_column_id, Some(&column.referenced_column))
             }),
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-                fact: ObjectDefinitionFact::MssqlCheckConstraint(check),
+                fact:
+                    ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCheckConstraint(check),
+                    )),
                 ..
             }) => check.parent_column_id == 0 || self.column(&check.parent, check.parent_column_id, None),
             _ => true,

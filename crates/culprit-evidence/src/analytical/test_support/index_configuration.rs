@@ -34,8 +34,10 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
         rows.clear();
     } else {
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-        match &mut row.fact {
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) => {
+        match &mut row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlIndex(index),
+            )) => {
                 index.type_code = 2;
                 index.native_type = "NONCLUSTERED".into();
                 index.columnstore = None;
@@ -59,7 +61,9 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
                 )));
                 row.key = index.key().unwrap();
             }
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) => {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(table),
+            )) => {
                 table.is_heap = Some(true);
                 table.heap_configuration = Some(Box::new(configuration(
                     case,

@@ -54,7 +54,7 @@ pub async fn original_clerk_groups_keep_exact_independent_allocations_scope_cove
                 if row.source != culprit_core::source_id::MEMORY_CLERKS {
                     return None;
                 }
-                let OperationalFact::CounterSet(set) = &row.fact else { panic!() };
+                let culprit_core::ObservationBody::CounterSet(set) = &row.body else { panic!() };
                 Some(set)
             })
             .collect::<Vec<_>>();

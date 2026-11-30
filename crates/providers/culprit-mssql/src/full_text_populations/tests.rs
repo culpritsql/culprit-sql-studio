@@ -121,8 +121,9 @@ async fn original_native_scope_nulls_zero_and_unknown_status_are_retained_withou
         assert_eq!(read.coverage.state, culprit_core::SourceState::Collected);
         let records = read.records(&context, &selected).unwrap();
         let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
+        )) = &row.body
         else {
             panic!()
         };

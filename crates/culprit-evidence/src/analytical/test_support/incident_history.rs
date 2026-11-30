@@ -28,7 +28,7 @@ pub fn incident_history_evidence(case: IncidentHistoryCase) -> (CollectionDescri
     }
     let (mut source, mut records) = diagnostic_evidence_cases().remove(0);
     let TelemetryRecord::Operational(first) = records.remove(0) else { unreachable!() };
-    let OperationalFact::DiagnosticRevision(first) = first.fact else { unreachable!() };
+    let culprit_core::ObservationBody::DiagnosticRevision(first) = first.body else { unreachable!() };
     let mut revisions = vec![*first];
     let count = if matches!(case, IncidentHistoryCase::Many) { 13 } else { 3 };
     for number in 2..=count {
@@ -91,11 +91,11 @@ pub fn incident_history_evidence(case: IncidentHistoryCase) -> (CollectionDescri
     let mut rows = revisions
         .into_iter()
         .map(|revision| {
-            TelemetryRecord::Operational(OperationalObservation {
-                source: DIAGNOSTICS_SOURCE.into(),
-                key: revision.id.clone(),
-                fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-            })
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                DIAGNOSTICS_SOURCE,
+                revision.id.clone(),
+                culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+            ))
         })
         .collect::<Vec<_>>();
     rows.extend(records);
@@ -111,8 +111,8 @@ pub fn assert_incident_history_capture(
 ) {
     super::assert_diagnostic_capture(capture, source, records);
     for expected in records.iter().filter_map(|row| match row {
-        TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::DiagnosticRevision(revision),
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::DiagnosticRevision(revision),
             ..
         }) => Some(revision.as_ref()),
         _ => None,
@@ -121,8 +121,8 @@ pub fn assert_incident_history_capture(
             .records()
             .iter()
             .find_map(|row| match &row.row().record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::DiagnosticRevision(revision),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                     ..
                 }) if revision.id == expected.id => Some(revision.as_ref()),
                 _ => None,

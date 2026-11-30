@@ -103,8 +103,9 @@ async fn selected_original_rows_finish_on_the_same_native_owner_and_close_once()
         let output = rows(&mut source).await;
         assert_eq!(output.len(), 1);
         let TelemetryRecord::Operational(row) = &output[0] else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
+        )) = &row.body
         else {
             panic!()
         };

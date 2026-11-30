@@ -21,12 +21,12 @@ impl SnapshotRecipe for IndexOperations {
     }
     fn decode(&self, row: &Rec, layout: &Layout, _source: &CollectionDescription) -> Result<TelemetryRecord> {
         let index = decode(row, layout)?;
-        Ok(TelemetryRecord::Operational(OperationalObservation {
-            source: Self::SOURCE.name.into(),
-            key: index.identity.key()?,
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndexOperations(
-                Box::new(index),
+        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+            Self::SOURCE.name,
+            index.identity.key()?,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlIndexOperations(Box::new(index)),
             )),
-        }))
+        )))
     }
 }

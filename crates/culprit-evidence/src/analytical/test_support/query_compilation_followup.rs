@@ -30,8 +30,9 @@ pub fn query_compilation_followup_result(
         .expect("original failed native Query Store query");
     let (_, mut rows) = query_compilation_evidence();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(point)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlQueryCompilation(point),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -53,8 +54,9 @@ pub fn query_compilation_followup_result(
         for query in 10000..10040 {
             let mut record = selected.clone();
             let TelemetryRecord::Operational(native) = &mut record else { unreachable!() };
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(point)) =
-                &mut native.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(point),
+            )) = &mut native.body
             else {
                 unreachable!()
             };
@@ -238,11 +240,11 @@ pub fn query_compilation_followup_evidence(
         }),
     };
     let records = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        )),
         TelemetryRecord::DiagnosticCheckpoint(checkpoint),
     ];
     assert!(records.iter().all(TelemetryRecord::is_valid));
@@ -258,7 +260,7 @@ pub fn assert_query_compilation_followup_capture(
 ) {
     assert_diagnostic_capture(capture, source, records);
     let TelemetryRecord::Operational(native) = &capture.records()[0].row().record else { unreachable!() };
-    let OperationalFact::DiagnosticRevision(revision) = &native.fact else { unreachable!() };
+    let culprit_core::ObservationBody::DiagnosticRevision(revision) = &native.body else { unreachable!() };
     let SourceReadStageState::Answered { answer } =
         &revision.episode.source_reads.get(SourceReadQuestion::CompilationHistory).unwrap().state
     else {

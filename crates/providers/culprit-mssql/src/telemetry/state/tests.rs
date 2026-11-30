@@ -166,8 +166,9 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
                 panic!("advice page")
             };
             let TelemetryRecord::Operational(observation) = &records[0] else { panic!("observation") };
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlMissingIndex(index)) =
-                &observation.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlMissingIndex(index),
+            )) = &observation.body
             else {
                 panic!("advice")
             };
@@ -236,8 +237,9 @@ async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknow
     let sequence = records
         .iter()
         .find_map(|record| match record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Sequence(sequence), ..
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::Sequence(sequence),
+                ..
             }) => Some(sequence),
             _ => None,
         })
@@ -435,7 +437,7 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
     assert!(!coverage.complete_scope);
     assert_eq!(coverage.records, 1);
     let TelemetryRecord::Operational(row) = &source.rows[0] else { panic!("operational") };
-    let OperationalFact::Queue(sample) = &row.fact else { panic!("queue") };
+    let culprit_core::ObservationBody::Queue(sample) = &row.body else { panic!("queue") };
     assert_eq!(sample.count, "0");
     assert_eq!(sample.unattributed_count, "1");
 }
@@ -810,8 +812,12 @@ async fn selected_operational_properties_share_the_first_clock_dispatch_and_keep
     let header = description.observation.snapshot().unwrap();
     let coverage = header.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).unwrap();
     assert_eq!(coverage.records, 1);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::DatabaseProperties(point), ..
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::DatabaseProperties(point),
+            )),
+        ..
     }) = &source.rows[0]
     else {
         panic!()
