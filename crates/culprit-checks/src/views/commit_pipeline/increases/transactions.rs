@@ -55,7 +55,7 @@ fn points<'a>(originals: &'a [Original<'a>], primary: &NativeReadContext) -> Res
             if read.source_coverage(&point.source).is_none_or(|source| source.state != SourceState::Collected) {
                 continue;
             }
-            let Some(transaction) = crate::views::mssql::commit_pipeline::confirmed_log_transaction(&point.fact) else {
+            let Some(transaction) = crate::views::mssql::commit_pipeline::confirmed_log_transaction(&point.body) else {
                 continue;
             };
             if header.records == 0 {

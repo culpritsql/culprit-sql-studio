@@ -16,7 +16,7 @@ fn configuration() -> MssqlIndexConfiguration {
         ]
     })).unwrap()
 }
-fn row(configuration: MssqlIndexConfiguration) -> OperationalObservation {
+fn row(configuration: MssqlIndexConfiguration) -> culprit_core::Observation {
     let index = MssqlIndexSnapshot {
         parent_kind: MssqlIndexParentKind::Table,
         parent_object: configuration.parent_object.clone(),
@@ -39,8 +39,10 @@ fn row(configuration: MssqlIndexConfiguration) -> OperationalObservation {
         usage: MssqlIndexUsage::NotCollected,
     };
     let key = index.key().unwrap();
-    let fact = OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(index)));
-    OperationalObservation { source: source_id::INDEXES.into(), key, fact }
+    let fact = culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
+    ));
+    culprit_core::Observation::sample(source_id::INDEXES, key, fact)
 }
 fn source(count: u32) -> CollectionDescription {
     CollectionDescription {
@@ -170,16 +172,18 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
             }
             "source" => changed.source = source_id::TABLES.into(),
             "generation" => {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
-                    &mut changed.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                )) = &mut changed.body
                 else {
                     panic!()
                 };
                 index.parent_object.created_without_offset = "2026-11-10T07:02:00.123".into();
             }
             "database" => {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
-                    &mut another.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                )) = &mut another.body
                 else {
                     panic!()
                 };

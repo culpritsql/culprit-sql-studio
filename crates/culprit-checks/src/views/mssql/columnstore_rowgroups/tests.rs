@@ -1,5 +1,5 @@
 use super::*;
-fn original() -> (CollectionDescription, OperationalObservation) {
+fn original() -> (CollectionDescription, culprit_core::Observation) {
     let context = NativeReadContext {
         target: culprit_core::DatabaseIdentity::server(
             culprit_core::Engine::Mssql,
@@ -45,22 +45,19 @@ fn original() -> (CollectionDescription, OperationalObservation) {
         deleted_rows: Some("0".into()),
         size_bytes: Some("9007199254740993".into()),
     };
-    let row = OperationalObservation {
-        source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(
-            Box::new(point),
+    let row = culprit_core::Observation::sample(
+        MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point)),
         )),
-    };
+    );
     let source = CollectionDescription {
         target: context.target,
         partition: context.partition,
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
-            target: Box::new(target),
-            index_type: 5,
-            database_writable: true,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::ColumnstoreRowgroups,
                 observed_from: context.observed_from,
@@ -68,13 +65,18 @@ fn original() -> (CollectionDescription, OperationalObservation) {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), 1)],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                target: Box::new(target),
+                index_type: 5,
+                database_writable: true,
+            }),
+        },
     };
     (source, row)
 }
 fn report(
     source: &CollectionDescription,
-    rows: &[&OperationalObservation],
+    rows: &[&culprit_core::Observation],
     complete: bool,
 ) -> Result<ColumnstoreRowgroupReport> {
     explain(ColumnstoreRowgroupEvidence { source, observations: rows, read_complete: complete })
@@ -97,8 +99,9 @@ fn original_catalog_rows_keep_exact_native_state_quantities_and_configuration_on
 #[test]
 fn native_null_is_not_zero_and_a_partial_retained_body_cannot_be_an_empty_health_assessment() {
     let (source, mut row) = original();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -114,10 +117,10 @@ fn native_null_is_not_zero_and_a_partial_retained_body_cannot_be_an_empty_health
 #[test]
 fn genuine_empty_and_denied_catalogs_are_distinct_without_index_maintenance_or_health_verdicts() {
     let (mut source, _) = original();
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        ..
-    }) = &mut source.observation
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -127,10 +130,10 @@ fn genuine_empty_and_denied_catalogs_are_distinct_without_index_maintenance_or_h
     assert_eq!(empty.native_rows, 0);
     assert_eq!(empty.summary, t!("view.columnstore_rowgroups.summary", count = "0"));
     assert!(empty.limitations.contains(&t!("view.columnstore_rowgroups.limit.point")));
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        ..
-    }) = &mut source.observation
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -152,12 +155,15 @@ fn same_ids_from_another_native_owner_target_kind_or_clock_never_attach() {
             let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut other.partition else { panic!() };
             member.native.id = "foreign".into();
         } else {
-            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+            let SourceObservation::EngineSnapshot {
                 snapshot,
-                target,
-                index_type,
-                ..
-            }) = &mut other.observation
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                        target,
+                        index_type,
+                        ..
+                    }),
+            } = &mut other.observation
             else {
                 panic!()
             };

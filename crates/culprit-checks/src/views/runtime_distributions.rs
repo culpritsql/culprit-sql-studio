@@ -2,14 +2,13 @@
 use culprit_core::{
     Error, MeasurementScope, Metric, Result, RuntimeDistributionExplanation, RuntimeDistributionReport,
     RuntimeQuantile, SourceOutcome, SourceState, format, key, t,
-    telemetry::{OperationalFact, OperationalObservation},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_OBSERVATIONS: usize = 256;
 
 pub fn explain(
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     sources: &[SourceOutcome],
 ) -> Result<RuntimeDistributionReport> {
     if observations.len() > MAX_OBSERVATIONS || sources.is_empty() || sources.len() > 128 {
@@ -35,7 +34,7 @@ pub fn explain(
         if !row.is_valid() || !declared.contains_key(row.source.as_str()) || !keys.insert(&row.key) {
             return Err(invalid());
         }
-        let OperationalFact::RuntimeDistribution(point) = &row.fact else { return Err(invalid()) };
+        let culprit_core::ObservationBody::RuntimeDistribution(point) = &row.body else { return Err(invalid()) };
         if point.scope != MeasurementScope::Database {
             return Err(invalid());
         }

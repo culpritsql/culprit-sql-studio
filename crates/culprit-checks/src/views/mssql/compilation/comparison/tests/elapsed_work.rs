@@ -1,6 +1,6 @@
 use super::*;
 
-fn endpoints() -> (CompilationBaseline, OperationalObservation, NativeReadContext) {
+fn endpoints() -> (CompilationBaseline, culprit_core::Observation, NativeReadContext) {
     let mut old = observation("10");
     native(&mut old).average_duration_us = 1_000_000.0;
     let previous = baseline(&old);
@@ -13,7 +13,7 @@ fn endpoints() -> (CompilationBaseline, OperationalObservation, NativeReadContex
 
 fn work(
     previous: &CompilationBaseline,
-    row: &mut OperationalObservation,
+    row: &mut culprit_core::Observation,
     after: &NativeReadContext,
 ) -> Option<super::super::elapsed_work::CompileWork> {
     let before = &previous.points[0];

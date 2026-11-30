@@ -1,24 +1,25 @@
 use super::*;
-pub(super) fn priority(fact: &OperationalFact) -> u8 {
+pub(super) fn priority(fact: &culprit_core::ObservationBody) -> u8 {
     match fact {
-        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point))
-            if timescale_status(point) == culprit_core::JobExecutionStatus::Failed =>
-        {
-            0
-        }
-        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point))
-            if point
-                .statistics
-                .as_ref()
-                .is_some_and(|stats| stats.last_run_status == Some(TimescaleJobLastRun::Failed)) =>
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+        )) if timescale_status(point) == culprit_core::JobExecutionStatus::Failed => 0,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobState(point),
+        )) if point
+            .statistics
+            .as_ref()
+            .is_some_and(|stats| stats.last_run_status == Some(TimescaleJobLastRun::Failed)) =>
         {
             1
         }
-        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(_)) => 2,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(_),
+        )) => 2,
         _ => 3,
     }
 }
-pub(super) fn state(row: &OperationalObservation, point: &TimescaleJobState, duplicate: bool) -> JobEntry {
+pub(super) fn state(row: &culprit_core::Observation, point: &TimescaleJobState, duplicate: bool) -> JobEntry {
     let mut explanation = match point.statistics.as_ref().and_then(|stats| stats.reported_job_state.as_ref()) {
         Some(TimescaleReportedJobState::Running) => t!("view.jobs.state.running"),
         Some(TimescaleReportedJobState::Scheduled) => t!("view.jobs.state.scheduled"),
@@ -111,12 +112,12 @@ pub(super) fn state(row: &OperationalObservation, point: &TimescaleJobState, dup
         metrics,
     )
 }
-pub(super) fn run(row: &OperationalObservation, point: &TimescaleJobRun) -> JobEntry {
-    let (title, mut explanation) = match crate::views::jobs::executions::timescale_status(point) {
+pub(super) fn run(row: &culprit_core::Observation, point: &TimescaleJobRun) -> JobEntry {
+    let (title, mut explanation) = match super::timescale_status(point) {
         culprit_core::JobExecutionStatus::Failed => {
             let mut explanation = t!("view.jobs.run.failed");
             if let Some(kind) = point.failure_kind() {
-                let (_, native, _) = crate::views::native_failures::postgres_explanation(kind, None);
+                let (_, native, _) = crate::views::postgres::native_failures::postgres_explanation(kind, None);
                 explanation.push(' ');
                 explanation.push_str(&native);
             }

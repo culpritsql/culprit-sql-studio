@@ -42,10 +42,13 @@ async fn group_replication_raw_original_rejects_foreign_group_member_scope_clock
             let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut altered.partition else { panic!() };
             member.native.id = "foreign".into();
         } else {
-            let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
-                metadata,
+            let SourceObservation::EngineSnapshot {
                 snapshot,
-            }) = &mut altered.observation
+                scope:
+                    culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope {
+                        metadata,
+                    }),
+            } = &mut altered.observation
             else {
                 panic!()
             };

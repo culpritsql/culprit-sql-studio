@@ -14,8 +14,11 @@ async fn original_writer_replay_keeps_end_leaf_insert_candidates_separate_from_l
     for terminal in [true, false] {
         let (source, mut records) = page_writer_evidence(PageWriterCase::EndOfLeafInsert);
         if !terminal {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::PageWaitWriters(row),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWaitWriters(row),
+                    )),
                 ..
             }) = &mut records[0]
             else {
@@ -235,21 +238,56 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 *epoch = Some("recycled-current-native-process".into());
             }
             "role" => {
-                let SourceObservation::PageWaitWriters { database_writable, .. } = &mut changed.observation else {
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                } = &mut changed.observation
+                else {
                     unreachable!()
                 };
                 *database_writable = Some(false);
             }
             "parent" => {
-                let SourceObservation::PageWaitWriters { focus, .. } = &mut changed.observation else { unreachable!() };
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                            focus,
+                            ..
+                        }),
+                    ..
+                } = &mut changed.observation
+                else {
+                    unreachable!()
+                };
                 focus.page.manifest_sha256 = digest(b"another original page receipt");
             }
             "file" => {
-                let SourceObservation::PageWaitWriters { focus, .. } = &mut changed.observation else { unreachable!() };
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                            focus,
+                            ..
+                        }),
+                    ..
+                } = &mut changed.observation
+                else {
+                    unreachable!()
+                };
                 focus.target.file.qualifiers.insert("create_lsn".into(), "recycled-file".into());
             }
             "bounds" => {
-                let SourceObservation::PageWaitWriters { snapshot, .. } = &mut changed.observation else {
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                            ..
+                        }),
+                } = &mut changed.observation
+                else {
                     unreachable!()
                 };
                 snapshot.observed_until = snapshot.observed_from.clone();
@@ -264,9 +302,21 @@ fn native<'a>(
     source: &'a CollectionDescription,
     records: &'a [TelemetryRecord],
 ) -> (&'a PageWaitWriterFocus, &'a PageWaitWriterObservation) {
-    let SourceObservation::PageWaitWriters { focus, .. } = &source.observation else { unreachable!() };
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWaitWriters(row), .. }) =
-        &records[0]
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+        ..
+    } = &source.observation
+    else {
+        unreachable!()
+    };
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWaitWriters(row),
+            )),
+        ..
+    }) = &records[0]
     else {
         unreachable!()
     };

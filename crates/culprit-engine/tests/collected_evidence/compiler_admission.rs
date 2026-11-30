@@ -7,7 +7,14 @@ use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::compiler_admission_evidence;
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
-    let SourceObservation::FocusedCompilationAdmission { snapshot, .. } = &mut source.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                ..
+            }),
+    } = &mut source.observation
+    else {
         panic!("focused compiler fixture")
     };
     snapshot
@@ -27,11 +34,14 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
         .collect::<Vec<_>>();
     let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     scan.server.database = source.observation.focus().unwrap().target.database().unwrap().database.clone();
-    scan.set_compiler_admission(Some(CompilerAdmissionSnapshot {
-        source: coverage.source.clone(),
-        context: Some(NativeReadContext::from_snapshot(&source).unwrap()),
-        observations,
-    }));
+    culprit_core::facts::mssql::set_compiler_admission(
+        &mut scan,
+        Some(CompilerAdmissionSnapshot {
+            source: coverage.source.clone(),
+            context: Some(NativeReadContext::from_snapshot(&source).unwrap()),
+            observations,
+        }),
+    );
     scan.sources.retain(|source| source.source != coverage.source);
     scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
     let expected = culprit_checks::analyze(scan).operational.compiler_admission.unwrap();
@@ -64,7 +74,12 @@ async fn missing_original_or_gateway_rows_remain_partial_and_do_not_complete_the
         records.sort_by_key(|record| {
             let waiter = matches!(
                 record,
-                TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CompilerWaiter(_), .. })
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::CompilerWaiter(_)
+                    )),
+                    ..
+                })
             );
             waiter != missing_waiter
         });
@@ -88,7 +103,14 @@ async fn native_partial_empty_and_unavailable_outcomes_stay_distinct_from_a_comp
         let (mut source, mut records) = compiler_admission_evidence();
         if state != SourceState::Partial {
             records.clear();
-            let SourceObservation::FocusedCompilationAdmission { result, .. } = &mut source.observation else {
+            let SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
+                    ),
+                ..
+            } = &mut source.observation
+            else {
                 panic!()
             };
             result.membership = CompilationAdmissionMembership::NotObserved;

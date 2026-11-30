@@ -81,8 +81,8 @@ async fn parallel_operator_context_survives_resolution_and_never_claims_live_dop
     assert!(active_inc.entry.reasons.contains(&t!("view.execution_profile.operator_context.independent")));
 
     let raw_hist = history.verified_original().unwrap();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::DiagnosticRevision(active_rev),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::DiagnosticRevision(active_rev),
         ..
     }) = &raw_hist.records()[0].row().record
     else {

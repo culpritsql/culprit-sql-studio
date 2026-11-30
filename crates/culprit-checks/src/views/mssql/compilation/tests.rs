@@ -2,13 +2,13 @@ use super::*;
 use culprit_core::{CompilationMemory, ResetMarker, telemetry::*};
 
 pub(crate) fn explain_native(
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<CompilationReport> {
     super::explain(CompilationEvidence { context: None, observations, source, definitions: None })
 }
 
-pub(crate) fn observation(count: &str) -> OperationalObservation {
+pub(crate) fn observation(count: &str) -> culprit_core::Observation {
     let native = MssqlQueryCompilation {
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Unknown,
@@ -30,18 +30,19 @@ pub(crate) fn observation(count: &str) -> OperationalObservation {
         seconds_since_first_compile: 21600,
         reset: ResetMarker::Unknown,
     };
-    OperationalObservation {
-        source: "query compilation fixture".into(),
-        key: native.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(
-            native,
-        ))),
-    }
+    culprit_core::Observation::sample(
+        "query compilation fixture",
+        native.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
+        )),
+    )
 }
 
-pub(crate) fn native(row: &mut OperationalObservation) -> &mut MssqlQueryCompilation {
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-        &mut row.fact
+pub(crate) fn native(row: &mut culprit_core::Observation) -> &mut MssqlQueryCompilation {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+    )) = &mut row.body
     else {
         panic!("compilation")
     };
@@ -54,8 +55,9 @@ fn exact_compilation_counts_and_individual_memory_measurements_remain_query_scop
     let report = explain_native(&[&row], None).unwrap();
     let entry = &report.entries[0];
     assert_eq!(entry.observation_key, row.key);
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(original)) =
-        &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlQueryCompilation(original),
+    )) = &row.body
     else {
         panic!()
     };
@@ -147,7 +149,7 @@ fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilatio
     let row = observation("2");
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         let source = SourceOutcome {
-            source: row.source.clone(),
+            source: row.source.to_string(),
             state,
             reason: Some(culprit_core::LocalizedText::raw("qualification")),
         };
@@ -157,7 +159,7 @@ fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilatio
         assert!(report.entries.is_empty());
         assert!(explain_native(&[&row], Some(&source)).is_err());
     }
-    let source = SourceOutcome { source: row.source.clone(), state: SourceState::Partial, reason: None };
+    let source = SourceOutcome { source: row.source.to_string(), state: SourceState::Partial, reason: None };
     let partial = explain_native(&[&row], Some(&source)).unwrap();
     assert_eq!(partial.source_state, Some(SourceState::Partial));
     assert!(partial.limitations.contains(&t!("view.compilation.limit.source_partial")));

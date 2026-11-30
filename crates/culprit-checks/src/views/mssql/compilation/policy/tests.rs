@@ -1,11 +1,8 @@
 use super::*;
 use crate::views::compilation::tests::{explain_native as explain, native, observation};
-use culprit_core::{
-    SourceOutcome, SourceState,
-    telemetry::{OperationalObservation, PayloadUnavailable},
-};
+use culprit_core::{SourceOutcome, SourceState, telemetry::PayloadUnavailable};
 
-pub(crate) fn measured_recompile() -> OperationalObservation {
+pub(crate) fn measured_recompile() -> culprit_core::Observation {
     let mut row = observation("12");
     let fact = native(&mut row);
     fact.average_duration_us = 1_000_000.0;
@@ -23,7 +20,7 @@ fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_lim
     assert_eq!(case.total_milliseconds, 12_000.0);
     assert!(case.statement.contains("OPTION (RECOMPILE)"));
     assert!(!case.statement.contains("91234"));
-    let source = SourceOutcome { source: row.source.clone(), state: SourceState::Partial, reason: None };
+    let source = SourceOutcome { source: row.source.to_string(), state: SourceState::Partial, reason: None };
     let report = explain(&[&row], Some(&source)).unwrap();
     assert!(report.entries[0].title.contains("OPTION (RECOMPILE)"));
     assert!(report.entries[0].explanation.contains(&culprit_core::format::duration(12_000.0)));

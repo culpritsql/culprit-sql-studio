@@ -53,8 +53,9 @@ async fn answered(
             .unwrap();
     let (source, mut records) = worker_starvation_result(&focus, &execution);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -134,8 +135,8 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
         .records()
         .iter()
         .find_map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::DiagnosticRevision(revision),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                 ..
             }) = &row.row().record
             else {
@@ -185,8 +186,8 @@ async fn shared_worker_scope_and_actual_point_are_required_and_a_tampered_answer
     let before = project(&[&history, &original, &result], vec![]).unwrap();
     before.validate().unwrap();
     let raw = history.verified_original().unwrap();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::DiagnosticRevision(revision),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
         ..
     }) = &raw.records()[0].row().record
     else {
@@ -245,8 +246,11 @@ async fn query_detail_cap_is_explicit_while_the_full_bounded_worker_point_remain
         count = culprit_core::format::digits(MAX_PRESENTED_WORKER_ACTORS.to_string())
     )));
     let raw = result.verified_original().unwrap();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+            )),
         ..
     }) = &raw.records()[0].row().record
     else {
@@ -415,8 +419,8 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
 
     // 4. Resolved lifecycle retains the answered worker starvation culprits, mechanism, and caller.
     let raw_hist = p_hist.verified_original().unwrap();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::DiagnosticRevision(active_rev),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::DiagnosticRevision(active_rev),
         ..
     }) = &raw_hist.records()[0].row().record
     else {

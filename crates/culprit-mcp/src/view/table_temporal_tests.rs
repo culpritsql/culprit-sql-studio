@@ -10,7 +10,10 @@ fn scan(case: TableTemporalCase) -> Report {
     .unwrap();
     let (_, records) = table_temporal_evidence(case);
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(native)) = &row.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTable(native),
+    )) = &row.body
+    else {
         panic!()
     };
     report.snapshot.tables[0].mssql = Some(culprit_core::MssqlTableExt {

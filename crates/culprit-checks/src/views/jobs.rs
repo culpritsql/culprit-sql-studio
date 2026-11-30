@@ -1,7 +1,7 @@
 //! Native scheduler points and retained run outcomes share one explanation, without historical ownership joins.
 use culprit_core::{
     Error, JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result,
-    SourceOutcome, SourceState, t, telemetry::*,
+    SourceOutcome, SourceState, facts::EngineFact, t, telemetry::*,
 };
 use std::collections::BTreeMap;
 pub(crate) mod executions;
@@ -10,13 +10,18 @@ pub(crate) fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
 }
 
+pub(crate) fn primary_source(fact: &EngineFact) -> Option<&'static str> {
+    executions::descriptor(fact).map(|desc| desc.primary_source)
+}
+
 /// Ordinary scans may display independent native positives under unknown identity only with an explicit limit.
 /// A known namespace conflict cannot borrow the scan's database; archive explanation remains source-owned.
 pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<JobsReport>> {
-    let Some(read) = snapshot.jobs() else {
+    let Some(read) = snapshot.jobs_fact() else {
         return Ok(None);
     };
-    match read.context().target.snapshot_namespace_comparison(snapshot) {
+    let desc = executions::descriptor(read).ok_or_else(invalid)?;
+    match desc.context.target.snapshot_namespace_comparison(snapshot) {
         culprit_core::Comparison::Compatible => explain(read).map(Some),
         culprit_core::Comparison::Incompatible(culprit_core::ComparisonReason::UnknownIdentity) => {
             explain(read).map(|mut report| {
@@ -28,25 +33,18 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<Jobs
     }
 }
 
-pub fn explain(snapshot: &JobsSnapshot) -> Result<JobsReport> {
-    explain_bounded(snapshot, MAX_JOB_EXECUTION_ENTRIES)
+pub fn explain(fact: &EngineFact) -> Result<JobsReport> {
+    explain_bounded(fact, MAX_JOB_EXECUTION_ENTRIES)
 }
-pub fn explain_bounded(snapshot: &JobsSnapshot, max_entries: usize) -> Result<JobsReport> {
-    if !snapshot.is_valid() {
+pub fn explain_bounded(fact: &EngineFact, max_entries: usize) -> Result<JobsReport> {
+    if !fact.is_valid_jobs_read() {
         return Err(Error::invalid(t!("view.jobs.invalid")));
     }
-    let executions = executions::project(snapshot, max_entries)?;
-    let mut report = match snapshot {
-        JobsSnapshot::MysqlEvents { snapshot, read_complete } => {
-            crate::views::mysql::event_jobs::mysql_events::explain(snapshot, *read_complete, max_entries, executions)
-        }
-        JobsSnapshot::Timescale { snapshot, read_complete } => {
-            crate::views::postgres::timescale_jobs::explain_bounded(snapshot, *read_complete, max_entries, executions)
-        }
-        JobsSnapshot::MssqlAgent { snapshot, read_complete } => {
-            crate::views::mssql::agent_jobs::agent::explain(snapshot, *read_complete, max_entries, executions)
-        }
-    }?;
+    let executions = executions::project(fact, max_entries)?;
+    let mut report = crate::views::mysql::event_jobs::try_explain(fact, max_entries, &executions)
+        .or_else(|| crate::views::postgres::timescale_jobs::try_explain(fact, max_entries, &executions))
+        .or_else(|| crate::views::mssql::agent_jobs::try_explain(fact, max_entries, &executions))
+        .ok_or_else(invalid)??;
     report.limitations.push(t!("view.jobs.execution.limit.records"));
     report.limitations.push(t!("view.jobs.execution.limit.cause"));
     report.limitations.push(t!(
@@ -57,18 +55,21 @@ pub fn explain_bounded(snapshot: &JobsSnapshot, max_entries: usize) -> Result<Jo
     Ok(report)
 }
 /// Native records only. Read completion and native source coverage remain independent.
-pub fn execution_projection(read: &JobsSnapshot) -> Result<JobExecutionProjection> {
-    if !read.is_valid() {
+pub fn execution_projection(read: &EngineFact) -> Result<JobExecutionProjection> {
+    if !read.is_valid_jobs_read() {
         return Err(Error::invalid(t!("view.jobs.invalid")));
     }
     executions::project(read, MAX_JOB_EXECUTION_ENTRIES)
 }
 /// Timeline attachment requires actual original database-namespace agreement; unidentified positives remain in JobsReport.
 pub fn execution_events_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Vec<culprit_core::ChangeEvent>> {
-    let Some(read) = snapshot.jobs() else {
+    let Some(read) = snapshot.jobs_fact() else {
         return Ok(vec![]);
     };
-    if !matches!(read.context().target.snapshot_namespace_comparison(snapshot), culprit_core::Comparison::Compatible) {
+    let Some(desc) = executions::descriptor(read) else {
+        return Ok(vec![]);
+    };
+    if !matches!(desc.context.target.snapshot_namespace_comparison(snapshot), culprit_core::Comparison::Compatible) {
         return Ok(vec![]);
     }
     execution_projection(read).map(|projection| projection.events)
@@ -95,7 +96,7 @@ pub(crate) fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: 
     }
 }
 pub(crate) fn entry(
-    row: &OperationalObservation,
+    row: &culprit_core::Observation,
     job_id: &str,
     kind: JobEntryKind,
     title: String,
@@ -103,7 +104,7 @@ pub(crate) fn entry(
     metrics: Vec<Metric>,
 ) -> JobEntry {
     JobEntry {
-        source: row.source.clone(),
+        source: row.source.to_string(),
         observation_key: row.key.clone(),
         job_id: Some(job_id.into()),
         kind,
@@ -114,12 +115,6 @@ pub(crate) fn entry(
         verify: t!("view.jobs.verify"),
     }
 }
-pub(crate) fn timestamp(point: &TimescaleJobTimestamp) -> String {
-    match point {
-        TimescaleJobTimestamp::Finite { at } => at.clone(),
-        TimescaleJobTimestamp::NegativeInfinity => "-infinity".into(),
-        TimescaleJobTimestamp::PositiveInfinity => "infinity".into(),
-    }
-}
+
 #[cfg(test)]
 mod tests;

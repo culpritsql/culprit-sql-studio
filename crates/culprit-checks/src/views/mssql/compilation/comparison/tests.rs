@@ -6,7 +6,7 @@ mod elapsed_work;
 
 fn compare(
     context: Option<&NativeReadContext>,
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     source: Option<&SourceOutcome>,
     previous: &CompilationBaseline,
 ) -> Result<CompilationComparisonReport> {
@@ -33,16 +33,16 @@ fn after() -> NativeReadContext {
 fn source(state: SourceState) -> SourceOutcome {
     SourceOutcome { source: "query compilation fixture".into(), state, reason: None }
 }
-fn baseline(row: &OperationalObservation) -> CompilationBaseline {
+fn baseline(row: &culprit_core::Observation) -> CompilationBaseline {
     CompilationBaseline::from_observations(&row.source, Some(before()), Some(SourceState::Collected), &[row], None)
         .unwrap()
 }
-fn current(count: &str) -> OperationalObservation {
+fn current(count: &str) -> culprit_core::Observation {
     let mut row = observation(count);
     native(&mut row).last_compile_at = "2020-01-01T12:00:30Z".into();
     row
 }
-fn compared(row: &OperationalObservation, previous: &CompilationBaseline) -> CompilationComparisonReport {
+fn compared(row: &culprit_core::Observation, previous: &CompilationBaseline) -> CompilationComparisonReport {
     compare(Some(&after()), &[row], Some(&source(SourceState::Collected)), previous).unwrap()
 }
 
@@ -260,7 +260,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
     culprit_core::facts::mssql::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
-            source: row.source.clone(),
+            source: row.source.to_string(),
             context: Some(after()),
             observed_from: "2020-01-01T12:01:00Z".into(),
             observed_until: "2020-01-01T12:01:01Z".into(),

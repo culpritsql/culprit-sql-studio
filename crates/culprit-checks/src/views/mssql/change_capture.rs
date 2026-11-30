@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct QualifiedCapture<'a> {
     pub context: NativeReadContext,
     pub sources: Vec<StateSourceCoverage>,
-    pub points: Vec<(&'a OperationalObservation, MssqlChangeCapturePoint<'a>)>,
+    pub points: Vec<(&'a culprit_core::Observation, MssqlChangeCapturePoint<'a>)>,
 }
 pub(super) fn qualify<'a>(
     family: MssqlChangeCaptureFamily,
     source: &CollectionDescription,
-    observations: &[&'a OperationalObservation],
+    observations: &[&'a culprit_core::Observation],
     read_complete: bool,
 ) -> Result<QualifiedCapture<'a>> {
     let header = source.observation.snapshot().ok_or_else(invalid)?;

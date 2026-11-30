@@ -65,14 +65,10 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
                     append(&mut summaries, &mut limited, counter_summary(&counter.sample));
                 }
             }
-            CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::Transaction { .. }) => {
-                append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.transaction"))
-            }
             CommitPipelineFact::FileIo { .. } => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.file_io"))
             }
-            CommitPipelineFact::Allocation { .. }
-            | CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::CatalogLogFile { .. }) => {
+            CommitPipelineFact::Allocation { .. } => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.allocation"))
             }
             CommitPipelineFact::Maintenance { .. } => {
@@ -81,8 +77,10 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
             CommitPipelineFact::ConfiguredRates { .. } => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.configuration"))
             }
-            CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::HyperscaleComponent { .. }) => {
-                append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.hyperscale"))
+            CommitPipelineFact::Engine { fact, .. } => {
+                if let Some(summary) = crate::views::mssql::commit_pipeline::fact_summary(fact) {
+                    append(&mut summaries, &mut limited, summary);
+                }
             }
             CommitPipelineFact::Replica { entry, .. } => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.replica"));

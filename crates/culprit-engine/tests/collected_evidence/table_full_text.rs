@@ -45,8 +45,9 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
                     _ => None,
                 })
                 .unwrap();
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) =
-                &original.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(table),
+            )) = &original.body
             else {
                 panic!()
             };
@@ -110,7 +111,9 @@ async fn original_table_storage_configuration_replays_exactly_without_current_me
         assert_eq!(fixture.recovery_object_reads(), opened);
         for row in capture.records() {
             let TelemetryRecord::Operational(row) = &row.row().record else { panic!() };
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(table),
+            )) = &row.body
             else {
                 panic!()
             };
@@ -146,7 +149,9 @@ async fn original_temporal_configuration_keeps_exact_native_fields_and_source_co
         assert_eq!(fixture.recovery_object_reads(), opened);
         for (entry, record) in analysis.report.entries.iter().zip(&records) {
             let TelemetryRecord::Operational(row) = record else { panic!() };
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(table),
+            )) = &row.body
             else {
                 panic!()
             };

@@ -20,8 +20,8 @@ async fn native_maintenance_points_reuse_the_pure_report_and_keep_original_conte
             observations: records
                 .iter()
                 .map(|row| {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::MaintenanceProgress(point),
+                    let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::MaintenanceProgress(point),
                         ..
                     }) = row
                     else {

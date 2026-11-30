@@ -248,7 +248,7 @@ pub fn report(report: &Report) -> Value {
             "limitations": cleanup.limitations,
         });
     }
-    if let Some(resources) = snapshot.node_resources() {
+    if let Some(resources) = culprit_core::facts::yugabyte::node_resources(snapshot) {
         response["node_resources"] = json!({
             "source":resources.source,"observed_from":resources.observed_from,"observed_until":resources.observed_until,
             "nodes_expected":resources.nodes_expected,"nodes_retained":resources.nodes.len(),"nodes_available":resources.nodes.iter().filter(|n|n.available).count(),
@@ -257,7 +257,7 @@ pub fn report(report: &Report) -> Value {
     } else if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_NODE_RESOURCES]) {
         response["node_resources_unavailable"] = json!(reason);
     }
-    if let Some(history) = snapshot.termination_history() {
+    if let Some(history) = culprit_core::facts::yugabyte::termination_history(snapshot) {
         let mut by_reason = std::collections::BTreeMap::<String, usize>::new();
         for event in &history.events {
             *by_reason.entry(culprit_core::wire_name(&event.reason)).or_default() += 1;
@@ -361,18 +361,24 @@ mod tests {
                 })
                 .collect(),
         });
-        data.snapshot.set_page_waits(Some(PageWaitSnapshot {
-            source: "private-raw-page-source-canary".into(),
-            observed_from: "2026-11-13T10:00:00Z".into(),
-            observed_until: "2026-11-13T10:00:01Z".into(),
-            observations: vec![],
-        }));
-        data.snapshot.set_task_space(Some(TaskSpaceSnapshot {
-            source: "private-raw-task-source-canary".into(),
-            observed_from: "2026-11-13T10:00:00Z".into(),
-            observed_until: "2026-11-13T10:00:01Z".into(),
-            observations: vec![],
-        }));
+        culprit_core::facts::mssql::set_page_waits(
+            &mut data.snapshot,
+            Some(PageWaitSnapshot {
+                source: "private-raw-page-source-canary".into(),
+                observed_from: "2026-11-13T10:00:00Z".into(),
+                observed_until: "2026-11-13T10:00:01Z".into(),
+                observations: vec![],
+            }),
+        );
+        culprit_core::facts::mssql::set_task_space(
+            &mut data.snapshot,
+            Some(TaskSpaceSnapshot {
+                source: "private-raw-task-source-canary".into(),
+                observed_from: "2026-11-13T10:00:00Z".into(),
+                observed_until: "2026-11-13T10:00:01Z".into(),
+                observations: vec![],
+            }),
+        );
         let response = report(&data);
         for (name, count) in [("page_waits", PARTICIPANT_ENTRIES + 2), ("task_space", PARTICIPANT_ENTRIES + 3)] {
             assert_eq!(response[name]["entries_retained"], count);
@@ -462,21 +468,21 @@ mod tests {
                     seconds_since_first_compile: 21600,
                     reset: ResetMarker::Unknown,
                 };
-                OperationalObservation {
-                    source: source.into(),
-                    key: native.key().unwrap(),
-                    fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
-                        Box::new(native),
+                culprit_core::Observation::sample(
+                    source,
+                    native.key().unwrap(),
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
                     )),
-                }
+                )
             })
             .collect::<Vec<_>>();
         let explained = observations
             .iter()
             .map(|row| {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
-                    native,
-                )) = &row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+                )) = &row.body
                 else {
                     panic!()
                 };
@@ -684,42 +690,45 @@ mod tests {
             }],
             entries,
         });
-        data.snapshot.set_cleanups(vec![CleanupSnapshot {
-            source: "private-cleanup-body-source-canary".into(),
-            observed_from: "2026-11-13T10:00:00Z".into(),
-            observed_until: "2026-11-13T10:00:01Z".into(),
-            observations: vec![OperationalObservation {
+        culprit_core::facts::mssql::set_cleanups(
+            &mut data.snapshot,
+            vec![CleanupSnapshot {
                 source: "private-cleanup-body-source-canary".into(),
-                key: "oldest-cleanup-transaction".into(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
-                    MssqlCleanupHorizon {
-                        oldest_confirmed: Some(Box::new(MssqlCleanupTransaction {
-                            session: NativeActivityIdentity {
-                                id: "62".into(),
-                                generation: "private-session-generation-canary".into(),
-                            },
-                            transaction: NativeActivityIdentity {
-                                id: "42".into(),
-                                generation: "2026-11-13T09:00:00.003".into(),
-                            },
-                            observed_time_without_offset: "2026-11-13T10:00:00.003".into(),
-                            age_seconds: Some("3600".into()),
-                            program: Some("private-cleanup-program-canary".into()),
-                            native_status: None,
-                            log_record_count: Some("1".into()),
-                            log_bytes_used: None,
-                            begin_lsn: None,
-                            row_version_participant: false,
-                            snapshot_isolation: None,
-                            transaction_sequence_number: None,
-                            versioning_age_seconds: None,
-                        })),
-                        oldest_unattributed_versioning: None,
-                    },
-                )),
+                observed_from: "2026-11-13T10:00:00Z".into(),
+                observed_until: "2026-11-13T10:00:01Z".into(),
+                observations: vec![culprit_core::Observation::sample(
+                    "private-cleanup-body-source-canary",
+                    "oldest-cleanup-transaction",
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
+                            oldest_confirmed: Some(Box::new(MssqlCleanupTransaction {
+                                session: NativeActivityIdentity {
+                                    id: "62".into(),
+                                    generation: "private-session-generation-canary".into(),
+                                },
+                                transaction: NativeActivityIdentity {
+                                    id: "42".into(),
+                                    generation: "2026-11-13T09:00:00.003".into(),
+                                },
+                                observed_time_without_offset: "2026-11-13T10:00:00.003".into(),
+                                age_seconds: Some("3600".into()),
+                                program: Some("private-cleanup-program-canary".into()),
+                                native_status: None,
+                                log_record_count: Some("1".into()),
+                                log_bytes_used: None,
+                                begin_lsn: None,
+                                row_version_participant: false,
+                                snapshot_isolation: None,
+                                transaction_sequence_number: None,
+                                versioning_age_seconds: None,
+                            })),
+                            oldest_unattributed_versioning: None,
+                        }),
+                    )),
+                )],
             }],
-        }]);
-        assert!(data.snapshot.cleanups().next().unwrap().is_valid());
+        );
+        assert!(culprit_core::facts::mssql::cleanups(&data.snapshot).next().unwrap().is_valid());
         data.snapshot.workload.as_mut().unwrap().queries[0].text =
             "SELECT private_value FROM cleanup_sql_body_canary".into();
         let original = data.cleanup.as_ref().unwrap();
@@ -837,27 +846,30 @@ mod tests {
     fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
         let mut data: Report =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.report.json")).unwrap();
-        data.snapshot.set_node_resources(Some(culprit_core::NodeResources {
-            source: culprit_core::LocalizedText::raw("shared native nodes"),
-            observed_from: "2026-10-01T00:00:00Z".into(),
-            observed_until: "2026-10-01T00:00:01Z".into(),
-            nodes_expected: Some(10_001),
-            partial: true,
-            notes: vec![culprit_core::LocalizedText::raw("Not database pressure")],
-            nodes: (0..10_000)
-                .map(|i| culprit_core::NodeResource {
-                    node: format!("{i:032x}"),
-                    available: true,
-                    cpu_user_fraction: Some(0.99),
-                    cpu_system_fraction: Some(0.01),
-                    host_memory_total_bytes: None,
-                    host_memory_available_bytes: None,
-                    host_memory_free_bytes: None,
-                    process_memory: None,
-                })
-                .collect(),
-        }));
-        let resources = data.snapshot.node_resources_mut().unwrap();
+        culprit_core::facts::yugabyte::set_node_resources(
+            &mut data.snapshot,
+            Some(culprit_core::NodeResources {
+                source: culprit_core::LocalizedText::raw("shared native nodes"),
+                observed_from: "2026-10-01T00:00:00Z".into(),
+                observed_until: "2026-10-01T00:00:01Z".into(),
+                nodes_expected: Some(10_001),
+                partial: true,
+                notes: vec![culprit_core::LocalizedText::raw("Not database pressure")],
+                nodes: (0..10_000)
+                    .map(|i| culprit_core::NodeResource {
+                        node: format!("{i:032x}"),
+                        available: true,
+                        cpu_user_fraction: Some(0.99),
+                        cpu_system_fraction: Some(0.01),
+                        host_memory_total_bytes: None,
+                        host_memory_available_bytes: None,
+                        host_memory_free_bytes: None,
+                        process_memory: None,
+                    })
+                    .collect(),
+            }),
+        );
+        let resources = culprit_core::facts::yugabyte::node_resources_mut(&mut data.snapshot).unwrap();
         let mut failed = resources.nodes[0].clone();
         failed.node = "ffffffffffffffffffffffffffffffff".into();
         failed.available = false;
@@ -879,27 +891,30 @@ mod tests {
     fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_history() {
         let mut data: Report =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.report.json")).unwrap();
-        data.snapshot.set_termination_history(Some(culprit_core::TerminationHistory {
-            source: culprit_core::LocalizedText::raw("native termination buffer"),
-            requested_start: "2026-10-01T00:00:00Z".into(),
-            requested_end: "2026-10-08T00:00:00Z".into(),
-            scope: culprit_core::CounterScope::Node,
-            nodes: vec!["sample-node".into()],
-            visibility: culprit_core::LocalizedText::raw("native login visibility"),
-            partial: true,
-            notes: vec![culprit_core::LocalizedText::raw("No failure-rate denominator")],
-            events: vec![
-                culprit_core::QueryTermination {
-                    query_id: None,
-                    node: Some("sample-node".into()),
-                    started_at: None,
-                    ended_at: "2026-10-02T00:00:00Z".into(),
-                    reason: culprit_core::TerminationReason::Sigkill,
-                };
-                10_000
-            ],
-        }));
-        let history = data.snapshot.termination_history_mut().unwrap();
+        culprit_core::facts::yugabyte::set_termination_history(
+            &mut data.snapshot,
+            Some(culprit_core::TerminationHistory {
+                source: culprit_core::LocalizedText::raw("native termination buffer"),
+                requested_start: "2026-10-01T00:00:00Z".into(),
+                requested_end: "2026-10-08T00:00:00Z".into(),
+                scope: culprit_core::CounterScope::Node,
+                nodes: vec!["sample-node".into()],
+                visibility: culprit_core::LocalizedText::raw("native login visibility"),
+                partial: true,
+                notes: vec![culprit_core::LocalizedText::raw("No failure-rate denominator")],
+                events: vec![
+                    culprit_core::QueryTermination {
+                        query_id: None,
+                        node: Some("sample-node".into()),
+                        started_at: None,
+                        ended_at: "2026-10-02T00:00:00Z".into(),
+                        reason: culprit_core::TerminationReason::Sigkill,
+                    };
+                    10_000
+                ],
+            }),
+        );
+        let history = culprit_core::facts::yugabyte::termination_history_mut(&mut data.snapshot).unwrap();
         let mut older = history.events[0].clone();
         older.reason = culprit_core::TerminationReason::Sigsegv;
         history.events.push(older);
@@ -922,32 +937,35 @@ mod tests {
     fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_durations() {
         let mut data: Report =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.report.json")).unwrap();
-        data.snapshot.set_activity_history(Some(culprit_core::ActivityHistory {
-            period: culprit_core::ActivityPeriod {
-                source: culprit_core::LocalizedText::raw("native test samples"),
-                requested_start: "2026-10-01T00:00:00Z".into(),
-                requested_end: "2026-10-08T00:00:00Z".into(),
-                first_sample: None,
-                last_sample: None,
-                scope: culprit_core::CounterScope::Node,
-                nodes: vec![],
-                observations: 20_000.0,
-                weighted_observations: 40_000.0,
-                partial: false,
-                notes: vec![culprit_core::LocalizedText::raw("Task weights are not elapsed time")],
-            },
-            events: (0..20_000)
-                .map(|i| culprit_core::ActivityEvent {
-                    node: Some("recorded-node".into()),
-                    category: "rpc".into(),
-                    component: "YSQL".into(),
-                    wait_event: "TableRead".into(),
-                    query_id: Some((i + 100).to_string()),
-                    observations: 1.0,
-                    weighted_observations: 2.0,
-                })
-                .collect(),
-        }));
+        culprit_core::facts::yugabyte::set_activity_history(
+            &mut data.snapshot,
+            Some(culprit_core::ActivityHistory {
+                period: culprit_core::ActivityPeriod {
+                    source: culprit_core::LocalizedText::raw("native test samples"),
+                    requested_start: "2026-10-01T00:00:00Z".into(),
+                    requested_end: "2026-10-08T00:00:00Z".into(),
+                    first_sample: None,
+                    last_sample: None,
+                    scope: culprit_core::CounterScope::Node,
+                    nodes: vec![],
+                    observations: 20_000.0,
+                    weighted_observations: 40_000.0,
+                    partial: false,
+                    notes: vec![culprit_core::LocalizedText::raw("Task weights are not elapsed time")],
+                },
+                events: (0..20_000)
+                    .map(|i| culprit_core::ActivityEvent {
+                        node: Some("recorded-node".into()),
+                        category: "rpc".into(),
+                        component: "YSQL".into(),
+                        wait_event: "TableRead".into(),
+                        query_id: Some((i + 100).to_string()),
+                        observations: 1.0,
+                        weighted_observations: 2.0,
+                    })
+                    .collect(),
+            }),
+        );
         let result = report(&data);
         assert!(result["activity"]["period"]["partial"].as_bool().unwrap());
         let category = &result["activity"]["categories"][0];

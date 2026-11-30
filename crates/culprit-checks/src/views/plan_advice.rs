@@ -1,8 +1,8 @@
 //! A plan's structural observations, checked against the scan's catalog and measured workload. The shape remains
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
-use culprit_core::insights::{PlanInsight, PlanInsights};
 use culprit_core::{Plan, QueryStat, Severity, Snapshot, t};
+use culprit_plans::insights::{PlanInsight, PlanInsights};
 
 use crate::{indexes::*, support::*};
 
@@ -35,7 +35,7 @@ pub fn annotate_plans(snapshot: &mut Snapshot) {
 
 /// A retained cache plan has no operator measurements from the statement's selected workload period.
 pub fn present_retained_plan(plan: &mut Plan, note: &str) {
-    let mut items = culprit_core::insights::insights(plan);
+    let mut items = culprit_plans::insights::insights(plan);
     for item in &mut items {
         item.severity = Severity::Low;
         item.fix_sql = None;
@@ -47,7 +47,7 @@ pub fn present_retained_plan(plan: &mut Plan, note: &str) {
 /// Read a captured or fetched plan in the context of the selected scan. Structural concerns remain useful for
 /// growing tables even when the selected workload does not justify treating them as current incidents.
 pub fn query_plan_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) -> PlanInsights {
-    if let Some(note) = culprit_core::insights::statistics_maintenance_note(plan.engine, &query.text) {
+    if let Some(note) = culprit_plans::insights::statistics_maintenance_note(plan.engine, &query.text) {
         return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note) };
     }
     let mut items = catalog_insights(snapshot, query, plan);
@@ -85,22 +85,22 @@ pub fn query_plan_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) 
                 && !n.facts().partition_pruning.is_some()
         })
         .then(|| t!("view.plan_advice.growth"));
-    let notes: Vec<_> = [culprit_core::insights::coverage_note(plan), context, growth].into_iter().flatten().collect();
+    let notes: Vec<_> = [culprit_plans::insights::coverage_note(plan), context, growth].into_iter().flatten().collect();
     let note = (!notes.is_empty()).then(|| notes.join(" "));
     PlanInsights { scan_context: Some(true), items, note }
 }
 
 /// Catalog safety is also used during detection, before the pipeline decides whether a finding is history.
 pub(crate) fn catalog_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) -> Vec<PlanInsight> {
-    if culprit_core::insights::statistics_maintenance_note(plan.engine, &query.text).is_some() {
+    if culprit_plans::insights::statistics_maintenance_note(plan.engine, &query.text).is_some() {
         return Vec::new();
     }
-    let mut found = culprit_core::insights::insights(plan);
+    let mut found = culprit_plans::insights::insights(plan);
     for i in &mut found {
-        if i.area == culprit_core::insights::InsightArea::Index {
+        if i.area == culprit_plans::insights::InsightArea::Index {
             i.scan_context = Some(true);
         }
-        if i.area == culprit_core::insights::InsightArea::Index && crate::evidence::index_catalog(snapshot).is_some() {
+        if i.area == culprit_plans::insights::InsightArea::Index && crate::evidence::index_catalog(snapshot).is_some() {
             i.severity = Severity::Low;
             i.fix_sql = None;
             i.fix = t!("view.plan_advice.index.definitions_unavailable");
@@ -323,7 +323,7 @@ mod tests {
                 let s = workload(engine, hours, 0.1);
                 let q = &s.queries()[0];
                 let p = q.plan.as_ref().unwrap();
-                assert!(!culprit_core::insights::insights(p).is_empty(), "{engine:?}");
+                assert!(!culprit_plans::insights::insights(p).is_empty(), "{engine:?}");
                 let reading = query_plan_insights(&s, q, p);
                 assert!(!reading.items.is_empty(), "a structural warning must remain visible");
                 assert!(reading.items.iter().all(|i| i.severity == Severity::Low && i.fix_sql.is_none()));
@@ -441,7 +441,7 @@ mod tests {
         let q = &s.queries()[0];
         let mut p = q.plan.clone().unwrap();
         p.insights = Some(query_plan_insights(&s, q, &p));
-        let redacted = culprit_core::redact::redact_plan(&p);
+        let redacted = culprit_plans::redact_plan(&p);
         let reading = redacted.insights.unwrap();
         assert!(!reading.items.is_empty());
         assert!(reading.items.iter().all(|i| i.severity == Severity::Low && i.fix_sql.is_none()));

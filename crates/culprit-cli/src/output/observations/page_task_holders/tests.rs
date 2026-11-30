@@ -6,9 +6,21 @@ use culprit_evidence::analytical::test_support::page_task_holder_evidence;
 
 fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool) -> PageTaskHolderReport {
     let (source, rows) = page_task_holder_evidence(case);
-    let SourceObservation::PageTaskHolders { focus, snapshot, .. } = &source.observation else { panic!() };
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageTaskHolders(row), .. }) =
-        &rows[0]
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+    } = &source.observation
+    else {
+        panic!()
+    };
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageTaskHolders(row),
+            )),
+        ..
+    }) = &rows[0]
     else {
         panic!()
     };

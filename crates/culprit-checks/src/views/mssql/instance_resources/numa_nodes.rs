@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 const DISPLAY_NODES: usize = 256;
 pub(super) fn explain_source(
     source: &CollectionDescription,
-    rows: &[OperationalObservation],
+    rows: &[culprit_core::Observation],
     complete: bool,
 ) -> Result<InstanceResourceReport> {
     if !numa_node_header_is_valid(source) || rows.iter().any(|row| !row.is_valid()) {
@@ -31,7 +31,7 @@ pub(super) fn explain_source(
         let mut unique = BTreeSet::new();
         let mut entries = Vec::new();
         for row in &native_rows {
-            let OperationalFact::CounterSet(sample) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
             let point = MssqlNumaNodePoint::from_sample(sample)?;
             if point.kind() != kind || !unique.insert(point.node_id()) {
                 return Err(invalid());

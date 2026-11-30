@@ -41,11 +41,13 @@ async fn original_receipts_refuse_saved_object_reuse_foreign_clock_scope_or_edit
         if change == "scope" {
             altered.partition = SourcePartition::Target;
         } else {
-            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-                target,
+            let SourceObservation::EngineSnapshot {
                 snapshot,
-                ..
-            }) = &mut altered.observation
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                        target, ..
+                    }),
+            } = &mut altered.observation
             else {
                 panic!()
             };

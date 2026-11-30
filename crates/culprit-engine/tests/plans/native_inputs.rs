@@ -168,7 +168,7 @@ fn imported_json_flags_redaction_and_edited_runtime_cannot_supply_the_missing_na
     let detached = serde_json::from_value::<Plan>(json).unwrap();
     let mut edited = a.clone();
     edited.root.children[0].children[1].runtime.as_mut().unwrap().logical_reads = Some(300_000.0);
-    for unavailable in [detached, culprit_core::redact::redact_plan(&a), edited] {
+    for unavailable in [detached, culprit_plans::redact_plan(&a), edited] {
         let comparison = compare_plans(&unavailable, "Reused", &b, "Scan", &CompareContext::default());
         assert!(!observed(&comparison));
         assert!(!comparison.headlines.is_empty(), "ordinary plan comparison remains available");

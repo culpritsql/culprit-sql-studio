@@ -132,7 +132,12 @@ fn build_scalar_retained(
                 return vec![];
             }
             let TelemetryRecord::ObjectDefinition(def) = rows.remove(0) else { panic!() };
-            let ObjectDefinitionFact::MssqlRetainedPlan(mut inner) = def.fact else { panic!() };
+            let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(mut inner),
+            )) = def.fact
+            else {
+                panic!()
+            };
             inner.context = template.context.clone();
             if ev != ParameterEvidenceCase::StatementUnavailable {
                 inner.context.source_text_bytes = inner.statement.source_utf16_bytes.clone();
@@ -248,7 +253,9 @@ fn build_scalar_retained(
     }
     let record = ObjectDefinitionRecord::new(
         culprit_core::source_id::RETAINED_PLANS.into(),
-        ObjectDefinitionFact::MssqlRetainedPlan(Box::new(retained)),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
+        )),
     )
     .unwrap();
     vec![TelemetryRecord::ObjectDefinition(record)]
@@ -257,7 +264,12 @@ fn build_scalar_retained(
 async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDiagnosis {
     let mut fixture = relational_input_question_fixture(TvpLoopCase::MissingBinding);
     let TelemetryRecord::ObjectDefinition(template_rec) = &fixture.records[0] else { panic!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(template) = &template_rec.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(template),
+    )) = &template_rec.fact
+    else {
+        panic!()
+    };
     let template = (**template).clone();
 
     let (_, activity) = seal(
@@ -325,7 +337,12 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
             // Re-bind proof after final snapshot header adjustment so source scope matches byte-for-byte.
             let mut rows = built;
             let TelemetryRecord::ObjectDefinition(rec) = &mut rows[0] else { panic!() };
-            let ObjectDefinitionFact::MssqlRetainedPlan(ret) = &mut rec.fact else { panic!() };
+            let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(ret),
+            )) = &mut rec.fact
+            else {
+                panic!()
+            };
             if let Some(proof) = ret.parameter_context_proof.take() {
                 ret.parameter_context_proof =
                     Some(MssqlParameterContextProof::for_retained(&source, ret, proof.context).unwrap());
@@ -396,11 +413,11 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         }),
     };
     let diag_rows = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        )),
         TelemetryRecord::DiagnosticCheckpoint(checkpoint),
     ];
     let (_, diagnostics) = seal(
@@ -642,11 +659,11 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             }),
         };
         let diag_rows = vec![
-            TelemetryRecord::Operational(OperationalObservation {
-                source: DIAGNOSTICS_SOURCE.into(),
-                key: revision.id.clone(),
-                fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-            }),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                DIAGNOSTICS_SOURCE,
+                revision.id.clone(),
+                culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+            )),
             TelemetryRecord::DiagnosticCheckpoint(checkpoint),
         ];
         let (_, diag_cap) = seal(

@@ -44,7 +44,7 @@ fn normal(name: &str) -> String {
 fn same_table(s: &Snapshot, a: &str, b: &str) -> bool {
     let resolve = |name: &str| {
         let mut found =
-            s.tables.iter().filter(|t| culprit_core::insights::catalog_table_matches(name, &t.schema, &t.name));
+            s.tables.iter().filter(|t| culprit_plans::insights::catalog_table_matches(name, &t.schema, &t.name));
         let first = found.next();
         (first, found.next().is_none())
     };
@@ -109,7 +109,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     .iter()
                     .filter_map(|r| {
                         let plan = w.query(&r.id)?.plan.as_ref()?;
-                        let b = culprit_core::insights::engine_built_indexes(plan)
+                        let b = culprit_plans::insights::engine_built_indexes(plan)
                             .into_iter()
                             .find(|b| Some(b.node) == r.plan_node)?;
                         Some((

@@ -126,7 +126,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     q.plan = Some(apps_plan());
     let p = q.plan.as_ref().unwrap();
     let insight = crate::query_plan_insights(&s, &q, p).items.into_iter().find(|i| i.rule == "cross-table-or").unwrap();
-    assert_eq!(insight.area, culprit_core::insights::InsightArea::Query);
+    assert_eq!(insight.area, culprit_plans::insights::InsightArea::Query);
     assert_eq!(insight.severity, Severity::Low);
     assert!(insight.fix_sql.is_none());
     assert!(insight.fix.contains("permission checks") && insight.verify.contains("selectivity"));
@@ -265,7 +265,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     (plan.total_cost, plan.root.subtree_cost) = (100.0, 100.0);
     let mut q = snapshot.workload.as_ref().expect("workload").queries[0].clone();
     (q.mean_time_ms, q.logical_reads, q.rows) = (1.0, Some(20.0 * q.executions), Some(2.0 * q.executions));
-    assert!(!culprit_core::insights::runs_cheaply(&plan, &q));
+    assert!(!culprit_plans::insights::runs_cheaply(&plan, &q));
     // The same plan finding its rows through indexes.
     fn seek(n: &mut PlanNode) {
         if n.kind == NodeKind::Scan {
@@ -274,7 +274,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
         n.children.iter_mut().for_each(seek);
     }
     seek(&mut plan.root);
-    assert!(culprit_core::insights::runs_cheaply(&plan, &q));
+    assert!(culprit_plans::insights::runs_cheaply(&plan, &q));
 }
 
 #[test]
@@ -1076,7 +1076,7 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     add("lead/uncosted-spool", s, "19bd4ff468839ea3");
     let mut s = postgres_demo();
     let plan = query_mut(&mut s, "5308963031944094559").plan.as_mut().expect("plan");
-    let hot = culprit_core::insights::working_step(plan).expect("a working step").id;
+    let hot = culprit_plans::insights::working_step(plan).expect("a working step").id;
     fn guess(n: &mut PlanNode, id: u32) {
         if n.id == id {
             n.facts_mut().selectivity_guess = Some("For 'PLANTED_GUESS'".into());

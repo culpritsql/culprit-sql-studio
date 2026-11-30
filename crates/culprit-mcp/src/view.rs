@@ -304,7 +304,7 @@ fn warnings(plan: &Plan) -> Vec<String> {
 /// between threads), none in a plan too cheap for any of its steps to matter, and none where the plan can't state the
 /// step's share (beside a step it puts no cost on, or on rows that rest on a default guess).
 fn hottest(plan: &Plan) -> Option<&PlanNode> {
-    if !culprit_core::insights::does_real_work(plan) {
+    if !culprit_plans::insights::does_real_work(plan) {
         return None;
     }
     let hot = match culprit_core::self_times(plan) {
@@ -348,11 +348,11 @@ pub fn plan_tree(plan: &Plan) -> String {
 }
 
 /// Insights for a plan, computed if the plan doesn't carry them yet.
-fn insight_set(plan: &Plan) -> culprit_core::insights::PlanInsights {
-    plan.insights.clone().unwrap_or_else(|| culprit_core::insights::PlanInsights {
+fn insight_set(plan: &Plan) -> culprit_plans::insights::PlanInsights {
+    plan.insights.clone().unwrap_or_else(|| culprit_plans::insights::PlanInsights {
         scan_context: Some(false),
-        items: culprit_core::insights::insights(plan),
-        note: culprit_core::insights::coverage_note(plan),
+        items: culprit_plans::insights::insights(plan),
+        note: culprit_plans::insights::coverage_note(plan),
     })
 }
 
@@ -366,7 +366,7 @@ pub fn plan_insights(plan: &Plan) -> Value {
             "severity": i.severity,
             // The share of the plan's work where the plan states one (`insights::stated_share`): null where the rule
             // ranks by its own weight, the plan has no costs or is cheap, or the step's cost rests on a guess.
-            "impact": culprit_core::insights::stated_share(plan, i).map(|s| round(s, 3)),
+            "impact": culprit_plans::insights::stated_share(plan, i).map(|s| round(s, 3)),
             "operators": i.nodes,
             "title": i.title,
             "detail": i.detail,

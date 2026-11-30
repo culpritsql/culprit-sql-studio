@@ -126,7 +126,7 @@ impl Execution<'_> {
                     }
                 }
                 let mut plan = self.connections.forget_rejected(name, provider.explain(sql, mode).await)?;
-                culprit_core::insights::annotate(&mut plan);
+                culprit_plans::insights::annotate(&mut plan);
                 culprit_plans::view::present_plan(&mut plan, None);
                 Ok(plan)
             },
@@ -149,7 +149,7 @@ impl Execution<'_> {
         let provider = observed.provider();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
             let mut plan = self.connections.forget_rejected(name, provider.explain_hypothetical(sql, indexes).await)?;
-            culprit_core::insights::annotate(&mut plan);
+            culprit_plans::insights::annotate(&mut plan);
             culprit_plans::view::present_plan(&mut plan, None);
             Ok(plan)
         })
@@ -340,9 +340,9 @@ impl Execution<'_> {
                 culprit_checks::present_retained_plan(&mut plan, history.note.text());
                 return plan;
             }
-            culprit_core::insights::mark_plan(&mut plan, snapshot);
+            culprit_plans::insights::mark_plan(&mut plan, snapshot);
             if let Some(q) = snapshot.queries().iter().find(|q| q.id == query_id) {
-                culprit_core::insights::mark_query(&mut plan, &q.text);
+                culprit_plans::insights::mark_query(&mut plan, &q.text);
                 if (plan_id.is_none() || q.plan_history_matches_workload())
                     && plan_id.is_none_or(|id| q.plan_id.as_deref() == Some(id) || q.plans.iter().any(|p| p.id == id))
                 {
@@ -356,7 +356,7 @@ impl Execution<'_> {
                 }
             }
         }
-        let mut items = culprit_core::insights::insights(&plan);
+        let mut items = culprit_plans::insights::insights(&plan);
         for i in &mut items {
             i.severity = culprit_core::Severity::Low;
             i.fix_sql = None;
@@ -372,7 +372,7 @@ impl Execution<'_> {
             [t!("engine.execution.retained.no_match"), t!("engine.execution.retained.structural")].join(" ")
         };
         plan.insights =
-            Some(culprit_core::insights::PlanInsights { scan_context: Some(true), items, note: Some(note) });
+            Some(culprit_plans::insights::PlanInsights { scan_context: Some(true), items, note: Some(note) });
         culprit_plans::view::present_plan(&mut plan, None);
         plan
     }

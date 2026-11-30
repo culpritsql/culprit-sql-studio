@@ -15,25 +15,29 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
     let CollectionTarget::Shared(resource) = &source.target else { panic!("shared fixture") };
     let SourceObservation::Snapshot(native) = &source.observation else { panic!("snapshot fixture") };
     let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    scan.set_memory_failures(Some(MemoryFailureSnapshot {
-        source: native.sources[0].source.clone(),
-        observed_from: native.observed_from.clone(),
-        observed_until: native.observed_until.clone(),
-        scope: source.target.measurement_scope(),
-        resource: Some(resource.clone()),
-        observations: records
-            .iter()
-            .map(|record| {
-                let TelemetryRecord::Operational(observation) = record else { panic!("native fixture") };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
-                    &observation.fact
-                else {
-                    panic!("OOM fixture")
-                };
-                MemoryFailureRecord::MssqlOutOfMemory(failure.as_ref().clone())
-            })
-            .collect(),
-    }));
+    culprit_core::facts::mssql::set_memory_failures(
+        &mut scan,
+        Some(MemoryFailureSnapshot {
+            source: native.sources[0].source.clone(),
+            observed_from: native.observed_from.clone(),
+            observed_until: native.observed_until.clone(),
+            scope: source.target.measurement_scope(),
+            resource: Some(resource.clone()),
+            observations: records
+                .iter()
+                .map(|record| {
+                    let TelemetryRecord::Operational(observation) = record else { panic!("native fixture") };
+                    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
+                    )) = &observation.body
+                    else {
+                        panic!("OOM fixture")
+                    };
+                    failure.as_ref().clone()
+                })
+                .collect(),
+        }),
+    );
     scan.sources.retain(|coverage| coverage.source != native.sources[0].source);
     scan.sources.push(SourceOutcome {
         source: native.sources[0].source.clone(),
@@ -74,8 +78,9 @@ async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing
 async fn physical_batch_order_does_not_change_capture_positions_or_compare_native_clock_with_utc() {
     let (source, mut records) = memory_failure_evidence();
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
-        &mut observation.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
+    )) = &mut observation.body
     else {
         panic!()
     };
@@ -86,9 +91,7 @@ async fn physical_batch_order_does_not_change_capture_positions_or_compare_nativ
     let analysis = collected_resources::memory_failures(&capture).unwrap();
     assert_eq!(analysis.report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [0, 1]);
     assert!(analysis.context.records.iter().any(|record| {
-        matches!(&record.row.record, TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)), ..
-        }) if failure.event_time_without_offset == "2099-01-01T00:00:00.003")
+        matches!(&record.row.record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure))), .. }) if failure.event_time_without_offset == "2099-01-01T00:00:00.003")
     }));
 }
 

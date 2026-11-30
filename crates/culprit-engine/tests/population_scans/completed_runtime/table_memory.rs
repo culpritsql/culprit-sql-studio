@@ -86,8 +86,11 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
         let (source, rows) = table_memory_evidence(TableMemoryCase::Exact);
         let first = Captured::from_source("shop", source, rows).await;
         let (mut source, mut rows) = table_memory_evidence(TableMemoryCase::Partial);
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { target, .. }) =
-            &mut source.observation
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope { target, .. }),
+            ..
+        } = &mut source.observation
         else {
             panic!()
         };
@@ -98,8 +101,9 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
             target.created_without_offset = "2020-01-01T00:00:00.0000000".into();
         }
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) =
-            &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+        )) = &mut row.body
         else {
             panic!()
         };

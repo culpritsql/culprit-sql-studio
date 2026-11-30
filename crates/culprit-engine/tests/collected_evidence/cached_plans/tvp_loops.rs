@@ -5,7 +5,10 @@ use culprit_evidence::analytical::test_support::tvp_loop_evidence;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
 fn retained(records: &[TelemetryRecord]) -> &MssqlRetainedPlanDefinition {
-    let ObjectDefinitionFact::MssqlRetainedPlan(native) = &definition(&records[0]).fact else {
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+    )) = &definition(&records[0]).fact
+    else {
         panic!("one controlled native retained definition")
     };
     native
@@ -71,7 +74,7 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         }
         let direct = culprit_plans::mssql::parse_retained_definition(native, &source)
             .unwrap_or_else(|error| panic!("direct retained parser failed for {case:?}: {error:?}"));
-        let expected = culprit_core::insights::insights(&direct);
+        let expected = culprit_plans::insights::insights(&direct);
         let result = collected_resources::cached_plans(&capture).unwrap();
         assert_eq!(result.context.source, source);
         assert!(result.context.read_gaps.is_empty());

@@ -62,8 +62,17 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
                 let definition = row.definition().ok_or_else(invalid)?;
                 if !matches!(
                     (&definition.fact, dataset),
-                    (ObjectDefinitionFact::MssqlCachedDefinition(_), SnapshotDataset::CachedDefinitions)
-                        | (ObjectDefinitionFact::MssqlRetainedPlan(_), SnapshotDataset::RetainedPlans)
+                    (
+                        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlCachedDefinition(_)
+                        )),
+                        SnapshotDataset::CachedDefinitions
+                    ) | (
+                        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlRetainedPlan(_)
+                        )),
+                        SnapshotDataset::RetainedPlans
+                    )
                 ) || !definition.fact.native_plan_proofs_match(input.source)
                 {
                     return Err(invalid());

@@ -5,40 +5,7 @@ use super::*;
 pub(super) fn health(report: &Report) -> Tile {
     let s = &report.snapshot;
     if s.pressure.as_ref().is_none_or(|p| p.signals.is_empty()) {
-        if let Some(resources) = s.node_resources() {
-            let available = resources.nodes.iter().filter(|n| n.available).count();
-            let mut tile = Tile::new(
-                TileKey::Health,
-                if available > 0 { TileStatus::Info } else { TileStatus::Unavailable },
-                if available > 0 {
-                    t!("view.dashboard.health.nodes", n = available, count = available.to_string())
-                } else {
-                    t!("view.dashboard.health.no_nodes")
-                },
-            );
-            let mut detail = vec![t!(
-                "view.dashboard.health.nodes_observed",
-                source = &resources.source,
-                from = &resources.observed_from,
-                until = &resources.observed_until
-            )];
-            if resources.partial {
-                detail.push(t!("view.dashboard.partial_read"));
-            }
-            detail.push(t!("view.dashboard.health.nodes_scope"));
-            tile.detail = Some(detail.join(" "));
-            tile.metrics.push(TileMetric::new(
-                "available-nodes",
-                &t!("view.dashboard.health.metric.nodes_available"),
-                Some(available as f64),
-                available.to_string(),
-            ));
-            tile.metrics.push(TileMetric::new(
-                "expected-nodes",
-                &t!("view.dashboard.health.metric.nodes_expected"),
-                resources.nodes_expected.map(|n| n as f64),
-                resources.nodes_expected.map_or_else(|| t!("view.dashboard.unknown"), |n| n.to_string()),
-            ));
+        if let Some(tile) = crate::views::yugabyte::node_resources_health_tile(report) {
             return operational(report, tile);
         }
         if let Some(reason) = s.source_problem(&[culprit_core::source_id::DOCDB_NODE_RESOURCES]) {

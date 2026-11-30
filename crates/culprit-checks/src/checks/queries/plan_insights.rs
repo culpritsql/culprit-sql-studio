@@ -2,11 +2,11 @@
 //! `filtered-scan` and `missing-index` already report. One finding per problem and table, however many queries share it.
 
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_core::insights::PlanInsight;
 use culprit_core::{
     Capability, Category, CheckInfo, Confidence, Engine, Finding, Fix, Metric, Plan, PlanKind, QueryRef, QueryStat,
     Severity, Snapshot, SubjectKind, Unit, format, t,
 };
+use culprit_plans::insights::PlanInsight;
 
 use crate::support::*;
 
@@ -200,13 +200,13 @@ fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
         }
     }
     f.summary = summary.join(" ");
-    if let Some(share) = culprit_core::insights::stated_share(plan, &i) {
+    if let Some(share) = culprit_plans::insights::stated_share(plan, &i) {
         f.metrics.push(Metric::said(culprit_core::key!("check.plan_insights.metric.plan_share"), share, Unit::Ratio));
     }
     f.metrics.push(Metric::said(culprit_core::key!("common.metric.average_duration"), q.mean_time_ms, Unit::Ms));
     f.fix = Some(Fix { summary: i.fix.clone(), sql: i.fix_sql.clone(), cost: None });
     f.verify = vec![i.verify.clone(), t!("check.plan_insights.verify.rescan")];
-    if culprit_core::insights::table_gone(plan, &i).is_some() {
+    if culprit_plans::insights::table_gone(plan, &i).is_some() {
         f.facts.nothing_to_check = Some(culprit_core::NothingToCheck::Gone);
     }
     if !actual && plan.weighed() {
@@ -227,7 +227,7 @@ fn whole_plan(plan: &culprit_core::Plan, i: &PlanInsight) -> bool {
 }
 
 fn rule_label(i: &PlanInsight) -> String {
-    culprit_core::insights::RULES
+    culprit_plans::insights::RULES
         .iter()
         .find(|r| r.0 == i.rule)
         .map(|r| r.2.to_string())

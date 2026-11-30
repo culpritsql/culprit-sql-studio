@@ -18,8 +18,8 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             .map(|record| {
                 let record = ExportedRecord::new(&source, &capture, record)?;
                 match record.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::ExecutionGrant(grant),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::ExecutionGrant(grant),
                         ..
                     }) => Ok(*grant),
                     _ => Err(DeliveryProblem::Integrity.error()),

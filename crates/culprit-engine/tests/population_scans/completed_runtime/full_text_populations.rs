@@ -96,11 +96,10 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let marker = RecordedOperationalRead::Unavailable {
         reason: culprit_core::message!("view.full_text_populations.sharing_withheld"),
     };
-    culprit_core::facts::mssql::set_full_text_populations(&mut snapshot, vec![original]);
-    culprit_core::facts::mssql::full_text_populations(&snapshot)
-        .extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
-    culprit_core::facts::mssql::full_text_populations(&snapshot)
-        .push(RecordedOperationalRead::Captured { read: Box::new(contradictory) });
+    let mut populations = vec![original];
+    populations.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
+    populations.push(RecordedOperationalRead::Captured { read: Box::new(contradictory) });
+    culprit_core::facts::mssql::set_full_text_populations(&mut snapshot, populations);
     let before = serde_json::to_value(culprit_core::facts::mssql::full_text_populations(&snapshot)).unwrap();
     let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap());
     let reports = replay.full_text_populations.as_ref().unwrap();

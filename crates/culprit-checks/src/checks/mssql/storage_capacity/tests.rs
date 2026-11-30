@@ -30,20 +30,24 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
         limit_bytes: None,
         reuse_wait: None,
     });
-    snapshot.set_storage_read(Some(Box::new(StorageRead {
-        target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None).into(),
-        context: ObservationReadContext::Collector {
-            observed_from: "2020-01-01T12:00:00Z".into(),
-            observed_until: "2020-01-01T12:00:01Z".into(),
-        },
-        sources: vec![StateSourceCoverage::collected(culprit_core::source_id::FILE_CAPACITY.into(), 1)],
-        observations: vec![OperationalObservation {
-            source: culprit_core::source_id::FILE_CAPACITY.into(),
-            key: "filegroup:1".into(),
-            fact: OperationalFact::Space(native),
-        }],
-        read_complete: true,
-    })));
+    culprit_core::facts::mssql::set_storage_read(
+        &mut snapshot,
+        Some(Box::new(StorageRead {
+            target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None)
+                .into(),
+            context: ObservationReadContext::Collector {
+                observed_from: "2020-01-01T12:00:00Z".into(),
+                observed_until: "2020-01-01T12:00:01Z".into(),
+            },
+            sources: vec![StateSourceCoverage::collected(culprit_core::source_id::FILE_CAPACITY.into(), 1)],
+            observations: vec![culprit_core::Observation::sample(
+                culprit_core::source_id::FILE_CAPACITY,
+                "filegroup:1",
+                culprit_core::ObservationBody::OperationalSpace(native),
+            )],
+            read_complete: true,
+        })),
+    );
     snapshot
 }
 
@@ -67,12 +71,12 @@ fn exact_shared_tempdb_occupancy_remains_information_for_the_shared_population()
     projected.scope = FileScope::Server;
     projected.origin =
         Some(StoragePointRef { source: culprit_core::source_id::TEMP_CAPACITY.into(), key: "shared-tempdb".into() });
-    let read = snapshot.storage_read_mut().unwrap();
+    let read = culprit_core::facts::mssql::storage_read_mut(&mut snapshot).unwrap();
     read.sources[0].source = culprit_core::source_id::TEMP_CAPACITY.into();
     let row = &mut read.observations[0];
     row.source = culprit_core::source_id::TEMP_CAPACITY.into();
     row.key = "shared-tempdb".into();
-    let OperationalFact::Space(native) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::OperationalSpace(native) = &mut row.body else { panic!() };
     native.kind = FileKind::Temp;
     native.scope = FileScope::Server;
     native.population = StoragePopulation::SharedTempdbDataFiles;
@@ -88,7 +92,7 @@ fn missing_foreign_or_conflicting_originals_are_explicit_gaps_and_cannot_reuse_c
     for change in ["missing", "foreign", "scope", "projection"] {
         let mut snapshot = snapshot(1000, 999);
         match change {
-            "missing" => snapshot.set_storage_read(None),
+            "missing" => culprit_core::facts::mssql::set_storage_read(&mut snapshot, None),
             "foreign" => snapshot.spaces_mut().next().unwrap().origin.as_mut().unwrap().key = "filegroup:other".into(),
             "scope" => snapshot.spaces_mut().next().unwrap().scope = FileScope::Server,
             _ => snapshot.spaces_mut().next().unwrap().used_bytes = 1.0,

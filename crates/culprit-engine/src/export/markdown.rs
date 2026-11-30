@@ -36,7 +36,7 @@ fn detail(report: &Report, f: Finding) -> culprit_core::DigestDetail {
                 .take(2)
                 .map(|(r, q)| {
                     let plan = q.plan.as_ref().and_then(|plan| {
-                        let plan = culprit_core::redact::redact_plan(plan);
+                        let plan = culprit_plans::redact_plan(plan);
                         // The step the finding names, else its plan's working step where the finding is about one.
                         let node = culprit_checks::finding_step(&f, r, &plan)?;
                         // A plan without costs (SQLite) names the step, and no share or estimate it doesn't have; a

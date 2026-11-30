@@ -3,7 +3,7 @@ use culprit_core::{
 };
 use std::fmt::Display;
 
-pub(super) fn entry(
+pub(crate) fn entry(
     row: &ReplicationObservation,
     scope: MeasurementScope,
     title: String,
@@ -25,16 +25,16 @@ pub(super) fn entry(
 }
 
 /// Native identifiers, codes and original date spellings are data; they do not borrow numeric measurement units.
-pub(super) fn native<T: Display>(key: &str, label: String, value: Option<T>) -> ReplicationField {
+pub(crate) fn native<T: Display>(key: &str, label: String, value: Option<T>) -> ReplicationField {
     ReplicationField { key: key.into(), label, value: value.map(|value| value.to_string()) }
 }
 
 /// Exact integer and decimal measurements are formatted directly from native text, without an f64 round trip.
-pub(super) fn number(key: &str, label: String, value: Option<&str>) -> ReplicationField {
+pub(crate) fn number(key: &str, label: String, value: Option<&str>) -> ReplicationField {
     ReplicationField { key: key.into(), label, value: value.map(|value| format::digits(value.into())) }
 }
 
-pub(super) fn counter(key: &str, label: String, value: Option<&NativeCounterSample>) -> ReplicationField {
+pub(crate) fn counter(key: &str, label: String, value: Option<&NativeCounterSample>) -> ReplicationField {
     let value = value.map(|value| match &value.value {
         MeasurementValue::Integer(value) => format::digits(value.clone()),
         MeasurementValue::Real(value) => format::digits(value.to_string()),
@@ -42,10 +42,10 @@ pub(super) fn counter(key: &str, label: String, value: Option<&NativeCounterSamp
     ReplicationField { key: key.into(), label, value }
 }
 
-pub(super) fn property<'a>(sample: &'a NativeReplicationSample, key: &str) -> Option<&'a str> {
+pub(crate) fn property<'a>(sample: &'a NativeReplicationSample, key: &str) -> Option<&'a str> {
     sample.measurements.properties.get(key).map(String::as_str)
 }
 
-pub(super) fn measurement<'a>(sample: &'a NativeReplicationSample, key: &str) -> Option<&'a NativeCounterSample> {
+pub(crate) fn measurement<'a>(sample: &'a NativeReplicationSample, key: &str) -> Option<&'a NativeCounterSample> {
     sample.measurements.counters.iter().find(|counter| counter.key == key)
 }

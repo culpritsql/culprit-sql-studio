@@ -72,7 +72,7 @@ fn printed_detail_cap_never_changes_original_observed_or_backend_presentation_co
     let observations = (0..300)
         .map(|node| {
             let mut row = template.clone();
-            let OperationalFact::CounterSet(set) = &mut row.fact else { panic!() };
+            let culprit_core::ObservationBody::CounterSet(set) = &mut row.body else { panic!() };
             let name = format!("visible-clerk-{node}");
             set.properties.insert("name".into(), name.clone());
             set.properties.insert("memory_node_id".into(), node.to_string());

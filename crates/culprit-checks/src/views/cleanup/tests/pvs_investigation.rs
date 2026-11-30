@@ -93,8 +93,9 @@ fn another_native_row_or_matching_transaction_number_cannot_supply_a_pvs_skip_re
     pvs(&mut online).pages_skipped_for_online_index_rebuild = Some("3".into());
     let unrelated = persistent();
     let mut active = horizon();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(transaction_horizon)) =
-        &mut active.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(transaction_horizon),
+    )) = &mut active.body
     else {
         unreachable!()
     };

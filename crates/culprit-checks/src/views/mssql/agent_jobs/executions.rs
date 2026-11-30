@@ -7,6 +7,17 @@ pub(crate) struct QualifiedAgentWindow {
     pub observed_until: String,
 }
 
+pub(crate) fn active_window_bounds(time: &JobExecutionTime) -> Option<(&str, &str)> {
+    match time {
+        JobExecutionTime::MssqlAgentActive {
+            observed_from: Some(observed_from),
+            observed_until: Some(observed_until),
+            ..
+        } => Some((observed_from.as_str(), observed_until.as_str())),
+        _ => None,
+    }
+}
+
 /// Active SQL Server Agent job rows remain in `sysjobactivity` with `stop_execution_date IS NULL` even if Agent stops
 /// or restarts. Only a complete, unchanged read bracketed by the same running Agent session and running Agent service
 /// rows qualifies the UTC observation window `[observed_from, observed_until]`.
@@ -23,20 +34,16 @@ pub(crate) fn qualified_active_bounds(
     {
         return None;
     }
-    let before = snapshot.observations.iter().find_map(|row| match &row.fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point))
-            if point.bound == MssqlAgentContextBound::Before =>
-        {
-            Some(point.as_ref())
-        }
+    let before = snapshot.observations.iter().find_map(|row| match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentContext(point),
+        )) if point.bound == MssqlAgentContextBound::Before => Some(point.as_ref()),
         _ => None,
     })?;
-    let after = snapshot.observations.iter().find_map(|row| match &row.fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point))
-            if point.bound == MssqlAgentContextBound::After =>
-        {
-            Some(point.as_ref())
-        }
+    let after = snapshot.observations.iter().find_map(|row| match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentContext(point),
+        )) if point.bound == MssqlAgentContextBound::After => Some(point.as_ref()),
         _ => None,
     })?;
     let session = before.session.as_ref().filter(|session| after.session.as_ref() == Some(*session))?;
@@ -55,47 +62,49 @@ pub(crate) fn qualified_active_bounds(
 }
 
 pub(crate) fn entry(
-    row: &OperationalObservation,
+    row: &culprit_core::Observation,
     acquisition: &JobAcquisitionReference,
     qualified_window: Option<&QualifiedAgentWindow>,
 ) -> Result<Option<JobExecution>> {
-    match &row.fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) => {
-            Ok(Some(JobExecution {
-                reference: reference(
-                    row,
-                    acquisition,
-                    JobExecutionIdentity::MssqlAgentHistory {
-                        job_id: point.job_id.clone(),
-                        history_id: point.instance_id.clone(),
-                        step_id: point.step_id.clone(),
-                        run_date: point.run_date.clone(),
-                        run_time: point.run_time.clone(),
-                    },
-                ),
-                status: crate::views::jobs::executions::agent_status(point.run_status),
-                label: point
-                    .stored_step_name
-                    .as_ref()
-                    .map(|name| JobExecutionLabel { text: name.clone(), origin: JobExecutionLabelOrigin::Stored }),
-                time: JobExecutionTime::MssqlLocal {
+    match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+        )) => Ok(Some(JobExecution {
+            reference: reference(
+                row,
+                acquisition,
+                JobExecutionIdentity::MssqlAgentHistory {
+                    job_id: point.job_id.clone(),
+                    history_id: point.instance_id.clone(),
+                    step_id: point.step_id.clone(),
                     run_date: point.run_date.clone(),
                     run_time: point.run_time.clone(),
-                    run_duration: point.run_duration.clone(),
-                    started_without_offset: local_start(point),
-                    duration_seconds: duration(&point.run_duration),
-                    history_written_time: point.run_status == 4,
                 },
-                diagnostics: JobExecutionDiagnostics::Mssql {
-                    sql_message_id: point.sql_message_id.clone(),
-                    sql_severity: point.sql_severity.clone(),
-                    retries_attempted: point.retries_attempted.clone(),
-                    native_status: point.run_status,
-                },
-                placement: JobExecutionPlacement::NativeLocal,
-            }))
-        }
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
+            ),
+            status: crate::views::jobs::executions::agent_status(point.run_status),
+            label: point
+                .stored_step_name
+                .as_ref()
+                .map(|name| JobExecutionLabel { text: name.clone(), origin: JobExecutionLabelOrigin::Stored }),
+            time: JobExecutionTime::MssqlLocal {
+                run_date: point.run_date.clone(),
+                run_time: point.run_time.clone(),
+                run_duration: point.run_duration.clone(),
+                started_without_offset: local_start(point),
+                duration_seconds: duration(&point.run_duration),
+                history_written_time: point.run_status == 4,
+            },
+            diagnostics: JobExecutionDiagnostics::Mssql {
+                sql_message_id: point.sql_message_id.clone(),
+                sql_severity: point.sql_severity.clone(),
+                retries_attempted: point.retries_attempted.clone(),
+                native_status: point.run_status,
+            },
+            placement: JobExecutionPlacement::NativeLocal,
+        })),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentJob(point),
+        )) => {
             let Some(activity) = point.activity.as_ref() else {
                 return Ok(None);
             };

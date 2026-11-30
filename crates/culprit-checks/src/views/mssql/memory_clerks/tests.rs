@@ -87,12 +87,12 @@ fn context() -> NativeReadContext {
         observed_until: "2026-11-18T12:00:00.000000009Z".into(),
     }
 }
-fn observation(sample: NativeCounterSet) -> OperationalObservation {
-    OperationalObservation {
-        source: culprit_core::source_id::MEMORY_CLERKS.into(),
-        key: sample.key().unwrap(),
-        fact: OperationalFact::CounterSet(Box::new(sample)),
-    }
+fn observation(sample: NativeCounterSet) -> culprit_core::Observation {
+    culprit_core::Observation::sample(
+        culprit_core::source_id::MEMORY_CLERKS,
+        sample.key().unwrap(),
+        culprit_core::ObservationBody::CounterSet(Box::new(sample)),
+    )
 }
 fn source(state: SourceState) -> SourceOutcome {
     SourceOutcome { source: culprit_core::source_id::MEMORY_CLERKS.into(), state, reason: None }
@@ -209,7 +209,7 @@ fn body_and_native_source_bindings_cannot_be_replaced() {
         })
         .is_err()
     );
-    row.source = coverage.source.clone();
+    row.source = coverage.source.clone().into();
     row.key = digest(b"a substituted row key");
     assert!(
         explain(MemoryClerkEvidence::Captured {
@@ -312,7 +312,7 @@ fn presentation_limit_never_discards_counts_or_validation_of_the_unrendered_tail
     assert_eq!(report.presented_rows, 256);
     assert!(report.entries_limited);
     let mut bad = rows;
-    let OperationalFact::CounterSet(last) = &mut bad.last_mut().unwrap().fact else { panic!() };
+    let culprit_core::ObservationBody::CounterSet(last) = &mut bad.last_mut().unwrap().body else { panic!() };
     last.counters[1].unit = CounterUnit::Bytes;
     let refs = bad.iter().collect::<Vec<_>>();
     assert!(

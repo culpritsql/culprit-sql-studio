@@ -9,7 +9,7 @@ fn context() -> NativeReadContext {
     NativeReadContext::from_snapshot(&read.description).unwrap()
 }
 
-fn observation(plan: &str, options: Option<&str>) -> OperationalObservation {
+fn observation(plan: &str, options: Option<&str>) -> culprit_core::Observation {
     let read = crate::statement_grant_fixture::read(&crate::waits::snapshot_with(Engine::Mssql));
     let mut statement = read.observations[0].context.clone();
     statement.identity.plan_handle = plan.into();
@@ -40,18 +40,19 @@ fn observation(plan: &str, options: Option<&str>) -> OperationalObservation {
             CacheEntryStatement { context: second, statement: DefinitionPayload::sql("SELECT 2", Engine::Mssql) },
         ],
     };
-    OperationalObservation {
-        source: "selected-cache-memory".into(),
-        key: entry.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(Box::new(
-            entry,
-        ))),
-    }
+    culprit_core::Observation::sample(
+        "selected-cache-memory",
+        entry.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(Box::new(entry)),
+        )),
+    )
 }
 
-fn native(row: &mut OperationalObservation) -> &mut MssqlCacheEntryMemory {
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-        &mut row.fact
+fn native(row: &mut culprit_core::Observation) -> &mut MssqlCacheEntryMemory {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+    )) = &mut row.body
     else {
         panic!()
     };

@@ -27,13 +27,13 @@ fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
     for row in batch.records {
         let position = row.position;
         match row.into_observation() {
-            Ok(row) => observations.push(NativeFailureRecord::PostgresLog(Box::new(row))),
+            Ok(row) => observations.push(row),
             Err(_) => issues.push(NativeLogIssue { position, problem: NativeLogProblem::NativeShape }),
         }
     }
     issues.sort_by_key(|issue| issue.position);
     DecodedLog {
-        observations,
+        observations: DecodedObservations::Postgres(observations),
         issues,
         stopped: batch.stopped,
         records_examined: batch.records_examined,

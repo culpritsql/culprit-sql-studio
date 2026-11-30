@@ -9,14 +9,14 @@ use culprit_core::{
     SourceOutcome, SourceState, format, key, t,
     telemetry::{
         CacheEntryStatement, CollectionTarget, MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory, NativeReadContext,
-        ObservationBounds, OperationalFact, OperationalObservation, SourcePartition, canonical_time,
+        ObservationBounds, SourcePartition, canonical_time,
     },
 };
 use std::collections::BTreeSet;
 
 pub fn explain(
     context: &NativeReadContext,
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<CacheEntryMemoryReport> {
     let entries = validate(context, observations, source)?;
@@ -60,11 +60,11 @@ pub fn explain(
     })
 }
 
-type Entry<'a> = (&'a OperationalObservation, &'a MssqlCacheEntryMemory);
+type Entry<'a> = (&'a culprit_core::Observation, &'a MssqlCacheEntryMemory);
 
 fn validate<'a>(
     context: &NativeReadContext,
-    observations: &[&'a OperationalObservation],
+    observations: &[&'a culprit_core::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<Vec<Entry<'a>>> {
     if !context.is_valid()
@@ -82,8 +82,9 @@ fn validate<'a>(
     let mut point = None;
     let mut entries = Vec::new();
     for observation in observations {
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-            &observation.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+        )) = &observation.body
         else {
             return Err(invalid());
         };
@@ -103,7 +104,7 @@ fn validate<'a>(
     Ok(entries)
 }
 
-fn render(observation: &OperationalObservation, entry: &MssqlCacheEntryMemory) -> CacheEntryMemoryExplanation {
+fn render(observation: &culprit_core::Observation, entry: &MssqlCacheEntryMemory) -> CacheEntryMemoryExplanation {
     let (summary, investigation) = entry_words(entry);
     CacheEntryMemoryExplanation {
         observation_key: observation.key.clone(),

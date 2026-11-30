@@ -14,9 +14,21 @@ fn report_with(
     change: impl FnOnce(&mut PageWaitWriterObservation),
 ) -> PageWaitWriterReport {
     let (source, rows) = page_writer_evidence(case);
-    let SourceObservation::PageWaitWriters { focus, snapshot, .. } = &source.observation else { panic!() };
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWaitWriters(row), .. }) =
-        &rows[0]
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+    } = &source.observation
+    else {
+        panic!()
+    };
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWaitWriters(row),
+            )),
+        ..
+    }) = &rows[0]
     else {
         panic!()
     };

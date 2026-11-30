@@ -59,8 +59,11 @@ async fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
 }
 
 fn native(row: &mut TelemetryRecord) -> &mut MssqlQueryCompilation {
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+            )),
         ..
     }) = row
     else {
@@ -248,7 +251,7 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
             "fact" => {
                 let (_, mut other) = culprit_evidence::analytical::test_support::memory_failure_evidence();
                 let TelemetryRecord::Operational(row) = &mut other[0] else { panic!() };
-                row.source = source.observation.snapshot().unwrap().sources[0].source.clone();
+                row.source = source.observation.snapshot().unwrap().sources[0].source.clone().into();
                 rows = vec![other.remove(0)];
             }
             "family" => {}

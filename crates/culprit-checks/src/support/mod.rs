@@ -275,7 +275,7 @@ pub(crate) fn index_work_is_material(snapshot: &Snapshot, queries: &[&QueryStat]
     let Some(w) = &snapshot.workload else { return false };
     let Some(impact) = query_impact(snapshot, &current) else { return false };
     amount_severity_of(snapshot, &current, impact.share) >= Severity::Medium
-        || current.iter().any(|q| q.executions > 0.0 && w.statement_mean_ms(q) >= culprit_core::insights::MATERIAL_MS)
+        || current.iter().any(|q| q.executions > 0.0 && w.statement_mean_ms(q) >= culprit_plans::insights::MATERIAL_MS)
 }
 
 /// Absolute query cost and its period on the same basis as the share. Mixed scan intervals cannot honestly be

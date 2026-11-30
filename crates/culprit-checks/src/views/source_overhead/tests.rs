@@ -251,7 +251,7 @@ fn native_evidence() -> SourceOverheadEvidence {
         database_writable: Some(true),
     };
     input.read_metrics.as_mut().unwrap().native_session_work =
-        Some(Box::new(NativeSessionReadWork::MssqlSession(Box::new(MssqlSessionReadWork {
+        Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
             qualification_work: None,
             settlement: NativeReadSettlement::Quiescent,
             issue: None,
@@ -276,7 +276,7 @@ fn native_evidence() -> SourceOverheadEvidence {
                     memory_pages: Some("20".into()),
                 }),
             })),
-        }))));
+        })));
     input
 }
 
@@ -327,8 +327,12 @@ fn native_provisional_shutdown_and_poison_states_withhold_all_numeric_deltas() {
         (NativeReadSettlement::Unconfirmed, Some(NativeReadWorkIssue::SourceChanged)),
     ] {
         let mut input = native_evidence();
-        let NativeSessionReadWork::MssqlSession(body) =
-            input.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap();
+        let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlSessionReadWork(body),
+        )) = input.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap()
+        else {
+            panic!()
+        };
         body.settlement = settlement;
         body.issue = issue;
         let report = explain(&input).unwrap();
@@ -341,7 +345,7 @@ fn native_provisional_shutdown_and_poison_states_withhold_all_numeric_deltas() {
                 t!("view.source_overhead.native.summary.unavailable")
             }
         );
-        let NativeSessionReadSummary::MssqlSession { interval: Some(interval), .. } =
+        let NativeSessionReadSummary { interval: Some(interval), .. } =
             report.evidence.read_metrics.as_ref().unwrap().native_session_work.as_deref().unwrap()
         else {
             panic!()

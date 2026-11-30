@@ -8,24 +8,29 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     let mut summary = None;
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { continue };
-        if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(step)) =
-            &mut row.fact
+        if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentHistory(step),
+        )) = &mut row.body
         {
             let mut run = step.clone();
             run.step_id = "0".into();
             run.stored_step_name = None;
             step.instance_id = "2147483646".into();
             row.key = step.key().unwrap();
-            summary = Some(TelemetryRecord::Operational(OperationalObservation {
-                source: MSSQL_AGENT_HISTORY_SOURCE.into(),
-                key: run.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(run)),
-            }));
+            summary = Some(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                MSSQL_AGENT_HISTORY_SOURCE,
+                run.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentHistory(run),
+                )),
+            )));
         }
     }
     records.push(summary.unwrap());
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs { snapshot, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { .. }),
+    } = &mut source.observation
     else {
         unreachable!()
     };
@@ -61,7 +66,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     let [receipt] = result.context_evidence.as_slice() else { panic!("expected a single failed step") };
     let (owner, p) = incidents::resolve(originals, receipt.reference.as_ref().unwrap()).unwrap().unwrap();
     assert!(
-        matches!(&owner.records()[p].row().record,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(h)) if h.instance_id=="2147483646"))
+        matches!(&owner.records()[p].row().record,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentHistory(h))) if h.instance_id=="2147483646"))
     );
     assert_eq!(warehouse.work(), work);
 }

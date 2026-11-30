@@ -18,7 +18,7 @@ fn context() -> NativeReadContext {
     }
 }
 
-fn row(key: RuntimeMetricKey, value: &str) -> OperationalObservation {
+fn row(key: RuntimeMetricKey, value: &str) -> culprit_core::Observation {
     let sample = StatementCounterSample {
         member: None,
         identity: NativeQueryIdentity { query_id: "native-query".into(), qualifiers: Default::default() },
@@ -32,11 +32,11 @@ fn row(key: RuntimeMetricKey, value: &str) -> OperationalObservation {
         }],
         distributions: vec![],
     };
-    OperationalObservation {
-        source: "arbitrary-native-source".into(),
-        key: sample.key().unwrap(),
-        fact: OperationalFact::StatementCounters(Box::new(sample)),
-    }
+    culprit_core::Observation::sample(
+        "arbitrary-native-source",
+        sample.key().unwrap(),
+        culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+    )
 }
 
 #[test]
@@ -94,9 +94,9 @@ fn errors_only_points_and_warnings_keep_exact_native_counts_without_rates_or_tem
 fn original_counter_roster_survives_partial_read_without_fabricated_zero_or_healthy_empty() {
     let original = row(RuntimeMetricKey::Errors, "7");
     let snapshot = StatementCounterSnapshot {
-        source: original.source.clone(),
+        source: original.source.to_string(),
         context: Some(Box::new(context())),
-        coverage: StateSourceCoverage::collected(original.source.clone(), 1),
+        coverage: StateSourceCoverage::collected(original.source.to_string(), 1),
         observations: vec![],
     };
     let report = super::explain(&snapshot, false).unwrap();
@@ -111,12 +111,12 @@ fn conflicting_source_state_duplicate_identity_or_non_database_scope_is_rejected
     let observation = row(RuntimeMetricKey::TemporaryTables, "1");
     assert!(report_for(&context(), &[&observation, &observation], None).is_err());
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
-        let source = SourceOutcome { source: observation.source.clone(), state, reason: None };
+        let source = SourceOutcome { source: observation.source.to_string(), state, reason: None };
         assert!(report_for(&context(), &[&observation], Some(&source)).is_err());
     }
     for scope in [MeasurementScope::Server, MeasurementScope::Pool] {
         let mut changed = observation.clone();
-        let OperationalFact::StatementCounters(sample) = &mut changed.fact else { panic!() };
+        let culprit_core::ObservationBody::StatementCounters(sample) = &mut changed.body else { panic!() };
         sample.scope = scope;
         assert!(report_for(&context(), &[&changed], None).is_err());
     }
@@ -151,7 +151,7 @@ fn node_context() -> NativeReadContext {
     context
 }
 
-fn node_row(user: &str, top: &str) -> OperationalObservation {
+fn node_row(user: &str, top: &str) -> culprit_core::Observation {
     let sample = StatementCounterSample {
         member: culprit_core::engines::ysql_node_member("0123456789abcdef0123456789abcdef"),
         identity: NativeQueryIdentity {
@@ -174,11 +174,11 @@ fn node_row(user: &str, top: &str) -> OperationalObservation {
         }],
         distributions: vec![],
     };
-    OperationalObservation {
-        source: "source-owned-native-counters".into(),
-        key: sample.key().unwrap(),
-        fact: OperationalFact::StatementCounters(Box::new(sample)),
-    }
+    culprit_core::Observation::sample(
+        "source-owned-native-counters",
+        sample.key().unwrap(),
+        culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+    )
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn qualified_node_points_keep_each_native_context_and_reset_without_combining_or
     assert!(report.entries.iter().all(|entry| entry.reset == ResetMarker::Unknown));
     for row in &rows {
         let entry = report.entries.iter().find(|entry| entry.observation_key == row.key).unwrap();
-        let OperationalFact::StatementCounters(sample) = &row.fact else { panic!() };
+        let culprit_core::ObservationBody::StatementCounters(sample) = &row.body else { panic!() };
         assert_eq!(entry.identity, sample.identity);
         assert!(entry.work[0].metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993")));
     }
@@ -229,7 +229,7 @@ fn node_labels_cannot_replace_matching_native_member_generation_or_observation_b
 #[test]
 fn partial_node_visibility_keeps_positive_points_and_missing_rows_explicit() {
     let row = node_row("10", "true");
-    let source = SourceOutcome { source: row.source.clone(), state: SourceState::Partial, reason: None };
+    let source = SourceOutcome { source: row.source.to_string(), state: SourceState::Partial, reason: None };
     let report = report_for(&node_context(), &[&row], Some(&source)).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.entries.len(), 1);
@@ -240,7 +240,7 @@ fn partial_node_visibility_keeps_positive_points_and_missing_rows_explicit() {
 
 fn report_for(
     context: &NativeReadContext,
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<StatementWorkReport> {
     let name = source

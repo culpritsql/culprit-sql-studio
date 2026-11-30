@@ -38,9 +38,9 @@ fn supplied_failures_work_without_a_workspace_and_export_no_private_values_or_da
     let result: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(result["input"]["complete"], true);
     assert_eq!(result["source"]["state"], "collected");
-    assert!(result["evidence"]["resource"].is_null());
+    assert!(result["evidence"]["fact"]["data"]["resource"].is_null());
     assert_eq!(result["report"]["entries"].as_array().unwrap().len(), 1);
-    let native = &result["evidence"]["observations"][0]["observation"];
+    let native = &result["evidence"]["fact"]["data"]["observations"][0];
     assert_eq!(native["query_id"], "-9007199254740993");
     assert_eq!(native["database"], "context-only-database");
     let text = result.to_string();
@@ -62,11 +62,11 @@ fn a_malformed_record_preserves_dated_conditions_and_exits_partial_instead_of_he
     let result: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(result["source"]["state"], "partial");
     assert_eq!(result["issues"].as_array().unwrap().len(), 1);
-    let observations = result["evidence"]["observations"].as_array().unwrap();
+    let observations = result["evidence"]["fact"]["data"]["observations"].as_array().unwrap();
     assert_eq!(observations.len(), 2);
-    assert_eq!(observations[0]["observation"]["position"], 0);
-    assert_eq!(observations[1]["observation"]["position"], 2);
-    assert_eq!(observations[1]["observation"]["sql_state"], "57014");
+    assert_eq!(observations[0]["position"], 0);
+    assert_eq!(observations[1]["position"], 2);
+    assert_eq!(observations[1]["sql_state"], "57014");
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn explicit_extended_event_xml_works_without_a_workspace_and_is_never_binary_xel
     let output: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output["input"]["format"], "mssql-extended-events-xml");
     assert_eq!(output["native_events"]["timeline"][0]["source"], "imported-artifact");
-    assert!(output["evidence"]["resource"].is_null());
+    assert!(output["evidence"]["fact"]["data"]["resource"].is_null());
     assert!(!output.to_string().contains("private-xe-canary"));
     std::fs::write(&path, [0x1f, 0x8b, 0x08]).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_culprit"))
@@ -135,8 +135,8 @@ fn explicit_extended_event_xel_decodes_offline_without_workspace_or_provider_and
     let parsed: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(parsed["input"]["format"], "mssql-extended-events-xel");
     assert_eq!(parsed["input"]["complete"], true);
-    assert!(parsed["evidence"]["resource"].is_null());
-    assert_eq!(parsed["evidence"]["observations"].as_array().unwrap().len(), 4);
+    assert!(parsed["evidence"]["fact"]["data"]["resource"].is_null());
+    assert_eq!(parsed["evidence"]["fact"]["data"]["observations"].as_array().unwrap().len(), 4);
     assert_eq!(parsed["native_events"]["deadlocks"].as_array().unwrap().len(), 1);
     assert_eq!(parsed["native_events"]["locations"][0]["buffer_offset"], 0x5000);
     assert!(!parsed.to_string().contains("private-xel-error-canary"));

@@ -282,10 +282,16 @@ fn sampled_activity_says_what_it_retained() {
         observations: 1.0,
         weighted_observations: 1.0,
     };
-    s.set_activity_history(Some(culprit_core::ActivityHistory { period: period.clone(), events: vec![event.clone()] }));
+    culprit_core::facts::yugabyte::set_activity_history(
+        &mut s,
+        Some(culprit_core::ActivityHistory { period: period.clone(), events: vec![event.clone()] }),
+    );
     let mut out = vec![said(&explain(&s).unwrap())];
     (period.first_sample, period.last_sample) = (None, None);
-    s.set_activity_history(Some(culprit_core::ActivityHistory { period, events: vec![event] }));
+    culprit_core::facts::yugabyte::set_activity_history(
+        &mut s,
+        Some(culprit_core::ActivityHistory { period, events: vec![event] }),
+    );
     out.push(said(&explain(&s).unwrap()));
     same(
         &out.join("\n--\n"),

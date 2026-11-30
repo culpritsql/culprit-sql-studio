@@ -82,8 +82,11 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Collect
 
     let answer = build_profile_answer(r_basis, r_profiled, &focus)?;
     let p_orig = r_profiled.verified_original()?;
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+            )),
         ..
     }) = &p_orig.records()[0].row().record
     else {

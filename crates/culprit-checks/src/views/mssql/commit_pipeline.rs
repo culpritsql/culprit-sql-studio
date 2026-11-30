@@ -1,17 +1,24 @@
 use culprit_core::{
-    CommitPipelineFact, CommitPipelineOriginal, MssqlCommitPipelineFact,
-    telemetry::{MssqlCleanupTransaction, MssqlOperationalFact, OperationalFact},
+    CommitPipelineFact, CommitPipelineOriginal,
+    facts::{EngineFact, MssqlFact},
+    t,
+    telemetry::MssqlCleanupTransaction,
 };
 
-pub(crate) fn commit_fact(origin: CommitPipelineOriginal, fact: &OperationalFact) -> Option<CommitPipelineFact> {
+pub(crate) fn commit_fact(
+    origin: CommitPipelineOriginal,
+    fact: &culprit_core::ObservationBody,
+) -> Option<CommitPipelineFact> {
     match fact {
-        OperationalFact::Mssql(MssqlOperationalFact::MssqlDatabaseFile(point)) if point.native_type == "1" => {
-            Some(CommitPipelineFact::Mssql(MssqlCommitPipelineFact::CatalogLogFile {
+        culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(point)))
+            if point.native_type == "1" =>
+        {
+            Some(CommitPipelineFact::Engine {
                 original: origin,
-                point: point.clone(),
-            }))
+                fact: EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(point.clone())),
+            })
         }
-        OperationalFact::Mssql(MssqlOperationalFact::MssqlCleanupHorizon(point)) => point
+        culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCleanupHorizon(point))) => point
             .oldest_confirmed
             .as_deref()
             .filter(|transaction| {
@@ -21,25 +28,34 @@ pub(crate) fn commit_fact(origin: CommitPipelineOriginal, fact: &OperationalFact
                     .and_then(|value| value.parse::<u64>().ok())
                     .is_some_and(|value| value > 0)
             })
-            .map(|transaction| {
-                CommitPipelineFact::Mssql(MssqlCommitPipelineFact::Transaction {
-                    original: origin,
-                    point: Box::new(transaction.clone()),
-                })
-            }),
-        OperationalFact::Mssql(MssqlOperationalFact::HyperscaleLogComponent(point)) => {
-            Some(CommitPipelineFact::Mssql(MssqlCommitPipelineFact::HyperscaleComponent {
+            .map(|transaction| CommitPipelineFact::Engine {
                 original: origin,
-                point: point.clone(),
-            }))
+                fact: EngineFact::Mssql(MssqlFact::MssqlCleanupTransaction(Box::new(transaction.clone()))),
+            }),
+        culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(point))) => {
+            Some(CommitPipelineFact::Engine {
+                original: origin,
+                fact: EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(point.clone())),
+            })
         }
         _ => None,
     }
 }
 
-pub(crate) fn confirmed_log_transaction(fact: &OperationalFact) -> Option<&MssqlCleanupTransaction> {
-    let OperationalFact::Mssql(MssqlOperationalFact::MssqlCleanupHorizon(horizon)) = fact else {
+pub(crate) fn confirmed_log_transaction(fact: &culprit_core::ObservationBody) -> Option<&MssqlCleanupTransaction> {
+    let culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCleanupHorizon(horizon))) = fact else {
         return None;
     };
     horizon.oldest_confirmed.as_deref().filter(|point| point.log_bytes_used.is_some())
+}
+
+pub(crate) fn fact_summary(fact: &EngineFact) -> Option<String> {
+    match fact {
+        EngineFact::Mssql(MssqlFact::MssqlCleanupTransaction(_)) => {
+            Some(t!("view.commit_pipeline.context.transaction"))
+        }
+        EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(_)) => Some(t!("view.commit_pipeline.context.allocation")),
+        EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(_)) => Some(t!("view.commit_pipeline.context.hyperscale")),
+        _ => None,
+    }
 }

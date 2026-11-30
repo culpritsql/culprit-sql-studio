@@ -89,7 +89,7 @@ fn cancelled_or_expired_file_work_never_opens_or_reads_the_selected_artifact() {
 fn altered_versions_batches_and_revision_bodies_cannot_enter_even_an_unverified_interpretation() {
     let bytes = bytes(IncidentHistoryCase::Ongoing);
     let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    for pointer in ["/format_version", "/representation_version", "/batch_id", "/record/data/fact/data/id"] {
+    for pointer in ["/format_version", "/representation_version", "/batch_id", "/record/data/body/data/id"] {
         let mut row = original.clone();
         let value = row.pointer_mut(pointer).unwrap();
         *value = if value.is_number() { serde_json::json!(0) } else { serde_json::json!("unbound") };

@@ -190,14 +190,14 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
     let (mut source, mut originals) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     let unrelated = originals.pop().unwrap();
     let TelemetryRecord::Operational(original) = &originals[0] else { panic!() };
-    let OperationalFact::CounterSet(template) = &original.fact else { panic!() };
+    let culprit_core::ObservationBody::CounterSet(template) = &original.body else { panic!() };
     let mut rows = (0..groups)
         .map(|node| {
             let mut set = template.as_ref().clone();
             set.identity.qualifiers.insert("memory_node_id".into(), node.to_string());
             set.properties.insert("memory_node_id".into(), node.to_string());
             TelemetryRecord::Operational(
-                OperationalObservation::from_counters(culprit_core::source_id::MEMORY_CLERKS, set).unwrap(),
+                culprit_core::Observation::from_counters(culprit_core::source_id::MEMORY_CLERKS, set).unwrap(),
             )
         })
         .collect::<Vec<_>>();

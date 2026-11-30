@@ -4,10 +4,7 @@
 use std::collections::BTreeMap;
 
 use culprit_core::waits::{category_info, category_key};
-use culprit_core::{
-    ActivityCategory, ActivityQuery, ActivityReport, QueryStat, Snapshot, WaitCategory, WaitQuery, WaitScope,
-    WaitsReport, format, t,
-};
+use culprit_core::{ActivityReport, QueryStat, Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t};
 
 use crate::support::{app_queries, setting_change};
 
@@ -155,83 +152,7 @@ fn mechanisms(snapshot: &Snapshot, category: &str) -> Vec<culprit_core::waits::W
 }
 
 fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
-    let history = snapshot.activity_history()?;
-    let mut period = history.period.clone();
-    let mut categories = BTreeMap::<String, ActivityCategory>::new();
-    let mut total = 0.0;
-    let mut observations = 0.0;
-    let names: BTreeMap<_, String> = snapshot
-        .queries()
-        .iter()
-        .map(|q| {
-            (
-                q.id.as_str(),
-                q.text
-                    .split_whitespace()
-                    .flat_map(|w| w.chars().chain(std::iter::once(' ')))
-                    .take(200)
-                    .collect::<String>()
-                    .trim_end()
-                    .into(),
-            )
-        })
-        .collect();
-    for event in history.events.iter().take(10_000) {
-        if !event.weighted_observations.is_finite()
-            || event.weighted_observations <= 0.0
-            || !event.observations.is_finite()
-            || event.observations <= 0.0
-            || !(total + event.weighted_observations).is_finite()
-            || !(observations + event.observations).is_finite()
-        {
-            period.partial = true;
-            continue;
-        }
-        let key = category_key(&event.category);
-        let category = categories.entry(key.into()).or_insert_with(|| ActivityCategory {
-            key: key.into(),
-            label: category_info(key, snapshot.server.engine).0,
-            observations: 0.0,
-            weighted_observations: 0.0,
-            share: 0.0,
-            events: vec![],
-            queries: vec![],
-        });
-        category.observations += event.observations;
-        category.weighted_observations += event.weighted_observations;
-        category.events.push(event.clone());
-        observations += event.observations;
-        total += event.weighted_observations;
-    }
-    period.partial |= history.events.len() > 10_000;
-    period.observations = observations;
-    period.weighted_observations = total;
-    let mut categories: Vec<_> = categories.into_values().collect();
-    for category in &mut categories {
-        category.share = category.weighted_observations / total;
-        category.events.sort_by(|a, b| b.weighted_observations.total_cmp(&a.weighted_observations));
-        let mut queries = BTreeMap::<String, ActivityQuery>::new();
-        for event in &category.events {
-            let Some(id) = &event.query_id else { continue };
-            let query = queries.entry(id.clone()).or_insert_with(|| ActivityQuery {
-                id: id.clone(),
-                text: names.get(id.as_str()).cloned(),
-                observations: 0.0,
-                weighted_observations: 0.0,
-                share_of_category: 0.0,
-            });
-            query.observations += event.observations;
-            query.weighted_observations += event.weighted_observations;
-        }
-        category.queries = queries.into_values().collect();
-        category.queries.sort_by(|a, b| b.weighted_observations.total_cmp(&a.weighted_observations));
-        category.queries.truncate(MAX_QUERIES);
-        for query in &mut category.queries {
-            query.share_of_category = query.weighted_observations / category.weighted_observations;
-        }
-    }
-    categories.sort_by(|a, b| b.weighted_observations.total_cmp(&a.weighted_observations));
-    Some(ActivityReport { period, categories })
+    crate::views::yugabyte::activity(snapshot)
 }
 
 fn scope_and_source(snapshot: &Snapshot) -> (WaitScope, String) {
@@ -410,37 +331,40 @@ mod tests {
         let mut snapshot = snapshot_with(Engine::Yugabyte);
         snapshot.waits.clear();
         let query = snapshot.queries()[0].id.clone();
-        snapshot.set_activity_history(Some(culprit_core::ActivityHistory {
-            period: culprit_core::ActivityPeriod {
-                source: culprit_core::LocalizedText::raw("Native recorded activity"),
-                requested_start: "2026-10-01T00:00:00Z".into(),
-                requested_end: "2026-10-08T00:00:00Z".into(),
-                first_sample: Some("2026-10-07T00:00:00Z".into()),
-                last_sample: Some("2026-10-08T00:00:00Z".into()),
-                scope: culprit_core::CounterScope::Node,
-                nodes: vec!["recorded-node".into()],
-                observations: 999.0,
-                weighted_observations: 999.0,
-                partial: false,
-                notes: vec![culprit_core::LocalizedText::raw("Weights are independent of elapsed query time")],
-            },
-            events: [
-                ("cpu", "YSQL", "OnCpu_Active", 1.0),
-                ("rpc", "YSQL", "TableRead", 3.0),
-                ("storage", "TServer", "RocksDB_ReadBlockFromFile", 2.0),
-            ]
-            .into_iter()
-            .map(|(category, component, event, weight)| culprit_core::ActivityEvent {
-                category: category.into(),
-                component: component.into(),
-                wait_event: event.into(),
-                query_id: Some(query.clone()),
-                node: Some("recorded-node".into()),
-                observations: 1.0,
-                weighted_observations: weight,
-            })
-            .collect(),
-        }));
+        culprit_core::facts::yugabyte::set_activity_history(
+            &mut snapshot,
+            Some(culprit_core::ActivityHistory {
+                period: culprit_core::ActivityPeriod {
+                    source: culprit_core::LocalizedText::raw("Native recorded activity"),
+                    requested_start: "2026-10-01T00:00:00Z".into(),
+                    requested_end: "2026-10-08T00:00:00Z".into(),
+                    first_sample: Some("2026-10-07T00:00:00Z".into()),
+                    last_sample: Some("2026-10-08T00:00:00Z".into()),
+                    scope: culprit_core::CounterScope::Node,
+                    nodes: vec!["recorded-node".into()],
+                    observations: 999.0,
+                    weighted_observations: 999.0,
+                    partial: false,
+                    notes: vec![culprit_core::LocalizedText::raw("Weights are independent of elapsed query time")],
+                },
+                events: [
+                    ("cpu", "YSQL", "OnCpu_Active", 1.0),
+                    ("rpc", "YSQL", "TableRead", 3.0),
+                    ("storage", "TServer", "RocksDB_ReadBlockFromFile", 2.0),
+                ]
+                .into_iter()
+                .map(|(category, component, event, weight)| culprit_core::ActivityEvent {
+                    category: category.into(),
+                    component: component.into(),
+                    wait_event: event.into(),
+                    query_id: Some(query.clone()),
+                    node: Some("recorded-node".into()),
+                    observations: 1.0,
+                    weighted_observations: weight,
+                })
+                .collect(),
+            }),
+        );
         snapshot
     }
 
@@ -473,7 +397,7 @@ mod tests {
     #[test]
     fn malformed_activity_is_partial_and_sample_shares_never_grade_resource_pressure() {
         let mut snapshot = sampled_activity();
-        let history = snapshot.activity_history_mut().unwrap();
+        let history = culprit_core::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
         let mut invalid = history.events[0].clone();
         invalid.weighted_observations = f64::INFINITY;
         history.events.push(invalid);

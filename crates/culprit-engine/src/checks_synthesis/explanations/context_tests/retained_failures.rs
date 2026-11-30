@@ -60,11 +60,11 @@ async fn history_many(episodes: Vec<DiagnosticEpisode>, sequence: u64) -> Eviden
     let mut records = revisions
         .into_iter()
         .map(|revision| {
-            TelemetryRecord::Operational(OperationalObservation {
-                source: DIAGNOSTICS_SOURCE.into(),
-                key: revision.id.clone(),
-                fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-            })
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                DIAGNOSTICS_SOURCE,
+                revision.id.clone(),
+                culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+            ))
         })
         .collect::<Vec<_>>();
     records.push(TelemetryRecord::DiagnosticCheckpoint(checkpoint));

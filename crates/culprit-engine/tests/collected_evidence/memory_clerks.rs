@@ -126,8 +126,10 @@ async fn missing_all_clerk_bodies_remains_a_gap_with_original_native_count_and_u
 async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report_is_rendered() {
     for invalid_field in ["scope", "representation", "native-object", "reset"] {
         let (source, mut records) = test_support::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
-            &mut records[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(set),
+            ..
+        }) = &mut records[0]
         else {
             panic!()
         };

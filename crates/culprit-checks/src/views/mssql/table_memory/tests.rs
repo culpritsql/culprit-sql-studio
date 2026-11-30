@@ -1,5 +1,5 @@
 use super::*;
-fn original() -> (CollectionDescription, OperationalObservation) {
+fn original() -> (CollectionDescription, culprit_core::Observation) {
     let target = MssqlObjectIdentity {
         database_id: 7,
         object_id: 100,
@@ -23,11 +23,13 @@ fn original() -> (CollectionDescription, OperationalObservation) {
         allocated_indexes_kibibytes: None,
         used_indexes_kibibytes: Some("4".into()),
     };
-    let row = OperationalObservation {
-        source: MSSQL_TABLE_MEMORY_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(Box::new(point))),
-    };
+    let row = culprit_core::Observation::sample(
+        MSSQL_TABLE_MEMORY_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTableMemory(Box::new(point)),
+        )),
+    );
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
             culprit_core::Engine::Mssql,
@@ -48,10 +50,7 @@ fn original() -> (CollectionDescription, OperationalObservation) {
         },
         source: MSSQL_TABLE_MEMORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-            target: Box::new(target),
-            metadata: Box::new(metadata),
-            database_writable: true,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::TableMemory,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -59,13 +58,18 @@ fn original() -> (CollectionDescription, OperationalObservation) {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MSSQL_TABLE_MEMORY_SOURCE.into(), 1)],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                target: Box::new(target),
+                metadata: Box::new(metadata),
+                database_writable: true,
+            }),
+        },
     };
     (source, row)
 }
 fn report(
     source: &CollectionDescription,
-    rows: &[&OperationalObservation],
+    rows: &[&culprit_core::Observation],
     complete: bool,
 ) -> Result<TableMemoryReport> {
     explain(TableMemoryEvidence { source, observations: rows, read_complete: complete })
@@ -99,7 +103,9 @@ fn four_independent_exact_native_kibibytes_are_not_rows_pressure_or_an_atomic_to
 #[test]
 fn each_native_null_is_unknown_while_real_zero_is_still_zero() {
     let (source, mut row) = original();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) = &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -108,7 +114,9 @@ fn each_native_null_is_unknown_while_real_zero_is_still_zero() {
     point.used_indexes_kibibytes = None;
     let read = report(&source, &[&row], true).unwrap();
     assert!(read.metrics.iter().all(|metric| metric.text.as_deref() == Some(t!("view.table_memory.unknown").as_str())));
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) = &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -118,8 +126,10 @@ fn each_native_null_is_unknown_while_real_zero_is_still_zero() {
 #[test]
 fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct() {
     let (mut source, _) = original();
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { snapshot, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -133,11 +143,13 @@ fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct()
         (culprit_core::ErrorCode::PermissionDenied, t!("view.table_memory.permission")),
         (culprit_core::ErrorCode::Unsupported, t!("view.table_memory.unsupported")),
     ] {
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+        let SourceObservation::EngineSnapshot {
             snapshot,
-            metadata,
-            ..
-        }) = &mut source.observation
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                    metadata, ..
+                }),
+        } = &mut source.observation
         else {
             panic!()
         };
@@ -148,11 +160,10 @@ fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct()
         assert_eq!(unavailable.source.reason_text(), Some(reason.as_str()));
         assert!(unavailable.metrics.is_empty());
     }
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        metadata,
-        ..
-    }) = &mut source.observation
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope { metadata, .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -165,8 +176,10 @@ fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct()
     assert_eq!(incomplete.source.state, SourceState::Unavailable);
     assert_eq!(incomplete.summary, t!("view.table_memory.unavailable"));
     let mut partial = source;
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { snapshot, .. }) =
-        &mut partial.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope { .. }),
+    } = &mut partial.observation
     else {
         panic!()
     };
@@ -185,12 +198,15 @@ fn wrong_selected_object_generation_clock_source_family_and_duplicate_rows_never
         if change == "scope" {
             altered.partition = SourcePartition::Target;
         } else {
-            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-                target,
+            let SourceObservation::EngineSnapshot {
                 snapshot,
-                metadata,
-                ..
-            }) = &mut altered.observation
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                        target,
+                        metadata,
+                        ..
+                    }),
+            } = &mut altered.observation
             else {
                 panic!()
             };

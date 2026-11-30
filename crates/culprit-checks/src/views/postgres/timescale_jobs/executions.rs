@@ -1,9 +1,11 @@
 use super::*;
 pub(crate) fn entry(
-    row: &OperationalObservation,
+    row: &culprit_core::Observation,
     acquisition: &JobAcquisitionReference,
 ) -> Result<Option<JobExecution>> {
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) = &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+    )) = &row.body
     else {
         return Ok(None);
     };

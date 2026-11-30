@@ -200,7 +200,10 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
     let index = index.verified_original().unwrap();
     let (source, mut rows) = table_rows(&primary, "2020-01-01T10:02:00Z", false);
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &mut row.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTable(table),
+    )) = &mut row.body
+    else {
         panic!()
     };
     table.modified_without_offset = "2020-01-01T09:00:00.007".into();

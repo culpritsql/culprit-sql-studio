@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_GROUP_REPLICATION_ENTRIES: usize = 32;
 pub struct GroupReplicationEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GroupReplicationReport> {
@@ -23,10 +23,11 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GroupReplicati
 }
 pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicationReport> {
     let context = group_replication_context(evidence.source)?;
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        metadata,
-    }) = &evidence.source.observation
+        scope:
+            culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata }),
+    } = &evidence.source.observation
     else {
         return Err(invalid());
     };
@@ -35,8 +36,9 @@ pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicatio
     let mut members = BTreeMap::new();
     let mut statistics = BTreeMap::new();
     for &row in evidence.observations {
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+        )) = &row.body
         else {
             return Err(invalid());
         };
@@ -116,8 +118,8 @@ pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicatio
     })
 }
 fn entry(
-    member: Option<(&OperationalObservation, &MysqlGroupMember)>,
-    stats: Option<(&OperationalObservation, &MysqlGroupStatistics)>,
+    member: Option<(&culprit_core::Observation, &MysqlGroupMember)>,
+    stats: Option<(&culprit_core::Observation, &MysqlGroupStatistics)>,
 ) -> Result<ReplicationEntry> {
     let (row, member_id, channel) = member
         .map(|(row, member)| (row, member.member_id.as_str(), member.channel.as_str()))
@@ -141,7 +143,7 @@ fn entry(
         _ => t!("view.group_replication.member_context"),
     };
     Ok(ReplicationEntry {
-        reference: ReplicationReference { source: row.source.clone(), observation_key: row.key.clone() },
+        reference: ReplicationReference { source: row.source.to_string(), observation_key: row.key.clone() },
         scope: MeasurementScope::Server,
         conditions: Vec::new(),
         title: if member.is_some() {

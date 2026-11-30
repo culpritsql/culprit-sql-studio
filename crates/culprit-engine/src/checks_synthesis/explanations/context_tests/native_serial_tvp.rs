@@ -281,8 +281,11 @@ fn profile_answer(
 }
 fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer) -> Result<()> {
     let [row] = capture.records.as_slice() else { return Err(invalid()) };
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+            )),
         ..
     }) = &row.record
     else {
@@ -405,8 +408,11 @@ fn verify_gold(
         return Err(invalid());
     }
     let [row] = profile.records.as_slice() else { return Err(invalid()) };
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+            )),
         ..
     }) = &row.record
     else {

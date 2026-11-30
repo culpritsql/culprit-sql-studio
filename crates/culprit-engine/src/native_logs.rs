@@ -5,8 +5,7 @@ use culprit_core::limits::{OperationGuard, OperationHandle};
 use culprit_core::telemetry::CollectionStop;
 use culprit_core::{
     Error, ErrorCode, NativeLogAnalysis, NativeLogArtifact, NativeLogFormat, NativeLogIssue, NativeLogLimits,
-    NativeLogProblem, Result, SourceOutcome, SourceState, message, t,
-    telemetry::{NativeFailureRecord, NativeFailureSnapshot, digest},
+    NativeLogProblem, Result, SourceOutcome, SourceState, message, t, telemetry::digest,
 };
 
 mod mssql;
@@ -134,14 +133,8 @@ fn analyze(
         },
         reason: reason.map(culprit_core::LocalizedText::new),
     };
-    let evidence = NativeFailureSnapshot {
-        source: source_name.into(),
-        observed_from: started,
-        observed_until: utc_now(),
-        resource: None,
-        observations: decoded.observations,
-    };
-    if !evidence.is_valid() {
+    let evidence = decoded.observations.into_fact(source_name.into(), started, utc_now());
+    if !evidence.is_valid_native_failures_read() {
         return Err(Error::invalid(t!("native_logs.invalid_capture")));
     }
     let report = culprit_checks::native_failures::explain(&evidence, Some(&source))?;
@@ -158,8 +151,54 @@ fn analyze(
     })
 }
 
+enum DecodedObservations {
+    Mssql(Vec<culprit_core::telemetry::MssqlExtendedEventObservation>),
+    Postgres(Vec<culprit_core::telemetry::PostgresLogFailureObservation>),
+}
+
+impl DecodedObservations {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Mssql(rows) => rows.is_empty(),
+            Self::Postgres(rows) => rows.is_empty(),
+        }
+    }
+
+    fn into_fact(
+        self,
+        source: String,
+        observed_from: String,
+        observed_until: String,
+    ) -> culprit_core::facts::EngineFact {
+        use culprit_core::{
+            facts::{EngineFact, MssqlFact, PostgresFact},
+            telemetry::{MssqlExtendedEventsSnapshot, PostgresLogFailuresSnapshot},
+        };
+        match self {
+            Self::Mssql(observations) => {
+                EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(MssqlExtendedEventsSnapshot {
+                    source,
+                    observed_from,
+                    observed_until,
+                    resource: None,
+                    observations,
+                })))
+            }
+            Self::Postgres(observations) => {
+                EngineFact::Postgres(PostgresFact::LogFailures(Box::new(PostgresLogFailuresSnapshot {
+                    source,
+                    observed_from,
+                    observed_until,
+                    resource: None,
+                    observations,
+                })))
+            }
+        }
+    }
+}
+
 struct DecodedLog {
-    observations: Vec<NativeFailureRecord>,
+    observations: DecodedObservations,
     issues: Vec<NativeLogIssue>,
     stopped: Option<NativeLogProblem>,
     records_examined: u32,
@@ -169,7 +208,7 @@ struct DecodedLog {
 impl DecodedLog {
     fn stopped(problem: NativeLogProblem) -> Self {
         Self {
-            observations: vec![],
+            observations: DecodedObservations::Postgres(vec![]),
             issues: vec![],
             stopped: Some(problem),
             records_examined: 0,

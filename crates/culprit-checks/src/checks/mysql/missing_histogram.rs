@@ -117,9 +117,9 @@ fn guessed_filters(snapshot: &Snapshot) -> Vec<GuessedFilter<'_>> {
             let guess = if mariadb {
                 (filtered - 100.0).abs() < 0.01
             } else {
-                culprit_core::insights::mysql_guessed_filtered(
+                culprit_plans::insights::mysql_guessed_filtered(
                     filtered,
-                    culprit_core::insights::condition_count(&predicate),
+                    culprit_plans::insights::condition_count(&predicate),
                 )
             };
             if !guess || no_choice(snapshot, q, plan, node) {

@@ -64,19 +64,22 @@ fn native(status: i32) -> MssqlAgentJobsSnapshot {
                 None,
             ),
         ],
-        observations: vec![OperationalObservation {
-            source: MSSQL_AGENT_HISTORY_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
-                point,
-            ))),
-        }],
+        observations: vec![culprit_core::Observation::sample(
+            MSSQL_AGENT_HISTORY_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentHistory(Box::new(point)),
+            )),
+        )],
     }
 }
 const FROM: &str = "2020-01-01T12:00:00.000000001Z";
 const UNTIL: &str = "2020-01-01T12:00:01.000000009Z";
 fn explain_agent(read: MssqlAgentJobsSnapshot, read_complete: bool) -> Result<JobsReport> {
-    explain(&JobsSnapshot::MssqlAgent { snapshot: Box::new(read), read_complete })
+    explain(&culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs {
+        snapshot: Box::new(read),
+        read_complete,
+    }))
 }
 #[test]
 fn each_native_history_status_has_its_own_explanation_without_current_failure_or_owner_invention() {
@@ -129,8 +132,9 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
     let mut rows = vec![];
     for id in 1..=MAX_JOB_EXECUTION_ENTRIES + 1 {
         let mut row = read.observations[0].clone();
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) =
-            &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+        )) = &mut row.body
         else {
             panic!()
         };
@@ -144,12 +148,24 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
     read.metadata.history_limit = rows.len() as u32;
     read.sources[2].records = rows.len() as u32;
     read.observations = rows;
-    let wrapped = JobsSnapshot::MssqlAgent { snapshot: Box::new(read.clone()), read_complete: true };
+    let wrapped = culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs {
+        snapshot: Box::new(read.clone()),
+        read_complete: true,
+    });
     let report = explain_bounded(&wrapped, 5).unwrap();
     assert_eq!(report.entries.len(), 5);
     assert_eq!(report.observed_rows, MAX_JOB_EXECUTION_ENTRIES as u32 + 1);
     assert!(report.entries_limited);
     assert_eq!(report.entries[0].explanation, t!("view.mssql_agent_jobs.history.failed"));
     read.observations.last_mut().unwrap().key = digest(b"different-original-key");
-    assert!(explain_bounded(&JobsSnapshot::MssqlAgent { snapshot: Box::new(read), read_complete: true }, 5).is_err());
+    assert!(
+        explain_bounded(
+            &culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs {
+                snapshot: Box::new(read),
+                read_complete: true
+            }),
+            5
+        )
+        .is_err()
+    );
 }

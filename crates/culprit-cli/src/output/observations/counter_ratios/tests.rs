@@ -8,8 +8,9 @@ fn report(case: CounterRatioCase) -> CounterRatioReport {
     let samples = records
         .into_iter()
         .map(|record| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::CounterSet(sample), ..
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::CounterSet(sample),
+                ..
             }) = record
             else {
                 panic!()

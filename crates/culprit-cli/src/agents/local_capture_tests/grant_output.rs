@@ -89,8 +89,8 @@ fn original_entry_references(
     let observations = records
         .iter()
         .map(|record| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(grant),
                 ..
             }) = record
             else {

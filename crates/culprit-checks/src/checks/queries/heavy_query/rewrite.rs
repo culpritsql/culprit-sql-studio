@@ -138,7 +138,7 @@ pub(crate) fn late_filter_rewrite(
     snapshot: &Snapshot,
     q: &QueryStat,
     plan: &Plan,
-) -> Option<culprit_core::insights::PlanInsight> {
+) -> Option<culprit_plans::insights::PlanInsight> {
     if is_monitoring_query(q)
         || !matches!(kind_of(q), StatementKind::Read | StatementKind::Aggregate)
         || plan.nodes().iter().any(|n| n.kind == NodeKind::Modify)
@@ -152,7 +152,9 @@ pub(crate) fn late_filter_rewrite(
         .filter(|n| {
             n.kind == NodeKind::Scan
                 && n.reads_table_whole()
-                && n.object.as_deref().is_some_and(|o| !culprit_core::insights::is_engine_system_object(plan.engine, o))
+                && n.object
+                    .as_deref()
+                    .is_some_and(|o| !culprit_plans::insights::is_engine_system_object(plan.engine, o))
         })
         .collect();
     scans.sort_by(|a, b| b.table_rows.unwrap_or(0.0).total_cmp(&a.table_rows.unwrap_or(0.0)));
@@ -177,10 +179,10 @@ pub(crate) fn late_filter_rewrite(
                 or_rewrite_fix(snapshot, plan, condition, opening)
             }
         };
-        return Some(culprit_core::insights::PlanInsight {
+        return Some(culprit_plans::insights::PlanInsight {
             scan_context: Some(true),
             rule: "cross-table-or".into(),
-            area: culprit_core::insights::InsightArea::Query,
+            area: culprit_plans::insights::InsightArea::Query,
             severity: Severity::Low,
             impact: 0.0,
             fixed_weight: true,

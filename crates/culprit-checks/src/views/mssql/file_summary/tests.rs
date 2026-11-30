@@ -4,8 +4,9 @@ fn read() -> StorageRead {
     crate::views::storage::tests::read()
 }
 fn file(read: &mut StorageRead) -> &mut MssqlDatabaseFile {
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
-        &mut read.observations[1].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+    )) = &mut read.observations[1].body
     else {
         unreachable!()
     };
@@ -21,11 +22,13 @@ fn add_file(read: &mut StorageRead, id: &str, native_type: u8, pages: &str, used
     let profile = MssqlDatabaseFileProfile::from_native(native_type, 0, Some(false));
     file.kind = profile.kind;
     file.size_basis = profile.size_basis;
-    read.observations.push(OperationalObservation {
-        source: culprit_core::source_id::FILE_CAPACITY.into(),
-        key: file.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(Box::new(file))),
-    });
+    read.observations.push(culprit_core::Observation::sample(
+        culprit_core::source_id::FILE_CAPACITY,
+        file.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)),
+        )),
+    ));
     read.sources[0].records += 1;
 }
 #[test]
@@ -130,23 +133,27 @@ fn mixed_native_database_ids_or_census_clocks_withdraw_all_counts_while_preservi
         add_file(&mut read, "2", 0, "64", Some("0"));
         match case {
             "database-id" => {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
-                    &mut read.observations[2].fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+                )) = &mut read.observations[2].body
                 else {
                     unreachable!()
                 };
                 file.native_database_id = "6".into();
             }
             "file-clock" => {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
-                    &mut read.observations[2].fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+                )) = &mut read.observations[2].body
                 else {
                     unreachable!()
                 };
                 file.observed_at = "2020-01-01T12:00:00.6Z".into();
             }
             _ => {
-                let OperationalFact::Space(group) = &mut read.observations[0].fact else { unreachable!() };
+                let culprit_core::ObservationBody::OperationalSpace(group) = &mut read.observations[0].body else {
+                    unreachable!()
+                };
                 group.observed_at = "2020-01-01T12:00:00.6Z".into();
             }
         }
@@ -178,8 +185,9 @@ fn missing_local_authority_is_not_repaired_by_equal_names_or_native_file_ids() {
 fn a_different_utc_representation_at_the_same_exact_instant_is_not_a_second_census() {
     let mut read = read();
     add_file(&mut read, "2", 0, "64", Some("0"));
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
-        &mut read.observations[2].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+    )) = &mut read.observations[2].body
     else {
         unreachable!()
     };

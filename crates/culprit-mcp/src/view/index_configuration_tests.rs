@@ -10,8 +10,10 @@ fn scan(case: IndexConfigurationCase) -> Report {
     .unwrap();
     let (_, records) = index_configuration_evidence(case);
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    match &row.fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(native)) => {
+    match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlIndex(native),
+        )) => {
             let mut index = report.snapshot.indexes[0].clone();
             index.schema = native.parent_schema.clone();
             index.table = native.parent_name.clone();
@@ -23,7 +25,9 @@ fn scan(case: IndexConfigurationCase) -> Report {
             report.snapshot.tables[0].mssql = None;
             report.snapshot.indexes = vec![index];
         }
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(native)) => {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTable(native),
+        )) => {
             report.snapshot.tables[0].schema = native.schema.clone();
             report.snapshot.tables[0].name = native.name.clone();
             report.snapshot.tables[0].is_heap = Some(true);

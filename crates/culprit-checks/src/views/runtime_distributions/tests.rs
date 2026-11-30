@@ -5,7 +5,7 @@ use culprit_core::{
     telemetry::{NativeIdentity, StatementRuntimeDistribution},
 };
 
-fn row(source: &str, histogram: bool) -> OperationalObservation {
+fn row(source: &str, histogram: bool) -> culprit_core::Observation {
     let distribution = if histogram {
         RuntimeDistribution::native_histogram(
             source,
@@ -37,11 +37,11 @@ fn row(source: &str, histogram: bool) -> OperationalObservation {
         reset: ResetMarker::Unknown,
         distribution,
     };
-    OperationalObservation {
-        source: source.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::RuntimeDistribution(Box::new(point)),
-    }
+    culprit_core::Observation::sample(
+        source,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::RuntimeDistribution(Box::new(point)),
+    )
 }
 fn outcome(source: &str, state: SourceState) -> SourceOutcome {
     SourceOutcome { source: source.into(), state, reason: None }
@@ -84,7 +84,7 @@ fn duplicate_unowned_or_undeclared_points_and_contradictory_coverage_are_rejecte
     assert!(explain(&[&row], &[outcome("source", SourceState::Unavailable)]).is_err());
     assert!(explain(&[], &[outcome("source", SourceState::Collected)]).is_err());
     let mut unowned = row;
-    let OperationalFact::RuntimeDistribution(point) = &mut unowned.fact else { panic!() };
+    let culprit_core::ObservationBody::RuntimeDistribution(point) = &mut unowned.body else { panic!() };
     point.scope = MeasurementScope::Server;
     unowned.key = point.key().unwrap();
     assert!(explain(&[&unowned], &[outcome("source", SourceState::Partial)]).is_err());

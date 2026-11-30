@@ -55,13 +55,13 @@ fn data(count: usize) -> Box<Report> {
                 last_execution_without_offset: Some("2026-11-13T09:59:00.003".into()),
                 reset: culprit_core::ResetMarker::Generation("private-spill-reset-canary".into()),
             };
-            OperationalObservation {
-                source: SOURCE.into(),
-                key: point.context.identity.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(
-                    Box::new(point),
+            culprit_core::Observation::sample(
+                SOURCE,
+                point.context.identity.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(Box::new(point)),
                 )),
-            }
+            )
         })
         .collect();
     let read = CachedRuntimeRead {
@@ -181,8 +181,9 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     assert_eq!(value["completed_spills"]["entries"], json!([]));
     let mut zero = data(1);
     let row = &mut culprit_core::facts::mssql::cached_runtime_mut(&mut zero.snapshot).unwrap().observations[0];
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -195,8 +196,9 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     assert_eq!(value["completed_spills"]["entries"][0]["metrics"][0]["text"], "0");
     let mut missing = data(1);
     let row = &mut culprit_core::facts::mssql::cached_runtime_mut(&mut missing.snapshot).unwrap().observations[0];
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
+    )) = &mut row.body
     else {
         panic!()
     };

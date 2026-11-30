@@ -1407,8 +1407,8 @@ mod mssql_current_request_work_tests {
         let observations = records
             .into_iter()
             .map(|record| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::CurrentRequestWork(row),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::CurrentRequestWork(row),
                     ..
                 }) = record
                 else {

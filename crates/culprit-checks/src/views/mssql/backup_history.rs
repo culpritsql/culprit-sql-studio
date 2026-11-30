@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 pub struct BackupHistoryEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<BackupHistoryReport> {
@@ -49,15 +49,14 @@ struct QualifiedEvidence<'a> {
     context: NativeReadContext,
     scope: &'a MssqlBackupHistoryScope,
     coverage: &'a StateSourceCoverage,
-    points: Vec<(&'a OperationalObservation, &'a MssqlBackupHistoryObservation)>,
+    points: Vec<(&'a culprit_core::Observation, &'a MssqlBackupHistoryObservation)>,
 }
 fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidence<'a>> {
     let context = backup_history_context(evidence.source)?;
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
-        scope,
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        ..
-    }) = &evidence.source.observation
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+    } = &evidence.source.observation
     else {
         return Err(invalid());
     };
@@ -68,8 +67,9 @@ fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidenc
     let mut keys = BTreeSet::new();
     let mut positions = BTreeSet::new();
     for row in evidence.observations {
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(point)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+        )) = &row.body
         else {
             return Err(invalid());
         };
@@ -126,7 +126,7 @@ fn limitations(scope: &MssqlBackupHistoryScope, coverage: &StateSourceCoverage, 
     }
     words
 }
-fn entry(row: &OperationalObservation, point: &MssqlBackupHistoryObservation) -> BackupHistoryEntry {
+fn entry(row: &culprit_core::Observation, point: &MssqlBackupHistoryObservation) -> BackupHistoryEntry {
     let title = match point.record.backup_type() {
         Some(MssqlBackupType::Database) => t!("view.backup_history.entry.database"),
         Some(MssqlBackupType::DifferentialDatabase) => t!("view.backup_history.entry.differential"),

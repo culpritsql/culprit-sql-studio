@@ -35,10 +35,11 @@ fn population_report() -> CacheEntryMemoryReport {
         culprit_evidence::analytical::test_support::cache_entry_memory_comparison_evidence();
     let evidence = |source: &CollectionDescription| {
         let mut context = NativeReadContext::from_snapshot(source).unwrap();
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
-            focus,
+        let SourceObservation::EngineSnapshot {
             snapshot,
-        }) = &source.observation
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus }),
+        } = &source.observation
         else {
             panic!()
         };
@@ -50,7 +51,7 @@ fn population_report() -> CacheEntryMemoryReport {
         };
         (context, source)
     };
-    fn rows(records: &[TelemetryRecord]) -> Vec<&OperationalObservation> {
+    fn rows(records: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {
         records
             .iter()
             .map(|record| {

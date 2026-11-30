@@ -41,7 +41,7 @@ async fn evidence_only_intake_uses_the_engine_report_artifact_clocks_and_single_
     assert_eq!(value["input"], json!(expected.input));
     assert_eq!(value["report"], json!(expected.report));
     assert_eq!(value["native_events"], json!(expected.native_events));
-    assert!(value["evidence"]["resource"].is_null());
+    assert!(value["evidence"]["fact"]["data"]["resource"].is_null());
     assert!(!value.to_string().contains("private-event-literal"));
     let audit = host.server.ws.audit_log(2).unwrap();
     assert_eq!(audit.len(), 1);
@@ -85,7 +85,7 @@ async fn cancellation_before_dispatch_settles_the_owned_operation_and_malformed_
     let value = body(&result);
     assert_eq!(value["source"]["state"], "partial");
     assert!(value["stopped"].is_object());
-    assert_eq!(value["evidence"]["observations"], json!([]));
+    assert_eq!(value["evidence"]["fact"]["data"]["observations"], json!([]));
     host.assert_source_free();
 }
 
@@ -123,7 +123,7 @@ async fn binary_xel_mcp_tool_decodes_base64_payload_in_evidence_only_mode_withou
     assert_eq!(value["input"], json!(expected.input));
     assert_eq!(value["report"], json!(expected.report));
     assert_eq!(value["native_events"], json!(expected.native_events));
-    assert!(value["evidence"]["resource"].is_null());
+    assert!(value["evidence"]["fact"]["data"]["resource"].is_null());
     assert!(!value.to_string().contains("private-xel-error-canary"));
 
     for bad in [json!({ "path": "/private/not-opened.xel" }), json!({ "xel_base64": "not valid base64!!!" })] {

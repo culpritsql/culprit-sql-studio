@@ -85,13 +85,23 @@ impl Fixture {
         let (mut gateway, mut rows) = compiler_admission_evidence();
         gateway.target = input.source.target.clone();
         gateway.partition = input.source.partition.clone();
-        let SourceObservation::FocusedCompilationAdmission { result, snapshot } = &mut gateway.observation else {
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result,
+                }),
+        } = &mut gateway.observation
+        else {
             panic!()
         };
         result.focus = participant.clone();
         for row in &mut rows {
             let TelemetryRecord::Operational(row) = row else { panic!() };
-            if let OperationalFact::CompilerWaiter(waiter) = &mut row.fact {
+            if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
+            )) = &mut row.body
+            {
                 waiter.request = actor.as_ref().clone();
                 waiter.observed_at = snapshot.observed_from.clone();
                 row.key = waiter.key().unwrap();
@@ -111,8 +121,10 @@ impl Fixture {
             .find(|row| {
                 matches!(
                     row.row.record,
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::CompilerWaiter(_),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::CompilerWaiter(_)
+                        )),
                         ..
                     })
                 )

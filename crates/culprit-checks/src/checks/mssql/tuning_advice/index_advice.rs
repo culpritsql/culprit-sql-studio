@@ -27,7 +27,7 @@ pub(crate) fn recommended_create<'a>(
 const LOW_SCORE: f64 = 10.0;
 
 /// An average run under this is fast: no slow read for an index to speed up (the bar from which a plan does real work,
-/// `culprit_core::insights`' ten milliseconds).
+/// `culprit_plans::insights`' ten milliseconds).
 const SLOW_RUN_MS: f64 = 10.0;
 
 /// Statements listed under a recommendation, the heaviest first; the rest are counted.

@@ -200,12 +200,12 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     let mut snapshot: Box<Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    let database = read.context().target.database().unwrap().clone();
+    let database = read.jobs_context().unwrap().target.database().unwrap().clone();
     snapshot.server.engine = database.engine;
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
     snapshot.taken_at = "2026-11-15T12:01:00Z".into();
-    snapshot.set_jobs(Some(Box::new(read)));
+    snapshot.set_jobs_fact(Some(read));
     let expected = culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap();
     assert_eq!(expected.len(), 1);
     let actual = crate::history::diff(None, &snapshot, vec![]);
@@ -217,7 +217,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     let mut unknown = snapshot.clone();
     unknown.identity = None;
     assert!(culprit_checks::jobs::execution_events_snapshot(&unknown).unwrap().is_empty());
-    let original_scope = serde_json::to_value(unknown.jobs()).unwrap();
+    let original_scope = serde_json::to_value(unknown.jobs_fact()).unwrap();
     assert!(
         culprit_checks::jobs::explain_snapshot(&unknown)
             .unwrap()
@@ -225,10 +225,10 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
             .limitations
             .contains(&culprit_core::t!("view.observations.limit.namespace"))
     );
-    assert_eq!(serde_json::to_value(unknown.jobs()).unwrap(), original_scope);
+    assert_eq!(serde_json::to_value(unknown.jobs_fact()).unwrap(), original_scope);
     let shared = read_case(Case::AgentSummaryAndRetries).await;
     let original = shared.verified_original().unwrap();
-    snapshot.set_jobs(Some(Box::new(crate::collected_resources::jobs::from_original(&original).unwrap())));
+    snapshot.set_jobs_fact(Some(crate::collected_resources::jobs::from_original(&original).unwrap()));
     assert!(culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap().is_empty());
 }
 
@@ -240,9 +240,9 @@ async fn missing_retained_history_body_does_not_become_zero_jobs_or_complete_nat
         .position(|row| {
             matches!(
                 row,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(
-                        _
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::TimescaleJobRun(_)
                     )),
                     ..
                 })

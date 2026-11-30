@@ -51,11 +51,11 @@ fn evidence(complete: bool, calls: &str) -> (CollectionDescription, Vec<Telemetr
         ],
         distributions: vec![],
     };
-    let records = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: "pg_stat_statements".into(),
-        key: sample.key().unwrap(),
-        fact: OperationalFact::StatementCounters(Box::new(sample)),
-    })];
+    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "pg_stat_statements",
+        sample.key().unwrap(),
+        culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+    ))];
     (source, records)
 }
 
@@ -161,7 +161,7 @@ async fn raw_integer_precision_and_missing_duration_stay_explicit_without_invent
     assert!(assessment(&output).limitations.contains(&Limit::CounterPrecision));
     let (source, mut records) = evidence(true, "4");
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::StatementCounters(sample) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::StatementCounters(sample) = &mut row.body else { panic!() };
     sample.totals.retain(|counter| counter.key != RuntimeMetricKey::Duration);
     let capture = seal_original(source, records).await;
     let output = project(&capture);
@@ -286,11 +286,11 @@ fn counter_row(
         ],
         distributions: vec![],
     };
-    TelemetryRecord::Operational(OperationalObservation {
-        source: "pg_stat_statements".into(),
-        key: sample.key().unwrap(),
-        fact: OperationalFact::StatementCounters(Box::new(sample)),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "pg_stat_statements",
+        sample.key().unwrap(),
+        culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+    ))
 }
 
 fn definition_capture_from(
@@ -563,7 +563,7 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
     // The earlier lifetime already had a shortfall. Only its growth belongs to the new finding.
     for (record, requested, launched) in [(&mut earlier_records[0], 20, 12), (&mut later_records[0], 28, 15)] {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        let OperationalFact::StatementCounters(sample) = &mut row.fact else { unreachable!() };
+        let culprit_core::ObservationBody::StatementCounters(sample) = &mut row.body else { unreachable!() };
         for (key, value) in [(PG_WORKERS_REQUESTED, requested), (PG_WORKERS_LAUNCHED, launched)] {
             sample.totals.push(StatementCounter {
                 key: RuntimeMetricKey::Native(key.into()),
@@ -727,7 +727,7 @@ fn measured_counter_point(
     execution.observed_until = until.clone();
     let mut row = counter_row(identity, &until, calls, elapsed, 100, 20, 10);
     let TelemetryRecord::Operational(observed) = &mut row else { panic!() };
-    let OperationalFact::StatementCounters(sample) = &mut observed.fact else { panic!() };
+    let culprit_core::ObservationBody::StatementCounters(sample) = &mut observed.body else { panic!() };
     sample.totals.retain(|counter| counter.key != RuntimeMetricKey::TemporaryBlocksWritten);
     if let Some(blocks) = blocks {
         sample.totals.push(StatementCounter {

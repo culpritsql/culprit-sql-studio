@@ -8,7 +8,7 @@ pub struct CompletedSpillRecord<'a> {
 
 #[derive(Clone, Copy)]
 enum NativeRow<'a> {
-    Runtime(&'a OperationalObservation),
+    Runtime(&'a culprit_core::Observation),
     Definition(&'a ObjectDefinitionRecord),
 }
 
@@ -22,14 +22,14 @@ impl<'a> CompletedSpillRecord<'a> {
         Ok(Self { reference: CompletedSpillReference::Captured { reference: Box::new(reference) }, record })
     }
 
-    pub fn captured_runtime(reference: DiagnosticEvidenceRef, row: &'a OperationalObservation) -> Self {
+    pub fn captured_runtime(reference: DiagnosticEvidenceRef, row: &'a culprit_core::Observation) -> Self {
         Self {
             reference: CompletedSpillReference::Captured { reference: Box::new(reference) },
             record: NativeRow::Runtime(row),
         }
     }
 
-    pub fn native_runtime(read_key: String, row: &'a OperationalObservation) -> Result<Self> {
+    pub fn native_runtime(read_key: String, row: &'a culprit_core::Observation) -> Result<Self> {
         let record = NativeRow::Runtime(row);
         let observation_key = record.native_key()?;
         Ok(Self { reference: CompletedSpillReference::NativeRead { read_key, observation_key }, record })
@@ -57,7 +57,7 @@ impl<'a> CompletedSpillRecord<'a> {
             NativeRow::Definition(row) => row.is_valid(),
         }
     }
-    pub(super) fn operational(&self) -> Option<&OperationalObservation> {
+    pub(super) fn operational(&self) -> Option<&culprit_core::Observation> {
         match self.record {
             NativeRow::Runtime(row) => Some(row),
             _ => None,
@@ -65,8 +65,11 @@ impl<'a> CompletedSpillRecord<'a> {
     }
     pub(super) fn runtime(&self) -> Option<&CachedStatementRuntime> {
         match self.record {
-            NativeRow::Runtime(OperationalObservation {
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)),
+            NativeRow::Runtime(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
+                    )),
                 ..
             }) => Some(sample),
             _ => None,
@@ -90,7 +93,7 @@ impl NativeRow<'_> {
     pub(super) fn native_key(&self) -> Result<String> {
         let identity = match self {
             Self::Runtime(row) => {
-                NativeRecordIdentity::Operational { source: row.source.clone(), key: row.key.clone() }
+                NativeRecordIdentity::Operational { source: row.source.to_string(), key: row.key.clone() }
             }
             Self::Definition(row) => {
                 NativeRecordIdentity::ObjectDefinition { source: row.source.clone(), key: row.key.clone() }

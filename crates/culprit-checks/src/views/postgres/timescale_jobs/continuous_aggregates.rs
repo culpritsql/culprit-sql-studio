@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn entry(row: &OperationalObservation, point: &TimescaleContinuousAggregate) -> JobEntry {
+pub(super) fn entry(row: &culprit_core::Observation, point: &TimescaleContinuousAggregate) -> JobEntry {
     let mut metrics = vec![
         Metric::said_text(culprit_core::key!("view.jobs.metric.observed_at"), &point.observed_at),
         Metric::said_text(culprit_core::key!("view.jobs.metric.owner"), &point.owner),
@@ -41,7 +41,7 @@ pub(super) fn entry(row: &OperationalObservation, point: &TimescaleContinuousAgg
         }
     }
     JobEntry {
-        source: row.source.clone(),
+        source: row.source.to_string(),
         observation_key: row.key.clone(),
         job_id: None,
         kind: JobEntryKind::ContinuousAggregate,

@@ -16,31 +16,36 @@ fn data() -> Report {
     let mut waiter = CompilerWaiterObservation { observed_at: "2026-11-16T10:00:00Z".into(), request };
     waiter.request.statement =
         DefinitionPayload::sql("SELECT private_value FROM compiler_raw_sql_body_canary", culprit_core::Engine::Mssql);
-    data.snapshot.set_compiler_admission(Some(CompilerAdmissionSnapshot {
-        source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
-        context: Some(NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mssql,
-                "app",
-                "private-native-owner-canary.invalid",
-                1433,
-                None,
-            )
-            .into(),
-            partition: SourcePartition::InstanceLocal {
-                member: None,
-                epoch: Some("private-native-epoch-canary".into()),
-            },
-            observed_from: waiter.observed_at.clone(),
-            observed_until: waiter.observed_at.clone(),
-            database_writable: None,
-        }),
-        observations: vec![OperationalObservation {
+    culprit_core::facts::mssql::set_compiler_admission(
+        &mut data.snapshot,
+        Some(CompilerAdmissionSnapshot {
             source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
-            key: waiter.key().unwrap(),
-            fact: OperationalFact::CompilerWaiter(Box::new(waiter.clone())),
-        }],
-    }));
+            context: Some(NativeReadContext {
+                target: culprit_core::DatabaseIdentity::server(
+                    culprit_core::Engine::Mssql,
+                    "app",
+                    "private-native-owner-canary.invalid",
+                    1433,
+                    None,
+                )
+                .into(),
+                partition: SourcePartition::InstanceLocal {
+                    member: None,
+                    epoch: Some("private-native-epoch-canary".into()),
+                },
+                observed_from: waiter.observed_at.clone(),
+                observed_until: waiter.observed_at.clone(),
+                database_writable: None,
+            }),
+            observations: vec![culprit_core::Observation::sample(
+                culprit_core::source_id::COMPILATION_GATEWAYS,
+                waiter.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter.clone())),
+                )),
+            )],
+        }),
+    );
     data.compiler_admission = Some(CompilerAdmissionReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("Synthetic partial native gateway read.".into()),

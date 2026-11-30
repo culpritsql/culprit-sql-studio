@@ -5,37 +5,33 @@ use culprit_core::{
     JobExecutionIdentity, JobExecutionKind, JobExecutionPlacement, JobExecutionProjection, JobExecutionReference,
     JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES,
 };
+
+pub(crate) type JobExecutionBuilder<'a> = Box<dyn FnOnce(&JobAcquisitionReference) -> Result<Vec<JobExecution>> + 'a>;
+
+pub(crate) struct JobsReadDescriptor<'a> {
+    pub primary_source: &'static str,
+    pub context: &'a NativeReadContext,
+    pub sources: &'a [StateSourceCoverage],
+    pub observations: &'a [culprit_core::Observation],
+    pub read_complete: bool,
+    pub namespace_bytes: Result<Vec<u8>>,
+    pub collect_entries: JobExecutionBuilder<'a>,
+}
+
+pub(crate) fn descriptor(read: &EngineFact) -> Option<JobsReadDescriptor<'_>> {
+    crate::views::mssql::agent_jobs::descriptor(read)
+        .or_else(|| crate::views::postgres::timescale_jobs::descriptor(read))
+        .or_else(|| crate::views::mysql::event_jobs::descriptor(read))
+}
+
 fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
 }
 
-pub(super) fn project(read: &JobsSnapshot, maximum: usize) -> Result<JobExecutionProjection> {
-    let acquisition = acquisition(read)?;
-    let qualified_agent_window = match read {
-        JobsSnapshot::MssqlAgent { snapshot, read_complete } => {
-            crate::views::mssql::agent_jobs::executions::qualified_active_bounds(snapshot, *read_complete)
-        }
-        _ => None,
-    };
-    let mut entries = Vec::new();
-    for row in read.observations() {
-        let entry = match read {
-            JobsSnapshot::MssqlAgent { .. } => {
-                crate::views::mssql::agent_jobs::executions::entry(row, &acquisition, qualified_agent_window.as_ref())
-            }
-            JobsSnapshot::Timescale { .. } => {
-                crate::views::postgres::timescale_jobs::executions::entry(row, &acquisition)
-            }
-            JobsSnapshot::MysqlEvents { snapshot, .. } => crate::views::mysql::event_jobs::executions::entry(
-                row,
-                &acquisition,
-                snapshot.metadata.session_time_zone.as_deref(),
-            ),
-        }?;
-        if let Some(entry) = entry {
-            entries.push(entry);
-        }
-    }
+pub(super) fn project(read: &EngineFact, maximum: usize) -> Result<JobExecutionProjection> {
+    let desc = descriptor(read).ok_or_else(invalid)?;
+    let acquisition = acquisition(&desc)?;
+    let mut entries = (desc.collect_entries)(&acquisition)?;
     let mut identities = BTreeMap::new();
     for entry in &entries {
         *identities.entry(entry.reference.key()?).or_insert(0usize) += 1;
@@ -46,21 +42,21 @@ pub(super) fn project(read: &JobsSnapshot, maximum: usize) -> Result<JobExecutio
         }
     }
     let events = entries.iter().filter_map(event).collect::<Result<Vec<_>>>()?;
-    let sources = read
-        .sources()
+    let sources = desc
+        .sources
         .iter()
         .map(|source| JobExecutionSourceCoverage {
             source: source.source.clone(),
             state: source.state,
             complete_scope: source.complete_scope,
             native_rows: source.records,
-            observed_rows: read.observations().iter().filter(|row| row.source == source.source).count() as u32,
+            observed_rows: desc.observations.iter().filter(|row| row.source == source.source).count() as u32,
             stopped: source.stopped,
             error_code: source.error_code,
         })
         .collect();
     let mut assessment = JobExecutionAssessment {
-        read_complete: read.read_complete(),
+        read_complete: desc.read_complete,
         sources,
         run_records: 0,
         step_records: 0,
@@ -86,8 +82,9 @@ pub(super) fn project(read: &JobsSnapshot, maximum: usize) -> Result<JobExecutio
     }
     Ok(JobExecutionProjection { assessment, entries, events })
 }
-fn acquisition(read: &JobsSnapshot) -> Result<JobAcquisitionReference> {
-    let context = read.context();
+
+fn acquisition(desc: &JobsReadDescriptor<'_>) -> Result<JobAcquisitionReference> {
+    let context = desc.context;
     let (member_id, process_generation) = match &context.partition {
         SourcePartition::Target => (None, None),
         SourcePartition::InstanceLocal { member, epoch } => (
@@ -95,42 +92,30 @@ fn acquisition(read: &JobsSnapshot) -> Result<JobAcquisitionReference> {
             epoch.as_ref().map(|value| digest(value.as_bytes())),
         ),
     };
-    let namespace = match read {
-        JobsSnapshot::MssqlAgent { snapshot, .. } => {
-            serde_json::to_vec(&(read.primary_source(), snapshot.metadata.capability(MssqlAgentObject::History)))
-        }
-        JobsSnapshot::Timescale { snapshot, .. } => serde_json::to_vec(&(
-            read.primary_source(),
-            &snapshot.metadata.extension,
-            snapshot.metadata.run_view,
-            snapshot.metadata.run_view.and_then(|view| snapshot.metadata.view(view)),
-        )),
-        JobsSnapshot::MysqlEvents { snapshot, .. } => {
-            serde_json::to_vec(&(read.primary_source(), snapshot.metadata.layout))
-        }
-    }
-    .map_err(|_| invalid())?;
+    let namespace = desc.namespace_bytes.as_ref().map_err(|_| invalid())?;
     Ok(JobAcquisitionReference {
         target_id: context.target.telemetry_id()?,
         member_id,
         process_generation,
-        namespace: digest(&namespace),
+        namespace: digest(namespace),
         observed_from: context.observed_from.clone(),
         observed_until: context.observed_until.clone(),
     })
 }
+
 pub(crate) fn reference(
-    row: &OperationalObservation,
+    row: &culprit_core::Observation,
     acquisition: &JobAcquisitionReference,
     native: JobExecutionIdentity,
 ) -> JobExecutionReference {
     JobExecutionReference {
         acquisition: acquisition.clone(),
-        source: row.source.clone(),
+        source: row.source.to_string(),
         observation_key: row.key.clone(),
         native,
     }
 }
+
 fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
     match entry.placement {
         JobExecutionPlacement::Utc => {
@@ -160,11 +145,8 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
             })())
         }
         JobExecutionPlacement::SourceQualifiedWindow => {
-            let JobExecutionTime::MssqlAgentActive {
-                observed_from: Some(observed_from),
-                observed_until: Some(observed_until),
-                ..
-            } = &entry.time
+            let Some((observed_from, observed_until)) =
+                crate::views::mssql::agent_jobs::executions::active_window_bounds(&entry.time)
             else {
                 return Some(Err(invalid()));
             };
@@ -188,6 +170,7 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
         _ => None,
     }
 }
+
 pub(crate) fn agent_status(native: i32) -> JobExecutionStatus {
     match native {
         0 => JobExecutionStatus::Failed,
@@ -195,13 +178,6 @@ pub(crate) fn agent_status(native: i32) -> JobExecutionStatus {
         2 => JobExecutionStatus::Retry,
         3 => JobExecutionStatus::Cancelled,
         4 => JobExecutionStatus::InProgress,
-        _ => JobExecutionStatus::Unknown,
-    }
-}
-pub(crate) fn timescale_status(point: &TimescaleJobRun) -> JobExecutionStatus {
-    match (point.succeeded, point.finished_at.as_ref()) {
-        (Some(false), Some(_)) => JobExecutionStatus::Failed,
-        (Some(true), Some(_)) => JobExecutionStatus::Succeeded,
         _ => JobExecutionStatus::Unknown,
     }
 }

@@ -384,47 +384,7 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
 /// Statements whose runs fail or are cancelled (timeouts), from the counts the engine keeps per statement.
 pub(super) fn failures(report: &Report) -> Tile {
     let s = &report.snapshot;
-    if let Some(history) = s.termination_history() {
-        let count = history.events.len();
-        let mut tile = Tile::new(
-            TileKey::Failures,
-            TileStatus::Info,
-            if count == 0 {
-                t!("view.dashboard.failures.terminations_none")
-            } else {
-                t!("view.dashboard.failures.terminations", n = count, count = count.to_string())
-            },
-        );
-        tile.title = t!("view.dashboard.failures.terminations_title");
-        let mut detail = vec![t!(
-            "view.dashboard.failures.terminations_period",
-            source = &history.source,
-            start = &history.requested_start,
-            end = &history.requested_end,
-            visibility = &history.visibility
-        )];
-        if history.partial {
-            detail.push(t!("view.dashboard.partial_read"));
-        }
-        detail.push(t!("view.dashboard.failures.terminations_scope"));
-        tile.detail = Some(detail.join(" "));
-        tile.metrics.push(TileMetric::new(
-            "records",
-            &t!("view.dashboard.failures.metric.retained"),
-            Some(count as f64),
-            count.to_string(),
-        ));
-        tile.items = history
-            .events
-            .iter()
-            .take(4)
-            .enumerate()
-            .map(|(i, e)| {
-                let mut item = TileItem::new(ItemKind::Signal, i.to_string(), e.reason.label());
-                item.value = Some(e.ended_at.clone());
-                item
-            })
-            .collect();
+    if let Some(tile) = crate::views::yugabyte::termination_history_tile(s) {
         return tile;
     }
     if let Some(reason) = s.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]) {

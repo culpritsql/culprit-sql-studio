@@ -28,7 +28,7 @@ async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_w
         assert_eq!(value["historical_context"], true);
         let view = &value["replication"];
         assert_eq!(view["native_rows"], native.records);
-        let local=records.iter().any(|row|matches!(row,TelemetryRecord::Replication(ReplicationObservation {fact:ReplicationFact::AzureReplicaState(point),..}) if point.progress.state==Some(0)));
+        let local=records.iter().any(|row|matches!(row,TelemetryRecord::Replication(ReplicationObservation {fact:ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AzureReplicaState(point))),..}) if point.progress.state==Some(0)));
         assert_eq!(view["state_rows"], usize::from(local));
         assert_eq!(view["entries"].as_array().unwrap().len(), records.len());
         let snapshot = ReplicationSnapshot::from_source(

@@ -647,7 +647,7 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
         .plan
         .as_ref()
         .unwrap();
-    let insight = culprit_core::insights::insights(plan)
+    let insight = culprit_plans::insights::insights(plan)
         .into_iter()
         .find(|insight| insight.rule == "implicit-conversion")
         .unwrap();
@@ -686,7 +686,7 @@ fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_engli
             report.findings.iter().find(|finding| finding.id == "plan-warnings:implicit-conversion:r.email").unwrap();
         assert_eq!(
             finding.fix.as_ref().unwrap().summary,
-            culprit_core::insights::mismatch_fix(Some("r.email"), Some("nvarchar(64)"))
+            culprit_plans::insights::mismatch_fix(Some("r.email"), Some("nvarchar(64)"))
         );
         assert_eq!(finding.verify, vec![culprit_core::t!("check.plan_warnings.verify.rescan")]);
     }
@@ -744,7 +744,7 @@ fn tvp_conversion_findings_do_not_merge_different_query_or_input_contracts() {
                 )));
             } else {
                 assert_eq!(finding.id, "plan-warnings:implicit-conversion:r.email");
-                assert_eq!(fix, &culprit_core::insights::mismatch_fix(Some("r.email"), Some("nvarchar(64)")));
+                assert_eq!(fix, &culprit_plans::insights::mismatch_fix(Some("r.email"), Some("nvarchar(64)")));
             }
         }
     }
@@ -827,7 +827,7 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
             }
             _ => unreachable!(),
         }
-        let evidence = culprit_core::insights::conversion_evidence(plan);
+        let evidence = culprit_plans::insights::conversion_evidence(plan);
         let expected = evidence
             .as_ref()
             .filter(|evidence| evidence.has_native_warning())
@@ -913,7 +913,7 @@ fn merging_neutral_and_lost_seek_warnings_keeps_one_consistent_representative_in
             );
             assert_eq!(
                 finding.fix.as_ref().unwrap().summary,
-                culprit_core::insights::mismatch_fix(Some("r.email"), Some("nvarchar(128)"))
+                culprit_plans::insights::mismatch_fix(Some("r.email"), Some("nvarchar(128)"))
             );
             let mut queries: Vec<_> = finding.queries.iter().map(|query| query.id.as_str()).collect();
             queries.sort_unstable();
@@ -979,8 +979,8 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
                 plan.root.children[1].kind = culprit_core::NodeKind::Seek;
                 plan.root.children[1].op = "Index Seek".into();
             }
-            let evidence = culprit_core::insights::conversion_evidence(plan).unwrap();
-            let advice = culprit_core::insights::MismatchAdvice::from_evidence(&evidence);
+            let evidence = culprit_plans::insights::conversion_evidence(plan).unwrap();
+            let advice = culprit_plans::insights::MismatchAdvice::from_evidence(&evidence);
             (
                 advice.fix(Some(evidence.column()), Some(evidence.target())),
                 advice.summary().unwrap(),

@@ -6,7 +6,7 @@ use culprit_core::{
 use std::collections::BTreeSet;
 pub struct ChangeFeedEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ChangeFeedReport> {
@@ -90,7 +90,7 @@ pub fn explain(evidence: ChangeFeedEvidence<'_>) -> Result<ChangeFeedReport> {
         entries,
     })
 }
-fn entry(row: &OperationalObservation, point: &MssqlChangeFeedObservation) -> ChangeCaptureEntry {
+fn entry(row: &culprit_core::Observation, point: &MssqlChangeFeedObservation) -> ChangeCaptureEntry {
     let (kind, title, explanation, fields, investigation, verify) = match &point.data {
         MssqlChangeFeedData::Error(error) => (
             ChangeCaptureEntryKind::Error,
@@ -162,7 +162,7 @@ fn entry(row: &OperationalObservation, point: &MssqlChangeFeedObservation) -> Ch
         MssqlChangeFeedData::Availability(_) => unreachable!("availability is not an incident entry"),
     };
     ChangeCaptureEntry {
-        source: row.source.clone(),
+        source: row.source.to_string(),
         observation_key: row.key.clone(),
         kind,
         observed_at: point.observed_at.clone(),

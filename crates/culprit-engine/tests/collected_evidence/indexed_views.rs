@@ -32,8 +32,9 @@ async fn indexed_views_reuse_original_index_catalog_rows_and_keep_table_populati
                         _ => None,
                     })
                     .unwrap();
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
-                    &original.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                )) = &original.body
                 else {
                     panic!()
                 };

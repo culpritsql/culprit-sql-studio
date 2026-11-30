@@ -109,8 +109,11 @@ fn missing_sql_does_not_erase_an_exact_binding_or_turn_native_spills_into_an_ope
 #[test]
 fn a_changed_body_receipt_or_invalid_native_clock_is_integrity_failure() {
     let mut input = Evidence::runtime(Some("64"));
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(row)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedRuntime(row),
+            )),
         ..
     }) = &mut input.records[0]
     else {
@@ -175,8 +178,11 @@ fn missing_archive_rows_keep_the_original_population_and_never_become_measured_z
 #[test]
 fn culprit_monitoring_work_is_preserved_separately_from_application_attribution() {
     let mut input = Evidence::runtime(Some("64"));
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(row)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedRuntime(row),
+            )),
         ..
     }) = &mut input.records[0]
     else {
@@ -257,8 +263,11 @@ fn a_native_position_from_another_read_cannot_authorize_the_same_cache_entry() {
 fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
     let mut input = Evidence::runtime(Some("64"));
     let mut next = input.records[0].clone();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+            )),
         key,
         ..
     }) = &mut next

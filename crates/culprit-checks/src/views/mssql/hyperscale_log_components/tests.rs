@@ -8,13 +8,13 @@ fn read() -> HyperscaleLogComponentRead {
     let mut database =
         culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some(point.database_incarnation.clone());
-    let row = OperationalObservation {
-        source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(Box::new(
-            point,
-        ))),
-    };
+    let row = culprit_core::Observation::sample(
+        HYPERSCALE_LOG_COMPONENTS_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
+        )),
+    );
     let source = CollectionDescription {
         target: database.into(),
         partition: SourcePartition::Target,
@@ -71,8 +71,9 @@ fn invalid_component_tail_and_duplicate_ids_cannot_hide_behind_presentation_limi
     read.observations = (0..257)
         .map(|index| {
             let mut row = original.clone();
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
-                &mut row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+            )) = &mut row.body
             else {
                 panic!()
             };
@@ -92,8 +93,9 @@ fn invalid_component_tail_and_duplicate_ids_cannot_hide_behind_presentation_limi
 #[test]
 fn unknown_native_role_and_null_metadata_remain_visible_without_role_or_cause_invention() {
     let mut read = read();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
-        &mut read.observations[0].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+    )) = &mut read.observations[0].body
     else {
         panic!()
     };

@@ -18,8 +18,11 @@ async fn analyze(
 async fn selected_table_original_reopens_all_native_outcomes_without_new_source_work() {
     for case in TableMemoryCase::ALL {
         let (source, records) = table_memory_evidence(case);
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { target, .. }) =
-            &source.observation
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope { target, .. }),
+            ..
+        } = &source.observation
         else {
             panic!()
         };

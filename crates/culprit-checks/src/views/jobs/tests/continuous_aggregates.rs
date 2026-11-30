@@ -14,13 +14,13 @@ fn configured() -> TimescaleJobsSnapshot {
         materialization: None,
         granular_refresh_enabled: None,
     };
-    read.observations.push(OperationalObservation {
-        source: TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Postgres(
-            culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(Box::new(point)),
-        ),
-    });
+    read.observations.push(culprit_core::Observation::sample(
+        TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
+        )),
+    ));
     read.sources[2] = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 1);
     assert!(read.is_valid());
     read
@@ -68,9 +68,9 @@ fn missing_configured_rows_remain_a_read_gap_without_an_empty_catalog_or_refresh
 #[test]
 fn native_boolean_modes_are_localized_and_denied_catalogs_cannot_borrow_positive_points() {
     let mut read = configured();
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-        point,
-    )) = &mut read.observations[1].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+    )) = &mut read.observations[1].body
     else {
         panic!()
     };

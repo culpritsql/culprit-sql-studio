@@ -6,7 +6,7 @@ use culprit_core::{
 
 pub struct GaleraEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GaleraReport> {
@@ -21,8 +21,10 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GaleraReport> 
 }
 pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
     let context = galera_context(evidence.source)?;
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
-        &evidence.source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+    } = &evidence.source.observation
     else {
         return Err(invalid());
     };
@@ -33,7 +35,9 @@ pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
     }
     let mut entries = Vec::new();
     for row in evidence.observations {
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MariadbGalera(point),
+        )) = &row.body
         else {
             return Err(invalid());
         };
@@ -89,9 +93,9 @@ pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
         entries,
     })
 }
-fn entry(row: &OperationalObservation, point: &MariadbGaleraPoint) -> ReplicationEntry {
+fn entry(row: &culprit_core::Observation, point: &MariadbGaleraPoint) -> ReplicationEntry {
     ReplicationEntry {
-        reference: ReplicationReference { source: row.source.clone(), observation_key: row.key.clone() },
+        reference: ReplicationReference { source: row.source.to_string(), observation_key: row.key.clone() },
         scope: MeasurementScope::Server,
         conditions: Vec::new(),
         title: t!("view.galera.node_title"),

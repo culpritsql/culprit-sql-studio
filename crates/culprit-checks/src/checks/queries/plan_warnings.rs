@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_core::insights::{
+use culprit_core::t;
+use culprit_plans::insights::{
     ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInsight, StaleIndexStatistics, conversion_evidence,
 };
-use culprit_core::t;
 
 pub fn plan_warnings_info() -> CheckInfo {
     CheckInfo {
@@ -258,7 +258,7 @@ fn plan_warning_case<'s>(
         }
         PlanWarning::Spill => {
             // A spill too small to matter stays Low, as the plan's own `spill` insight rates it.
-            let severity = if q.plan.as_ref().is_some_and(culprit_core::insights::spills_are_minor) {
+            let severity = if q.plan.as_ref().is_some_and(culprit_plans::insights::spills_are_minor) {
                 Severity::Low
             } else {
                 severity_for_impact(snapshot, &[q], impact)
@@ -270,7 +270,7 @@ fn plan_warning_case<'s>(
             let severity = match join {
                 JoinCondition::Missing => severity_for_impact(snapshot, &[q], impact),
                 JoinCondition::Present => {
-                    informational = q.plan.as_ref().is_some_and(|p| culprit_core::insights::runs_cheaply(p, q));
+                    informational = q.plan.as_ref().is_some_and(|p| culprit_plans::insights::runs_cheaply(p, q));
                     Severity::Low
                 }
                 JoinCondition::CrossJoin => Severity::Low,
@@ -280,12 +280,11 @@ fn plan_warning_case<'s>(
         PlanWarning::MissingStatistics => {
             informational = true;
             // The plan viewer and finding use the same compilation-time evidence and diagnostic guidance.
-            let insight = q
-                .plan
-                .as_ref()
-                .and_then(|p| culprit_core::insights::insights(p).into_iter().find(|i| i.rule == "missing-statistics"));
+            let insight = q.plan.as_ref().and_then(|p| {
+                culprit_plans::insights::insights(p).into_iter().find(|i| i.rule == "missing-statistics")
+            });
             // The catalog is current context; a saved compilation warning cannot establish staleness now.
-            let stale = insight.as_ref().and(q.plan.as_ref()).and_then(culprit_core::insights::stale_index_statistics);
+            let stale = insight.as_ref().and(q.plan.as_ref()).and_then(culprit_plans::insights::stale_index_statistics);
             let now = stale.as_ref().and_then(|stale| statistics_now(snapshot, stale));
             (
                 Warned::MissingStatistics(Box::new(StatisticsWarning { insight, stale, now })),
@@ -364,7 +363,7 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
         }
         Warned::Spill { node } => {
             f.facts.cause = Some(culprit_core::FindingCause::Spill);
-            let native_insights = q.plan.as_ref().map(culprit_core::insights::insights).unwrap_or_default();
+            let native_insights = q.plan.as_ref().map(culprit_plans::insights::insights).unwrap_or_default();
             let insight = node.and_then(|node| {
                 native_insights.iter().find(|insight| insight.rule == "spill" && insight.nodes.contains(&node))
             });
@@ -385,7 +384,7 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
             };
             if let Some(feedback) = native_insights
                 .iter()
-                .find(|insight| insight.rule == culprit_core::insights::MEMORY_GRANT_FEEDBACK_RULE)
+                .find(|insight| insight.rule == culprit_plans::insights::MEMORY_GRANT_FEEDBACK_RULE)
             {
                 f.summary = t!(
                     "check.plan_warnings.summary.spill_with_feedback",
@@ -438,7 +437,7 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
                             columns = format::list(&stale.columns)
                         );
                         if let Some(now) = now {
-                            f.summary = culprit_core::insights::stale_index_statistics_detail(
+                            f.summary = culprit_plans::insights::stale_index_statistics_detail(
                                 stale,
                                 Some(&statistics_now_said(snapshot, now)),
                             );

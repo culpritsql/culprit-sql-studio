@@ -61,8 +61,8 @@ async fn native_summary_and_later_histogram_keep_different_counts_clocks_and_unk
         .records
         .iter()
         .map(|record| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::RuntimeDistribution(point),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::RuntimeDistribution(point),
                 ..
             }) = &record.row.record
             else {
@@ -175,7 +175,7 @@ async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
             }
             "scope" | "clock" => {
                 let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-                let OperationalFact::RuntimeDistribution(point) = &mut row.fact else { panic!() };
+                let culprit_core::ObservationBody::RuntimeDistribution(point) = &mut row.body else { panic!() };
                 if shape == "scope" {
                     point.scope = MeasurementScope::Server;
                 } else {

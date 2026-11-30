@@ -9,8 +9,8 @@ use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::sync::Arc;
 
-#[cfg(any(feature = "collector", test))]
-pub use culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION;
+#[cfg(any(feature = "store-adx", feature = "store-clickhouse", test))]
+pub(crate) use culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION;
 #[cfg(test)]
 pub(super) use culprit_synthesis::checks_synthesis::{evaluation, incidents, queries};
 

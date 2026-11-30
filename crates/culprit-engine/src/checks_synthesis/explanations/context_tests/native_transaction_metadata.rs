@@ -514,10 +514,10 @@ async fn evaluate_with_prior_slru(
         &[(&after_ref, after.records()[0].row())],
     )
     .unwrap();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact:
-            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
-                after_point,
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(after_point),
             )),
         ..
     }) = &after.records()[0].row().record

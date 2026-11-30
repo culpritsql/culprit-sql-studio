@@ -11,8 +11,11 @@ mod participation;
 fn observations(rows: &[TelemetryRecord]) -> Vec<&PageWaitObservation> {
     rows.iter()
         .map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::PageWait(observation),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWait(observation),
+                    )),
                 ..
             }) = row
             else {
@@ -28,16 +31,25 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     let database = source.target.database().unwrap();
     scan.server.database = database.database.clone();
     scan.identity = Some(database.clone());
-    let SourceObservation::PageWaitTargets { snapshot: native, .. } = &source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        snapshot: native,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+    } = &source.observation
+    else {
+        panic!()
+    };
     let coverage = &native.sources[0];
     scan.sources.retain(|source| source.source != coverage.source);
     scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
-    scan.set_page_waits(Some(PageWaitSnapshot {
-        source: coverage.source.clone(),
-        observed_from: native.observed_from.clone(),
-        observed_until: native.observed_until.clone(),
-        observations: observations(rows).into_iter().cloned().collect(),
-    }));
+    culprit_core::facts::mssql::set_page_waits(
+        &mut scan,
+        Some(PageWaitSnapshot {
+            source: coverage.source.clone(),
+            observed_from: native.observed_from.clone(),
+            observed_until: native.observed_until.clone(),
+            observations: observations(rows).into_iter().cloned().collect(),
+        }),
+    );
     scan
 }
 
@@ -109,7 +121,12 @@ async fn changed_original_index_points_survive_recovery_without_becoming_a_curre
         let retained = &analysis.context.records[0].row;
         assert_eq!(retained, &ExportedRecord::new(&source, captured.capture(), records[0].clone()).unwrap());
         let TelemetryRecord::Operational(row) = &retained.record else { panic!() };
-        let OperationalFact::PageWait(retained) = &row.fact else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWait(retained),
+        )) = &row.body
+        else {
+            panic!()
+        };
         assert_eq!(retained.as_ref(), &original, "later interpretation cannot repair or erase stale native fields");
     }
 }
@@ -239,7 +256,12 @@ async fn mismatched_task_request_clock_or_ended_statement_proof_cannot_be_export
     for field in ["session", "request", "task-address", "task-clock", "wait-kind", "ended-with-statement-link"] {
         let mut broken = rows.clone();
         let TelemetryRecord::Operational(record) = &mut broken[0] else { panic!() };
-        let OperationalFact::PageWait(row) = &mut record.fact else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWait(row),
+        )) = &mut record.body
+        else {
+            panic!()
+        };
         let task = row.task_wait.as_mut().unwrap();
         match field {
             "session" => task.session_id = 99,
@@ -271,8 +293,11 @@ async fn request_rechecks_preserve_original_waiters_and_independent_page_metadat
             .records
             .iter()
             .find_map(|row| match &row.row.record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::PageWait(observation),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::PageWait(observation),
+                        )),
                     ..
                 }) if observation.after_check.as_ref().is_some_and(|check| check.request == request) => {
                     Some(observation)
@@ -299,8 +324,13 @@ async fn request_rechecks_preserve_original_waiters_and_independent_page_metadat
 #[tokio::test]
 async fn ended_waits_and_missing_requests_do_not_erase_independently_checked_original_page_targets() {
     let (source, mut rows) = page_wait_evidence_cases().remove(1);
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(row), .. }) =
-        &mut rows[2]
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(row),
+            )),
+        ..
+    }) = &mut rows[2]
     else {
         panic!()
     };
@@ -313,8 +343,11 @@ async fn ended_waits_and_missing_requests_do_not_erase_independently_checked_ori
         .records
         .iter()
         .filter_map(|row| match &row.row.record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::PageWait(observation),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWait(observation),
+                    )),
                 ..
             }) => Some(observation),
             _ => None,
@@ -372,8 +405,13 @@ fn page_export_rejects_wrong_subject_dataset_database_and_observation_bounds_bef
     let capture = CaptureIdentity { observation_id: "invalid-page-scope".into(), revision: None };
     for shape in ["shared-target", "dataset", "database", "before-bounds", "after-bounds"] {
         let (mut source, mut rows) = page_wait_evidence_cases().remove(0);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(row), .. }) =
-            &mut rows[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(row),
+                )),
+            ..
+        }) = &mut rows[0]
         else {
             panic!()
         };
@@ -387,7 +425,14 @@ fn page_export_rejects_wrong_subject_dataset_database_and_observation_bounds_bef
                 })
             }
             "dataset" => {
-                let SourceObservation::PageWaitTargets { snapshot: native, .. } = &mut source.observation else {
+                let SourceObservation::EngineSnapshot {
+                    snapshot: native,
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                            ..
+                        }),
+                } = &mut source.observation
+                else {
                     panic!()
                 };
                 native.dataset = SnapshotDataset::Operational;
@@ -431,8 +476,11 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                 .records
                 .iter()
                 .find_map(|record| match &record.row.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::PageWait(page),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body:
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::PageWait(page),
+                            )),
                         ..
                     }) => Some(page.as_ref()),
                     _ => None,
@@ -465,8 +513,20 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                     }
                     "bounds" => {
                         let frame = match &mut wrong.observation {
-                            SourceObservation::PageWaitTargets { snapshot: frame, .. }
-                            | SourceObservation::FocusedPageWait { snapshot: frame, .. } => frame,
+                            SourceObservation::EngineSnapshot {
+                                snapshot: frame,
+                                scope:
+                                    culprit_core::facts::EngineFact::Mssql(
+                                        culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. },
+                                    ),
+                            }
+                            | SourceObservation::EngineSnapshot {
+                                snapshot: frame,
+                                scope:
+                                    culprit_core::facts::EngineFact::Mssql(
+                                        culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. },
+                                    ),
+                            } => frame,
                             _ => panic!(),
                         };
                         frame.observed_from = restored.observed_from.clone();
@@ -476,7 +536,14 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                 assert!(!restored.fits_source_scope(&wrong), "{field}");
             }
         }
-        if let SourceObservation::FocusedPageWait { result, .. } = &source.observation {
+        if let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result, ..
+                }),
+            ..
+        } = &source.observation
+        {
             focused += 1;
             assert!(result.focus.participant().target.database().is_some());
             assert!(matches!(source.target, CollectionTarget::Shared(_)));
@@ -549,9 +616,25 @@ async fn archived_primary_tempdb_maps_retain_the_guarded_basis_without_manufactu
 async fn an_empty_shared_focused_result_still_requires_the_original_native_member_and_captured_source_scope() {
     let (mut source, _) = shared_page_wait_evidence_cases()
         .into_iter()
-        .find(|(source, _)| matches!(source.observation, SourceObservation::FocusedPageWait { .. }))
+        .find(|(source, _)| {
+            matches!(
+                source.observation,
+                SourceObservation::EngineSnapshot {
+                    scope: culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }
+                    ),
+                    ..
+                }
+            )
+        })
         .unwrap();
-    let SourceObservation::FocusedPageWait { snapshot, result } = &mut source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 0, false);
     result.request = PageWaitRequestState::Missing;
@@ -600,8 +683,13 @@ async fn restricted_and_recovery_only_page_sql_follow_the_existing_payload_inven
     ] {
         let recovery_only = matches!(&statement, DefinitionPayload::Available { text, .. } if text.len() > 1024);
         let (source, mut rows) = page_wait_evidence_cases().remove(0);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(row), .. }) =
-            &mut rows[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(row),
+                )),
+            ..
+        }) = &mut rows[0]
         else {
             panic!()
         };
@@ -624,7 +712,12 @@ async fn restricted_and_recovery_only_page_sql_follow_the_existing_payload_inven
 async fn unresolved_waiters_from_another_scope_remain_unowned_original_context() {
     let (source, mut rows) = page_wait_evidence_cases().remove(1);
     let TelemetryRecord::Operational(record) = &mut rows[2] else { panic!() };
-    let OperationalFact::PageWait(row) = &mut record.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(row),
+    )) = &mut record.body
+    else {
+        panic!()
+    };
     row.resolution = PageWaitResolution::OutsideDatabase;
     row.target = None;
     row.request.scope = ActivityScopeBasis::OtherDatabase;
@@ -648,8 +741,13 @@ async fn mismatched_page_coordinates_cannot_enter_authenticated_export_or_a_scan
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     for field in ["database", "file", "page", "missing-address"] {
         let mut broken = rows.clone();
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(row), .. }) =
-            &mut broken[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(row),
+                )),
+            ..
+        }) = &mut broken[0]
         else {
             panic!()
         };
@@ -679,7 +777,12 @@ async fn mismatched_page_coordinates_cannot_enter_authenticated_export_or_a_scan
 async fn unparseable_original_page_address_survives_authenticated_readback_without_a_mapped_header() {
     let (source, mut rows) = page_wait_evidence_cases().remove(0);
     let TelemetryRecord::Operational(record) = &mut rows[0] else { panic!() };
-    let OperationalFact::PageWait(row) = &mut record.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWait(row),
+    )) = &mut record.body
+    else {
+        panic!()
+    };
     row.resource.native.id = "provider-specific-undecoded-page".into();
     row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
     row.observed_address = None;

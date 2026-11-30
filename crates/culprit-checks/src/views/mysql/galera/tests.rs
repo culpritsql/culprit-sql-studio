@@ -35,11 +35,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::InstanceLocal { member: Some(instance), epoch: Some("original-process".into()) },
         source: MARIADB_GALERA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera {
-            metadata: Box::new(MariadbGaleraMetadata {
-                observed_at: "2020-01-01T00:00:00Z".into(),
-                enabled: Some(true),
-            }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Galera,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -47,15 +43,23 @@ fn source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MARIADB_GALERA_SOURCE.into(), 1)],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope {
+                metadata: Box::new(MariadbGaleraMetadata {
+                    observed_at: "2020-01-01T00:00:00Z".into(),
+                    enabled: Some(true),
+                }),
+            }),
+        },
     }
 }
 fn record(point: MariadbGaleraPoint) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation {
-        source: MARIADB_GALERA_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(Box::new(point))),
-    })
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        MARIADB_GALERA_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MariadbGalera(Box::new(point)),
+        )),
+    ))
 }
 
 fn report(source: &CollectionDescription, rows: &[TelemetryRecord], complete: bool) -> Result<GaleraReport> {
@@ -96,8 +100,10 @@ fn native_null_absent_and_known_zero_are_distinct_without_health_from_zero() {
     point.available_variables.retain(|name| name != "wsrep_local_send_queue");
     point.send_queue = None;
     let mut source = source();
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -115,8 +121,10 @@ fn native_null_absent_and_known_zero_are_distinct_without_health_from_zero() {
 fn disabled_or_denied_preserves_native_metadata_without_a_healthy_empty_or_rows() {
     for denied in [false, true] {
         let mut source = source();
-        let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
-            &mut source.observation
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+        } = &mut source.observation
         else {
             panic!()
         };

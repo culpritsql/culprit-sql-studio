@@ -1,19 +1,21 @@
 use super::*;
 use crate::views::cache_entry_memory::set_options::select;
 
-fn pair(left: u32, right: u32) -> (OperationalObservation, OperationalObservation) {
+fn pair(left: u32, right: u32) -> (culprit_core::Observation, culprit_core::Observation) {
     (observation("0x0102", Some(&left.to_string())), observation("0x0506", Some(&right.to_string())))
 }
 
-fn entry(row: &OperationalObservation) -> &MssqlCacheEntryMemory {
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) = &row.fact
+fn entry(row: &culprit_core::Observation) -> &MssqlCacheEntryMemory {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+    )) = &row.body
     else {
         panic!()
     };
     entry
 }
 
-fn assert_generic(left: &OperationalObservation, right: &OperationalObservation) {
+fn assert_generic(left: &culprit_core::Observation, right: &culprit_core::Observation) {
     let report = explain(&context(), &[left, right], None).unwrap();
     assert_eq!(report.entries.len(), 2);
     assert_eq!(report.context_differences.len(), 1);

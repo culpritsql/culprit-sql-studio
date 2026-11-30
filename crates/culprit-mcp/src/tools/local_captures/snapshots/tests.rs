@@ -176,23 +176,26 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         )))
         .unwrap();
         point.last_good_checkdb_without_offset = native.map(str::to_owned);
-        snapshot.set_database_properties(Some(Box::new(DatabasePropertiesRead {
-            target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mssql,
-                "sample",
-                "fixture.invalid",
-                1433,
-                None,
-            )
-            .into(),
-            context: ObservationReadContext::Collector {
-                observed_from: "2020-01-01T12:00:00Z".into(),
-                observed_until: "2020-01-01T12:00:01Z".into(),
-            },
-            source: StateSourceCoverage::collected(DATABASE_PROPERTIES_SOURCE.into(), 1),
-            observation: Some(Box::new(point)),
-            read_complete: true,
-        })));
+        culprit_core::facts::mssql::set_database_properties(
+            &mut snapshot,
+            Some(Box::new(DatabasePropertiesRead {
+                target: culprit_core::DatabaseIdentity::server(
+                    culprit_core::Engine::Mssql,
+                    "sample",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into(),
+                context: ObservationReadContext::Collector {
+                    observed_from: "2020-01-01T12:00:00Z".into(),
+                    observed_until: "2020-01-01T12:00:01Z".into(),
+                },
+                source: StateSourceCoverage::collected(DATABASE_PROPERTIES_SOURCE.into(), 1),
+                observation: Some(Box::new(point)),
+                read_complete: true,
+            })),
+        );
         std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
         // File reanalysis invokes the production pure interpretation without a provider or new dependency.
         let report = workspace.analyze_file(&path).unwrap().operational.database_properties.unwrap();

@@ -5,9 +5,7 @@ fn non_index(source: &CollectionDescription, rows: &[TelemetryRecord]) -> bool {
     source.target.engine() == culprit_core::Engine::Postgres
         && rows.iter().any(|row| {
             matches!(row,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MaintenanceProgress(point), ..
-                }) if matches!(point.work,
+                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::MaintenanceProgress(point), .. }) if matches!(point.work,
                     MaintenanceProgressWork::PostgreSqlVacuum { .. }
                         | MaintenanceProgressWork::PostgreSqlAnalyze { .. }
                         | MaintenanceProgressWork::PostgreSqlCluster { .. }
@@ -98,8 +96,8 @@ async fn non_index_row_loss_never_rewrites_native_membership_or_reports_command_
     for (source, rows) in
         maintenance_progress_evidence_cases().into_iter().filter(|(source, rows)| non_index(source, rows))
     {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MaintenanceProgress(point),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::MaintenanceProgress(point),
             ..
         }) = &rows[0]
         else {

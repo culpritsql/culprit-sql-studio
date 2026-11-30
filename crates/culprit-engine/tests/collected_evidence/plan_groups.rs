@@ -388,7 +388,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         .unwrap()
         .queries
         .iter()
-        .find(|query| query.executions > 1.0 && query.mean_time_ms >= culprit_core::insights::MATERIAL_MS)
+        .find(|query| query.executions > 1.0 && query.mean_time_ms >= culprit_plans::insights::MATERIAL_MS)
         .unwrap()
         .clone();
     current.text = "SELECT customer_id FROM public.events WHERE customer_id < 2000".into();

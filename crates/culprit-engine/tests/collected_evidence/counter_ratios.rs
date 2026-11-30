@@ -20,8 +20,9 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
         let samples = records
             .iter()
             .map(|record| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::CounterSet(set), ..
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::CounterSet(set),
+                    ..
                 }) = record
                 else {
                     panic!()

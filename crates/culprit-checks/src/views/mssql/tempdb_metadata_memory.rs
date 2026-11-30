@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 pub struct TempdbMetadataMemoryEvidence<'a> {
     pub context: &'a NativeReadContext,
     pub coverage: &'a StateSourceCoverage,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 
@@ -49,7 +49,7 @@ pub fn explain(input: TempdbMetadataMemoryEvidence<'_>) -> Result<TempdbMetadata
         if !row.is_valid() || row.source != input.coverage.source {
             return Err(invalid());
         }
-        let OperationalFact::CounterSet(sample) = &row.fact else { return Err(invalid()) };
+        let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
         if row.key != sample.key()? {
             return Err(invalid());
         }
@@ -140,7 +140,7 @@ fn source_limitation(source: &StateSourceCoverage) -> Option<String> {
     })
 }
 
-fn entry(row: &OperationalObservation, native: &TempdbMetadataConsumer<'_>) -> Result<TempdbMetadataMemoryEntry> {
+fn entry(row: &culprit_core::Observation, native: &TempdbMetadataConsumer<'_>) -> Result<TempdbMetadataMemoryEntry> {
     let sample = native.sample();
     let explanation = if !native.usage_is_applicable() {
         t!("view.tempdb_metadata_memory.usage.not_applicable")

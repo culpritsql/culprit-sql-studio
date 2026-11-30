@@ -1,9 +1,13 @@
 use super::*;
-use culprit_core::telemetry::MysqlErrorLogObservation;
-use culprit_core::telemetry::{DefinitionPayload, PayloadUnavailable, PostgresLogFailureObservation};
+use culprit_core::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
+use culprit_core::telemetry::{
+    DefinitionPayload, MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
+    MysqlErrorLogObservation, MysqlErrorLogSnapshot, PayloadUnavailable, PostgresLogFailureObservation,
+    PostgresLogFailuresSnapshot,
+};
 
-fn row(position: u32, code: Option<&str>) -> NativeFailureRecord {
-    NativeFailureRecord::MysqlErrorLog(MysqlErrorLogObservation {
+fn row(position: u32, code: Option<&str>) -> MysqlErrorLogObservation {
+    MysqlErrorLogObservation {
         position,
         logged_at: "2020-01-01T01:02:03.000001Z".into(),
         thread_id: Some("18446744073709551615".into()),
@@ -11,37 +15,55 @@ fn row(position: u32, code: Option<&str>) -> NativeFailureRecord {
         error_code: code.map(str::to_owned),
         subsystem: Some("Server".into()),
         message: Some("private text says out of memory and names a query".into()),
-    })
+    }
 }
 
-fn evidence(rows: Vec<NativeFailureRecord>) -> NativeFailureSnapshot {
-    NativeFailureSnapshot {
+fn mysql_evidence(rows: Vec<MysqlErrorLogObservation>) -> EngineFact {
+    EngineFact::Mysql(MysqlFact::ErrorLog(Box::new(MysqlErrorLogSnapshot {
         source: "native-failures".into(),
         observed_from: "2026-11-13T10:00:00Z".into(),
         observed_until: "2026-11-13T10:00:01Z".into(),
         resource: None,
         observations: rows,
-    }
+    })))
 }
 
-fn source(evidence: &NativeFailureSnapshot, state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: evidence.source.clone(), state, reason: None }
+fn postgres_evidence(rows: Vec<PostgresLogFailureObservation>) -> EngineFact {
+    EngineFact::Postgres(PostgresFact::LogFailures(Box::new(PostgresLogFailuresSnapshot {
+        source: "native-failures".into(),
+        observed_from: "2026-11-13T10:00:00Z".into(),
+        observed_until: "2026-11-13T10:00:01Z".into(),
+        resource: None,
+        observations: rows,
+    })))
+}
+
+fn mssql_evidence(rows: Vec<MssqlExtendedEventObservation>) -> EngineFact {
+    EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(MssqlExtendedEventsSnapshot {
+        source: "native-failures".into(),
+        observed_from: "2026-11-13T10:00:00Z".into(),
+        observed_until: "2026-11-13T10:00:01Z".into(),
+        resource: None,
+        observations: rows,
+    })))
+}
+
+fn source(evidence: &EngineFact, state: SourceState) -> SourceOutcome {
+    SourceOutcome { source: primary_source(evidence).unwrap().to_owned(), state, reason: None }
 }
 
 #[test]
 fn exact_native_codes_select_the_documented_cases_without_message_priority_or_client_code_inference() {
     let cases = [
-        (Some("MY-010935"), NativeFailureMeaning::Allocation, t!("view.native_failures.cause.allocation.title")),
-        (Some("MY-010934"), NativeFailureMeaning::Resources, t!("view.native_failures.cause.resources.title")),
-        (Some("MY-013131"), NativeFailureMeaning::SortMemory, t!("view.native_failures.cause.sort.title")),
-        (Some("1037"), NativeFailureMeaning::Unclassified, t!("view.native_failures.cause.unknown.title")),
-        (Some("MY-999999"), NativeFailureMeaning::Unclassified, t!("view.native_failures.cause.unknown.title")),
-        (None, NativeFailureMeaning::Unclassified, t!("view.native_failures.cause.unknown.title")),
+        (Some("MY-010935"), t!("view.native_failures.cause.allocation.title")),
+        (Some("MY-010934"), t!("view.native_failures.cause.resources.title")),
+        (Some("MY-013131"), t!("view.native_failures.cause.sort.title")),
+        (Some("1037"), t!("view.native_failures.cause.unknown.title")),
+        (Some("MY-999999"), t!("view.native_failures.cause.unknown.title")),
+        (None, t!("view.native_failures.cause.unknown.title")),
     ];
-    for (code, meaning, title) in cases {
-        let original = row(0, code);
-        assert_eq!(NativeFailureCase::of(&original).meaning, meaning);
-        let evidence = evidence(vec![original]);
+    for (code, title) in cases {
+        let evidence = mysql_evidence(vec![row(0, code)]);
         let report = explain(&evidence, None).unwrap();
         assert_eq!(report.entries[0].title, title);
         assert!(!report.entries[0].investigation.is_empty());
@@ -51,7 +73,7 @@ fn exact_native_codes_select_the_documented_cases_without_message_priority_or_cl
 
 #[test]
 fn retained_diagnostics_preserve_duplicate_positions_order_and_older_utc_events_without_incident_claims() {
-    let evidence = evidence(vec![row(8, Some("MY-010935")), row(2, Some("MY-010935"))]);
+    let evidence = mysql_evidence(vec![row(8, Some("MY-010935")), row(2, Some("MY-010935"))]);
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
     assert_eq!(report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [8, 2]);
     assert_eq!(report.summary, t!("view.native_failures.summary.retained", n = 2, count = "2"));
@@ -62,14 +84,14 @@ fn retained_diagnostics_preserve_duplicate_positions_order_and_older_utc_events_
 
 #[test]
 fn partial_unavailable_empty_and_unknown_reads_keep_their_actual_qualification() {
-    let empty = evidence(vec![]);
+    let empty = mysql_evidence(vec![]);
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable, SourceState::Partial] {
         let report = explain(&empty, Some(&source(&empty, state))).unwrap();
         assert_eq!(report.source_state, Some(state));
         assert!(report.entries.is_empty());
         assert_eq!(report.summary, t!("view.native_failures.summary.empty"));
     }
-    let evidence = evidence(vec![row(0, None)]);
+    let evidence = mysql_evidence(vec![row(0, None)]);
     let mut partial = source(&evidence, SourceState::Partial);
     partial.reason = Some("actual source was bounded".into());
     let report = explain(&evidence, Some(&partial)).unwrap();
@@ -81,18 +103,20 @@ fn partial_unavailable_empty_and_unknown_reads_keep_their_actual_qualification()
 
 #[test]
 fn duplicate_positions_or_contradictory_source_cannot_become_an_explanation() {
-    let mut evidence = evidence(vec![row(0, Some("MY-010935"))]);
+    let mut evidence = mysql_evidence(vec![row(0, Some("MY-010935"))]);
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         assert!(explain(&evidence, Some(&source(&evidence, state))).is_err());
     }
     let mismatch = SourceOutcome { source: "different-source".into(), ..source(&evidence, SourceState::Collected) };
     assert!(explain(&evidence, Some(&mismatch)).is_err());
-    evidence.observations.push(evidence.observations[0].clone());
+    if let EngineFact::Mysql(MysqlFact::ErrorLog(snap)) = &mut evidence {
+        snap.observations.push(snap.observations[0].clone());
+    }
     assert!(explain(&evidence, None).is_err());
 }
 
-fn postgres_row(position: u32, code: &str) -> NativeFailureRecord {
-    NativeFailureRecord::PostgresLog(Box::new(PostgresLogFailureObservation {
+fn postgres_row(position: u32, code: &str) -> PostgresLogFailureObservation {
+    PostgresLogFailureObservation {
         position,
         timestamp: "2020-01-01 01:02:03 EET".into(),
         timestamp_utc: None,
@@ -110,7 +134,7 @@ fn postgres_row(position: u32, code: &str) -> NativeFailureRecord {
         backend_type: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
         deadlock: None,
-    }))
+    }
 }
 
 #[test]
@@ -134,7 +158,7 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
         ("25P04", t!("view.native_failures.postgres.transaction_timeout.title")),
         ("P0001", t!("view.native_failures.cause.unknown.title")),
     ] {
-        let evidence = evidence(vec![postgres_row(3, code)]);
+        let evidence = postgres_evidence(vec![postgres_row(3, code)]);
         let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
         assert_eq!(report.entries[0].title, title, "{code}");
         assert!(!report.entries[0].investigation.is_empty());
@@ -142,7 +166,7 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
         assert!(report.limitations.contains(&t!("view.native_failures.postgres.limit.clock")));
         assert!(report.limitations.contains(&t!("view.memory_failures.limit.unowned")));
     }
-    let cancellation = evidence(vec![postgres_row(0, "57014")]);
+    let cancellation = postgres_evidence(vec![postgres_row(0, "57014")]);
     assert_eq!(
         explain(&cancellation, None).unwrap().entries[0].explanation,
         t!("view.native_failures.postgres.canceled.explanation")
@@ -151,11 +175,10 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
 
 #[test]
 fn postgres_duplicate_rows_foreign_database_context_and_unknown_clocks_remain_retained_observations() {
-    let evidence = evidence(vec![postgres_row(2, "40P01"), postgres_row(8, "40P01")]);
+    let evidence = postgres_evidence(vec![postgres_row(2, "40P01"), postgres_row(8, "40P01")]);
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Partial))).unwrap();
     assert_eq!(report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [2, 8]);
     assert_eq!(report.source_state, Some(SourceState::Partial));
-    assert!(evidence.resource.is_none());
     assert!(
         report
             .entries
@@ -167,7 +190,6 @@ fn postgres_duplicate_rows_foreign_database_context_and_unknown_clocks_remain_re
 
 #[test]
 fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout_or_query_cause_verdicts() {
-    use culprit_core::telemetry::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
     let mut row = MssqlExtendedEventObservation {
         position: 0,
         kind: MssqlExtendedEventKind::Attention { native_duration: Some("30000000".into()) },
@@ -182,7 +204,7 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
         client: None,
         statement: DefinitionPayload::sql("SELECT 'message-says-timeout'", culprit_core::Engine::Mssql),
     };
-    let first = NativeFailureRecord::MssqlExtendedEvent(Box::new(row.clone()));
+    let first = row.clone();
     row.position = 1;
     row.kind = MssqlExtendedEventKind::ErrorReported {
         number: 50001,
@@ -191,7 +213,7 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
         intercepted: Some(true),
         user_defined: None,
     };
-    let evidence = evidence(vec![first, NativeFailureRecord::MssqlExtendedEvent(Box::new(row))]);
+    let evidence = mssql_evidence(vec![first, row]);
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
     assert_eq!(report.entries[0].explanation, t!("native_logs.mssql.attention.explanation"));
     assert_eq!(report.entries[1].explanation, t!("native_logs.mssql.error.explanation"));
@@ -208,10 +230,10 @@ fn purged_gtid_warning_belongs_to_the_reporting_server_and_identifies_no_channel
         ("Note", "Server", "MY-011809", false),
         ("Error", "Repl", "MY-013114", false),
     ] {
-        let NativeFailureRecord::MysqlErrorLog(mut item) = row(0, Some(code)) else { unreachable!() };
+        let mut item = row(0, Some(code));
         item.priority = priority.into();
         item.subsystem = Some(subsystem.into());
-        let evidence = evidence(vec![NativeFailureRecord::MysqlErrorLog(item)]);
+        let evidence = mysql_evidence(vec![item]);
         let report = explain(&evidence, None).unwrap();
         assert_eq!(report.entries[0].title == t!("incident.mysql.purged_gtids.source_title"), confirmed);
     }

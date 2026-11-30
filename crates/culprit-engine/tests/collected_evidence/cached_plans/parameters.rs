@@ -94,7 +94,10 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
     culprit_evidence::analytical::test_support::assert_object_definition_capture(&capture, &source, &records);
     let original = collected_resources::cached_plans(&capture).unwrap();
     let expected = serde_json::to_value(&original).unwrap();
-    let ObjectDefinitionFact::MssqlRetainedPlan(native) = &definition(&capture.records()[0].row().record).fact else {
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+    )) = &definition(&capture.records()[0].row().record).fact
+    else {
         panic!("original retained plan")
     };
     assert!(definition(&capture.records()[0].row().record).fact.native_plan_proofs_match(&source));
@@ -201,7 +204,12 @@ fn verify_plan(
             }));
         return;
     }
-    let ObjectDefinitionFact::MssqlRetainedPlan(native) = &definition(&records[0]).fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+    )) = &definition(&records[0]).fact
+    else {
+        panic!()
+    };
     let direct = culprit_plans::mssql::parse_retained_definition(native, source).unwrap();
     let plan = entry.plan.as_ref().unwrap();
     assert_eq!(plan.facts().parameter_context, direct.facts().parameter_context, "{case:?}");
@@ -259,7 +267,12 @@ fn verify_plan(
 #[test]
 fn scalar_proof_cannot_move_to_another_scope_statement_node_or_native_body() {
     let (source, records) = parameter_evidence(Case::AccessMismatch);
-    let ObjectDefinitionFact::MssqlRetainedPlan(native) = &definition(&records[0]).fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+    )) = &definition(&records[0]).fact
+    else {
+        panic!()
+    };
     for changed in ["scope", "member", "epoch", "generation", "sql-handle", "node", "comparison", "native-body"] {
         let mut source = source.clone();
         let mut native = native.clone();
@@ -389,7 +402,7 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
         }
         for row in &mut rows {
             let TelemetryRecord::Operational(observed) = row else { unreachable!() };
-            let OperationalFact::ExecutionGrant(grant) = &mut observed.fact else { unreachable!() };
+            let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut observed.body else { unreachable!() };
             if grant.state == ExecutionGrantState::Waiting {
                 grant.request.as_mut().unwrap().statement =
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
@@ -411,8 +424,8 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
             .records()
             .iter()
             .find_map(|row| match &row.row().record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(grant),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
                     ..
                 }) if grant.state == ExecutionGrantState::Waiting => Some(grant.as_ref()),
                 _ => None,

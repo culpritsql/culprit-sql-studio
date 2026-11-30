@@ -1,15 +1,75 @@
-use crate::views::jobs::executions::{reference, timescale_status};
-use crate::views::jobs::{entry, outcome, timestamp};
+use crate::views::jobs::executions::{JobsReadDescriptor, reference};
+use crate::views::jobs::{entry, invalid, outcome};
 use culprit_core::{
     Error, JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics,
     JobExecutionIdentity, JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection,
-    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result, format, t, telemetry::*,
+    JobExecutionStatus, JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result,
+    facts::{EngineFact, PostgresFact},
+    format, t,
+    telemetry::*,
 };
 use std::collections::BTreeMap;
 
 pub(crate) mod continuous_aggregates;
 pub(crate) mod executions;
 pub(crate) mod points;
+
+pub(crate) fn timestamp(point: &TimescaleJobTimestamp) -> String {
+    match point {
+        TimescaleJobTimestamp::Finite { at } => at.clone(),
+        TimescaleJobTimestamp::NegativeInfinity => "-infinity".into(),
+        TimescaleJobTimestamp::PositiveInfinity => "infinity".into(),
+    }
+}
+
+pub(crate) fn timescale_status(point: &TimescaleJobRun) -> JobExecutionStatus {
+    match (point.succeeded, point.finished_at.as_ref()) {
+        (Some(false), Some(_)) => JobExecutionStatus::Failed,
+        (Some(true), Some(_)) => JobExecutionStatus::Succeeded,
+        _ => JobExecutionStatus::Unknown,
+    }
+}
+
+pub(crate) fn descriptor(fact: &EngineFact) -> Option<JobsReadDescriptor<'_>> {
+    let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete }) = fact else {
+        return None;
+    };
+    let namespace_bytes = serde_json::to_vec(&(
+        TIMESCALE_JOBS_SOURCE,
+        &snapshot.metadata.extension,
+        snapshot.metadata.run_view,
+        snapshot.metadata.run_view.and_then(|view| snapshot.metadata.view(view)),
+    ))
+    .map_err(|_| invalid());
+    Some(JobsReadDescriptor {
+        primary_source: TIMESCALE_JOBS_SOURCE,
+        context: &snapshot.context,
+        sources: &snapshot.sources,
+        observations: &snapshot.observations,
+        read_complete: *read_complete,
+        namespace_bytes,
+        collect_entries: Box::new(move |acquisition| {
+            let mut out = Vec::new();
+            for row in &snapshot.observations {
+                if let Some(entry) = executions::entry(row, acquisition)? {
+                    out.push(entry);
+                }
+            }
+            Ok(out)
+        }),
+    })
+}
+
+pub(crate) fn try_explain(
+    fact: &EngineFact,
+    max_entries: usize,
+    executions: &JobExecutionProjection,
+) -> Option<Result<JobsReport>> {
+    let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete }) = fact else {
+        return None;
+    };
+    Some(explain_bounded(snapshot, *read_complete, max_entries, executions.clone()))
+}
 
 pub(crate) fn explain_bounded(
     snapshot: &TimescaleJobsSnapshot,
@@ -27,10 +87,13 @@ pub(crate) fn explain_bounded(
         .iter()
         .map(|row| {
             *counts.entry(&row.source).or_default() += 1;
-            if let OperationalFact::Postgres(PostgresOperationalFact::TimescaleJobState(point)) = &row.fact {
+            if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::TimescaleJobState(point),
+            )) = &row.body
+            {
                 *state_ids.entry(&point.job_id).or_default() += 1;
             }
-            (points::priority(&row.fact), &row.source, &row.key, row)
+            (points::priority(&row.body), &row.source, &row.key, row)
         })
         .collect::<Vec<_>>();
     selected.sort_by(|left, right| (left.0, left.1, left.2).cmp(&(right.0, right.1, right.2)));
@@ -39,14 +102,16 @@ pub(crate) fn explain_bounded(
     let entries = selected
         .into_iter()
         .take(max_entries)
-        .map(|(_, _, _, row)| match &row.fact {
-            OperationalFact::Postgres(PostgresOperationalFact::TimescaleJobState(point)) => {
-                Ok(points::state(row, point, state_ids.get(point.job_id.as_str()).copied().unwrap_or(0) > 1))
-            }
-            OperationalFact::Postgres(PostgresOperationalFact::TimescaleJobRun(point)) => Ok(points::run(row, point)),
-            OperationalFact::Postgres(PostgresOperationalFact::TimescaleContinuousAggregate(point)) => {
-                Ok(continuous_aggregates::entry(row, point))
-            }
+        .map(|(_, _, _, row)| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::TimescaleJobState(point),
+            )) => Ok(points::state(row, point, state_ids.get(point.job_id.as_str()).copied().unwrap_or(0) > 1)),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+            )) => Ok(points::run(row, point)),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+            )) => Ok(continuous_aggregates::entry(row, point)),
             _ => Err(Error::invalid(t!("view.jobs.invalid"))),
         })
         .collect::<Result<Vec<_>>>()?;

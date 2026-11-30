@@ -1,7 +1,13 @@
 use super::*;
-use culprit_core::telemetry::{DefinitionPayload, PostgresFailureKind};
+use culprit_core::facts::{EngineFact, PostgresFact};
+use culprit_core::telemetry::{DefinitionPayload, PostgresFailureKind, PostgresLogFailuresSnapshot};
 use serde_json::{Value, json};
 use std::io::Write;
+
+fn pg(analysis: &NativeLogAnalysis) -> &PostgresLogFailuresSnapshot {
+    let EngineFact::Postgres(PostgresFact::LogFailures(ev)) = &analysis.evidence else { panic!("PG format") };
+    ev
+}
 
 fn record(code: &str) -> Value {
     json!({
@@ -24,21 +30,21 @@ fn supplied_native_records_use_the_same_pure_view_and_omit_private_values_withou
     let bytes = input(&[record("53200"), record("57014")]);
     let analysis = analyze(&bytes);
     assert!(analysis.is_read_complete());
-    assert!(analysis.evidence.resource.is_none());
+    assert!(pg(&analysis).resource.is_none());
     assert_eq!(analysis.input.sha256, digest(&bytes));
     assert_eq!(analysis.input.bytes, bytes.len() as u64);
-    assert_eq!(analysis.evidence.observations.len(), 2);
+    assert_eq!(pg(&analysis).observations.len(), 2);
     assert_eq!(
         analysis.report,
         culprit_checks::native_failures::explain(&analysis.evidence, Some(&analysis.source)).unwrap()
     );
-    let NativeFailureRecord::PostgresLog(row) = &analysis.evidence.observations[0] else { panic!("PG format") };
+    let row = &pg(&analysis).observations[0];
     assert_eq!(row.database.as_deref(), Some("foreign-db"));
     assert_eq!(row.query_id.as_deref(), Some("-9007199254740993"));
     assert_eq!(row.timestamp_utc.as_deref(), Some("2020-01-01T01:02:03.123000000Z"));
     assert_ne!(
         row.timestamp_utc.as_deref(),
-        Some(analysis.evidence.observed_from.as_str()),
+        Some(pg(&analysis).observed_from.as_str()),
         "capture and event clocks are independent"
     );
     assert!(matches!(row.statement, DefinitionPayload::Available { .. }));
@@ -69,17 +75,14 @@ fn malformed_records_keep_prior_and_later_conditions_with_explicit_source_partia
     assert!(!analysis.is_read_complete());
     assert_eq!(analysis.source.state, SourceState::Partial);
     assert_eq!(analysis.records_examined, 3);
-    assert_eq!(analysis.evidence.observations.iter().map(NativeFailureRecord::position).collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(pg(&analysis).observations.iter().map(|r| r.position).collect::<Vec<_>>(), [0, 2]);
     assert_eq!(analysis.issues[0].position, 1);
     assert_eq!(analysis.issues[0].problem, NativeLogProblem::MalformedRecord);
-    let NativeFailureRecord::PostgresLog(second) = &analysis.evidence.observations[1] else { panic!("PG format") };
+    let second = &pg(&analysis).observations[1];
     assert_eq!(second.kind(), PostgresFailureKind::QueryCanceled);
     assert_eq!(second.process_id.as_deref(), Some("539"));
     assert_eq!(second.session_id.as_deref(), Some("5e0bf100.21b"));
-    assert!(
-        analysis.evidence.resource.is_none(),
-        "reused PIDs and native database names do not establish a feed/resource"
-    );
+    assert!(pg(&analysis).resource.is_none(), "reused PIDs and native database names do not establish a feed/resource");
 }
 
 #[test]
@@ -87,11 +90,10 @@ fn equal_rows_and_unqualified_clocks_preserve_native_context_without_incident_de
     let mut native = record("53200");
     native["timestamp"] = json!("2020-01-01 01:02:03 EET");
     let analysis = analyze(&input(&[native.clone(), native]));
-    assert_eq!(analysis.evidence.observations.len(), 2);
+    assert_eq!(pg(&analysis).observations.len(), 2);
     assert_eq!(analysis.report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [0, 1]);
     assert!(analysis.report.limitations.contains(&t!("view.native_failures.postgres.limit.clock")));
-    for row in &analysis.evidence.observations {
-        let NativeFailureRecord::PostgresLog(row) = row else { panic!("PG format") };
+    for row in &pg(&analysis).observations {
         assert!(row.timestamp_utc.is_none());
         assert_eq!(row.timestamp, "2020-01-01 01:02:03 EET");
     }
@@ -104,7 +106,7 @@ fn native_deadlock_graph_is_explained_without_derived_ids_prose_or_another_parti
         "Process 539 waits for ShareLock on transaction 1; blocked by process 545.\nProcess 545 waits for ShareLock on transaction 2; blocked by process 539.\nProcess 545: SELECT 'private-other-query'"
     );
     let analysis = analyze(&input(&[row]));
-    let NativeFailureRecord::PostgresLog(row) = &analysis.evidence.observations[0] else { panic!("PG format") };
+    let row = &pg(&analysis).observations[0];
     let graph = row.deadlock.as_ref().unwrap();
     assert_eq!(graph.processes.len(), 2);
     assert!(graph.processes.iter().find(|process| process.process_id == "545").unwrap().statement.is_none());
@@ -122,7 +124,7 @@ fn byte_prefix_and_record_stops_keep_independent_provenance_and_positive_rows() 
     let limits =
         NativeLogLimits { input_bytes: line.len() + 2, record_bytes: line.len() + 1, field_bytes: 128, records: 1 };
     let analysis = analyze_bytes(&bytes, NativeLogFormat::PostgresJson, limits).unwrap();
-    assert_eq!(analysis.evidence.observations.len(), 1);
+    assert_eq!(pg(&analysis).observations.len(), 1);
     assert!(!analysis.input.complete);
     assert_eq!(analysis.input.limitation, Some(NativeLogProblem::InputLimit));
     assert_eq!(analysis.stopped, Some(NativeLogProblem::RecordLimit));
@@ -146,7 +148,7 @@ fn clipped_csv_does_not_publish_a_shortened_native_query_id() {
     let analysis = analyze_bytes(input.as_bytes(), NativeLogFormat::PostgresCsv, limits).unwrap();
     assert_eq!(analysis.source.state, SourceState::Partial);
     assert!(analysis.issues.is_empty());
-    let [NativeFailureRecord::PostgresLog(row)] = analysis.evidence.observations.as_slice() else {
+    let [row] = pg(&analysis).observations.as_slice() else {
         panic!("only the complete row can identify a query");
     };
     assert_eq!(row.query_id.as_deref(), Some("12345"));
@@ -158,12 +160,12 @@ fn invalid_bytes_and_native_shape_are_partial_instead_of_empty_healthy_evidence(
     assert_eq!(bad.source.state, SourceState::Partial);
     assert_eq!(bad.stopped, Some(NativeLogProblem::InvalidUtf8));
     assert!(!bad.is_read_complete());
-    assert!(bad.evidence.observations.is_empty());
+    assert!(pg(&bad).observations.is_empty());
     let mut bad_clock = record("53200");
     bad_clock["timestamp"] = json!("x".repeat(65));
     let partial = analyze(&input(&[bad_clock, record("53200")]));
     assert_eq!(partial.issues[0].problem, NativeLogProblem::NativeShape);
-    assert_eq!(partial.evidence.observations[0].position(), 1);
+    assert_eq!(pg(&partial).observations[0].position, 1);
     assert_eq!(partial.source.state, SourceState::Partial);
     assert!(
         analyze_bytes(&[], NativeLogFormat::PostgresJson, NativeLogLimits { records: 0, ..Default::default() })
@@ -187,7 +189,7 @@ fn selected_regular_file_and_supplied_bytes_follow_the_same_safe_parser_and_repo
     let local = analyze_file(file.path(), NativeLogFormat::PostgresJson, NativeLogLimits::default()).unwrap();
     let supplied = analyze(&bytes);
     assert_eq!(local.input, supplied.input);
-    assert_eq!(local.evidence.observations, supplied.evidence.observations);
+    assert_eq!(pg(&local).observations, pg(&supplied).observations);
     assert_eq!(local.report, supplied.report);
     assert!(local.is_read_complete());
     assert!(
@@ -207,7 +209,7 @@ fn selected_large_file_retains_a_bounded_prefix_without_claiming_native_feed_com
         NativeLogLimits { input_bytes: row.len() + 1, record_bytes: row.len() + 1, field_bytes: 128, records: 1024 };
     let analysis = analyze_file(file.path(), NativeLogFormat::PostgresJson, limits).unwrap();
     assert_eq!(analysis.input.bytes, limits.input_bytes as u64);
-    assert_eq!(analysis.evidence.observations.len(), 1);
+    assert_eq!(pg(&analysis).observations.len(), 1);
     assert_eq!(analysis.input.limitation, Some(NativeLogProblem::InputLimit));
     assert_eq!(analysis.source.state, SourceState::Partial);
     assert!(!analysis.is_read_complete());
@@ -237,8 +239,8 @@ fn declared_csv_native_versions_follow_the_public_analysis_route_without_inferre
         let encoded = columns[..length].join(",");
         let analysis = analyze_bytes(encoded.as_bytes(), format, NativeLogLimits::default()).unwrap();
         assert!(analysis.is_read_complete());
-        assert_eq!(analysis.evidence.observations.len(), 1);
-        let NativeFailureRecord::PostgresLog(row) = &analysis.evidence.observations[0] else { panic!("PG format") };
+        assert_eq!(pg(&analysis).observations.len(), 1);
+        let row = &pg(&analysis).observations[0];
         assert_eq!(row.kind(), PostgresFailureKind::AllocationFailure);
         assert_eq!(row.query_id.as_deref(), if length == 26 { Some("-9007199254740993") } else { None });
     }
@@ -246,6 +248,6 @@ fn declared_csv_native_versions_follow_the_public_analysis_route_without_inferre
     let analysis =
         analyze_bytes(truncated.as_bytes(), NativeLogFormat::PostgresCsv, NativeLogLimits::default()).unwrap();
     assert_eq!(analysis.source.state, SourceState::Partial);
-    assert!(analysis.evidence.observations.is_empty());
+    assert!(pg(&analysis).observations.is_empty());
     assert_eq!(analysis.issues[0].problem, NativeLogProblem::CsvColumnCount);
 }

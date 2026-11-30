@@ -63,8 +63,11 @@ fn source(
 }
 fn native_table() -> MssqlTableSnapshot {
     let (_, rows) = test_support::table_full_text_evidence(test_support::TableFullTextCase::Enabled);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(table),
+            )),
         ..
     }) = rows.into_iter().next().unwrap()
     else {
@@ -78,11 +81,13 @@ pub(super) fn table_rows(
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let table = native_table();
-    let records = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: source_id::TABLES.into(),
-        key: table.identity.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(Box::new(table))),
-    })];
+    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source_id::TABLES,
+        table.identity.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTable(Box::new(table)),
+        )),
+    ))];
     (source(primary, SnapshotDataset::Tables, source_id::TABLES, at, records.len(), partial), records)
 }
 pub(super) async fn table(primary: &dyn OriginalProjection, at: &str, sequence: u64, partial: bool) -> EvidenceCapture {
@@ -99,7 +104,10 @@ pub(super) async fn index(
     let (_, mut rows) = test_support::index_configuration_evidence(test_support::IndexConfigurationCase::Mixed);
     let table = native_table();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) = &mut row.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlIndex(index),
+    )) = &mut row.body
+    else {
         panic!()
     };
     index.parent_object = table.identity;
@@ -151,8 +159,13 @@ pub(super) fn column_rows(primary: &dyn OriginalProjection, at: &str) -> (Collec
         collation: None,
     };
     let rows = vec![TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new(source_id::COLUMNS.into(), ObjectDefinitionFact::MssqlColumn(Box::new(column)))
-            .unwrap(),
+        ObjectDefinitionRecord::new(
+            source_id::COLUMNS.into(),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
+            )),
+        )
+        .unwrap(),
     )];
     let source = source(primary, SnapshotDataset::Columns, source_id::COLUMNS, at, rows.len(), false);
     (source, rows)
@@ -182,13 +195,13 @@ pub(super) async fn statistics(primary: &dyn OriginalProjection, at: &str, seque
         modifications: Some("0".into()),
         modifications_reset: ResetMarker::Unknown,
     };
-    let rows = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: source_id::STATISTICS.into(),
-        key: statistic.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(Box::new(
-            statistic,
-        ))),
-    })];
+    let rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source_id::STATISTICS,
+        statistic.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlStatistics(Box::new(statistic)),
+        )),
+    ))];
     let source = source(primary, SnapshotDataset::Statistics, source_id::STATISTICS, at, rows.len(), false);
     let collected_at = (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(5)).to_rfc3339();
     capture(source, rows, sequence, &collected_at, EvidenceFamily::OperationalSamples).await

@@ -20,7 +20,7 @@ fn recorded() -> Snapshot {
                 observed_until: "2026-11-15T12:00:01Z".into(),
                 database_writable: Some(true),
             }),
-            source: row.source.clone(),
+            source: row.source.to_string(),
             observed_from: "2026-11-15T12:00:00Z".into(),
             observed_until: "2026-11-15T12:00:01Z".into(),
             observations: vec![row],
@@ -105,10 +105,10 @@ fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_findin
 #[test]
 fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_cost_suppression() {
     let mut snapshot = recorded();
-    let identity = match &culprit_core::facts::mssql::query_compilation(&snapshot).unwrap().observations[0].fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(row)) => {
-            row.identity.clone()
-        }
+    let identity = match &culprit_core::facts::mssql::query_compilation(&snapshot).unwrap().observations[0].body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(row),
+        )) => row.identity.clone(),
         _ => panic!(),
     };
     let mut workload = crate::waits::snapshot_with(Engine::Mssql).workload.unwrap();

@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::{CleanupMechanism, Metric, telemetry::MssqlCleanupTransaction};
 
-pub(super) fn explain(row: &OperationalObservation, horizon: &MssqlCleanupHorizon) -> CleanupExplanation {
+pub(super) fn explain(row: &culprit_core::Observation, horizon: &MssqlCleanupHorizon) -> CleanupExplanation {
     let mut mechanisms = Vec::new();
     let mut explanation = Vec::new();
     let mut metrics = Vec::new();

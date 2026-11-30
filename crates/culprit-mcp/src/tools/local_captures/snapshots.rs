@@ -2,9 +2,7 @@
 use crate::statement_context::statement as statement_context;
 use culprit_core::{
     Result,
-    telemetry::{
-        CollectionTarget, DeliveryProblem, GrantStatementRelationship, OperationalFact, SourceObservation, digest,
-    },
+    telemetry::{CollectionTarget, DeliveryProblem, GrantStatementRelationship, SourceObservation, digest},
 };
 use culprit_engine::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use serde_json::{Value, json};
@@ -232,7 +230,7 @@ fn jobs(analysis: &LocalSnapshotAnalysis, report: &culprit_core::JobsReport) -> 
 
 fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::MemoryParticipantsReport) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let OperationalFact::ExecutionGrant(grant) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
+        let culprit_core::ObservationBody::ExecutionGrant(grant) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
             return Err(DeliveryProblem::Integrity.error());
         };
         let request = qualified_grant_request(entry, grant)?;
@@ -307,7 +305,7 @@ fn native_workload_group_tempdb(grant: &culprit_core::telemetry::ExecutionGrantO
 
 fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpaceReport) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let OperationalFact::TaskSpace(task) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TaskSpace(task))) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
             return Err(DeliveryProblem::Integrity.error());
         };
 
@@ -339,7 +337,7 @@ fn current_request_work(
     report: &culprit_core::CurrentRequestWorkReport,
 ) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let OperationalFact::CurrentRequestWork(point) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
+        let culprit_core::ObservationBody::CurrentRequestWork(point) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
             return Err(DeliveryProblem::Integrity.error());
         };
         Ok(json!({

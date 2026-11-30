@@ -192,8 +192,10 @@ async fn a_missing_aggregate_body_retains_original_source_counts_and_unrelated_r
 async fn authenticated_counter_sets_with_contradictory_native_semantics_are_refused_not_repaired() {
     for cause in ["unit", "scope", "floating", "duplicate-native"] {
         let (source, mut records) = test_support::performance_counter_evidence(PerformanceCounterCase::Exact);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(set), .. }) =
-            &mut records[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(set),
+            ..
+        }) = &mut records[0]
         else {
             panic!()
         };

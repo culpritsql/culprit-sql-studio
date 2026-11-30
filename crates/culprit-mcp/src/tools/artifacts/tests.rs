@@ -114,6 +114,7 @@ async fn cancellation_or_revocation_settles_the_started_reader_and_withholds_lat
     for revoke in [false, true] {
         let host = Host::new();
         let request = query(&host);
+        request.validate().unwrap();
         let reader = reader(value(&request), true, false);
         let (server, delegation) = host.install(reader.clone());
         let args = args(&request);

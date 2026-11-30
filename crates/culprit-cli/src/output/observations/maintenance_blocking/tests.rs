@@ -56,8 +56,8 @@ fn report(
             .maintenance_rows
             .iter()
             .map(|row| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MaintenanceProgress(point),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::MaintenanceProgress(point),
                     ..
                 }) = row
                 else {

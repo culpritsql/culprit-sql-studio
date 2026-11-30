@@ -292,8 +292,8 @@ fn build_recovery_answer(
         r_orig.original(),
         &pairs,
     )?;
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::ReadableSecondaryRecovery(point),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
         ..
     }) = &r_orig.records()[0].row().record
     else {

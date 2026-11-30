@@ -7,7 +7,7 @@ use culprit_evidence::analytical::test_support::node_statement_work_evidence_cas
 use culprit_evidence::analytical::test_support::statement_outcome_evidence_cases;
 use culprit_evidence::analytical::test_support::statement_work_evidence_cases;
 
-fn observations(rows: &[TelemetryRecord]) -> Vec<&OperationalObservation> {
+fn observations(rows: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {
     rows.iter()
         .map(|row| {
             let TelemetryRecord::Operational(row) = row else { panic!("statement counters") };
@@ -24,8 +24,8 @@ async fn exact_outcomes_reuse_the_same_pure_view_and_keep_same_digest_schemas_se
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let analysis = collected_resources::statement_work(&capture).unwrap();
-        let expected = match &observations(&rows)[0].fact {
-            OperationalFact::StatementCounters(sample) => sample.outcomes().unwrap(),
+        let expected = match &observations(&rows)[0].body {
+            culprit_core::ObservationBody::StatementCounters(sample) => sample.outcomes().unwrap(),
             _ => panic!(),
         };
         assert_eq!(analysis.report.entries[0].outcomes, expected);
@@ -116,8 +116,8 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
         let (mut source, mut rows) = statement_work_evidence_cases().remove(0);
         let receipt = CaptureIdentity { observation_id: "original-statement-counter-read".into(), revision: None };
         assert!(ExportedRecord::new(&source, &receipt, rows[0].clone()).is_ok());
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::StatementCounters(sample),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::StatementCounters(sample),
             ..
         }) = &mut rows[0]
         else {
@@ -165,7 +165,7 @@ async fn authenticated_node_points_keep_native_members_users_top_level_contexts_
         assert_eq!(result.context.source, source);
         assert_eq!(result.report.entries.len(), rows.len());
         for row in observations(&rows) {
-            let OperationalFact::StatementCounters(sample) = &row.fact else { panic!() };
+            let culprit_core::ObservationBody::StatementCounters(sample) = &row.body else { panic!() };
             assert_eq!(sample.scope, MeasurementScope::Node);
             let entry = result.report.entries.iter().find(|entry| entry.observation_key == row.key).unwrap();
             assert_eq!(entry.identity, sample.identity);
@@ -206,7 +206,7 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
             }
             _ => {
                 let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
-                let OperationalFact::StatementCounters(sample) = &mut observation.fact else { panic!() };
+                let culprit_core::ObservationBody::StatementCounters(sample) = &mut observation.body else { panic!() };
                 match changed {
                     "user" => {
                         sample.identity.qualifiers.insert("userid".into(), "01".into());
@@ -264,7 +264,7 @@ async fn missing_archived_node_rows_preserve_original_counts_and_never_report_a_
 async fn archived_statement_retries_preserve_the_exact_node_population_and_separate_native_reasons() {
     let (source, mut rows) = node_statement_work_evidence_cases().remove(0);
     let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
-    let OperationalFact::StatementCounters(sample) = &mut observation.fact else { panic!() };
+    let culprit_core::ObservationBody::StatementCounters(sample) = &mut observation.body else { panic!() };
     let query = sample.identity.clone();
     let native_source = observation.source.clone();
     for (key, count) in

@@ -58,8 +58,9 @@ fn canonical_changed_bytes_and_foreign_source_namespace_cannot_reuse_a_captured_
             let CollectionTarget::Database(database) = &mut changed.description.target else { panic!() };
             database.incarnation = Some("another-database-incarnation".into());
         } else {
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(point)) =
-                &mut changed.observations[0].fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedRuntime(point),
+            )) = &mut changed.observations[0].body
             else {
                 panic!()
             };

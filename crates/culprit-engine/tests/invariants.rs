@@ -144,7 +144,7 @@ fn browser_demo_outputs_match_current_analysis() {
             .filter_map(|q| Some((q.id.clone(), serde_json::json!(q.plan.as_ref()?.insights))))
             .collect();
         assert_browser_json(&insights[connection], &serde_json::Value::Object(by_query), &context);
-        if current.snapshot.activity_history().is_some() {
+        if culprit_core::facts::yugabyte::activity_history(&current.snapshot).is_some() {
             activity_seen += 1;
             assert_browser_json(
                 &waits["reports"][connection],
@@ -221,8 +221,8 @@ fn a_plan_note_never_uses_pages_alone_as_proof_of_a_row_misestimate() {
         for q in report.snapshot.workload.iter().flat_map(|w| &w.queries) {
             let Some(plan) = &q.plan else { continue };
             if matches!(
-                culprit_core::insights::cheap_plan_runs(plan, Some(q)),
-                culprit_core::insights::CheapPlanRuns::MoreReads { .. }
+                culprit_plans::insights::cheap_plan_runs(plan, Some(q)),
+                culprit_plans::insights::CheapPlanRuns::MoreReads { .. }
             ) {
                 let note = culprit_plans::export::shares_note(plan, Some(q)).unwrap();
                 assert!(!note.contains("costs rest on an estimate of"), "{name} {}: {note}", q.id);
@@ -1348,7 +1348,7 @@ fn demo_reports_without_index_requests() -> Vec<(String, Report)> {
 
 /// Whether the statement's runs are as cheap as its plan is costed, or can't say: only then is a plan "cheap".
 fn cheap_as_measured(plan: &culprit_core::Plan, q: &culprit_core::QueryStat) -> bool {
-    use culprit_core::insights::{CheapPlanRuns, cheap_plan_runs};
+    use culprit_plans::insights::{CheapPlanRuns, cheap_plan_runs};
     matches!(cheap_plan_runs(plan, Some(q)), CheapPlanRuns::Cheap | CheapPlanRuns::Unmeasured)
 }
 
@@ -1357,7 +1357,7 @@ fn cheap_as_measured(plan: &culprit_core::Plan, q: &culprit_core::QueryStat) -> 
 /// it, or a loop's over one). Where none is, the reason given is the true one: a plan whose costs rest on a guess, or
 /// whose runs far exceed its estimate or read a whole table, is never called cheap.
 fn plan_rule_holds(name: &str, report: &Report) -> usize {
-    use culprit_core::insights::does_real_work;
+    use culprit_plans::insights::does_real_work;
     let Some(w) = report.snapshot.workload.as_ref() else { return 0 };
     let mut read = 0;
     for q in &w.queries {
@@ -1373,7 +1373,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             let says = format!("{} {}", i.title, i.detail).contains("of this plan's work");
             let may = plan.states_shares() && !i.nodes.iter().any(|id| guessed.contains(id));
             assert!(!says || may, "{name} {}: insight {} states a share it can't: {}", q.id, i.rule, i.detail);
-            assert!(culprit_core::insights::stated_share(plan, i).is_none() || may, "{name} {} {}", q.id, i.rule);
+            assert!(culprit_plans::insights::stated_share(plan, i).is_none() || may, "{name} {} {}", q.id, i.rule);
         }
         if let Some(note) = culprit_plans::export::shares_note(plan, Some(q))
             && note.contains("is cheap")
@@ -1435,7 +1435,7 @@ fn a_plan_reading_states_a_share_only_where_the_plan_supports_one() {
 // (the plan's note, a step's reason, a brief's Plan line, the exports) says it from the same place.
 #[test]
 fn a_whole_table_read_is_said_only_where_it_can_matter() {
-    use culprit_core::insights::{does_real_work, whole_read_matters};
+    use culprit_plans::insights::{does_real_work, whole_read_matters};
     let mut trivial = 0;
     let mut notes = 0;
     for (name, report) in demo_reports() {
@@ -1743,7 +1743,7 @@ fn parallelism_notes_agree_with_the_cost_threshold_advice() {
         for q in &w.queries {
             let Some(plan) = &q.plan else { continue };
             seen += 1;
-            let blocked = culprit_core::insights::insights(plan).into_iter().any(|i| i.rule == "parallelism-blocked");
+            let blocked = culprit_plans::insights::insights(plan).into_iter().any(|i| i.rule == "parallelism-blocked");
             assert!(
                 !blocked || plan.total_cost >= 50.0,
                 "{name}: query {}'s plan, costed {:.0}, is told to go parallel beside the advice to raise the threshold to 50",

@@ -468,7 +468,7 @@ fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
 // ───────── DataGrip ─────────
 
 fn parse_datagrip(text: &str, file: &str, users: &BTreeMap<String, String>) -> Result<Vec<ImportCandidate>> {
-    culprit_core::xml::read(text, |doc| {
+    culprit_plans::xml::read(text, |doc| {
         let doc = doc.map_err(|e| {
             Error::invalid(culprit_core::t!("engine.import.invalid_xml", file = file, why = e.to_string()))
         })?;
@@ -516,7 +516,7 @@ fn datagrip_sources(
 
 /// User names from `dataSources.local.xml`, by data source uuid (and name).
 fn datagrip_users(text: &str) -> BTreeMap<String, String> {
-    culprit_core::xml::read(text, |doc| doc.map(|doc| datagrip_user_names(&doc)).unwrap_or_default())
+    culprit_plans::xml::read(text, |doc| doc.map(|doc| datagrip_user_names(&doc)).unwrap_or_default())
 }
 
 fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {

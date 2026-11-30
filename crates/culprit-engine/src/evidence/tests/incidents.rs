@@ -189,11 +189,11 @@ async fn append_revision(
         }),
     };
     let records = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        )),
         TelemetryRecord::DiagnosticCheckpoint(checkpoint),
     ];
     fixture.append_capture(source, records, sequence).await

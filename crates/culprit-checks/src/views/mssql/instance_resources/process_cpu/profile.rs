@@ -4,7 +4,7 @@ use culprit_core::{InstanceResourceGroup, ProcessCpuPopulationReport, format};
 
 pub(crate) fn explain(
     source: &CollectionDescription,
-    observations: &[OperationalObservation],
+    observations: &[culprit_core::Observation],
     read_complete: bool,
 ) -> Result<ProcessCpuReport> {
     if !cpu_profile_header_is_valid(source) {
@@ -27,7 +27,7 @@ pub(crate) fn explain(
     report.read_complete = Some(read_complete);
     let mut totals = Vec::new();
     for row in observations.iter().filter(|row| row.source == culprit_core::source_id::PROCESSOR_TOPOLOGY) {
-        if let OperationalFact::CounterSet(sample) = &row.fact {
+        if let culprit_core::ObservationBody::CounterSet(sample) = &row.body {
             totals.push(sample.as_ref());
         }
     }
@@ -48,8 +48,8 @@ pub(crate) fn explain(
         }
         let (title, entries, at) = if name == MSSQL_CPU_POOLS_SOURCE {
             let entries = rows.iter().map(|row| pool_entry(row)).collect::<Result<Vec<_>>>()?;
-            let at = rows.first().and_then(|row| match &row.fact {
-                OperationalFact::CounterSet(sample) => {
+            let at = rows.first().and_then(|row| match &row.body {
+                culprit_core::ObservationBody::CounterSet(sample) => {
                     MssqlCpuPoolPoint::from_sample(sample).ok().map(|point| point.observed_at().to_owned())
                 }
                 _ => None,
@@ -57,8 +57,8 @@ pub(crate) fn explain(
             (t!("view.process_cpu.population.pools"), entries, at)
         } else if name == MSSQL_CPU_HISTORY_SOURCE {
             let entries = rows.iter().map(|row| history_entry(row)).collect::<Result<Vec<_>>>()?;
-            let at = rows.first().and_then(|row| match &row.fact {
-                OperationalFact::CounterSet(sample) => {
+            let at = rows.first().and_then(|row| match &row.body {
+                culprit_core::ObservationBody::CounterSet(sample) => {
                     MssqlCpuHistoryPoint::from_sample(sample).ok().map(|point| point.observed_at().to_owned())
                 }
                 _ => None,
@@ -109,8 +109,8 @@ pub(crate) fn explain(
     }
     Ok(report)
 }
-fn pool_entry(row: &OperationalObservation) -> Result<InstanceResourceGroup> {
-    let OperationalFact::CounterSet(sample) = &row.fact else { return Err(invalid()) };
+fn pool_entry(row: &culprit_core::Observation) -> Result<InstanceResourceGroup> {
+    let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
     let point = MssqlCpuPoolPoint::from_sample(sample)?;
     Ok(InstanceResourceGroup {
         key: row.key.clone(),
@@ -132,8 +132,8 @@ fn pool_entry(row: &OperationalObservation) -> Result<InstanceResourceGroup> {
         ],
     })
 }
-fn history_entry(row: &OperationalObservation) -> Result<InstanceResourceGroup> {
-    let OperationalFact::CounterSet(sample) = &row.fact else { return Err(invalid()) };
+fn history_entry(row: &culprit_core::Observation) -> Result<InstanceResourceGroup> {
+    let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
     let point = MssqlCpuHistoryPoint::from_sample(sample)?;
     let other_process = point.other_process_percent().map(|value| value.to_string());
     Ok(InstanceResourceGroup {

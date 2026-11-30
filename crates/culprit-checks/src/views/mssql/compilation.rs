@@ -2,7 +2,7 @@
 use super::source_coverage;
 use culprit_core::{
     CompilationExplanation, CompilationReport, Error, Metric, Result, SourceOutcome, SourceState, format, key, t,
-    telemetry::{MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlQueryCompilation, OperationalFact, OperationalObservation},
+    telemetry::{MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlQueryCompilation},
 };
 use std::collections::BTreeSet;
 
@@ -21,7 +21,7 @@ pub(crate) use snapshot::{CapturedCompilations, workload_query};
 #[derive(Clone, Copy)]
 pub struct CompilationEvidence<'a> {
     pub context: Option<&'a culprit_core::telemetry::NativeReadContext>,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub source: Option<&'a SourceOutcome>,
     pub definitions: Option<QueryStoreDefinitionEvidence<'a>>,
 }
@@ -62,7 +62,7 @@ pub fn explain(input: CompilationEvidence<'_>) -> Result<CompilationReport> {
 }
 
 pub(crate) fn limitations(
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     source: Option<&SourceOutcome>,
     explicit_policy: bool,
     statement_unavailable: bool,
@@ -76,7 +76,7 @@ pub(crate) fn limitations(
         t!("view.compilation.limit.stage_timings"),
     ];
     if observations.iter().any(|row| {
-        matches!(&row.fact, OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) if native.seconds_since_first_compile < 0)
+        matches!(&row.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlQueryCompilation(native))) if native.seconds_since_first_compile < 0)
     }) {
         limitations.push(t!("view.compilation.limit.clock"));
     }
@@ -95,7 +95,7 @@ pub(crate) fn limitations(
 }
 
 pub(crate) struct QueryCompilation<'a> {
-    pub observation: &'a OperationalObservation,
+    pub observation: &'a culprit_core::Observation,
     pub native: &'a MssqlQueryCompilation,
     count: u64,
     first_compile_at: String,
@@ -104,14 +104,14 @@ pub(crate) struct QueryCompilation<'a> {
 }
 
 pub(crate) fn cases<'a>(
-    observations: &[&'a OperationalObservation],
+    observations: &[&'a culprit_core::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<Vec<QueryCompilation<'a>>> {
     qualified_cases(observations, source, None)
 }
 
 fn qualified_cases<'a>(
-    observations: &[&'a OperationalObservation],
+    observations: &[&'a culprit_core::Observation],
     source: Option<&SourceOutcome>,
     definitions: Option<&definitions::Definitions<'a>>,
 ) -> Result<Vec<QueryCompilation<'a>>> {
@@ -127,8 +127,9 @@ fn qualified_cases<'a>(
             if !observation.is_valid() || !keys.insert(&observation.key) {
                 return Err(invalid());
             }
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-                &observation.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+            )) = &observation.body
             else {
                 return Err(invalid());
             };

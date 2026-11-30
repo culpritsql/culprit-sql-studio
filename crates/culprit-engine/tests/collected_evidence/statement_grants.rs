@@ -17,8 +17,9 @@ fn original_wrapper(capture: &culprit_evidence::analytical::evidence::EvidenceCa
             .iter()
             .map(|record| {
                 let TelemetryRecord::Operational(row) = &record.row().record else { panic!() };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grant)) =
-                    &row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
+                )) = &row.body
                 else {
                     panic!()
                 };
@@ -152,7 +153,7 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
                 let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
                 // Suspect-page facts now require their dedicated original source. A generic native counter
                 // remains valid raw evidence here, so this still exercises the SDK's wrong-kind refusal.
-                row.fact = OperationalFact::Counter(NativeCounterSample::gauge(
+                row.body = culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
                     "unrelated-native-counter",
                     1,
                     CounterUnit::Count,

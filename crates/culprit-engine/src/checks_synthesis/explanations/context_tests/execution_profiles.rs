@@ -188,8 +188,8 @@ async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_bor
 async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
     let (basis, work, profile, history) = captures(ExecutionProfileCase::Observed, 890_021).await;
     let recorded = history.verified_original().unwrap();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::DiagnosticRevision(revision),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
         ..
     }) = &recorded.records()[0].row().record
     else {

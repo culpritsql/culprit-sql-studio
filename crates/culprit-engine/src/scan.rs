@@ -263,9 +263,17 @@ fn record_unreported_optional_sources(snapshot: &mut Snapshot, options: &Snapsho
             source_id::CURRENT_REQUEST_MEMORY,
         ),
         (options.collect_session_memory, snapshot.session_memory().is_some(), source_id::SESSION_MEMORY),
-        (options.collect_page_wait_targets, snapshot.page_waits().is_some(), source_id::PAGE_WAIT_TARGETS),
-        (options.collect_task_space, snapshot.task_space().is_some(), source_id::TASK_SPACE),
-        (options.collect_memory_failures, snapshot.memory_failures().is_some(), source_id::MEMORY_FAILURES),
+        (
+            options.collect_page_wait_targets,
+            culprit_core::facts::mssql::page_waits(snapshot).is_some(),
+            source_id::PAGE_WAIT_TARGETS,
+        ),
+        (options.collect_task_space, culprit_core::facts::mssql::task_space(snapshot).is_some(), source_id::TASK_SPACE),
+        (
+            options.collect_memory_failures,
+            culprit_core::facts::mssql::memory_failures(snapshot).is_some(),
+            source_id::MEMORY_FAILURES,
+        ),
         (options.collect_native_failures, snapshot.native_failure_diagnostics_assessed(), source_id::NATIVE_FAILURES),
     ];
     for (requested, has_evidence, source) in requested_sources {
@@ -479,7 +487,7 @@ mod tests {
 
     #[test]
     fn optional_diagnostic_qualification_preserves_provider_outcomes_and_custom_native_sources() {
-        use culprit_core::{SourceOutcome, SourceState, telemetry::NativeFailureSnapshot};
+        use culprit_core::{SourceOutcome, SourceState, telemetry::MysqlErrorLogSnapshot};
         let options = SnapshotOptions { collect_native_failures: true, ..Default::default() };
         for state in [SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable, SourceState::Empty] {
             let mut snapshot = recorded();
@@ -493,13 +501,16 @@ mod tests {
             assert_eq!(snapshot.sources, original);
         }
         let mut snapshot = recorded();
-        snapshot.set_native_failures(Some(NativeFailureSnapshot {
-            source: "embedding-native-diagnostics".into(),
-            observed_from: "2026-11-13T08:00:00Z".into(),
-            observed_until: "2026-11-13T08:00:01Z".into(),
-            resource: None,
-            observations: vec![],
-        }));
+        culprit_core::facts::mysql::set_error_log(
+            &mut snapshot,
+            Some(MysqlErrorLogSnapshot {
+                source: "embedding-native-diagnostics".into(),
+                observed_from: "2026-11-13T08:00:00Z".into(),
+                observed_until: "2026-11-13T08:00:01Z".into(),
+                resource: None,
+                observations: vec![],
+            }),
+        );
         let original = snapshot.sources.clone();
         record_unreported_optional_sources(&mut snapshot, &options);
         assert_eq!(snapshot.sources, original, "an embedding provider owns its native source qualification");

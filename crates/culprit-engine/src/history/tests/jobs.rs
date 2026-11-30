@@ -1,6 +1,6 @@
 use super::*;
 use crate::trends;
-use culprit_core::telemetry::{JobsSnapshot, TelemetryRecord};
+use culprit_core::telemetry::TelemetryRecord;
 use culprit_evidence::analytical::test_support::{JobExecutionCase, job_execution_evidence};
 
 #[test]
@@ -13,18 +13,18 @@ fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_s
             row
         })
         .collect();
-    let read = JobsSnapshot::from_source(&source, rows, true).unwrap();
+    let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
     let expected = culprit_checks::jobs::execution_projection(&read).unwrap().events.remove(0);
     let ended = chrono::DateTime::parse_from_rfc3339(expected.until.as_deref().unwrap()).unwrap();
     let mut current = demo();
     current.identity = source.target.database().cloned();
     current.server.engine = source.target.engine();
     current.server.database = source.target.database().unwrap().database.clone();
-    current.set_jobs(Some(Box::new(read)));
+    current.set_jobs_fact(Some(read));
     assert_eq!(culprit_checks::jobs::execution_events_snapshot(&current).unwrap(), vec![expected.clone()]);
     current.taken_at = (ended + chrono::Duration::hours(2)).to_rfc3339();
     let mut previous = current.clone();
-    previous.set_jobs(None);
+    previous.set_jobs_fact(None);
     previous.taken_at = (ended + chrono::Duration::hours(1)).to_rfc3339();
 
     let old_mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "older-mark", &expected.at, "Earlier mark");

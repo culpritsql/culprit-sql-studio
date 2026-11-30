@@ -8,7 +8,7 @@ pub(super) use profile::explain as explain_profile;
 pub fn explain_source(
     source: &CollectionDescription,
     coverage: &StateSourceCoverage,
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     read_complete: bool,
 ) -> Result<ProcessCpuReport> {
     let context = NativeReadContext::from_snapshot(source)?;
@@ -36,12 +36,12 @@ pub fn explain_source(
         if row.source != coverage.source || !row.is_valid() {
             return Err(invalid());
         }
-        match &row.fact {
-            OperationalFact::CounterSet(sample) => {
+        match &row.body {
+            culprit_core::ObservationBody::CounterSet(sample) => {
                 MssqlProcessCpuPoint::from_original(sample, &context)?;
                 samples.push(sample.as_ref());
             }
-            OperationalFact::Counter(_) => (),
+            culprit_core::ObservationBody::CounterSample(_) => (),
             _ => return Err(invalid()),
         }
     }

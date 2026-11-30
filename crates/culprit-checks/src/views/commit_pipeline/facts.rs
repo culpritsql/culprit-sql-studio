@@ -50,21 +50,23 @@ pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineRepo
                 complete_source_scope: coverage.complete_scope,
                 read_complete: original.read_complete,
             };
-            let fact = match &row.fact {
-                OperationalFact::CounterSet(set) => {
+            let fact = match &row.body {
+                culprit_core::ObservationBody::CounterSet(set) => {
                     let values = counter_values(original.source.target.engine(), &row.source, set);
                     (!values.is_empty()).then_some(CommitPipelineFact::Counters { original: origin, values })
                 }
-                OperationalFact::FileIo(point) if point.kind == FileKind::Log => {
+                culprit_core::ObservationBody::FileIo(point) if point.kind == FileKind::Log => {
                     Some(CommitPipelineFact::FileIo { original: origin, point: point.clone() })
                 }
-                OperationalFact::Space(point) if point.population == StoragePopulation::DatabaseTransactionLog => {
+                culprit_core::ObservationBody::OperationalSpace(point)
+                    if point.population == StoragePopulation::DatabaseTransactionLog =>
+                {
                     Some(CommitPipelineFact::Allocation { original: origin, point: Box::new(point.clone()) })
                 }
-                OperationalFact::MaintenanceProgress(point) => {
+                culprit_core::ObservationBody::MaintenanceProgress(point) => {
                     Some(CommitPipelineFact::Maintenance { original: origin, point: point.clone() })
                 }
-                OperationalFact::ConfiguredLogRateLimits(point) => {
+                culprit_core::ObservationBody::ConfiguredLogRateLimits(point) => {
                     Some(CommitPipelineFact::ConfiguredRates { original: origin, point: point.clone() })
                 }
                 other => crate::views::mssql::commit_pipeline::commit_fact(origin, other),
@@ -88,7 +90,17 @@ fn replica(original: &Original<'_>, context: &NativeReadContext, report: &mut Co
     let snapshot = ReplicationSnapshot::from_source(original.source, observations)?;
     let interpreted = super::super::replication::explain(&snapshot, original.read_complete)?;
     for entry in interpreted.entries {
-        let row=original.rows.iter().find(|row|matches!(row.record,TelemetryRecord::Replication(point) if point.source==entry.reference.source && point.fact.key()==entry.reference.observation_key)).ok_or_else(invalid)?;
+        let row = original
+            .rows
+            .iter()
+            .find(|row| {
+                matches!(
+                    row.record,
+                    TelemetryRecord::Replication(point)
+                        if point.source == entry.reference.source && point.fact.key() == entry.reference.observation_key
+                )
+            })
+            .ok_or_else(invalid)?;
         let coverage =
             snapshot.sources.iter().find(|source| source.source == entry.reference.source).ok_or_else(invalid)?;
         admit(

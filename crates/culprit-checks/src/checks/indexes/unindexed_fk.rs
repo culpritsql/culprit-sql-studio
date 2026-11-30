@@ -206,7 +206,7 @@ pub(crate) fn plan_reads_whole(snapshot: &Snapshot, q: &QueryStat, table: &str, 
     plan.nodes().iter().any(|n| {
         n.object.as_deref().is_some_and(|o| leaf(o) == table)
             && ((n.kind == NodeKind::Scan && by_key(n)) || searches_past_key(n))
-    }) || culprit_core::insights::engine_built_indexes(plan).iter().any(|b| {
+    }) || culprit_plans::insights::engine_built_indexes(plan).iter().any(|b| {
         leaf(&b.table) == table
             && b.keys.len() >= columns.len()
             && b.keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c))

@@ -122,8 +122,9 @@ async fn foreign_scope_future_partial_and_changed_generation_catalogs_remain_raw
             }
             "changed-generation" => {
                 let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) =
-                    &mut row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlTable(table),
+                )) = &mut row.body
                 else {
                     panic!()
                 };
@@ -320,7 +321,9 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
     for (created, expected) in [("2020-01-01T09:00:00.0030000", true), ("2020-01-01T09:00:00.0030001", false)] {
         let (source, mut rows) = table_rows(&primary, "2020-01-01T10:00:00Z", false);
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTable(table),
+        )) = &mut row.body
         else {
             panic!()
         };
@@ -333,11 +336,22 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
     }
     let (source, mut rows) = column_rows(&primary, "2020-01-01T10:02:00Z");
     let TelemetryRecord::ObjectDefinition(row) = &rows[0] else { panic!() };
-    let ObjectDefinitionFact::MssqlColumn(column) = &row.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlColumn(column),
+    )) = &row.fact
+    else {
+        panic!()
+    };
     let mut changed = column.clone();
     changed.name = "another_native_column".into();
     rows[0] = TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new(source_id::COLUMNS.into(), ObjectDefinitionFact::MssqlColumn(changed)).unwrap(),
+        ObjectDefinitionRecord::new(
+            source_id::COLUMNS.into(),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlColumn(changed),
+            )),
+        )
+        .unwrap(),
     );
     let columns = capture(source, rows, 72, "2020-01-01T10:02:00Z", EvidenceFamily::ObjectDefinitions).await;
     let columns = columns.verified_original().unwrap();
@@ -503,11 +517,11 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
             sources: vec![StateSourceCoverage::collected("pg_stat_user_tables".into(), 1)],
         }),
     };
-    let pg_row = TelemetryRecord::Operational(OperationalObservation {
-        source: "pg_stat_user_tables".into(),
-        key: pg_set.key().unwrap(),
-        fact: OperationalFact::CounterSet(Box::new(pg_set)),
-    });
+    let pg_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "pg_stat_user_tables",
+        pg_set.key().unwrap(),
+        culprit_core::ObservationBody::CounterSet(Box::new(pg_set)),
+    ));
     let pg_capture =
         capture(pg_source, vec![pg_row], 240, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
     let pg_gold = policy().synthesize_captures(&pg_capture, &[], "2020-01-01T12:02:00Z", &display()).unwrap();
@@ -569,11 +583,11 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
     };
     let mysql_tbl_cap = capture(
         mysql_snap(SnapshotDataset::Tables, "information_schema.tables", 1),
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: "information_schema.tables".into(),
-            key: mysql_table.catalog.key().unwrap(),
-            fact: OperationalFact::CatalogCounters(Box::new(mysql_table)),
-        })],
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "information_schema.tables",
+            mysql_table.catalog.key().unwrap(),
+            culprit_core::ObservationBody::CatalogCounters(Box::new(mysql_table)),
+        ))],
         241,
         "2020-01-01T10:00:00Z",
         EvidenceFamily::OperationalSamples,
@@ -650,11 +664,11 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
                 properties: std::collections::BTreeMap::from([("object_type".into(), "index-column".into())]),
             },
         };
-        TelemetryRecord::Operational(OperationalObservation {
-            source: "information_schema.statistics".into(),
-            key: rec.catalog.key().unwrap(),
-            fact: OperationalFact::CatalogCounters(Box::new(rec)),
-        })
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "information_schema.statistics",
+            rec.catalog.key().unwrap(),
+            culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
+        ))
     };
     let mysql_idx_cap = capture(
         mysql_snap(SnapshotDataset::Indexes, "information_schema.statistics", 3),
@@ -729,11 +743,11 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     };
     let tbl_cap = capture(
         pg_snap(SnapshotDataset::Tables, "pg_stat_user_tables", 1),
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: "pg_stat_user_tables".into(),
-            key: tbl_set.key().unwrap(),
-            fact: OperationalFact::CounterSet(Box::new(tbl_set)),
-        })],
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "pg_stat_user_tables",
+            tbl_set.key().unwrap(),
+            culprit_core::ObservationBody::CounterSet(Box::new(tbl_set)),
+        ))],
         310,
         "2020-01-01T10:00:00Z",
         EvidenceFamily::OperationalSamples,
@@ -821,11 +835,11 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
                 ]),
             },
         };
-        TelemetryRecord::Operational(OperationalObservation {
-            source: "pg_stat_user_indexes".into(),
-            key: rec.catalog.key().unwrap(),
-            fact: OperationalFact::CatalogCounters(Box::new(rec)),
-        })
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "pg_stat_user_indexes",
+            rec.catalog.key().unwrap(),
+            culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
+        ))
     };
 
     // Row 0: default opclass index on `email`
@@ -945,11 +959,11 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
                 properties: std::collections::BTreeMap::from([("object_type".into(), "table".into())]),
             },
         };
-        TelemetryRecord::Operational(OperationalObservation {
-            source: "information_schema.tables".into(),
-            key: rec.catalog.key().unwrap(),
-            fact: OperationalFact::CatalogCounters(Box::new(rec)),
-        })
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "information_schema.tables",
+            rec.catalog.key().unwrap(),
+            culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
+        ))
     };
     let tbl_cap = capture(
         my_snap(SnapshotDataset::Tables, "information_schema.tables", 2),
@@ -1065,11 +1079,11 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
                 properties: std::collections::BTreeMap::from([("object_type".into(), "index-column".into())]),
             },
         };
-        TelemetryRecord::Operational(OperationalObservation {
-            source: "information_schema.statistics".into(),
-            key: rec.catalog.key().unwrap(),
-            fact: OperationalFact::CatalogCounters(Box::new(rec)),
-        })
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "information_schema.statistics",
+            rec.catalog.key().unwrap(),
+            culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
+        ))
     };
     // Includes both an index backing `account_code` AND a functional index (`column_name` absent).
     let idx_cap = capture(
@@ -1175,11 +1189,11 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     };
     let tbl_cap = capture(
         yb_snap(SnapshotDataset::Tables, "pg_class", 1),
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: "pg_class".into(),
-            key: tbl_rec.catalog.key().unwrap(),
-            fact: OperationalFact::CatalogCounters(Box::new(tbl_rec)),
-        })],
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "pg_class",
+            tbl_rec.catalog.key().unwrap(),
+            culprit_core::ObservationBody::CatalogCounters(Box::new(tbl_rec)),
+        ))],
         330,
         "2020-01-01T10:00:00Z",
         EvidenceFamily::OperationalSamples,
@@ -1254,11 +1268,11 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
                 properties: std::collections::BTreeMap::from([("object_type".into(), "docdb-index".into())]),
             },
         };
-        TelemetryRecord::Operational(OperationalObservation {
-            source: "pg_index".into(),
-            key: rec.catalog.key().unwrap(),
-            fact: OperationalFact::CatalogCounters(Box::new(rec)),
-        })
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "pg_index",
+            rec.catalog.key().unwrap(),
+            culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
+        ))
     };
     let idx_cap = capture(
         yb_snap(SnapshotDataset::Indexes, "pg_index", 3),

@@ -171,8 +171,9 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
     let rows = (0..7)
         .map(|index| {
             let mut row = template.clone();
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-                &mut row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+            )) = &mut row.body
             else {
                 panic!()
             };
@@ -213,8 +214,9 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
         }
         let namespace = query_store_database_namespace(&source.target, &source.partition);
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-            &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &mut row.body
         else {
             panic!()
         };
@@ -297,8 +299,9 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
         let coverage = native.sources[0].clone();
         let last_started = rows.first().map(|row| {
             let TelemetryRecord::Operational(row) = row else { panic!() };
-            let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
-                &row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
+            )) = &row.body
             else {
                 panic!()
             };

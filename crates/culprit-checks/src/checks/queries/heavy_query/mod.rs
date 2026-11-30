@@ -223,9 +223,9 @@ fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
     };
     let idle = idle_time(snapshot, q);
     let hot =
-        q.plan.as_ref().and_then(|p| Some((p, culprit_core::insights::working_step(p)?))).filter(|_| idle.is_none());
+        q.plan.as_ref().and_then(|p| Some((p, culprit_plans::insights::working_step(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
-    let cheap_plan = q.plan.as_ref().is_some_and(|p| culprit_core::insights::runs_cheaply(p, q));
+    let cheap_plan = q.plan.as_ref().is_some_and(|p| culprit_plans::insights::runs_cheaply(p, q));
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
     let lookups = reads_for_nothing
         .filter(|_| hot.is_none() && idle.is_none())
@@ -773,7 +773,7 @@ enum Uncosted {
 }
 
 /// The costliest step that reads a whole table, in a plan that weighs its steps: what keeps a plan costed under the bar
-/// from running cheaply ([`culprit_core::insights::runs_cheaply`]), since a scan costs more as its table grows.
+/// from running cheaply ([`culprit_plans::insights::runs_cheaply`]), since a scan costs more as its table grows.
 fn whole_table_scan(plan: &Plan) -> Option<&PlanNode> {
     if !plan.weighed() {
         return None;

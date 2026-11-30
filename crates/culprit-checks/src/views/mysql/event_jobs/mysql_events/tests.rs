@@ -16,13 +16,13 @@ fn read() -> MysqlEventsSnapshot {
         created_without_offset: Some("2026-11-20T10:00:00".into()),
         altered_without_offset: None,
     };
-    let row = OperationalObservation {
-        source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(Box::new(
-            point,
-        ))),
-    };
+    let row = culprit_core::Observation::sample(
+        MYSQL_SCHEDULED_EVENTS_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlScheduledEvent(Box::new(point)),
+        )),
+    );
     MysqlEventsSnapshot {
         context: NativeReadContext {
             target: culprit_core::DatabaseIdentity::server(
@@ -61,8 +61,10 @@ fn read() -> MysqlEventsSnapshot {
 }
 
 fn report(snapshot: MysqlEventsSnapshot) -> JobsReport {
-    crate::views::jobs::explain(&JobsSnapshot::MysqlEvents { snapshot: Box::new(snapshot), read_complete: true })
-        .unwrap()
+    crate::views::jobs::explain(&culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::ScheduledEvents { snapshot: Box::new(snapshot), read_complete: true },
+    ))
+    .unwrap()
 }
 
 #[test]
@@ -89,9 +91,10 @@ fn partial_visibility_and_missing_original_body_never_become_empty_success() {
     assert!(partial.limitations.contains(&t!("view.mysql_events.limit.visibility")));
     assert_eq!(partial.sources[0].state, SourceState::Partial);
     read.observations.clear();
-    let missing =
-        crate::views::jobs::explain(&JobsSnapshot::MysqlEvents { snapshot: Box::new(read), read_complete: false })
-            .unwrap();
+    let missing = crate::views::jobs::explain(&culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::ScheduledEvents { snapshot: Box::new(read), read_complete: false },
+    ))
+    .unwrap();
     assert_eq!(missing.native_rows, 1);
     assert_eq!(missing.observed_rows, 0);
     assert!(!missing.read_complete);
@@ -138,8 +141,9 @@ fn current_configured_on_and_replica_disabled_or_unknown_state_never_claim_an_ex
         read.metadata.scheduler_setting = Some(MysqlEventSchedulerSetting::On);
         read.sources[0].complete_scope = false;
         read.sources[0].state = SourceState::Partial;
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
-            &mut read.observations[0].fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
+        )) = &mut read.observations[0].body
         else {
             unreachable!()
         };

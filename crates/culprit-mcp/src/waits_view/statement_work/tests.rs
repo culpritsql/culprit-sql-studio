@@ -48,11 +48,11 @@ fn data(count: usize) -> Box<Report> {
                 ],
                 distributions: vec![],
             };
-            OperationalObservation {
-                source: SOURCE.into(),
-                key: sample.key().unwrap(),
-                fact: OperationalFact::StatementCounters(Box::new(sample)),
-            }
+            culprit_core::Observation::sample(
+                SOURCE,
+                sample.key().unwrap(),
+                culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+            )
         })
         .collect::<Vec<_>>();
     let native = StatementCounterSnapshot {
@@ -72,7 +72,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
         .observations
         .iter()
         .map(|row| {
-            let OperationalFact::StatementCounters(point) = &row.fact else { panic!() };
+            let culprit_core::ObservationBody::StatementCounters(point) = &row.body else { panic!() };
             let outcomes = point.outcomes().unwrap();
             let outcome_metrics = [
                 ("view.statement_work.outcome.errors", &outcomes.errors),
@@ -82,7 +82,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
             .filter_map(|(key, value)| value.as_ref().map(|value| Metric::said_text(key, value)))
             .collect();
             StatementWorkEntry {
-                source: row.source.clone(),
+                source: row.source.to_string(),
                 observation_key: row.key.clone(),
                 identity: point.identity.clone(),
                 scope: point.scope,
@@ -161,7 +161,7 @@ fn opaque_point_references_remain_distinct_for_schema_and_capture_without_exposi
     assert_ne!(compact(&data)["statement_work"]["entries"][0]["reference"], *left);
     data.snapshot.id = "private-snapshot-id-canary".into();
     let mut native = *data.snapshot.take_statement_work().unwrap();
-    let OperationalFact::StatementCounters(point) = &mut native.observations[0].fact else { panic!() };
+    let culprit_core::ObservationBody::StatementCounters(point) = &mut native.observations[0].body else { panic!() };
     point.identity.qualifiers.insert("schema".into(), "another_schema".into());
     native.observations[0].key = point.key().unwrap();
     let CollectionTarget::Database(database) = &mut native.context.as_mut().unwrap().target else { panic!() };
@@ -201,7 +201,7 @@ fn empty_partial_denied_and_unsupported_points_keep_unknowns_and_original_source
     }
     let mut data = data(1);
     let mut native = *data.snapshot.take_statement_work().unwrap();
-    let OperationalFact::StatementCounters(point) = &mut native.observations[0].fact else { panic!() };
+    let culprit_core::ObservationBody::StatementCounters(point) = &mut native.observations[0].body else { panic!() };
     point.totals.retain(|counter| counter.key != RuntimeMetricKey::Warnings);
     install(&mut data, native);
     assert_eq!(compact(&data)["statement_work"]["entries"][0]["outcomes"]["warnings"], Value::Null);
@@ -245,7 +245,7 @@ fn local_member_epoch_and_uninterpreted_native_qualifiers_never_leak_into_compac
     };
     data.snapshot.server.engine = Engine::Yugabyte;
     data.snapshot.bind_identity(context.target.database().unwrap().clone());
-    let OperationalFact::StatementCounters(point) = &mut native.observations[0].fact else { panic!() };
+    let culprit_core::ObservationBody::StatementCounters(point) = &mut native.observations[0].body else { panic!() };
     point.member = Some(member);
     point.scope = MeasurementScope::Node;
     point.identity = NativeQueryIdentity {

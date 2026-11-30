@@ -16,8 +16,8 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
         assert_operational_capture(&capture, &source, &rows);
         let analysis = culprit_engine::collected_resources::configured_log_rates(&capture).unwrap();
         let point = rows.iter().find_map(|row| match row {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ConfiguredLogRateLimits(point),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ConfiguredLogRateLimits(point),
                 ..
             }) => Some(point.as_ref().clone()),
             _ => None,
@@ -60,8 +60,8 @@ async fn missing_configuration_body_retains_original_source_counts_and_never_bec
 #[test]
 fn report_display_omits_absent_configuration_and_preserves_the_present_exact_report() {
     let (source, mut rows) = configured_log_rate_evidence_cases().remove(0);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::ConfiguredLogRateLimits(point),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ConfiguredLogRateLimits(point),
         ..
     }) = rows.remove(0)
     else {

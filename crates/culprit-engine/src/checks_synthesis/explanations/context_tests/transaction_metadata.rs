@@ -389,9 +389,11 @@ async fn a_reused_retainer_pid_keeps_its_own_backend_generation_and_never_borrow
         })
         .unwrap();
     let Some(DerivedQueryIdentity::Activity { actor, .. }) = &retainer.identity else { panic!() };
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact:
-            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+            )),
         ..
     }) = &result.records()[0].row().record
     else {
@@ -572,9 +574,9 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
             test_support::TransactionMetadataXminCase::Session,
         );
         let TelemetryRecord::Operational(op_row) = &mut res_rows[0] else { panic!() };
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
-            point,
-        )) = &mut op_row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+        )) = &mut op_row.body
         else {
             panic!()
         };

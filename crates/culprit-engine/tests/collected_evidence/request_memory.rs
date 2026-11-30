@@ -12,8 +12,8 @@ use culprit_evidence::analytical::test_support::reservation_demand_evidence_case
 fn observations(rows: &[TelemetryRecord]) -> Vec<&ExecutionGrantObservation> {
     rows.iter()
         .map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(grant),
                 ..
             }) = row
             else {
@@ -162,8 +162,8 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
         .records
         .iter()
         .find_map(|row| match &row.row.record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(grant),
                 ..
             }) if grant.identity == original_waiter.identity => Some(grant.as_ref()),
             _ => None,
@@ -209,8 +209,8 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
             .records
             .iter()
             .map(|row| match &row.row.record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(grant),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
                     ..
                 }) => grant.as_ref(),
                 _ => panic!(),
@@ -266,8 +266,8 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
             let recovery_only = matches!(&statement, DefinitionPayload::Available { text, .. } if text.len() > 1024);
             let (source, mut rows) = request_memory_evidence(statement.clone(), true);
             assert!(NativeReadContext::from_snapshot(&source).unwrap().has_qualified_local_owner());
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(grant),
                 ..
             }) = &mut rows[0]
             else {
@@ -297,8 +297,8 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
                     "view.request_memory.request.unqualified"
                 };
                 assert!(entry.explanation.contains(&culprit_core::i18n::t(message, &[])));
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(retained),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ExecutionGrant(retained),
                     ..
                 }) = &capture.records()[0].row().record
                 else {
@@ -324,8 +324,9 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
         } else {
             request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }, true)
         };
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::ExecutionGrant(grant), ..
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            ..
         }) = &mut rows[0]
         else {
             panic!()
@@ -366,7 +367,7 @@ async fn native_local_request_times_remain_independent_from_authenticated_utc_ob
     let (source, mut rows) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }, true);
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let OperationalFact::ExecutionGrant(grant) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { panic!() };
     grant.requested_without_offset = "2099-01-01T10:00:00.003".into();
     grant.granted_without_offset = Some("2099-01-01T10:00:00.006".into());
     grant.identity.qualifiers.insert("requested_without_offset".into(), grant.requested_without_offset.clone());

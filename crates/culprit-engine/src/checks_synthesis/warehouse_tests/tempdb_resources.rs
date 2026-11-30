@@ -90,7 +90,12 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
     if case != TaskFollowupCase::UnavailableSource {
         result_records.truncate(1);
         let TelemetryRecord::Operational(row) = &mut result_records[0] else { panic!() };
-        let OperationalFact::TaskSpace(task) = &mut row.fact else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::TaskSpace(task),
+        )) = &mut row.body
+        else {
+            panic!()
+        };
         match case {
             TaskFollowupCase::InternalSortHashSpool => {
                 task.user_allocated_pages = Some("0".into());
@@ -225,11 +230,11 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         }),
     };
     let diag_rows = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        )),
         TelemetryRecord::DiagnosticCheckpoint(checkpoint),
     ];
     drop(basis_orig);
@@ -334,10 +339,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             .position(|r| {
                 matches!(
                     &r.row().record,
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::ExecutionGrant(g),
-                        ..
-                    }) if g.state == ExecutionGrantState::Waiting
+                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(g), .. }) if g.state == ExecutionGrantState::Waiting
                 )
             })
             .unwrap();
@@ -366,10 +368,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             rows.iter().any(|r| {
                 matches!(
                     r,
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::ExecutionGrant(g),
-                        ..
-                    }) if g.workload_group_tempdb.is_some()
+                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(g), .. }) if g.workload_group_tempdb.is_some()
                 )
             })
         })
@@ -390,10 +389,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         .position(|r| {
             matches!(
                 &r.row().record,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(g),
-                    ..
-                }) if g.state == ExecutionGrantState::Waiting
+                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(g), .. }) if g.state == ExecutionGrantState::Waiting
             )
         })
         .unwrap();
@@ -420,10 +416,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         .position(|r| {
             matches!(
                 &r.row().record,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(g),
-                    ..
-                }) if g.state == ExecutionGrantState::Waiting
+                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(g), .. }) if g.state == ExecutionGrantState::Waiting
             )
         })
         .unwrap();
@@ -511,8 +504,13 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     for entry in &page_view.report.entries {
         assert!(!entry.investigation.contains("OPTIMIZE_FOR_SEQUENTIAL_KEY"));
     }
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(pw), .. }) =
-        &shared_orig.records()[0].row().record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(pw),
+            )),
+        ..
+    }) = &shared_orig.records()[0].row().record
     else {
         panic!()
     };
@@ -540,8 +538,8 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     };
     let mut bad_est = culprit_plans::mssql::parse_statement(&spill_xml(1), None).unwrap();
     let mut legit_vol = culprit_plans::mssql::parse_statement(&spill_xml(50_000), None).unwrap();
-    culprit_core::insights::annotate(&mut bad_est);
-    culprit_core::insights::annotate(&mut legit_vol);
+    culprit_plans::insights::annotate(&mut bad_est);
+    culprit_plans::insights::annotate(&mut legit_vol);
     let bad_rules: std::collections::BTreeSet<_> =
         bad_est.insights.as_ref().unwrap().items.iter().map(|i| i.rule.as_str()).collect();
     let legit_rules: std::collections::BTreeSet<_> =

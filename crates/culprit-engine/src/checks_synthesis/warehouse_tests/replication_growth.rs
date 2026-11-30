@@ -8,8 +8,10 @@ fn galera_sample(
     let (mut source, mut rows) = test_support::galera_evidence(case);
     let from = format!("2020-01-01T00:{minute:02}:00Z");
     let until = format!("2020-01-01T00:{minute:02}:01Z");
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+    } = &mut source.observation
     else {
         unreachable!()
     };
@@ -17,7 +19,9 @@ fn galera_sample(
     snapshot.observed_from.clone_from(&from);
     snapshot.observed_until.clone_from(&until);
     let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { unreachable!() };
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MariadbGalera(point),
+    )) = &mut row.body
     else {
         unreachable!()
     };
@@ -129,8 +133,10 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     assert_eq!(tied.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
 
     let mut overlapping = baseline.clone();
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, .. }) =
-        &mut overlapping.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { .. }),
+    } = &mut overlapping.observation
     else {
         unreachable!()
     };
@@ -138,8 +144,10 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     assert!(history(&[&overlapping, &increase]).preceding.is_empty());
 
     let mut crossing = anchor.clone();
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
-        &mut crossing.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+    } = &mut crossing.observation
     else {
         unreachable!()
     };

@@ -5,7 +5,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use culprit_core::insights::{coverage_note, insights};
+use culprit_plans::insights::{coverage_note, insights};
 use culprit_plans::parse_plan;
 
 /// Every plan in `dir` (a directory of this crate), in name order, as its insights read.

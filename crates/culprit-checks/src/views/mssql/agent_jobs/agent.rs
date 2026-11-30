@@ -12,7 +12,7 @@ pub(crate) fn explain(
     }
     let mut rows = read.observations.iter().collect::<Vec<_>>();
     rows.sort_by(|left, right| {
-        (priority(&left.fact), &left.source, &left.key).cmp(&(priority(&right.fact), &right.source, &right.key))
+        (priority(&left.body), &left.source, &left.key).cmp(&(priority(&right.body), &right.source, &right.key))
     });
     let limit = max_entries.min(MAX_JOB_EXECUTION_ENTRIES);
     let entries = rows.iter().take(limit).map(|row| entry(row)).collect::<Result<Vec<_>>>()?;
@@ -72,44 +72,59 @@ pub(crate) fn explain(
         executions,
     })
 }
-fn priority(fact: &OperationalFact) -> u8 {
+fn priority(fact: &culprit_core::ObservationBody) -> u8 {
     match fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point))
-            if crate::views::jobs::executions::agent_status(point.run_status)
-                == culprit_core::JobExecutionStatus::Failed =>
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+        )) if crate::views::jobs::executions::agent_status(point.run_status)
+            == culprit_core::JobExecutionStatus::Failed =>
         {
             0
         }
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(_)) => 1,
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(_)) => 2,
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(_)) => 3,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentHistory(_),
+        )) => 1,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentJob(_),
+        )) => 2,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentStep(_),
+        )) => 3,
         _ => 4,
     }
 }
-fn entry(row: &OperationalObservation) -> Result<JobEntry> {
-    let (job_id, kind, title, explanation, metrics) = match &row.fact {
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => (
+fn entry(row: &culprit_core::Observation) -> Result<JobEntry> {
+    let (job_id, kind, title, explanation, metrics) = match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentJob(point),
+        )) => (
             Some(point.job_id.clone()),
             JobEntryKind::State,
             t!("view.mssql_agent_jobs.job.title"),
             job_explanation(point),
             job_metrics(point),
         ),
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(point)) => (
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentStep(point),
+        )) => (
             Some(point.job_id.clone()),
             JobEntryKind::State,
             t!("view.mssql_agent_jobs.step.title"),
             t!("view.mssql_agent_jobs.step.explanation"),
             step_metrics(point),
         ),
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) => (
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
+        )) => (
             Some(point.job_id.clone()),
             if point.step_id == "0" { JobEntryKind::RetainedRun } else { JobEntryKind::RetainedStep },
             t!("view.mssql_agent_jobs.history.title"),
             history_explanation(point.run_status),
             history_metrics(point),
         ),
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => (
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlAgentContext(point),
+        )) => (
             None,
             JobEntryKind::AgentContext,
             t!("view.mssql_agent_jobs.context.title"),
@@ -119,7 +134,7 @@ fn entry(row: &OperationalObservation) -> Result<JobEntry> {
         _ => return Err(invalid()),
     };
     Ok(JobEntry {
-        source: row.source.clone(),
+        source: row.source.to_string(),
         observation_key: row.key.clone(),
         job_id,
         kind,

@@ -18,7 +18,7 @@ use crate::support::*;
 
 use crate::indexes::MAX_INCLUDE;
 
-/// An index the engine builds for itself (`culprit_core::insights::engine_built_indexes`), with the statements whose
+/// An index the engine builds for itself (`culprit_plans::insights::engine_built_indexes`), with the statements whose
 /// plans build it.
 struct EngineBuiltGroup<'a> {
     schema: String,
@@ -34,7 +34,7 @@ fn engine_built(s: &Snapshot) -> Vec<EngineBuiltGroup<'_>> {
     let mut out: Vec<EngineBuiltGroup> = Vec::new();
     for q in app_queries(s) {
         let Some(plan) = &q.plan else { continue };
-        for built in culprit_core::insights::engine_built_indexes(plan) {
+        for built in culprit_plans::insights::engine_built_indexes(plan) {
             let table = if let Some((schema, leaf)) = built.table.rsplit_once('.') {
                 let schema = culprit_core::sql::unquote_identifier(schema);
                 let leaf = culprit_core::sql::unquote_identifier(leaf);

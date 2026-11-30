@@ -6,11 +6,15 @@ use culprit_evidence::analytical::test_support::table_memory_evidence;
 async fn actual_local_mcp_table_memory_route_preserves_canonical_values_and_qualification_without_source_work() {
     for case in TableMemoryCase::ALL {
         let (source, records) = table_memory_evidence(case);
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-            target,
-            metadata,
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                    target,
+                    metadata,
+                    ..
+                }),
             ..
-        }) = &source.observation
+        } = &source.observation
         else {
             panic!()
         };

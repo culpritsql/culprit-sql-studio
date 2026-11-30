@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{DatabaseIdentity, Engine};
-fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
+fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
     let native = NativeIdentity::new("logical-guid")
         .qualified("kind", "azure-sql-logical-database")
         .qualified("physical_database_guid", "physical-guid");
@@ -36,19 +36,19 @@ fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
             in_retention: false,
         })),
     };
-    let row = OperationalObservation {
-        source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(
-            point,
-        ))),
-    };
+    let row = culprit_core::Observation::sample(
+        MSSQL_BACKUP_HISTORY_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlBackupHistory(Box::new(point)),
+        )),
+    );
     let source = CollectionDescription {
         target: context.target,
         partition: context.partition,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: context.observed_from,
@@ -56,15 +56,17 @@ fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(MSSQL_BACKUP_HISTORY_SOURCE.into(), 1, false)],
             },
-            scope: Box::new(scope),
-            database_writable: true,
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                scope: Box::new(scope),
+                database_writable: true,
+            }),
+        },
     };
     (source, vec![row])
 }
 fn report(
     source: &CollectionDescription,
-    rows: &[OperationalObservation],
+    rows: &[culprit_core::Observation],
     read_complete: bool,
 ) -> Result<BackupHistoryReport> {
     explain(BackupHistoryEvidence { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete })
@@ -73,8 +75,9 @@ fn report(
 fn retained_native_record_preserves_exact_fields_and_informational_advice_without_restore_or_io_cause_claim() {
     let (source, rows) = original();
     let report = report(&source, &rows, true).unwrap();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(point)) =
-        &rows[0].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+    )) = &rows[0].body
     else {
         unreachable!()
     };
@@ -100,11 +103,11 @@ fn retained_native_record_preserves_exact_fields_and_informational_advice_withou
 fn empty_partial_denied_and_hyperscale_keep_distinct_native_qualifications() {
     for state in ["empty", "warehouse-gap", "denied", "hyperscale", "unknown-tier"] {
         let (mut source, _) = original();
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+        let SourceObservation::EngineSnapshot {
             snapshot,
-            scope,
-            ..
-        }) = &mut source.observation
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+        } = &mut source.observation
         else {
             unreachable!()
         };
@@ -163,11 +166,14 @@ fn foreign_header_duplicate_native_keys_or_missing_complete_body_cannot_lend_adv
     assert!(report(&source, &repeated, false).is_err());
     for change in ["scope", "bounds", "source", "dataset", "role"] {
         let mut foreign = source.clone();
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+        let SourceObservation::EngineSnapshot {
             snapshot,
-            scope,
-            database_writable,
-        }) = &mut foreign.observation
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                    scope,
+                    database_writable,
+                }),
+        } = &mut foreign.observation
         else {
             unreachable!()
         };

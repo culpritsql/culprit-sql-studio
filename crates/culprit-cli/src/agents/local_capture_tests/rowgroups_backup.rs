@@ -45,13 +45,21 @@ async fn canonical_rowgroups_and_backup_history_reach_real_mcp_with_original_val
         let entries = report["entries"].as_array().unwrap();
         assert_eq!(entries.len(), rows.len().min(5));
         match &source.observation {
-            SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
-                target,
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                        target,
+                        ..
+                    }),
                 ..
-            }) => assert_rowgroups(&fixture, target, &rows, report),
-            SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
-                scope, ..
-            }) => assert_backups(scope, &native, &rows, report),
+            } => assert_rowgroups(&fixture, target, &rows, report),
+            SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                        scope, ..
+                    }),
+                ..
+            } => assert_backups(scope, &native, &rows, report),
             _ => unreachable!(),
         }
         assert_references(&fixture, &source, &rows, &manifest_before, entries);
@@ -116,8 +124,11 @@ fn assert_rowgroups(
         json!({"database_id":target.table.database_id,"object_id":target.table.object_id,"index_id":target.index_id,"partition_number":target.partition_number})
     );
     for (entry, row) in entries.iter().zip(rows) {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+                )),
             ..
         }) = row
         else {
@@ -157,8 +168,11 @@ fn assert_backups(
         json!({"state":native.sources[0].state,"records":native.records,"complete_scope":false,"error_code":native.sources[0].error_code,"stopped":native.sources[0].stopped})
     );
     for (entry, row) in entries.iter().zip(rows) {
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(point)),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+                )),
             ..
         }) = row
         else {
@@ -275,15 +289,15 @@ async fn five_entry_presentation_limits_do_not_rewrite_native_counts_selection_o
         let rows = (0..7)
             .map(|index| {
                 let TelemetryRecord::Operational(mut row) = rows[0].clone() else { unreachable!() };
-                match &mut row.fact {
-                    OperationalFact::Mssql(
-                        culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point),
-                    ) => {
+                match &mut row.body {
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+                    )) => {
                         point.row_group_id = index;
                         row.key = point.key().unwrap();
                     }
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(
-                        point,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
                     )) => {
                         point.position = index + 1;
                         let MssqlBackupRecord::Msdb(backup) = &mut point.record else { unreachable!() };
@@ -297,14 +311,17 @@ async fn five_entry_presentation_limits_do_not_rewrite_native_counts_selection_o
             })
             .collect::<Vec<_>>();
         let header = match &mut source.observation {
-            SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+            SourceObservation::EngineSnapshot {
                 snapshot,
-                ..
-            })
-            | SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                        ..
+                    }),
+            }
+            | SourceObservation::EngineSnapshot {
                 snapshot,
-                ..
-            }) => snapshot,
+                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { .. }),
+            } => snapshot,
             _ => unreachable!(),
         };
         header.records = 7;

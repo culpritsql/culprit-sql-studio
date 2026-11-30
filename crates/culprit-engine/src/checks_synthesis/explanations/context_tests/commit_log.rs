@@ -88,8 +88,10 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
         let log = read
             .observations
             .iter()
-            .find_map(|row| match &row.fact {
-                OperationalFact::Space(space) if row.source == source_id::LOG_CAPACITY => Some(space),
+            .find_map(|row| match &row.body {
+                culprit_core::ObservationBody::OperationalSpace(space) if row.source == source_id::LOG_CAPACITY => {
+                    Some(space)
+                }
                 _ => None,
             })
             .unwrap();
@@ -397,7 +399,7 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let (mut io_src, mut io_rows) = test_support::file_io_evidence_cases().remove(0);
         io_src.target = primary_target.clone();
         io_src.partition = primary_partition.clone();
-        io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.fact, OperationalFact::FileIo(f) if f.kind == culprit_core::FileKind::Log)));
+        io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::FileIo(f) if f.kind == culprit_core::FileKind::Log)));
         if let SourceObservation::Snapshot(hdr) = &mut io_src.observation {
             hdr.records = io_rows.len() as u32;
             hdr.sources[0] = StateSourceCoverage::collected(hdr.sources[0].source.clone(), io_rows.len() as u32);
@@ -406,10 +408,10 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let (mut rate_src, mut rate_rows) = test_support::configured_log_rate_evidence_cases().remove(0);
         rate_src.target = primary_target.clone();
         rate_src.partition = primary_partition.clone();
-        rate_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.fact, OperationalFact::ConfiguredLogRateLimits(_))));
+        rate_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::ConfiguredLogRateLimits(_))));
         for rec in &mut rate_rows {
             if let TelemetryRecord::Operational(op) = rec
-                && let OperationalFact::ConfiguredLogRateLimits(point) = &mut op.fact
+                && let culprit_core::ObservationBody::ConfiguredLogRateLimits(point) = &mut op.body
             {
                 point.database_incarnation = primary_incarnation.clone();
                 op.key = point.key().unwrap();
@@ -426,9 +428,9 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         hs_src.partition = primary_partition;
         for rec in &mut hs_rows {
             if let TelemetryRecord::Operational(op) = rec
-                && let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(
-                    point,
-                )) = &mut op.fact
+                && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+                )) = &mut op.body
             {
                 point.database_incarnation = primary_incarnation.clone();
                 op.key = point.key().unwrap();

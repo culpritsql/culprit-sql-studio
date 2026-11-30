@@ -2,7 +2,7 @@
 use super::temporary_work;
 use culprit_core::{
     Error, Metric, Result, SourceState, StatementWorkEntry, StatementWorkReport, format, key, t,
-    telemetry::{OperationalFact, StatementCounterSnapshot},
+    telemetry::StatementCounterSnapshot,
 };
 
 pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Result<StatementWorkReport> {
@@ -11,7 +11,7 @@ pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Resu
     }
     let mut entries = Vec::with_capacity(snapshot.observations.len());
     for observation in &snapshot.observations {
-        let OperationalFact::StatementCounters(sample) = &observation.fact else { return Err(invalid()) };
+        let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else { return Err(invalid()) };
         let work =
             culprit_core::telemetry::statement_temporary_work(sample, &observation.source).map_err(|_| invalid())?;
         let work = work
@@ -24,7 +24,7 @@ pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Resu
             .as_ref()
             .and_then(|context| context.target.engine().spec().statement_retries(&observation.source, sample));
         entries.push(StatementWorkEntry {
-            source: observation.source.clone(),
+            source: observation.source.to_string(),
             observation_key: observation.key.clone(),
             identity: sample.identity.clone(),
             scope: sample.scope,

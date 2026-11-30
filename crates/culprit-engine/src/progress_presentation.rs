@@ -222,8 +222,8 @@ mod tests {
             culprit_evidence::analytical::test_support::current_request_work_evidence_cases().remove(0);
         let SourceObservation::CurrentRequestWork { profile, snapshot, result } = &source.observation else { panic!() };
         let [
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::CurrentRequestWork(point),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::CurrentRequestWork(point),
                 ..
             }),
         ] = records.as_slice()

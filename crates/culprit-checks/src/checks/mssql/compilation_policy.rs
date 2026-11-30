@@ -71,7 +71,7 @@ fn compilation_policy_finding(snapshot: &Snapshot, case: RecordedRecompilation<'
         case.source,
         true,
         rows.iter().any(|row| {
-            matches!(&row.fact, culprit_core::telemetry::OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) if !native.statement.is_available())
+            matches!(&row.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlQueryCompilation(native))) if !native.statement.is_available())
         }),
     );
     let entry = compilation::render(case.compilation);

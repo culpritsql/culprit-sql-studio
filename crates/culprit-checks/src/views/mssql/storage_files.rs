@@ -1,11 +1,11 @@
 use crate::views::storage::{boolean, field, number};
-use culprit_core::{
-    FileScope, StorageEntry, format, t,
-    telemetry::{MssqlOperationalFact, OperationalFact, OperationalObservation, StorageFileSizeBasis},
-};
+use culprit_core::{FileScope, StorageEntry, format, t, telemetry::StorageFileSizeBasis};
 
-pub(crate) fn database_file_entry(row: &OperationalObservation) -> Option<StorageEntry> {
-    let OperationalFact::Mssql(MssqlOperationalFact::MssqlDatabaseFile(file)) = &row.fact else {
+pub(crate) fn database_file_entry(row: &culprit_core::Observation) -> Option<StorageEntry> {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+    )) = &row.body
+    else {
         return None;
     };
     let fields = vec![
@@ -31,7 +31,7 @@ pub(crate) fn database_file_entry(row: &OperationalObservation) -> Option<Storag
         boolean("database_is_snapshot", t!("view.storage.field.database_is_snapshot"), file.database_is_snapshot),
     ];
     Some(StorageEntry {
-        source: row.source.clone(),
+        source: row.source.to_string(),
         observation_key: row.key.clone(),
         scope: FileScope::Database,
         title: file.logical_name.clone(),

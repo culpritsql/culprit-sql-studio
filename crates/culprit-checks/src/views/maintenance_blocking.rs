@@ -65,11 +65,11 @@ fn validate_progress(progress: &MaintenanceProgressEvidence<'_>) -> Result<()> {
             }
             reference.validate_canonical_record(
                 progress.source,
-                &TelemetryRecord::Operational(OperationalObservation {
-                    source: progress.snapshot.source.clone(),
-                    key: point.key()?,
-                    fact: OperationalFact::MaintenanceProgress(Box::new(point.clone())),
-                }),
+                &TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    progress.snapshot.source.clone(),
+                    point.key()?,
+                    culprit_core::ObservationBody::MaintenanceProgress(Box::new(point.clone())),
+                )),
             )?;
             Ok(())
         }

@@ -6,11 +6,14 @@ use culprit_evidence::analytical::test_support::full_text_population_evidence;
 async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_canonical_metrics_and_gaps() {
     for case in FullTextPopulationCase::ALL {
         let (source, records) = full_text_population_evidence(case);
-        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
-            target,
+        let SourceObservation::EngineSnapshot {
             snapshot,
-            ..
-        }) = &source.observation
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                    target,
+                    ..
+                }),
+        } = &source.observation
         else {
             panic!()
         };

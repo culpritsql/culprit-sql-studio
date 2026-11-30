@@ -12,7 +12,7 @@ fn agent_brief_preserves_exact_native_tokens_scope_limits_and_safe_verification_
             row
         })
         .collect();
-    let read = JobsSnapshot::from_source(&source, rows, true).unwrap();
+    let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
     let report = culprit_checks::jobs::explain(&read).unwrap();
     let text = jobs(&report);
     assert!(text.contains("250101"));
@@ -39,14 +39,15 @@ fn scheduled_event_brief_uses_canonical_status_and_escapes_native_controls_witho
             row
         })
         .collect::<Vec<_>>();
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
-        &mut rows[0].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
+    )) = &mut rows[0].body
     else {
         unreachable!()
     };
     event.name = "夜\\r\n\u{1b}[31m private-native-event".into();
     rows[0].key = event.key().unwrap();
-    let read = JobsSnapshot::from_source(&source, rows, true).unwrap();
+    let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
     let report = culprit_checks::jobs::explain(&read).unwrap();
     let text = jobs(&report);
     assert!(text.contains("夜"));
@@ -75,7 +76,7 @@ fn job_execution_briefs_keep_scope_and_placement_when_retained_local_rows_cannot
                 row
             })
             .collect();
-        let read = JobsSnapshot::from_source(&source, rows, true).unwrap();
+        let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
         let report = culprit_checks::jobs::explain(&read).unwrap();
         let text = jobs(&report);
         assert!(text.contains(&culprit_core::t!("view.jobs.execution.limit.cause")));

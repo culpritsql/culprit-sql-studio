@@ -82,12 +82,12 @@ fn attaching_historical_components_requires_known_native_database_incarnation_no
             "engine" => snapshot.identity.as_mut().unwrap().engine = culprit_core::Engine::Postgres,
             "identity-label" => snapshot.identity.as_mut().unwrap().database = "wrong".into(),
             "body" => {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(
-                    point,
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
                 )) = &mut culprit_core::facts::mssql::hyperscale_log_components_mut(&mut snapshot)
                     .unwrap()
                     .observations[0]
-                    .fact
+                    .body
                 else {
                     panic!()
                 };

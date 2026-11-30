@@ -33,10 +33,10 @@ pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexedViewsReport>
     let indexes = evidence
         .observations
         .iter()
-        .filter_map(|row| match &row.fact {
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index))
-                if index.parent_kind == MssqlIndexParentKind::IndexedView =>
-            {
+        .filter_map(|row| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlIndex(index),
+            )) if index.parent_kind == MssqlIndexParentKind::IndexedView => {
                 Some((index.as_ref(), Some(row.key.as_str())))
             }
             _ => None,

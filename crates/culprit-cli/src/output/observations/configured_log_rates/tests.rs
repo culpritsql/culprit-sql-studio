@@ -5,8 +5,8 @@ use culprit_evidence::analytical::test_support::configured_log_rate_evidence_cas
 fn report(case: usize) -> ConfiguredLogRateReport {
     let (source, rows) = configured_log_rate_evidence_cases().remove(case);
     let point = rows.into_iter().find_map(|row| match row {
-        TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::ConfiguredLogRateLimits(point),
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::ConfiguredLogRateLimits(point),
             ..
         }) => Some(*point),
         _ => None,

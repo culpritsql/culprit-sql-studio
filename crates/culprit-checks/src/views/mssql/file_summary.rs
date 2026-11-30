@@ -88,10 +88,10 @@ fn census<'a>(read: &'a StorageRead, source: &StateSourceCoverage) -> Option<Cen
     }
     let files = rows
         .iter()
-        .filter_map(|row| match &row.fact {
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => {
-                Some(file.as_ref())
-            }
+        .filter_map(|row| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+            )) => Some(file.as_ref()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -105,9 +105,11 @@ fn census<'a>(read: &'a StorageRead, source: &StateSourceCoverage) -> Option<Cen
         }
     }
     for row in rows {
-        match &row.fact {
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(_)) => (),
-            OperationalFact::Space(space)
+        match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlDatabaseFile(_),
+            )) => (),
+            culprit_core::ObservationBody::OperationalSpace(space)
                 if space.population == StoragePopulation::WritableOnlineDataFilegroups
                     && canonical_time(&space.observed_at).ok().as_deref() == Some(observed_at.as_str()) => {}
             _ => return None,

@@ -6,8 +6,10 @@ use culprit_evidence::analytical::test_support::investigation_fixture;
 fn native_verifier(calls: Arc<AtomicUsize>) -> RecipeCostVerifier {
     Arc::new(move |receipt, source, record| {
         calls.fetch_add(1, Ordering::SeqCst);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(point), .. }) =
-            &record.record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(point),
+            ..
+        }) = &record.record
         else {
             return Ok(false);
         };
@@ -115,8 +117,8 @@ fn changed_artifact_source_target_native_payload_capture_or_export_format_is_rej
                 .into();
             }
             "payload" => {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::CounterSet(point),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::CounterSet(point),
                     ..
                 }) = &mut record.record
                 else {
@@ -204,8 +206,10 @@ fn a_registered_pure_verifier_can_reject_or_fail_without_native_construction() {
 #[test]
 fn valid_client_accounting_and_a_matching_reference_cannot_replace_native_cost_measurements() {
     let mut fixture = investigation_fixture();
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::CounterSet(point), .. }) =
-        &mut fixture.record.record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::CounterSet(point),
+        ..
+    }) = &mut fixture.record.record
     else {
         panic!()
     };

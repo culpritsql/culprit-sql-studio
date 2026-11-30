@@ -128,7 +128,12 @@ async fn a_short_multibyte_warehouse_preview_is_never_mistaken_for_complete_stat
     assert_eq!(runtime.recovery_object_reads(), runtime_opens);
     let (source, records) = case.definitions.unwrap();
     let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!() };
-    let ObjectDefinitionFact::MssqlCachedDefinition(native) = &record.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+    )) = &record.fact
+    else {
+        panic!()
+    };
     let DefinitionPayload::Available { text, .. } = &native.statement.payload else { panic!() };
     assert!(text.chars().count() < 512 && text.len() > 1024);
     let definition = Fixture::with_sequence(source, records, 800_001).await;
@@ -161,9 +166,12 @@ async fn completed_original_capture_produces_distinct_cache_incarnations_without
     let case = completed_spill_evidence_cases().into_iter().find(|case| case.name == "recorded_spills").unwrap();
     let (mut source, mut rows) = case.runtime;
     let mut second = rows[0].clone();
-    let TelemetryRecord::Operational(OperationalObservation {
+    let TelemetryRecord::Operational(culprit_core::Observation {
         key,
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+            )),
         ..
     }) = &mut second
     else {

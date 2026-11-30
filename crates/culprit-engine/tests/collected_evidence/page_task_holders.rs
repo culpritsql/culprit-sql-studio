@@ -136,7 +136,14 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
         let mut record = records[0].clone();
         match field {
             "role" => {
-                let SourceObservation::PageTaskHolders { database_writable, .. } = &mut changed_source.observation
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                } = &mut changed_source.observation
                 else {
                     panic!()
                 };
@@ -163,15 +170,26 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 .into()
             }
             "page-receipt" | "activity-receipt" => {
-                let SourceObservation::PageTaskHolders { focus, .. } = &mut changed_source.observation else {
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                            focus,
+                            ..
+                        }),
+                    ..
+                } = &mut changed_source.observation
+                else {
                     panic!()
                 };
                 let reference = if field == "page-receipt" { &mut focus.page } else { &mut focus.participant.parent };
                 reference.manifest_sha256 = digest(b"another original sealed capture");
             }
             _ => {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::PageTaskHolders(row),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::PageTaskHolders(row),
+                        )),
                     ..
                 }) = &mut record
                 else {
@@ -196,9 +214,21 @@ fn native<'a>(
     source: &'a CollectionDescription,
     records: &'a [TelemetryRecord],
 ) -> (&'a PageTaskHolderFocus, &'a PageTaskHolderObservation) {
-    let SourceObservation::PageTaskHolders { focus, .. } = &source.observation else { panic!() };
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageTaskHolders(point), .. }) =
-        &records[0]
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+        ..
+    } = &source.observation
+    else {
+        panic!()
+    };
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageTaskHolders(point),
+            )),
+        ..
+    }) = &records[0]
     else {
         panic!()
     };

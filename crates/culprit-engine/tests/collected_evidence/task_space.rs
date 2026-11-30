@@ -8,8 +8,13 @@ use culprit_evidence::analytical::test_support::task_space_evidence_cases;
 fn observations(rows: &[TelemetryRecord]) -> Vec<&TaskSpaceObservation> {
     rows.iter()
         .map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(row), .. }) =
-                row
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::TaskSpace(row),
+                    )),
+                ..
+            }) = row
             else {
                 panic!("native task fixture")
             };
@@ -73,12 +78,15 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         scan.sources.retain(|source| source.source != coverage.source);
         scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
         let bounds = source.observation.snapshot().unwrap();
-        scan.set_task_space(Some(TaskSpaceSnapshot {
-            source: coverage.source.clone(),
-            observed_from: bounds.observed_from.clone(),
-            observed_until: bounds.observed_until.clone(),
-            observations: observations(&rows).into_iter().cloned().collect(),
-        }));
+        culprit_core::facts::mssql::set_task_space(
+            &mut scan,
+            Some(TaskSpaceSnapshot {
+                source: coverage.source.clone(),
+                observed_from: bounds.observed_from.clone(),
+                observed_until: bounds.observed_until.clone(),
+                observations: observations(&rows).into_iter().cloned().collect(),
+            }),
+        );
         assert_eq!(culprit_checks::analyze(scan).operational.task_space.unwrap(), expected);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -113,9 +121,13 @@ async fn task_counter_exactness_and_unqualified_context_survive_readback_without
         .records
         .iter()
         .filter_map(|row| match &row.row.record {
-            TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(row), .. }) => {
-                Some(row)
-            }
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::TaskSpace(row),
+                    )),
+                ..
+            }) => Some(row),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -176,8 +188,13 @@ async fn retrieving_every_stored_task_row_cannot_upgrade_partial_native_scope_ev
 async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check_clocks() {
     for shape in ["dataset", "shared-target", "family", "database", "counter-clock", "check-clock"] {
         let (mut source, mut rows) = task_space_evidence_cases().remove(0);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(row), .. }) =
-            &mut rows[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::TaskSpace(row),
+                )),
+            ..
+        }) = &mut rows[0]
         else {
             panic!()
         };
@@ -239,7 +256,12 @@ async fn authenticated_current_request_context_keeps_original_receipts_check_clo
                 })
                 .unwrap();
             let TelemetryRecord::Operational(record) = &retained.row.record else { panic!() };
-            assert_eq!(record.fact, OperationalFact::TaskSpace(Box::new(row.clone())));
+            assert_eq!(
+                record.body,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::TaskSpace(Box::new(row.clone()))
+                ))
+            );
         }
         let encoded = serde_json::to_string(&result.report).unwrap();
         assert!(encoded.contains("SELECT note FROM dbo.orders"));
@@ -252,8 +274,13 @@ async fn authenticated_current_request_context_keeps_original_receipts_check_clo
 async fn authenticated_missing_native_statement_or_negative_generation_never_borrows_another_workers_sql() {
     for shape in ["missing-token", "foreign-token", "negative-generation"] {
         let (source, mut rows) = task_space_evidence_cases().remove(0);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(row), .. }) =
-            &mut rows[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::TaskSpace(row),
+                )),
+            ..
+        }) = &mut rows[0]
         else {
             panic!()
         };

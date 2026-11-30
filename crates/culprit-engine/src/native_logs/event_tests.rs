@@ -18,7 +18,11 @@ fn explicit_xml_intake_reuses_the_native_failure_view_and_places_only_qualified_
     let input = format!("<events>{}{}</events>", xml("2020-01-01T14:00:00+02:00"), xml("2026-10-25T03:30:00"));
     let result = analyze(&input);
     assert!(result.is_read_complete());
-    assert!(result.evidence.resource.is_none());
+    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExtendedEvents(ev)) = &result.evidence
+    else {
+        panic!()
+    };
+    assert!(ev.resource.is_none());
     assert_eq!(result.input.sha256, digest(input.as_bytes()));
     assert_eq!(
         result.report,
@@ -31,11 +35,11 @@ fn explicit_xml_intake_reuses_the_native_failure_view_and_places_only_qualified_
     assert_eq!(events.timeline[0].source, EventSource::ImportedArtifact);
     assert_eq!(events.timeline[0].at, "2020-01-01T12:00:00.000000000Z");
     assert!(events.timeline[0].table.is_none());
-    let NativeFailureRecord::MssqlExtendedEvent(row) = &result.evidence.observations[0] else { panic!() };
+    let row = &ev.observations[0];
     assert!(matches!(row.kind, MssqlExtendedEventKind::Attention { .. }));
     assert_eq!(row.client.as_ref().unwrap().application.as_deref(), Some("native-driver-label"));
     assert!(!serde_json::to_string(&result).unwrap().contains("private-sql-canary"));
-    assert_ne!(row.timestamp_utc.as_deref(), Some(result.evidence.observed_until.as_str()));
+    assert_ne!(row.timestamp_utc.as_deref(), Some(ev.observed_until.as_str()));
 }
 #[test]
 fn selected_regular_xml_file_has_the_same_artifact_and_report_and_unknown_prefixes_never_become_healthy_absence() {
@@ -52,7 +56,7 @@ fn selected_regular_xml_file_has_the_same_artifact_and_report_and_unknown_prefix
         let actual = analyze(bad);
         assert_eq!(actual.source.state, SourceState::Partial);
         assert!(!actual.is_read_complete());
-        assert!(actual.evidence.observations.is_empty());
+        assert_eq!(actual.evidence.native_failures_count(), Some(0));
     }
     let partial = analyze_bytes(
         input.as_bytes(),
@@ -144,11 +148,16 @@ fn binary_xel_intake_preserves_buffer_locations_unassigned_resource_and_rejects_
     assert_eq!(result.input.format, NativeLogFormat::MssqlExtendedEventsXel);
     assert!(result.input.complete);
     assert_eq!(result.input.sha256, digest(SAMPLE_XEL));
-    assert!(result.evidence.resource.is_none());
-    assert_eq!(result.evidence.source, "supplied-mssql-event-xel");
+    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExtendedEvents(evidence)) =
+        &result.evidence
+    else {
+        panic!()
+    };
+    assert!(evidence.resource.is_none());
+    assert_eq!(evidence.source, "supplied-mssql-event-xel");
     // Sample contains 2 unsupported sql_batch_completed events alongside 4 supported events, so state is Partial.
     assert_eq!(result.source.state, SourceState::Partial);
-    assert_eq!(result.evidence.observations.len(), 4);
+    assert_eq!(evidence.observations.len(), 4);
     let events = result.native_events.as_ref().unwrap();
     assert_eq!(events.timeline.len(), 4);
     assert_eq!(events.deadlocks.len(), 1);
@@ -164,5 +173,5 @@ fn binary_xel_intake_preserves_buffer_locations_unassigned_resource_and_rejects_
     assert_eq!(xml_as_xel.stopped, Some(NativeLogProblem::NativeShape));
     let xel_as_xml = analyze_bytes(SAMPLE_XEL, NativeLogFormat::MssqlExtendedEventsXml, Default::default()).unwrap();
     assert!(!xel_as_xml.is_read_complete());
-    assert!(xel_as_xml.evidence.observations.is_empty());
+    assert_eq!(xel_as_xml.evidence.native_failures_count(), Some(0));
 }

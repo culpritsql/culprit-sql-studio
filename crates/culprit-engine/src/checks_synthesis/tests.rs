@@ -197,8 +197,13 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
     for qualified in [true, false] {
         let (source, mut records) = cases[0].clone();
         records.truncate(1);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(task), .. }) =
-            &mut records[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::TaskSpace(task),
+                )),
+            ..
+        }) = &mut records[0]
         else {
             panic!()
         };

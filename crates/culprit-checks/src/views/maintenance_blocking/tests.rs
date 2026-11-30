@@ -81,11 +81,11 @@ impl Pair {
         let exported = ExportedRecord::new(
             &source,
             &capture("earlier-maintenance-read", "2"),
-            TelemetryRecord::Operational(OperationalObservation {
-                source: snapshot.source.clone(),
-                key: point.key().unwrap(),
-                fact: OperationalFact::MaintenanceProgress(Box::new(point)),
-            }),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                snapshot.source.clone(),
+                point.key().unwrap(),
+                culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)),
+            )),
         )
         .unwrap();
         let receipt =

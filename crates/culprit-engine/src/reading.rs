@@ -29,9 +29,9 @@ pub fn open(path: &Path) -> Result<Report> {
 /// Give a report assembled outside the workspace (`culprit_checks::analyze`) the presentation the app adds, without
 /// replacing its findings. Reports returned by Workspace or `open` already have it; clients render those directly.
 pub fn for_reading(mut report: Report) -> Report {
-    culprit_core::insights::mark_snapshot(&mut report.snapshot);
-    culprit_core::insights::mark_snapshot_keys(&mut report.snapshot);
-    culprit_core::insights::mark_snapshot_index_kinds(&mut report.snapshot);
+    culprit_plans::insights::mark_snapshot(&mut report.snapshot);
+    culprit_plans::insights::mark_snapshot_keys(&mut report.snapshot);
+    culprit_plans::insights::mark_snapshot_index_kinds(&mut report.snapshot);
     culprit_checks::annotate_plans(&mut report.snapshot);
     report
 }
@@ -138,7 +138,7 @@ fn plan_section(out: &mut String, plan: &Plan, q: Option<&culprit_core::QuerySta
     }
     for i in items {
         // The share of the work the plan viewer states, where it states one (`insights::stated_share`).
-        let impact = match culprit_core::insights::stated_share(plan, i) {
+        let impact = match culprit_plans::insights::stated_share(plan, i) {
             Some(share) => format::percent(share),
             None if i.fixed_weight => "a fixed weight".to_string(),
             None => "no share stated".to_string(),

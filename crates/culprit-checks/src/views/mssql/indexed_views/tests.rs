@@ -41,13 +41,15 @@ fn view() -> MssqlIndexSnapshot {
 fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome { source: source_id::INDEXES.into(), state, reason: None }
 }
-fn original() -> (CollectionDescription, OperationalObservation) {
+fn original() -> (CollectionDescription, culprit_core::Observation) {
     let index = view();
-    let row = OperationalObservation {
-        source: source_id::INDEXES.into(),
-        key: index.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(index))),
-    };
+    let row = culprit_core::Observation::sample(
+        source_id::INDEXES,
+        index.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
+        )),
+    );
     let description = CollectionDescription {
         target: DatabaseIdentity::server(Engine::Mssql, "original-db", "original.invalid", 1433, None).into(),
         source: "index-state".into(),
@@ -123,9 +125,12 @@ fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_origin
     );
     snapshot.tables[0].schema = "dbo".into();
     culprit_core::facts::mssql::set_indexed_views(&mut snapshot, None);
-    culprit_core::facts::mssql::indexed_view_originals(&snapshot).push(RecordedOperationalRead::Unavailable {
-        reason: culprit_core::message!("view.indexed_views.sharing_withheld"),
-    });
+    culprit_core::facts::mssql::set_indexed_view_originals(
+        &mut snapshot,
+        vec![RecordedOperationalRead::Unavailable {
+            reason: culprit_core::message!("view.indexed_views.sharing_withheld"),
+        }],
+    );
     assert!(crate::indexes::permits_table_index_advice(&snapshot, "dbo", "Revenue"));
     let duplicate = snapshot.tables[0].clone();
     snapshot.tables.push(duplicate);
@@ -183,16 +188,18 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
                 header.sources[0].records = 2;
             }
             "generation" => {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
-                    &mut changed.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                )) = &mut changed.body
                 else {
                     panic!()
                 };
                 index.parent_object.created_without_offset = "2026-11-10T07:00:00.124".into();
             }
             "kind" => {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
-                    &mut changed.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                )) = &mut changed.body
                 else {
                     panic!()
                 };
@@ -241,9 +248,12 @@ fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
     snapshot.missing_indexes[0].schema = "missing".into();
     assert!(crate::indexes::merge_candidates(&snapshot).is_empty());
     // A retained original is not current catalog admission, even if its names match a removed subject.
-    culprit_core::facts::mssql::indexed_view_originals(&snapshot).push(RecordedOperationalRead::Unavailable {
-        reason: culprit_core::message!("view.indexed_views.sharing_withheld"),
-    });
+    culprit_core::facts::mssql::set_indexed_view_originals(
+        &mut snapshot,
+        vec![RecordedOperationalRead::Unavailable {
+            reason: culprit_core::message!("view.indexed_views.sharing_withheld"),
+        }],
+    );
     assert!(crate::indexes::merge_candidates(&snapshot).is_empty());
 }
 

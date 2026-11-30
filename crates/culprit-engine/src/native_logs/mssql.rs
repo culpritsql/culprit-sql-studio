@@ -64,11 +64,7 @@ fn project_batch(batch: culprit_plans::mssql::events::ParsedEventXml, artifact: 
         })
         .collect();
     DecodedLog {
-        observations: batch
-            .records
-            .into_iter()
-            .map(|row| NativeFailureRecord::MssqlExtendedEvent(Box::new(row)))
-            .collect(),
+        observations: DecodedObservations::Mssql(batch.records),
         issues: batch.issues,
         stopped: batch.stopped,
         records_examined: batch.records_examined,

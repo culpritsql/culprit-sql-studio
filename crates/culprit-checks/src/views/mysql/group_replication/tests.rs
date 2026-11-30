@@ -28,14 +28,7 @@ fn source_with_statistics() -> CollectionDescription {
         partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("original-process".into()) },
         source: MYSQL_GROUP_REPLICATION_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
-            metadata: Box::new(MysqlGroupReplicationMetadata {
-                observed_at: "2020-01-01T00:00:00Z".into(),
-                group_id: Some("group-native".into()),
-                plugin_status: Some("ACTIVE".into()),
-                members_layout: true,
-                statistics_layout: true,
-            }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::GroupReplication,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -46,11 +39,20 @@ fn source_with_statistics() -> CollectionDescription {
                     StateSourceCoverage::collected(MYSQL_GROUP_STATISTICS_SOURCE.into(), 1),
                 ],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope {
+                metadata: Box::new(MysqlGroupReplicationMetadata {
+                    observed_at: "2020-01-01T00:00:00Z".into(),
+                    group_id: Some("group-native".into()),
+                    plugin_status: Some("ACTIVE".into()),
+                    members_layout: true,
+                    statistics_layout: true,
+                }),
+            }),
+        },
     }
 }
 
-fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
+fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
     let stats = point();
     let member = MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
         group_id: stats.group_id().into(),
@@ -63,18 +65,21 @@ fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
     }));
     let rows = [member, stats]
         .into_iter()
-        .map(|point| OperationalObservation {
-            source: point.source().into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(
-                Box::new(point),
-            )),
+        .map(|point| {
+            culprit_core::Observation::sample(
+                point.source(),
+                point.key().unwrap(),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
+                )),
+            )
         })
         .collect();
     let mut source = source_with_statistics();
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
-        snapshot, ..
-    }) = &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -84,7 +89,7 @@ fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
 }
 fn report(
     source: &CollectionDescription,
-    rows: &[OperationalObservation],
+    rows: &[culprit_core::Observation],
     complete: bool,
 ) -> Result<GroupReplicationReport> {
     explain(GroupReplicationEvidence {
@@ -127,15 +132,17 @@ fn native_error_unreachable_and_recovery_states_have_exact_meaning_without_chang
         ("unknown-future-state", "view.group_replication.member_context"),
     ] {
         let (source, mut rows) = original();
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-            &mut rows[0].fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+        )) = &mut rows[0].body
         else {
             panic!()
         };
         let MysqlGroupReplicationPoint::Member(member) = point.as_mut() else { panic!() };
         member.state = state.into();
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-            &mut rows[1].fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+        )) = &mut rows[1].body
         else {
             panic!()
         };
@@ -153,10 +160,10 @@ fn source_denial_and_missing_body_do_not_lend_other_members_roles_or_create_zero
     for denied in [MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE] {
         let (mut source, mut rows) = original();
         rows.retain(|row| row.source != denied);
-        let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
+        let SourceObservation::EngineSnapshot {
             snapshot,
-            ..
-        }) = &mut source.observation
+            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. }),
+        } = &mut source.observation
         else {
             panic!()
         };
@@ -186,8 +193,9 @@ fn source_denial_and_missing_body_do_not_lend_other_members_roles_or_create_zero
 #[test]
 fn distinct_native_member_or_channel_never_borrows_a_counterpart_and_duplicate_or_foreign_rows_refuse() {
     let (source, mut rows) = original();
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-        &mut rows[1].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+    )) = &mut rows[1].body
     else {
         panic!()
     };
@@ -208,8 +216,9 @@ fn distinct_native_member_or_channel_never_borrows_a_counterpart_and_duplicate_o
         .is_err()
     );
     let (source, mut rows) = original();
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-        &mut rows[1].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+    )) = &mut rows[1].body
     else {
         panic!()
     };
@@ -221,9 +230,10 @@ fn distinct_native_member_or_channel_never_borrows_a_counterpart_and_duplicate_o
 #[test]
 fn qualified_empty_and_unavailable_are_historical_context_and_withdrawal_loses_indivisible_native_authority() {
     let (mut source, _) = original();
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
-        snapshot, ..
-    }) = &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -247,8 +257,9 @@ fn bounded_member_presentation_preserves_original_native_counts_and_explicit_par
     let mut many = Vec::new();
     for n in 0..40 {
         let mut row = rows[0].clone();
-        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
-            &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+        )) = &mut row.body
         else {
             panic!()
         };
@@ -257,9 +268,10 @@ fn bounded_member_presentation_preserves_original_native_counts_and_explicit_par
         row.key = point.key().unwrap();
         many.push(row);
     }
-    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
-        snapshot, ..
-    }) = &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };

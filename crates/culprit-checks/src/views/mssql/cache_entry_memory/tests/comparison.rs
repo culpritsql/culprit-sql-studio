@@ -4,13 +4,13 @@ use super::*;
 #[derive(Clone)]
 struct Frame {
     context: NativeReadContext,
-    rows: Vec<OperationalObservation>,
+    rows: Vec<culprit_core::Observation>,
     source: SourceOutcome,
     complete: bool,
 }
 
 impl Frame {
-    fn new(mut rows: Vec<OperationalObservation>, at: &str) -> Self {
+    fn new(mut rows: Vec<culprit_core::Observation>, at: &str) -> Self {
         let mut context = context();
         context.database_writable = Some(true);
         context.observed_from = at.into();
@@ -142,7 +142,7 @@ fn unknown_or_unavailable_native_source_and_reversed_or_same_clocks_are_not_a_ze
     let mut unknown = before.clone();
     unknown.source.source = "different-native-source".into();
     for row in &mut unknown.rows {
-        row.source = unknown.source.source.clone();
+        row.source = unknown.source.source.clone().into();
     }
     assert!(after.run(&unknown).comparison.is_none());
 }

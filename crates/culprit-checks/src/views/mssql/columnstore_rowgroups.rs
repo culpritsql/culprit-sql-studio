@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 pub struct ColumnstoreRowgroupEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ColumnstoreRowgroupReport> {
@@ -22,11 +22,13 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ColumnstoreRow
 }
 pub fn explain(evidence: ColumnstoreRowgroupEvidence<'_>) -> Result<ColumnstoreRowgroupReport> {
     let context = columnstore_rowgroup_context(evidence.source)?;
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        target,
-        ..
-    }) = &evidence.source.observation
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                target, ..
+            }),
+    } = &evidence.source.observation
     else {
         return Err(invalid());
     };
@@ -34,8 +36,9 @@ pub fn explain(evidence: ColumnstoreRowgroupEvidence<'_>) -> Result<ColumnstoreR
     let mut keys = BTreeSet::new();
     let mut points = Vec::new();
     for row in evidence.observations {
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+        )) = &row.body
         else {
             return Err(invalid());
         };

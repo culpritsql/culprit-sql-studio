@@ -8,7 +8,7 @@ fn source(name: &str, state: SourceState) -> SourceOutcome {
     SourceOutcome { source: name.into(), state, reason: None }
 }
 
-fn persistent() -> OperationalObservation {
+fn persistent() -> culprit_core::Observation {
     let store = serde_json::from_value::<MssqlPersistentVersionStore>(serde_json::json!({
         "available_columns": ["persistent_version_store_size_kb", "current_aborted_transaction_count",
             "oldest_active_transaction_id", "oldest_aborted_transaction_id", "min_transaction_timestamp",
@@ -26,25 +26,26 @@ fn persistent() -> OperationalObservation {
         "pages_skipped_for_online_index_rebuild": "0", "pages_skipped_for_oldest_aborted_transaction": "0"
     })).unwrap();
     assert!(store.is_valid());
-    OperationalObservation {
-        source: "native pvs".into(),
-        key: "persistent-version-store".into(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
-            Box::new(store),
+    culprit_core::Observation::sample(
+        "native pvs",
+        "persistent-version-store",
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(Box::new(store)),
         )),
-    }
+    )
 }
 
-fn pvs(row: &mut OperationalObservation) -> &mut MssqlPersistentVersionStore {
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(store)) =
-        &mut row.fact
+fn pvs(row: &mut culprit_core::Observation) -> &mut MssqlPersistentVersionStore {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(store),
+    )) = &mut row.body
     else {
         panic!()
     };
     store
 }
 
-fn native_report(rows: &[&OperationalObservation], states: &[SourceOutcome]) -> CleanupReport {
+fn native_report(rows: &[&culprit_core::Observation], states: &[SourceOutcome]) -> CleanupReport {
     explain(CleanupEvidence { retention: None, native: rows }, states).unwrap()
 }
 
@@ -128,14 +129,17 @@ fn transaction(confirmed: bool) -> MssqlCleanupTransaction {
     }
 }
 
-fn horizon() -> OperationalObservation {
-    OperationalObservation {
-        source: "native transactions".into(),
-        key: "oldest-cleanup-transaction".into(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
-            MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None },
+fn horizon() -> culprit_core::Observation {
+    culprit_core::Observation::sample(
+        "native transactions",
+        "oldest-cleanup-transaction",
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
+                oldest_confirmed: None,
+                oldest_unattributed_versioning: None,
+            }),
         )),
-    }
+    )
 }
 
 #[test]
@@ -148,8 +152,9 @@ fn empty_qualifying_horizon_accepts_both_native_semantic_and_warehouse_row_cover
         assert!(report.entries[0].mechanisms.is_empty());
         assert_eq!(report.entries[0].explanation, t!("view.cleanup.transaction.empty"));
     }
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(native),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -164,8 +169,9 @@ fn empty_qualifying_horizon_accepts_both_native_semantic_and_warehouse_row_cover
 #[test]
 fn matching_transaction_numbers_in_independent_native_reads_never_authorize_a_query_owner_join() {
     let mut row = horizon();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(native),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -262,10 +268,12 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
     let mut rows = population
         .holders
         .iter()
-        .map(|holder| OperationalObservation {
-            source: holder.source.clone(),
-            key: holder.key().unwrap(),
-            fact: OperationalFact::Retention(Box::new(holder.clone())),
+        .map(|holder| {
+            culprit_core::Observation::sample(
+                holder.source.clone(),
+                holder.key().unwrap(),
+                culprit_core::ObservationBody::Retention(Box::new(holder.clone())),
+            )
         })
         .collect::<Vec<_>>();
     let missing = native_report(
@@ -275,11 +283,11 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
     assert_eq!(missing.entries.len(), 2);
     assert!(missing.boundaries.is_empty());
     assert!(missing.limitations.contains(&t!("view.cleanup.limit.coverage_unknown")));
-    rows.push(OperationalObservation {
-        source: RetentionCoverage::SOURCE.into(),
-        key: population.coverage.key().unwrap(),
-        fact: OperationalFact::RetentionCoverage(population.coverage.clone()),
-    });
+    rows.push(culprit_core::Observation::sample(
+        RetentionCoverage::SOURCE,
+        population.coverage.key().unwrap(),
+        culprit_core::ObservationBody::RetentionCoverage(population.coverage.clone()),
+    ));
     for state in [SourceState::Partial, SourceState::Collected] {
         let report = native_report(
             &rows.iter().collect::<Vec<_>>(),
@@ -319,11 +327,11 @@ fn duplicates_incompatible_sources_and_unsupported_native_facts_fail_without_hid
         "other",
         "counter",
     );
-    let wrong = OperationalObservation {
-        source: row.source,
-        key: counter.key.clone(),
-        fact: OperationalFact::Counter(counter),
-    };
+    let wrong = culprit_core::Observation::sample(
+        row.source,
+        counter.key.clone(),
+        culprit_core::ObservationBody::CounterSample(counter),
+    );
     assert!(explain(CleanupEvidence { retention: None, native: &[&wrong] }, &[]).is_err());
 }
 
@@ -331,7 +339,7 @@ fn confirmed_transaction(
     snapshot: Option<bool>,
     log_records: Option<&str>,
     versioning: bool,
-) -> OperationalObservation {
+) -> culprit_core::Observation {
     let mut transaction = transaction(true);
     transaction.snapshot_isolation = snapshot;
     transaction.log_record_count = log_records.map(str::to_owned);
@@ -341,8 +349,9 @@ fn confirmed_transaction(
         transaction.versioning_age_seconds = None;
     }
     let mut row = horizon();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(native),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -431,8 +440,9 @@ fn zero_logged_work_and_unavailable_logged_work_remain_different_native_facts() 
 #[test]
 fn unattributed_versioning_cannot_borrow_database_qualification_from_a_matching_pvs_number() {
     let mut row = horizon();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(native),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -477,8 +487,9 @@ fn independent_pvs_causes_and_capture_order_cannot_change_a_transactions_recorde
 #[test]
 fn positive_native_transaction_context_survives_partial_or_unknown_coverage_without_completeness() {
     let mut row = confirmed_transaction(Some(true), Some("3"), true);
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(native),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -509,8 +520,9 @@ fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mecha
     }
     for logs in [None, Some("0")] {
         let mut unqualified = row.clone();
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
-            &mut unqualified.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(native),
+        )) = &mut unqualified.body
         else {
             panic!()
         };
@@ -526,8 +538,9 @@ fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mecha
             .is_err()
         );
     }
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(native),
+    )) = &mut row.body
     else {
         panic!()
     };

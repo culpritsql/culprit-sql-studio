@@ -18,8 +18,8 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
                 ) || MSSQL_AGENT_SOURCES.contains(&source.source.as_str())
             })
             .collect::<Vec<_>>();
-        if report.snapshot.jobs().is_some() || !sources.is_empty() {
-            let reason = if report.snapshot.jobs().is_some() {
+        if report.snapshot.jobs_fact().is_some() || !sources.is_empty() {
+            let reason = if report.snapshot.jobs_fact().is_some() {
                 culprit_core::t!("view.jobs.invalid")
             } else {
                 culprit_core::t!("view.jobs.source.unavailable")

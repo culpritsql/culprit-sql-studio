@@ -781,7 +781,7 @@ fn sampled_limits_do_not_turn_returned_rows_into_filter_evidence() {
         q.logical_reads = Some(498_573.0 * q.executions);
         let plan = q.plan.as_mut().unwrap();
         if let Some(limit) = sample_limit {
-            plan.props.insert(culprit_core::insights::LIMIT_ROWS.into(), limit.into());
+            plan.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), limit.into());
             plan.facts_mut().sample_limit_rows = limit.parse().ok();
         }
         let node = &mut plan.root;

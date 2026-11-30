@@ -8,8 +8,8 @@ use culprit_evidence::analytical::test_support::session_memory_evidence_cases;
 fn observations(rows: &[TelemetryRecord]) -> Vec<&SessionMemoryObservation> {
     rows.iter()
         .map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::SessionMemory(observation),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::SessionMemory(observation),
                 ..
             }) = row
             else {
@@ -102,8 +102,10 @@ async fn archived_session_row_loss_does_not_rewrite_native_source_state_or_hide_
 async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejected() {
     for shape in ["database-target", "pool-target", "dataset", "allocation-clock", "context-clock", "wrong-family"] {
         let (mut source, mut rows) = session_memory_evidence_cases().remove(0);
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::SessionMemory(row), .. }) =
-            &mut rows[0]
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::SessionMemory(row),
+            ..
+        }) = &mut rows[0]
         else {
             panic!()
         };

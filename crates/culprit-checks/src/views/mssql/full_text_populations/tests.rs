@@ -72,13 +72,13 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
             outstanding_batch_count: (!null).then_some(0),
             started_without_offset: (!null).then(|| "2019-12-31T18:00:00.007".into()),
         };
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(
-                Box::new(point),
+        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+            point.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlFullTextPopulation(Box::new(point)),
             )),
-        })]
+        ))]
     };
     let coverage = match case {
         FullTextPopulationCase::Denied => StateSourceCoverage::unavailable(
@@ -99,14 +99,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         partition: context.partition,
         source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
-            metadata: Box::new(MssqlFullTextPopulationMetadata {
-                observed_at: "2020-01-01T00:00:00.5Z".into(),
-                schema: Some("dbo".into()),
-                table: Some("OriginalDocuments".into()),
-            }),
-            target: Box::new(target),
-            database_writable: true,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::FullTextPopulations,
                 observed_from: context.observed_from,
@@ -114,7 +107,16 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                metadata: Box::new(MssqlFullTextPopulationMetadata {
+                    observed_at: "2020-01-01T00:00:00.5Z".into(),
+                    schema: Some("dbo".into()),
+                    table: Some("OriginalDocuments".into()),
+                }),
+                target: Box::new(target),
+                database_writable: true,
+            }),
+        },
     };
     assert!(source.partition_is_consistent());
     (source, rows)
@@ -193,8 +195,9 @@ fn incomplete_body_and_duplicate_foreign_or_changed_original_points_do_not_borro
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
     let mut foreign = row.clone();
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)) =
-        &mut foreign.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
+    )) = &mut foreign.body
     else {
         panic!()
     };

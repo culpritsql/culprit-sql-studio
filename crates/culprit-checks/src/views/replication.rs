@@ -4,10 +4,7 @@ use culprit_core::{
     telemetry::*,
 };
 
-mod mssql;
-mod mysql;
-mod postgres;
-mod support;
+pub(crate) mod support;
 
 pub const MAX_REPLICATION_REPORT_ENTRIES: usize = 256;
 
@@ -57,12 +54,7 @@ pub fn explain_bounded(
         t!("view.replication.limit.timing"),
         t!("view.replication.limit.topology"),
     ];
-    if snapshot.sources.iter().any(|source| source.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE) {
-        limitations.push(t!("view.replication.mssql.hyperscale.limit"));
-    }
-    if snapshot.sources.iter().any(|source| source.source == MSSQL_AZURE_REPLICA_STATE_SOURCE) {
-        limitations.push(t!("view.replication.mssql.azure_local.limit"));
-    }
+    crate::views::mssql::replication::source_limitations(&snapshot.sources, &mut limitations);
     if snapshot.context.native().is_none() {
         limitations.push(t!("view.replication.limit.collector_clock"));
     } else if snapshot.context.native().is_some_and(|context| !context.has_qualified_local_owner()) {
@@ -99,34 +91,23 @@ pub fn explain_bounded(
 }
 
 fn conditions(row: &ReplicationObservation) -> Vec<ReplicationCondition> {
-    match &row.fact {
-        ReplicationFact::HyperscaleReplica(_) => vec![],
-        ReplicationFact::AzureReplicaState(point) => mssql::database_conditions(&point.progress),
-        ReplicationFact::AvailabilityGroup(sample) => mssql::availability_conditions(sample),
-        ReplicationFact::GeoLink(sample) => mssql::geo_conditions(sample),
-        ReplicationFact::Native(sample) => {
-            postgres::conditions(row, sample).or_else(|| mysql::conditions(row, sample)).unwrap_or_default()
-        }
-    }
+    crate::views::mssql::replication::try_conditions(row)
+        .or_else(|| crate::views::postgres::replication::try_conditions(row))
+        .or_else(|| crate::views::mysql::replication::try_conditions(row))
+        .unwrap_or_default()
 }
 
 fn render(row: &ReplicationObservation) -> ReplicationEntry {
-    match &row.fact {
-        ReplicationFact::HyperscaleReplica(sample) => mssql::hyperscale(row, sample),
-        ReplicationFact::AzureReplicaState(point) => mssql::azure_local(row, point),
-        ReplicationFact::AvailabilityGroup(sample) => mssql::availability(row, sample),
-        ReplicationFact::GeoLink(sample) => mssql::geo(row, sample),
-        ReplicationFact::Native(sample) => {
-            postgres::explain(row, sample).or_else(|| mysql::explain(row, sample)).unwrap_or_else(|| {
-                support::entry(
-                    row,
-                    sample.measurements.scope,
-                    t!("view.replication.unknown.title"),
-                    t!("view.replication.unknown.detail"),
-                )
-            })
-        }
-    }
+    crate::views::mssql::replication::try_render(row)
+        .or_else(|| crate::views::postgres::replication::try_render(row))
+        .or_else(|| crate::views::mysql::replication::try_render(row))
+        .unwrap_or_else(|| {
+            let scope = match &row.fact {
+                ReplicationFact::Native(sample) => sample.measurements.scope,
+                ReplicationFact::Engine(_) => culprit_core::MeasurementScope::Database,
+            };
+            support::entry(row, scope, t!("view.replication.unknown.title"), t!("view.replication.unknown.detail"))
+        })
 }
 
 fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> SourceOutcome {
@@ -142,7 +123,7 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> So
     SourceOutcome {
         source: source.source.clone(),
         state: if incomplete { SourceState::Partial } else { source.state },
-        reason: (reason).map(culprit_core::LocalizedText::raw),
+        reason: reason.map(culprit_core::LocalizedText::raw),
     }
 }
 

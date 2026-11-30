@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::engines::ReadUnit;
-use culprit_core::insights::PlanInsight;
 use culprit_core::{t, wire_name};
+use culprit_plans::insights::PlanInsight;
 
 /// The advice a heavy statement's evidence permits: chosen with the rest of its finding ([`decide`]), worded by
 /// [`Remedy::fix`].
@@ -108,14 +108,14 @@ pub(super) fn heavy_remedy<'a>(
         }
         // A covering index or a sorted index only where the plan's own rule says the step is worth it: covering a
         // seek that finds a row or two copies the selected columns into the index for nothing.
-        if culprit_core::insights::has_insight(plan, "key-lookups", node)
+        if culprit_plans::insights::has_insight(plan, "key-lookups", node)
             && let Some(i) = crate::views::plan_advice::catalog_insights(snapshot, q, plan)
                 .into_iter()
                 .find(|i| i.rule == "key-lookups" && i.nodes.contains(&node.id))
         {
             return (Remedy::KeyLookups(i), Shows::CheaperRuns);
         }
-        if culprit_core::insights::has_insight(plan, "big-sort", node) {
+        if culprit_plans::insights::has_insight(plan, "big-sort", node) {
             // "Most of the work" only from half of what the plan costs, and a share only where the plan can state one.
             let part = match plan.step_share(node) {
                 Some(share) if share >= 0.5 => Part::Most,

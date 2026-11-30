@@ -1,29 +1,15 @@
 //! Native event counters describe the selected request's work, without deriving spill cost or resource limits.
-use culprit_core::{
-    CurrentRequestWorkEntry, CurrentRequestWorkReport, Error, Metric, Result, format, key, t, telemetry::*,
-};
-
-mod clickhouse;
-mod mssql;
-mod mysql;
-mod postgres;
+use culprit_core::{CurrentRequestWorkEntry, CurrentRequestWorkReport, Error, Metric, Result, format, t, telemetry::*};
 
 pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Result<CurrentRequestWorkReport> {
     if !snapshot.is_valid_read(read_complete) {
         return Err(Error::invalid(t!("view.current_request_work.invalid")));
     }
     let mut limitations = vec![t!("view.current_request_work.limit.point")];
-    if snapshot.profile == CurrentRequestWorkProfile::MysqlStatementEvent {
-        limitations
-            .extend([t!("view.current_request_work.limit.temporary"), t!("view.current_request_work.limit.timers")]);
-    }
+    crate::views::mysql::current_request_work::profile_limitations(snapshot.profile, &mut limitations);
     limitations.push(t!("view.current_request_work.limit.disappearance"));
-    if snapshot.profile == CurrentRequestWorkProfile::MssqlRequest {
-        limitations.extend(mssql::limitations());
-    }
-    if snapshot.profile == CurrentRequestWorkProfile::PostgresCopy {
-        limitations.extend(postgres::limitations());
-    }
+    crate::views::mssql::current_request_work::profile_limitations(snapshot.profile, &mut limitations);
+    crate::views::postgres::current_request_work::profile_limitations(snapshot.profile, &mut limitations);
     if !snapshot.context.has_qualified_local_owner() {
         limitations.push(t!("view.current_request_work.limit.current_scope"));
     }
@@ -33,30 +19,17 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
     if !snapshot.coverage.complete_scope {
         limitations.push(t!("view.current_request_work.limit.sampled"));
     }
-    if snapshot
-        .observations
-        .iter()
-        .any(|row| row.scope == ActivityScopeBasis::SessionDatabase && row.native.mysql().is_some())
-    {
-        limitations.push(t!("view.current_request_work.limit.session_database"));
-    }
-    if snapshot
-        .observations
-        .iter()
-        .any(|row| row.native.mysql().is_some_and(|work| work.rows_examined.as_deref() == Some("0")))
-    {
-        limitations.push(t!("view.current_request_work.limit.rows_examined"));
-    }
+    crate::views::mysql::current_request_work::observation_limitations_before_statement(
+        &snapshot.observations,
+        &mut limitations,
+    );
     if snapshot.observations.iter().any(|row| matches!(row.statement, DefinitionPayload::Unavailable { .. })) {
         limitations.push(t!("view.current_request_work.limit.statement"));
     }
-    if snapshot
-        .observations
-        .iter()
-        .any(|row| row.native.mysql().is_some_and(|work| matches!(work.stage, MysqlStageObservation::Observed { .. })))
-    {
-        limitations.push(t!("view.current_request_work.limit.stage"));
-    }
+    crate::views::mysql::current_request_work::observation_limitations_after_statement(
+        &snapshot.observations,
+        &mut limitations,
+    );
     Ok(CurrentRequestWorkReport {
         source: snapshot.source.clone(),
         context: snapshot.context.clone(),
@@ -80,12 +53,12 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
         FocusedRequestBinding::ParticipantChanged => t!("view.current_request_work.summary.changed"),
         _ => match snapshot.result.membership {
             FocusedRequestMembership::Unavailable => t!("view.current_request_work.summary.unavailable"),
-            FocusedRequestMembership::NotObserved => match snapshot.profile {
-                CurrentRequestWorkProfile::ClickHouseProcess => t!("view.current_request_work.clickhouse.absent"),
-                CurrentRequestWorkProfile::MysqlStatementEvent => t!("view.current_request_work.summary.not_observed"),
-                CurrentRequestWorkProfile::PostgresCopy => t!("view.current_request_work.copy.summary.not_observed"),
-                CurrentRequestWorkProfile::MssqlRequest => t!("view.current_request_work.mssql.not_observed"),
-            },
+            FocusedRequestMembership::NotObserved => {
+                crate::views::clickhouse::current_request_work::not_observed_summary(snapshot.profile)
+                    .or_else(|| crate::views::postgres::current_request_work::not_observed_summary(snapshot.profile))
+                    .or_else(|| crate::views::mssql::current_request_work::not_observed_summary(snapshot.profile))
+                    .unwrap_or_else(|| t!("view.current_request_work.summary.not_observed"))
+            }
             FocusedRequestMembership::Observed if snapshot.observations.is_empty() => {
                 t!("view.current_request_work.summary.read_gap")
             }
@@ -99,12 +72,13 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
 }
 
 fn entry(row: &CurrentRequestWorkObservation) -> Result<CurrentRequestWorkEntry> {
-    let details = match &row.native {
-        CurrentRequestWorkNative::ClickHouse { work, .. } => clickhouse::details(work),
-        CurrentRequestWorkNative::Mysql { work } => mysql::details(work),
-        CurrentRequestWorkNative::PostgresCopy { progress } => postgres::details(progress),
-        CurrentRequestWorkNative::Mssql { work } => mssql::details(work),
-    };
+    let details = crate::views::clickhouse::current_request_work::try_details(&row.native)
+        .or_else(|| crate::views::mysql::current_request_work::try_details(&row.native))
+        .or_else(|| crate::views::postgres::current_request_work::try_details(&row.native))
+        .or_else(|| crate::views::mssql::current_request_work::try_details(&row.native))
+        .ok_or_else(|| Error::invalid(t!("view.current_request_work.invalid")))?;
+    let title = crate::views::clickhouse::current_request_work::try_entry_title(row)
+        .unwrap_or_else(|| t!("view.current_request_work.entry.title", session = &row.actor.session.id));
     Ok(CurrentRequestWorkEntry {
         observation_key: row.key()?,
         observed_at: row.observed_at.clone(),
@@ -113,12 +87,7 @@ fn entry(row: &CurrentRequestWorkObservation) -> Result<CurrentRequestWorkEntry>
         scope: row.scope,
         statement_identity: row.statement_identity.clone(),
         statement: row.statement.clone(),
-        title: match (&row.native, &row.actor.request) {
-            (CurrentRequestWorkNative::ClickHouse { .. }, Some(request)) => {
-                t!("view.current_request_work.clickhouse.query", request = &request.id)
-            }
-            _ => t!("view.current_request_work.entry.title", session = &row.actor.session.id),
-        },
+        title,
         explanation: details.explanation,
         metrics: details.metrics,
         investigation: details.investigation,
@@ -126,14 +95,14 @@ fn entry(row: &CurrentRequestWorkObservation) -> Result<CurrentRequestWorkEntry>
     })
 }
 
-struct Details {
-    explanation: String,
-    metrics: Vec<Metric>,
-    investigation: String,
-    verify: String,
+pub(crate) struct Details {
+    pub explanation: String,
+    pub metrics: Vec<Metric>,
+    pub investigation: String,
+    pub verify: String,
 }
 
-fn counter_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, &'a Option<String>)>) -> Vec<Metric> {
+pub(crate) fn counter_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, &'a Option<String>)>) -> Vec<Metric> {
     fields
         .into_iter()
         .filter_map(|(label, value)| {

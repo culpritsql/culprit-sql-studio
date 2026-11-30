@@ -9,7 +9,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(row: &OperationalObservation) -> Self {
+    fn new(row: &culprit_core::Observation) -> Self {
         let mut database = DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None);
         database.incarnation = Some("native-query-store-database".into());
         let context = NativeReadContext {
@@ -39,8 +39,9 @@ impl Fixture {
                 native_properties: Default::default(),
             }),
         };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &row.body
         else {
             panic!()
         };
@@ -100,27 +101,27 @@ impl Fixture {
             .collect()
     }
 
-    fn explain(&self, row: &OperationalObservation) -> CompilationReport {
+    fn explain(&self, row: &culprit_core::Observation) -> CompilationReport {
         let definitions = self.rows();
         explained(row, Some(&self.context), &self.source, &definitions, definitions.len() as u32, true).unwrap()
     }
 }
 
-fn expensive() -> OperationalObservation {
+fn expensive() -> culprit_core::Observation {
     let mut row = observation("12");
     native(&mut row).average_duration_us = 1_000_000.0;
     row
 }
 
 fn explained(
-    row: &OperationalObservation,
+    row: &culprit_core::Observation,
     context: Option<&NativeReadContext>,
     source: &CollectionDescription,
     definitions: &[QueryStoreDefinitionRecord<'_>],
     selected_rows: u32,
     read_complete: bool,
 ) -> Result<CompilationReport> {
-    let outcome = SourceOutcome { source: row.source.clone(), state: SourceState::Collected, reason: None };
+    let outcome = SourceOutcome { source: row.source.to_string(), state: SourceState::Collected, reason: None };
     let read = CapturedReadRef::new(
         source,
         CaptureIdentity {
@@ -169,8 +170,9 @@ fn an_exact_original_definition_supplies_policy_without_rewriting_counter_origin
     assert_eq!((selection.selected_rows, selection.observed_rows), (1, 1));
     assert!(selection.read_complete);
     assert_eq!(row, before);
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-        &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+    )) = &row.body
     else {
         panic!()
     };

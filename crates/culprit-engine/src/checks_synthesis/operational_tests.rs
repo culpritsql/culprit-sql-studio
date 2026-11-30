@@ -86,11 +86,11 @@ async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage
         reuse_wait: Some("ACTIVE_TRANSACTION".into()),
         parts: vec![],
     };
-    let records = vec![TelemetryRecord::Operational(OperationalObservation {
-        source: source_id::LOG_CAPACITY.into(),
-        key: "database-transaction-log".into(),
-        fact: OperationalFact::Space(space),
-    })];
+    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source_id::LOG_CAPACITY,
+        "database-transaction-log",
+        culprit_core::ObservationBody::OperationalSpace(space),
+    ))];
     let capture = seal_operational(source, records).await;
     let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     output.validate().unwrap();
@@ -124,10 +124,10 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
     let records = entries
         .into_iter()
         .map(|(key, name, value, unit)| {
-            TelemetryRecord::Operational(OperationalObservation {
-                source: source_id::PLAN_CACHE_USE.into(),
-                key: key.into(),
-                fact: OperationalFact::Counter(NativeCounterSample::gauge(
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                source_id::PLAN_CACHE_USE,
+                key,
+                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
                     key,
                     value,
                     unit,
@@ -135,7 +135,7 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
                     "sys.dm_exec_cached_plans",
                     name,
                 )),
-            })
+            ))
         })
         .collect();
     let capture = seal_operational(source, records).await;
@@ -166,10 +166,10 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
     let healthy_records = healthy_entries
         .into_iter()
         .map(|(key, name, value, unit)| {
-            TelemetryRecord::Operational(OperationalObservation {
-                source: source_id::PLAN_CACHE_USE.into(),
-                key: key.into(),
-                fact: OperationalFact::Counter(NativeCounterSample::gauge(
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                source_id::PLAN_CACHE_USE,
+                key,
+                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
                     key,
                     value,
                     unit,
@@ -177,7 +177,7 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
                     "sys.dm_exec_cached_plans",
                     name,
                 )),
-            })
+            ))
         })
         .collect();
     let healthy_capture = seal_operational(healthy_source, healthy_records).await;
@@ -520,11 +520,11 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         diag_source,
         "shared-deadlock-diag-1",
         vec![
-            TelemetryRecord::Operational(OperationalObservation {
-                source: DIAGNOSTICS_SOURCE.into(),
-                key: revision.id.clone(),
-                fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-            }),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                DIAGNOSTICS_SOURCE,
+                revision.id.clone(),
+                culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+            )),
             TelemetryRecord::DiagnosticCheckpoint(checkpoint),
         ],
     );
@@ -644,7 +644,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         partition: SourcePartition::Target,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: "2026-03-25T12:00:00Z".into(),
@@ -659,9 +659,11 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                     stopped: None,
                 }],
             },
-            scope: Box::new(scope.clone()),
-            database_writable: true,
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                scope: Box::new(scope.clone()),
+                database_writable: true,
+            }),
+        },
     };
     let backup_obs = MssqlBackupHistoryObservation {
         context: backup_history_context(&backup_source).unwrap(),
@@ -680,13 +682,13 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
             in_retention: true,
         })),
     };
-    let backup_row = TelemetryRecord::Operational(OperationalObservation {
-        source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
-        key: backup_obs.key().unwrap(),
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(
-            backup_obs,
-        ))),
-    });
+    let backup_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        MSSQL_BACKUP_HISTORY_SOURCE,
+        backup_obs.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlBackupHistory(Box::new(backup_obs)),
+        )),
+    ));
     let backup_buf = DeadlockCaptureBuffer::new(backup_source, "azure-stale-backup-1", vec![backup_row]);
     let backup_proj = backup_buf.projection();
     let backup_gold = policy()
@@ -715,7 +717,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         partition: SourcePartition::Target,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: "2026-03-25T12:00:00Z".into(),
@@ -730,9 +732,11 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                     stopped: None,
                 }],
             },
-            scope: Box::new(hs_scope),
-            database_writable: true,
-        }),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                scope: Box::new(hs_scope),
+                database_writable: true,
+            }),
+        },
     };
     let hs_buf = DeadlockCaptureBuffer::new(hs_source, "azure-hyperscale-backup-1", vec![]);
     let hs_proj = hs_buf.projection();
@@ -745,7 +749,6 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     // 3. Overdue DBCC CHECKDB on local SQL Server Operational capture synthesizes `integrity-check-overdue`,
     //    whereas Azure SQL Database (`SourcePartition::Target`) skips it.
     let props_obs = DatabasePropertiesObservation {
-        profile: DatabasePropertiesProfile::MssqlSysDatabases,
         database: "AppDb".into(),
         native_database_id: "7".into(),
         catalog_database_id: "7".into(),
@@ -792,11 +795,13 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     );
     let mut local_props = props_obs.clone();
     local_props.database = local_source.target.database().unwrap().database.clone();
-    let local_row = TelemetryRecord::Operational(OperationalObservation {
-        source: DATABASE_PROPERTIES_SOURCE.into(),
-        key: local_props.key().unwrap(),
-        fact: OperationalFact::DatabaseProperties(Box::new(local_props)),
-    });
+    let local_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        DATABASE_PROPERTIES_SOURCE,
+        local_props.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(local_props)),
+        )),
+    ));
     let local_capture = seal_operational(local_source.clone(), vec![local_row.clone()]).await;
     let local_gold = policy().synthesize_captures(&local_capture, &[], RECORDED_AT, &display()).unwrap();
     local_gold.validate().unwrap();
@@ -813,11 +818,13 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     azure_props_source.partition = SourcePartition::Target;
     let mut azure_props = props_obs;
     azure_props.database = "AppDb".into();
-    let azure_row = TelemetryRecord::Operational(OperationalObservation {
-        source: DATABASE_PROPERTIES_SOURCE.into(),
-        key: azure_props.key().unwrap(),
-        fact: OperationalFact::DatabaseProperties(Box::new(azure_props)),
-    });
+    let azure_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        DATABASE_PROPERTIES_SOURCE,
+        azure_props.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(azure_props)),
+        )),
+    ));
     let azure_capture = seal_operational(azure_props_source, vec![azure_row]).await;
     let azure_gold = policy().synthesize_captures(&azure_capture, &[], RECORDED_AT, &display()).unwrap();
     azure_gold.validate().unwrap();

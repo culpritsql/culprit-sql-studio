@@ -1,5 +1,4 @@
 {
-  "profile": "mssql-sys-databases",
   "database": "sample",
   "native_database_id": "5",
   "catalog_database_id": "5",

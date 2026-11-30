@@ -1640,8 +1640,8 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
         .lines()
         .map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap())
         .filter_map(|row| match row.record {
-            TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::DiagnosticRevision(revision),
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                 ..
             }) => Some(revision),
             _ => None,
@@ -1898,17 +1898,17 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
                 },
             ],
         };
-        return vec![TelemetryRecord::Operational(OperationalObservation {
-            source: "log".into(),
-            key: sample.key().unwrap(),
-            fact: OperationalFact::StatementCounters(Box::new(sample)),
-        })];
+        return vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "log",
+            sample.key().unwrap(),
+            culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+        ))];
     }
     let row = |key: &str| {
-        TelemetryRecord::Operational(OperationalObservation {
-            source: "log".into(),
-            key: key.into(),
-            fact: OperationalFact::Space(OperationalSpace {
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "log",
+            key,
+            culprit_core::ObservationBody::OperationalSpace(OperationalSpace {
                 kind: culprit_core::FileKind::Log,
                 population: StoragePopulation::DatabaseTransactionLog,
                 observed_at: "2020-01-01T06:00:00Z".into(),
@@ -1922,7 +1922,7 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
                 reuse_wait: None,
                 parts: vec![],
             }),
-        })
+        ))
     };
     if matches!(scenario, Scenario::OperationalSourceCountMismatch) { vec![row("a"), row("b")] } else { vec![row("a")] }
 }
@@ -1955,7 +1955,7 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
     assert_eq!(replay.batches, 1);
     let content = std::fs::read_to_string(dir.0.path().join("replay/operations.ndjson")).unwrap();
     let value: Value = serde_json::from_str(content.trim()).unwrap();
-    assert_eq!(value.pointer("/record/data/fact/data/used_bytes"), Some(&Value::Null));
+    assert_eq!(value.pointer("/record/data/body/data/used_bytes"), Some(&Value::Null));
 }
 #[tokio::test]
 async fn matching_total_rows_cannot_hide_incorrect_per_source_operational_coverage() {
@@ -2089,9 +2089,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
     let rows = std::fs::read_to_string(dir.0.path().join("replay/operations.ndjson")).unwrap();
     let record: culprit_core::telemetry::ExportedRecord = serde_json::from_str(rows.trim()).unwrap();
     let culprit_core::telemetry::TelemetryRecord::Operational(row) = record.record else { panic!("operational") };
-    let culprit_core::telemetry::OperationalFact::StatementCounters(sample) = row.fact else {
-        panic!("statement counters")
-    };
+    let culprit_core::ObservationBody::StatementCounters(sample) = row.body else { panic!("statement counters") };
     assert_eq!(sample.reset, culprit_core::ResetMarker::Unknown);
     assert_eq!(sample.totals[0].total, MeasurementValue::Integer("9007199254740993".into()));
     assert_eq!(sample.totals.len(), 3, "unknown CPU measurements stay absent");

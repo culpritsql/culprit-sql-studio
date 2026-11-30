@@ -45,7 +45,7 @@ fn spill(snapshot: &Snapshot) -> Finding {
 fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
     let snapshot = snapshot(NodeKind::Sort, "Sort");
     let plan = snapshot.queries()[0].plan.as_ref().unwrap();
-    let native = culprit_core::insights::insights(plan).into_iter().find(|insight| insight.rule == "spill").unwrap();
+    let native = culprit_plans::insights::insights(plan).into_iter().find(|insight| insight.rule == "spill").unwrap();
     let finding = spill(&snapshot);
     assert!(finding.title.contains("5.0 MB"));
     assert_eq!(finding.summary, native.detail);

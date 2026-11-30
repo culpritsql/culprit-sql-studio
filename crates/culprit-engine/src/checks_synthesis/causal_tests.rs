@@ -96,7 +96,7 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
             .iter()
             .position(|record| {
                 matches!(&record.row().record,
-            TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. })
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. })
             if grant.state == ExecutionGrantState::Waiting)
             })
             .unwrap();

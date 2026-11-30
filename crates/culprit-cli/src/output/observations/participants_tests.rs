@@ -15,8 +15,8 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
     let observations = rows
         .iter()
         .map(|row| {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::ExecutionGrant(grant),
                 ..
             }) = row
             else {
@@ -45,8 +45,10 @@ fn group_report() -> MemoryParticipantsReport {
     );
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
     member.kind = SharedResourceKind::Instance;
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) =
-        &mut rows[0]
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        ..
+    }) = &mut rows[0]
     else {
         panic!()
     };
@@ -139,8 +141,8 @@ fn reservation_and_session_memory_reports_keep_each_original_source_qualificatio
         let observations = rows
             .iter()
             .map(|row| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::SessionMemory(memory),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::SessionMemory(memory),
                     ..
                 }) = row
                 else {

@@ -10,7 +10,7 @@ pub const MAX_PRESENTED_SCHEDULERS: usize = 256;
 pub(super) fn explain_source(
     source: &CollectionDescription,
     coverage: &StateSourceCoverage,
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     read_complete: bool,
 ) -> Result<SchedulerReport> {
     let context = NativeReadContext::from_snapshot(source)?;
@@ -35,7 +35,7 @@ pub(super) fn explain_source(
         if pool.is_some_and(|authority| !authority.accepts_operational(snapshot, row)) {
             return Err(invalid());
         }
-        let OperationalFact::CounterSet(sample) = &row.fact else {
+        let culprit_core::ObservationBody::CounterSet(sample) = &row.body else {
             return Err(invalid());
         };
         samples.push(sample.as_ref());

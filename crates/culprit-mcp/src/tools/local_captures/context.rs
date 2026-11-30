@@ -5,7 +5,7 @@ use culprit_core::{
     telemetry::{
         ActivityFrameEvidence, ActivityKey, ActivityObservation, CollectionDescription, DefinitionPayload,
         DeliveryProblem, DiagnosticEvidenceRef, FocusSourceState, FocusedRequestBinding, NativeRecordIdentity,
-        OperationalFact, SourceObservation,
+        SourceObservation,
     },
 };
 use culprit_engine::LocalSnapshotAnalysis;
@@ -87,14 +87,17 @@ pub(super) fn focused_original(source: &CollectionDescription) -> Option<Value> 
 
 /// These report families already require one declared source and unique original observation keys.
 /// A broken report reference must fail, rather than quietly selecting another participant or hiding its absence.
-pub(super) fn single_source_fact<'a>(analysis: &'a LocalSnapshotAnalysis, key: &str) -> Result<&'a OperationalFact> {
+pub(super) fn single_source_fact<'a>(
+    analysis: &'a LocalSnapshotAnalysis,
+    key: &str,
+) -> Result<&'a culprit_core::ObservationBody> {
     analysis
         .original()
         .read()
         .observations
         .iter()
         .find(|row| row.key == key)
-        .map(|row| &row.fact)
+        .map(|row| &row.body)
         .ok_or_else(|| DeliveryProblem::Integrity.error())
 }
 

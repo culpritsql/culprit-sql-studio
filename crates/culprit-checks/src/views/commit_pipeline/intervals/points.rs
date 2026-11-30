@@ -23,13 +23,13 @@ pub(super) fn collect<'a>(originals: &'a [Original<'a>], report: &mut CommitPipe
                 if observation.source != coverage.source {
                     continue;
                 }
-                match &observation.fact {
-                    OperationalFact::CounterSet(set) => points.push(Point {
+                match &observation.body {
+                    culprit_core::ObservationBody::CounterSet(set) => points.push(Point {
                         reference: &row.reference,
                         set,
                         values: facts::counter_values(original.source.target.engine(), &observation.source, set),
                     }),
-                    OperationalFact::FileIo(file) if file.kind == FileKind::Log => {
+                    culprit_core::ObservationBody::FileIo(file) if file.kind == FileKind::Log => {
                         // The current file DTO has no independently qualified file-incarnation/reset companion.
                         // Original cumulative points survive without substituting catalog/name/process guesses.
                         gap(

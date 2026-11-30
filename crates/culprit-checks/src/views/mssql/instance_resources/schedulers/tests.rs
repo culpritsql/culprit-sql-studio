@@ -62,10 +62,14 @@ fn source(rows: u32) -> CollectionDescription {
         }),
     }
 }
-fn observation(sample: NativeCounterSet) -> OperationalObservation {
-    OperationalObservation::from_counters(culprit_core::source_id::SCHEDULERS, sample).unwrap()
+fn observation(sample: NativeCounterSet) -> culprit_core::Observation {
+    culprit_core::Observation::from_counters(culprit_core::source_id::SCHEDULERS, sample).unwrap()
 }
-fn explain(source: &CollectionDescription, rows: &[OperationalObservation], complete: bool) -> Result<SchedulerReport> {
+fn explain(
+    source: &CollectionDescription,
+    rows: &[culprit_core::Observation],
+    complete: bool,
+) -> Result<SchedulerReport> {
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     explain_source(source, coverage, &rows.iter().collect::<Vec<_>>(), complete)
 }

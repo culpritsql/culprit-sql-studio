@@ -776,11 +776,14 @@ mod tests {
         let visibility = culprit_core::message!("provider.yugabyte.terminations.role_visibility", role = "42");
         let resources_source = culprit_core::message!("provider.yugabyte.resources.source");
         let tracker_name = culprit_core::message!("provider.yugabyte.resources.root_tracker");
-        let activity = snapshot.activity_history_mut().unwrap();
+        let activity = culprit_core::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
         activity.period.source.set(activity_source.clone());
         activity.period.notes = vec!["raw native context".into(), weights.clone().into(), "raw trailing note".into()];
-        snapshot.termination_history_mut().unwrap().visibility.set(visibility.clone());
-        let resources = snapshot.node_resources_mut().unwrap();
+        culprit_core::facts::yugabyte::termination_history_mut(&mut snapshot)
+            .unwrap()
+            .visibility
+            .set(visibility.clone());
+        let resources = culprit_core::facts::yugabyte::node_resources_mut(&mut snapshot).unwrap();
         resources.source.set(resources_source.clone());
         resources.nodes[0].process_memory.as_mut().unwrap().name.set(tracker_name.clone());
         scope("fr", || save(&dir, &culprit_checks::analyze(snapshot.clone())).unwrap());
@@ -790,8 +793,12 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|obs| obs["body"]["kind"] == "activity-history")
-            .map(|obs| &obs["body"]["data"])
+            .find(|obs| {
+                obs["body"]["kind"] == "engine"
+                    && obs["body"]["data"]["engine"] == "yugabyte"
+                    && obs["body"]["data"]["fact"]["kind"] == "activity-history"
+            })
+            .map(|obs| &obs["body"]["data"]["fact"]["data"])
             .unwrap();
         assert_eq!(stored_activity["period"]["source"]["text"], "");
         let notes = &stored_activity["period"]["notes"];
@@ -813,14 +820,17 @@ mod tests {
                     workload.queries.iter().find(|q| q.id == query_id).unwrap().plan_history.as_ref().unwrap();
                 assert_eq!(history.source.text(), history_source.render());
                 assert_eq!(history.note.text(), history_note.render());
-                let activity = restored.activity_history().unwrap();
+                let activity = culprit_core::facts::yugabyte::activity_history(&restored).unwrap();
                 assert_eq!(activity.period.source.text(), activity_source.render());
                 assert_eq!(
                     activity.period.notes.iter().map(culprit_core::LocalizedText::text).collect::<Vec<_>>(),
                     vec!["raw native context", weights.render().as_str(), "raw trailing note"]
                 );
-                assert_eq!(restored.termination_history().unwrap().visibility.text(), visibility.render());
-                let resources = restored.node_resources().unwrap();
+                assert_eq!(
+                    culprit_core::facts::yugabyte::termination_history(&restored).unwrap().visibility.text(),
+                    visibility.render()
+                );
+                let resources = culprit_core::facts::yugabyte::node_resources(&restored).unwrap();
                 assert_eq!(resources.source.text(), resources_source.render());
                 assert_eq!(resources.nodes[0].process_memory.as_ref().unwrap().name.text(), tracker_name.render());
             });

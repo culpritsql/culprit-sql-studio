@@ -25,7 +25,7 @@ pub fn explain(
         .observations
         .iter()
         .map(|row| {
-            let OperationalFact::ExecutionGrant(grant) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body else { return Err(invalid()) };
             Ok(grant.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
@@ -49,7 +49,7 @@ pub fn explain(
             .iter()
             .find(|row| &row.key == key)
             .and_then(|row| {
-                let OperationalFact::ExecutionGrant(grant) = &row.fact else { return None };
+                let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body else { return None };
                 Some(grant.as_ref())
             })
             .ok_or_else(invalid)?;

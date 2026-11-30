@@ -53,10 +53,15 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         }
         let (source, records) = memory_feedback_evidence(case);
         let native_record = definition(&records[0]);
-        let ObjectDefinitionFact::MssqlRetainedPlan(native) = &native_record.fact else { panic!() };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+        )) = &native_record.fact
+        else {
+            panic!()
+        };
         assert!(native.module_parameters.is_none());
         let direct = culprit_plans::mssql::parse_retained_definition(native, &source).unwrap();
-        let direct_insights = culprit_core::insights::insights(&direct);
+        let direct_insights = culprit_plans::insights::insights(&direct);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
         let result = collected_resources::cached_plans(&capture).unwrap();

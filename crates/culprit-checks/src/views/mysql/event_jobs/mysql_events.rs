@@ -65,8 +65,10 @@ fn setting(setting: Option<MysqlEventSchedulerSetting>) -> String {
         _ => t!("view.mysql_events.unknown"),
     }
 }
-fn entry(row: &OperationalObservation) -> Result<JobEntry> {
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) = &row.fact
+fn entry(row: &culprit_core::Observation) -> Result<JobEntry> {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
+    )) = &row.body
     else {
         return Err(invalid());
     };
@@ -96,7 +98,7 @@ fn entry(row: &OperationalObservation) -> Result<JobEntry> {
         metrics.push(Metric::said_text(key, value.unwrap_or(&unknown)));
     }
     Ok(JobEntry {
-        source: row.source.clone(),
+        source: row.source.to_string(),
         observation_key: row.key.clone(),
         job_id: None,
         kind: JobEntryKind::State,

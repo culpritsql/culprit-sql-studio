@@ -282,36 +282,39 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
 fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     let mut s = snapshot(Engine::Yugabyte);
     s.pressure = Some(culprit_core::Pressure::default());
-    s.set_node_resources(Some(culprit_core::NodeResources {
-        source: culprit_core::LocalizedText::raw("shared native nodes"),
-        observed_from: "2026-10-01T00:00:00Z".into(),
-        observed_until: "2026-10-01T00:00:01Z".into(),
-        nodes_expected: Some(1),
-        partial: false,
-        notes: vec![culprit_core::LocalizedText::raw("Shared with other databases")],
-        nodes: vec![culprit_core::NodeResource {
-            node: "resource-node".into(),
-            available: true,
-            cpu_user_fraction: Some(0.99),
-            cpu_system_fraction: Some(0.01),
-            host_memory_total_bytes: Some(1e9),
-            host_memory_available_bytes: Some(1.0),
-            host_memory_free_bytes: Some(0.0),
-            process_memory: Some(culprit_core::ProcessMemory {
-                name: "TServer tracker".into(),
-                tracked_bytes: Some(1e9),
-                hard_limit: Some(culprit_core::MemoryLimit::Bytes(1e9)),
-                soft_limit: Some(culprit_core::MemoryLimit::Bytes(5e8)),
-            }),
-        }],
-    }));
+    culprit_core::facts::yugabyte::set_node_resources(
+        &mut s,
+        Some(culprit_core::NodeResources {
+            source: culprit_core::LocalizedText::raw("shared native nodes"),
+            observed_from: "2026-10-01T00:00:00Z".into(),
+            observed_until: "2026-10-01T00:00:01Z".into(),
+            nodes_expected: Some(1),
+            partial: false,
+            notes: vec![culprit_core::LocalizedText::raw("Shared with other databases")],
+            nodes: vec![culprit_core::NodeResource {
+                node: "resource-node".into(),
+                available: true,
+                cpu_user_fraction: Some(0.99),
+                cpu_system_fraction: Some(0.01),
+                host_memory_total_bytes: Some(1e9),
+                host_memory_available_bytes: Some(1.0),
+                host_memory_free_bytes: Some(0.0),
+                process_memory: Some(culprit_core::ProcessMemory {
+                    name: "TServer tracker".into(),
+                    tracked_bytes: Some(1e9),
+                    hard_limit: Some(culprit_core::MemoryLimit::Bytes(1e9)),
+                    soft_limit: Some(culprit_core::MemoryLimit::Bytes(5e8)),
+                }),
+            }],
+        }),
+    );
     let report = culprit_checks::analyze(s.clone());
     let dashboard = culprit_checks::dashboard(&report);
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Health).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Info);
     assert!(tile.takeaway.contains("do not grade"));
     assert!(report.snapshot.pressure.as_ref().unwrap().signals.is_empty());
-    s.node_resources_mut().unwrap().nodes[0].available = false;
+    culprit_core::facts::yugabyte::node_resources_mut(&mut s).unwrap().nodes[0].available = false;
     let dashboard = culprit_checks::dashboard(&culprit_checks::analyze(s));
     assert_eq!(
         dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Health).unwrap().status,
@@ -322,23 +325,27 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
 #[test]
 fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates() {
     let mut s = snapshot(Engine::Yugabyte);
-    s.set_termination_history(Some(culprit_core::TerminationHistory {
-        source: culprit_core::LocalizedText::raw("native retained buffer"),
-        requested_start: "2026-10-01T00:00:00Z".into(),
-        requested_end: "2026-10-08T00:00:00Z".into(),
-        scope: culprit_core::CounterScope::Node,
-        nodes: vec!["recorded-node".into()],
-        visibility: culprit_core::LocalizedText::raw("native login visibility"),
-        partial: false,
-        notes: vec![culprit_core::LocalizedText::raw("This buffer is not a general error log")],
-        events: vec![culprit_core::QueryTermination {
-            query_id: Some(s.queries()[0].id.clone()),
-            node: Some("recorded-node".into()),
-            started_at: Some("2026-10-02T00:00:00Z".into()),
-            ended_at: "2026-10-02T00:00:01Z".into(),
-            reason: culprit_core::TerminationReason::Sigkill,
-        }],
-    }));
+    let query_id = s.queries()[0].id.clone();
+    culprit_core::facts::yugabyte::set_termination_history(
+        &mut s,
+        Some(culprit_core::TerminationHistory {
+            source: culprit_core::LocalizedText::raw("native retained buffer"),
+            requested_start: "2026-10-01T00:00:00Z".into(),
+            requested_end: "2026-10-08T00:00:00Z".into(),
+            scope: culprit_core::CounterScope::Node,
+            nodes: vec!["recorded-node".into()],
+            visibility: culprit_core::LocalizedText::raw("native login visibility"),
+            partial: false,
+            notes: vec![culprit_core::LocalizedText::raw("This buffer is not a general error log")],
+            events: vec![culprit_core::QueryTermination {
+                query_id: Some(query_id),
+                node: Some("recorded-node".into()),
+                started_at: Some("2026-10-02T00:00:00Z".into()),
+                ended_at: "2026-10-02T00:00:01Z".into(),
+                reason: culprit_core::TerminationReason::Sigkill,
+            }],
+        }),
+    );
     let report = culprit_checks::analyze(s.clone());
     let dashboard = culprit_checks::dashboard(&report);
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
@@ -346,12 +353,12 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     assert!(tile.takeaway.contains("not a failure rate"));
     assert!(tile.detail.as_ref().unwrap().contains("2026-10-01T00:00:00Z"));
     assert!(!report.findings.iter().any(|f| f.check == "failing-query" || f.check == "logged-errors"));
-    s.termination_history_mut().unwrap().events.clear();
+    culprit_core::facts::yugabyte::termination_history_mut(&mut s).unwrap().events.clear();
     let dashboard = culprit_checks::dashboard(&culprit_checks::analyze(s.clone()));
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Info);
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
-    s.set_termination_history(None);
+    culprit_core::facts::yugabyte::set_termination_history(&mut s, None);
     s.sources.retain(|s| s.source != culprit_core::source_id::DOCDB_TERMINATIONS);
     s.sources.push(culprit_core::SourceOutcome {
         source: culprit_core::source_id::DOCDB_TERMINATIONS.into(),

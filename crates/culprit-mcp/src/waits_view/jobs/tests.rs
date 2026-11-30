@@ -32,7 +32,7 @@ fn metadata() -> TimescaleJobsMetadata {
         run_window: TimescaleJobRunWindow { from: "2026-11-14T12:00:00.123456Z".into(), until: FROM.into() },
     }
 }
-fn state(index: u32) -> OperationalObservation {
+fn state(index: u32) -> culprit_core::Observation {
     let point = TimescaleJobState {
         position: index + 1,
         observed_at: FROM.into(),
@@ -64,13 +64,13 @@ fn state(index: u32) -> OperationalObservation {
             total_failures: None,
         }),
     };
-    OperationalObservation {
-        source: TIMESCALE_JOBS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(Box::new(
-            point,
-        ))),
-    }
+    culprit_core::Observation::sample(
+        TIMESCALE_JOBS_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobState(Box::new(point)),
+        )),
+    )
 }
 fn report() -> Box<Report> {
     let mut report: Box<Report> =
@@ -97,13 +97,13 @@ fn report() -> Box<Report> {
         succeeded: Some(false),
         sql_state: Some("53200".into()),
     };
-    observations.push(OperationalObservation {
-        source: TIMESCALE_JOB_RUNS_SOURCE.into(),
-        key: run.key().unwrap(),
-        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(Box::new(
-            run,
-        ))),
-    });
+    observations.push(culprit_core::Observation::sample(
+        TIMESCALE_JOB_RUNS_SOURCE,
+        run.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
+        )),
+    ));
     let native = TimescaleJobsSnapshot {
         context: NativeReadContext {
             target: database.into(),
@@ -121,9 +121,9 @@ fn report() -> Box<Report> {
         observations,
     };
     assert!(native.is_valid());
-    report
-        .snapshot
-        .set_jobs(Some(Box::new(JobsSnapshot::Timescale { snapshot: Box::new(native), read_complete: true })));
+    report.snapshot.set_jobs_fact(Some(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobs { snapshot: Box::new(native), read_complete: true },
+    )));
     report
         .snapshot
         .sources
@@ -197,7 +197,11 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
                 None,
             )),
             _ => {
-                let JobsSnapshot::Timescale { snapshot: native, .. } = report.snapshot.jobs_mut().unwrap() else {
+                let culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobs {
+                    snapshot: native,
+                    ..
+                }) = report.snapshot.jobs_fact_mut().unwrap()
+                else {
                     panic!()
                 };
                 let CollectionTarget::Database(database) = &mut native.context.target else { panic!() };
@@ -205,7 +209,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
                 report.snapshot.identity.as_mut().unwrap().incarnation = Some("other-native-db".into());
             }
         }
-        assert!(report.snapshot.jobs().unwrap().is_valid());
+        assert!(report.snapshot.jobs_fact().unwrap().is_valid_jobs_read());
         assert!(report.jobs.is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
         attach(&mut output, &report);
@@ -231,7 +235,7 @@ fn unknown_outer_identity_retains_independent_native_points_with_the_shared_name
 #[test]
 fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect_missing_raw_points() {
     let mut report = report();
-    report.snapshot.set_jobs(None);
+    report.snapshot.set_jobs_fact(None);
     report
         .snapshot
         .sources
@@ -296,25 +300,27 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
     };
     let other_job_id = other_history.job_id.clone();
     let rows = vec![
-        OperationalObservation {
-            source: MSSQL_AGENT_JOBS_SOURCE.into(),
-            key: job.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(Box::new(job))),
-        },
-        OperationalObservation {
-            source: MSSQL_AGENT_HISTORY_SOURCE.into(),
-            key: history.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
-                history,
-            ))),
-        },
-        OperationalObservation {
-            source: MSSQL_AGENT_HISTORY_SOURCE.into(),
-            key: other_history.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
-                other_history,
-            ))),
-        },
+        culprit_core::Observation::sample(
+            MSSQL_AGENT_JOBS_SOURCE,
+            job.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentJob(Box::new(job)),
+            )),
+        ),
+        culprit_core::Observation::sample(
+            MSSQL_AGENT_HISTORY_SOURCE,
+            history.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentHistory(Box::new(history)),
+            )),
+        ),
+        culprit_core::Observation::sample(
+            MSSQL_AGENT_HISTORY_SOURCE,
+            other_history.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlAgentHistory(Box::new(other_history)),
+            )),
+        ),
     ];
     let read = MssqlAgentJobsSnapshot {
         context: NativeReadContext {
@@ -365,9 +371,9 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
         observations: rows,
     };
     assert!(read.is_valid_read(true));
-    report
-        .snapshot
-        .set_jobs(Some(Box::new(JobsSnapshot::MssqlAgent { snapshot: Box::new(read), read_complete: true })));
+    report.snapshot.set_jobs_fact(Some(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::AgentJobs { snapshot: Box::new(read), read_complete: true },
+    )));
     report.jobs.as_mut().unwrap().summary = "PRIVATE-AGENT-CACHED-PROSE".into();
     let mut output = json!({});
     attach(&mut output, &report);

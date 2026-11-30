@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 pub struct CdcEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<CdcReport> {
@@ -101,7 +101,7 @@ pub fn explain(evidence: CdcEvidence<'_>) -> Result<CdcReport> {
         entries,
     })
 }
-fn entry(row: &OperationalObservation, point: &MssqlCdcObservation) -> ChangeCaptureEntry {
+fn entry(row: &culprit_core::Observation, point: &MssqlCdcObservation) -> ChangeCaptureEntry {
     let (kind, title, explanation, fields, investigation, verify) = match &point.data {
         MssqlCdcData::Error(error) => (
             ChangeCaptureEntryKind::Error,
@@ -156,7 +156,7 @@ fn entry(row: &OperationalObservation, point: &MssqlCdcObservation) -> ChangeCap
         MssqlCdcData::Status(_) => unreachable!("only native error and scan variants render entries"),
     };
     ChangeCaptureEntry {
-        source: row.source.clone(),
+        source: row.source.to_string(),
         observation_key: row.key.clone(),
         kind,
         observed_at: point.observed_at.clone(),

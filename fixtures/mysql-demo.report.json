@@ -2010,7 +2010,7 @@
         "table": "orders"
       }
     ],
-    "format": 59,
+    "format": 60,
     "histograms": [
       {
         "buckets": 4.0,

@@ -28,7 +28,12 @@ async fn exact_page_server_corpus_keeps_original_definition_identity_scope_and_n
             continue;
         }
         let original = definition(&records[0]);
-        let ObjectDefinitionFact::MssqlRetainedPlan(native) = &original.fact else { panic!() };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+        )) = &original.fact
+        else {
+            panic!()
+        };
         let [entry] = analysis.report.entries.as_slice() else { panic!("one exact native definition: {case:?}") };
         assert_eq!(entry.definition_key, original.key);
         assert_eq!(entry.definition_version, original.version);

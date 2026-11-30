@@ -1,9 +1,9 @@
 use super::*;
 use culprit_core::{
-    insights::insights,
     plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance},
     t,
 };
+use culprit_plans::insights::insights;
 
 fn scan(id: u32, tvp: bool) -> String {
     let object = if tvp {

@@ -780,7 +780,7 @@ pub(super) fn query_json(report: &Report, q: &QueryStat) -> Value {
     let hot = q.plan.as_ref().and_then(|p| {
         // Where the plan's work is: none in a plan too cheap for any of its steps to matter, nor where the plan can't
         // state the step's share (beside a step it puts no cost on, or on rows that rest on a default guess).
-        let n = culprit_core::insights::working_step(p)?;
+        let n = culprit_plans::insights::working_step(p)?;
         let share = p.step_share(n)?;
         Some(json!({
             "op": n.op,

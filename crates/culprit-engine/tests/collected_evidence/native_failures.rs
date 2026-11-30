@@ -14,30 +14,23 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
         _ => panic!("native fixture engine"),
     };
     let mut snapshot = serde_json::from_str::<culprit_core::Report>(json).unwrap().snapshot;
-    snapshot.set_native_failures(Some(NativeFailureSnapshot {
-        source: native.sources[0].source.clone(),
-        observed_from: native.observed_from.clone(),
-        observed_until: native.observed_until.clone(),
-        resource: Some(resource.clone()),
-        observations: records
-            .iter()
-            .map(|record| {
-                let TelemetryRecord::Operational(observation) = record else { panic!() };
-                match &observation.fact {
-                    OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)) => {
-                        NativeFailureRecord::MysqlErrorLog(row.as_ref().clone())
-                    }
-                    OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresLog(row)) => {
-                        NativeFailureRecord::PostgresLog(row.clone())
-                    }
-                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)) => {
-                        NativeFailureRecord::MssqlExtendedEvent(row.clone())
-                    }
-                    _ => panic!("native fixture fact"),
-                }
-            })
-            .collect(),
-    }));
+    let observations: Vec<_> = records
+        .iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(observation) = record else { panic!() };
+            observation.clone()
+        })
+        .collect();
+    let fact = culprit_core::facts::EngineFact::native_failures_from_observations(
+        resource.engine,
+        native.sources[0].source.clone(),
+        native.observed_from.clone(),
+        native.observed_until.clone(),
+        Some(resource.clone()),
+        &observations,
+    )
+    .unwrap();
+    snapshot.set_native_failures_fact(Some(fact));
     snapshot.sources.retain(|source| source.source != native.sources[0].source);
     snapshot.sources.push(SourceOutcome {
         source: native.sources[0].source.clone(),

@@ -41,11 +41,11 @@ fn snapshot() -> Box<Snapshot> {
             database_writable: None,
         })),
         coverage: StateSourceCoverage::observed(source.into(), 1, false),
-        observations: vec![OperationalObservation {
-            source: source.into(),
-            key: sample.key().unwrap(),
-            fact: OperationalFact::StatementCounters(Box::new(sample)),
-        }],
+        observations: vec![culprit_core::Observation::sample(
+            source,
+            sample.key().unwrap(),
+            culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
+        )],
     })));
     snapshot
 }

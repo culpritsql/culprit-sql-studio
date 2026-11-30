@@ -183,15 +183,15 @@ impl CapturedScanEvidence {
 
             Self::RuntimeFragments(read) => {
                 culprit_checks::query_runtime_fragments::explain(&read)?;
-                let mut slot = snapshot.runtime_fragments().cloned().map(Box::new);
+                let mut slot = culprit_core::facts::mssql::runtime_fragments(snapshot).cloned().map(Box::new);
                 retain_history_original(&mut slot, read)?;
-                snapshot.set_runtime_fragments(slot);
+                culprit_core::facts::mssql::set_runtime_fragments(snapshot, slot);
             }
             Self::QueryWaitFragments(read) => {
                 culprit_checks::query_wait_fragments::explain(&read)?;
-                let mut slot = snapshot.query_wait_fragments().cloned().map(Box::new);
+                let mut slot = culprit_core::facts::mssql::query_wait_fragments(snapshot).cloned().map(Box::new);
                 retain_history_original(&mut slot, read)?;
-                snapshot.set_query_wait_fragments(slot);
+                culprit_core::facts::mssql::set_query_wait_fragments(snapshot, slot);
             }
             Self::ManagedInstanceResources(read) => {
                 culprit_checks::managed_instance_resources::explain_captured(&read)?;
@@ -240,14 +240,15 @@ impl CapturedScanEvidence {
                 culprit_core::facts::mssql::set_hyperscale_log_components(snapshot, Some(read));
             }
             Self::DatabasePerformanceCounters(read) => {
-                if snapshot.database_performance_counters().is_some() {
+                if culprit_core::facts::mssql::database_performance_counters(snapshot).is_some() {
                     return Err(DeliveryProblem::Conflict.error());
                 }
                 // The saved connection authorizes attachment, not continuity with the current native member/DB.
                 // The original is independently scoped and never enters shared counters or workload grading.
-                snapshot.set_database_performance_counters(Some(
-                    culprit_core::telemetry::RecordedPerformanceCounters::Captured { read },
-                ));
+                culprit_core::facts::mssql::set_database_performance_counters(
+                    snapshot,
+                    Some(culprit_core::telemetry::RecordedPerformanceCounters::Captured { read }),
+                );
             }
             Self::GroupReplication(read) => {
                 // Exact saved connection authorizes this historical attachment; no current route/member join.

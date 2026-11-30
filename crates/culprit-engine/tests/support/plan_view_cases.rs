@@ -84,7 +84,7 @@ fn variant(id: &str, mean: f64, reads: f64) -> PlanVariant {
 }
 
 fn finish(name: &str, mut plan: Plan, query: Option<QueryStat>) -> Case {
-    culprit_core::insights::annotate(&mut plan);
+    culprit_plans::insights::annotate(&mut plan);
     culprit_plans::view::present_plan(&mut plan, query.as_ref());
     Case { name: name.into(), plan, query }
 }

@@ -14,8 +14,11 @@ async fn persisted_columnstore_configuration_keeps_exact_original_native_scope_n
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert_operational_capture(&capture, &source, &records);
         let [row] = capture.records() else { panic!("one original index, not one row per column") };
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                )),
             ..
         }) = &row.row().record
         else {

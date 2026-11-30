@@ -24,7 +24,7 @@ fn observed_queue() -> Snapshot {
     culprit_core::facts::mssql::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
-            source: row.source.clone(),
+            source: row.source.to_string(),
             context: Some(NativeReadContext {
                 target: database.into(),
                 partition: SourcePartition::Target,

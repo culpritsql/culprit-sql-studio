@@ -48,7 +48,7 @@ fn recorded_skips(store: &MssqlPersistentVersionStore) -> impl Iterator<Item = R
     })
 }
 
-pub(super) fn explain(row: &OperationalObservation, store: &MssqlPersistentVersionStore) -> CleanupExplanation {
+pub(super) fn explain(row: &culprit_core::Observation, store: &MssqlPersistentVersionStore) -> CleanupExplanation {
     let mut mechanisms = vec![CleanupMechanism::PersistentVersionStore];
     let mut explanation = vec![t!("view.cleanup.pvs.off_row")];
     let mut investigation = Vec::new();

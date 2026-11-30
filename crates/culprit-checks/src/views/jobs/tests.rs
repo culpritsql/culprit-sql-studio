@@ -1,6 +1,9 @@
 use super::*;
 fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Result<JobsReport> {
-    explain(&JobsSnapshot::Timescale { snapshot: Box::new(snapshot.clone()), read_complete })
+    explain(&culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobs {
+        snapshot: Box::new(snapshot.clone()),
+        read_complete,
+    }))
 }
 fn input() -> TimescaleJobsSnapshot {
     let context = NativeReadContext {
@@ -60,13 +63,13 @@ fn input() -> TimescaleJobsSnapshot {
         succeeded: Some(false),
         sql_state: Some("53200".into()),
     };
-    let observation = OperationalObservation {
-        source: TIMESCALE_JOB_RUNS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(Box::new(
-            point,
-        ))),
-    };
+    let observation = culprit_core::Observation::sample(
+        TIMESCALE_JOB_RUNS_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(Box::new(point)),
+        )),
+    );
     TimescaleJobsSnapshot {
         context,
         metadata,
@@ -96,8 +99,9 @@ fn null_outcome_or_unfinished_row_and_error_view_membership_do_not_become_failur
     for missing in ["outcome", "finish", "errors"] {
         let mut input = input();
         let row = &mut input.observations[0];
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
-            &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+        )) = &mut row.body
         else {
             panic!()
         };
@@ -143,8 +147,9 @@ fn presentation_limits_preserve_raw_counts_and_do_not_hide_a_late_recorded_failu
     let mut rows = Vec::new();
     for i in 0..MAX_JOB_EXECUTION_ENTRIES + 10 {
         let mut row = original.clone();
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
-            &mut row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+        )) = &mut row.body
         else {
             panic!()
         };
@@ -155,8 +160,9 @@ fn presentation_limits_preserve_raw_counts_and_do_not_hide_a_late_recorded_failu
     }
     rows.push(original.clone());
     let last = rows.last_mut().unwrap();
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
-        &mut last.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+    )) = &mut last.body
     else {
         panic!()
     };
@@ -177,8 +183,9 @@ fn a_stored_reported_label_is_available_without_becoming_a_definition_or_resourc
     let mut input = input();
     input.metadata.run_view = Some(TimescaleJobViewKind::Errors);
     let row = &mut input.observations[0];
-    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
-        &mut row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+    )) = &mut row.body
     else {
         panic!()
     };

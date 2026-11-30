@@ -182,7 +182,12 @@ async fn hyperscale_original_topology_stays_database_scoped_and_missing_archive_
         );
         for row in &records {
             let TelemetryRecord::Replication(row) = row else { panic!() };
-            let ReplicationFact::HyperscaleReplica(point) = &row.fact else { panic!() };
+            let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::HyperscaleReplica(point),
+            )) = &row.fact
+            else {
+                panic!()
+            };
             let entry =
                 analysis.report.entries.iter().find(|entry| entry.reference.observation_key == row.fact.key()).unwrap();
             let field = |key: &str| entry.fields.iter().find(|field| field.key == key).unwrap().value.clone();
@@ -228,7 +233,12 @@ async fn azure_local_state_replays_nullable_identity_wide_progress_and_missing_o
         );
         for record in &records {
             let TelemetryRecord::Replication(row) = record else { panic!() };
-            let ReplicationFact::AzureReplicaState(point) = &row.fact else { continue };
+            let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::AzureReplicaState(point),
+            )) = &row.fact
+            else {
+                continue;
+            };
             let entry =
                 analysis.report.entries.iter().find(|entry| entry.reference.observation_key == row.fact.key()).unwrap();
             assert_eq!(entry.title, culprit_core::t!("view.replication.mssql.azure_local.title"));

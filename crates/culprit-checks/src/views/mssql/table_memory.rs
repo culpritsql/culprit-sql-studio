@@ -5,7 +5,7 @@ use culprit_core::{
 
 pub struct TableMemoryEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<TableMemoryReport> {
@@ -20,12 +20,15 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<TableMemoryRep
 }
 pub fn explain(evidence: TableMemoryEvidence<'_>) -> Result<TableMemoryReport> {
     let context = table_memory_context(evidence.source)?;
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        target,
-        metadata,
-        ..
-    }) = &evidence.source.observation
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                target,
+                metadata,
+                ..
+            }),
+    } = &evidence.source.observation
     else {
         return Err(invalid());
     };
@@ -33,8 +36,9 @@ pub fn explain(evidence: TableMemoryEvidence<'_>) -> Result<TableMemoryReport> {
     let point = match evidence.observations {
         [] => None,
         [row] => {
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) =
-                &row.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+            )) = &row.body
             else {
                 return Err(invalid());
             };

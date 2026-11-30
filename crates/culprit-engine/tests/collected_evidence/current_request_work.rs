@@ -19,8 +19,8 @@ fn raw(source: &CollectionDescription, records: &[TelemetryRecord]) -> CurrentRe
         observations: records
             .iter()
             .map(|record| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::CurrentRequestWork(point),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::CurrentRequestWork(point),
                     ..
                 }) = record
                 else {
@@ -160,8 +160,8 @@ fn future_or_recycled_native_points_cannot_be_sealed_under_the_original_header()
     let capture = CaptureIdentity { observation_id: "invalid-current-work-point".into(), revision: None };
     for (field, value) in [("clock", "2021-01-01T00:00:00Z"), ("thread", "108"), ("event", "99")] {
         let mut record = records[0].clone();
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::CurrentRequestWork(point),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CurrentRequestWork(point),
             ..
         }) = &mut record
         else {

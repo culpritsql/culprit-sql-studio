@@ -120,7 +120,12 @@ async fn captures(case: TvpLoopCase) -> Captures {
     *focus_key = focus.key().unwrap();
     let mut rows = fixture.records;
     let TelemetryRecord::ObjectDefinition(definition) = &mut rows[0] else { panic!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(retained) = &mut definition.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+    )) = &mut definition.fact
+    else {
+        panic!()
+    };
     if let Some(proof) = retained.relational_input_proof.take() {
         retained.relational_input_proof =
             Some(MssqlRelationalInputProof::for_retained(&source, retained, proof.bindings).unwrap());
@@ -184,11 +189,11 @@ async fn captures(case: TvpLoopCase) -> Captures {
         }),
     };
     let rows = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        )),
         TelemetryRecord::DiagnosticCheckpoint(checkpoint),
     ];
     let (wd, diagnostics) = original(
@@ -311,7 +316,12 @@ async fn custom_retained_gold(
 
     let mut rows = fixture.records;
     let TelemetryRecord::ObjectDefinition(definition) = &mut rows[0] else { panic!() };
-    let ObjectDefinitionFact::MssqlRetainedPlan(retained) = &mut definition.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+    )) = &mut definition.fact
+    else {
+        panic!()
+    };
     let padded_sql = format!("{sql} /* {} */", "pad ".repeat(120));
     let padded_xml = xml.replace("__SQL__", &padded_sql);
     retained.statement = MssqlCachedPayload {
@@ -426,11 +436,11 @@ async fn custom_retained_gold(
         }),
     };
     let diag_rows = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        )),
         TelemetryRecord::DiagnosticCheckpoint(checkpoint),
     ];
     let (wd, diagnostics) = original(

@@ -68,8 +68,8 @@ mod tests {
         let original = capture.verified_original().unwrap();
         let mut revisions = Vec::new();
         for (position, row) in original.records().iter().enumerate() {
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::DiagnosticRevision(revision),
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                 ..
             }) = &row.row().record
             else {

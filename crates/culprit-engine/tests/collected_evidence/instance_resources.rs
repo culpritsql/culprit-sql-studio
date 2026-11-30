@@ -334,7 +334,7 @@ fn foreign_or_unknown_native_node_owner_dataset_or_counter_semantics_cannot_expo
             }
             _ => {
                 let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-                let OperationalFact::CounterSet(sample) = &mut row.fact else { panic!() };
+                let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
                 sample.counters[0].unit = CounterUnit::Bytes;
             }
         }
@@ -451,12 +451,13 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     conflict.origin.positions.remove(0);
     conflict.read_complete = false;
     assert!(conflict.is_valid());
+    let mut cpu_originals = culprit_core::facts::mssql::process_cpu_originals(&snapshot);
     for _ in 0..MAX_RECORDED_OPERATIONAL_READS {
-        culprit_core::facts::mssql::process_cpu_originals(&snapshot)
+        cpu_originals
             .push(RecordedOperationalRead::Unavailable { reason: culprit_core::message!("view.process_cpu.invalid") });
     }
-    culprit_core::facts::mssql::process_cpu_originals(&snapshot)
-        .push(RecordedOperationalRead::Captured { read: Box::new(conflict) });
+    cpu_originals.push(RecordedOperationalRead::Captured { read: Box::new(conflict) });
+    culprit_core::facts::mssql::set_process_cpu_originals(&mut snapshot, cpu_originals);
     let report = replay_cpu_originals(&snapshot);
     assert!(!report.process_cpu_interval.as_ref().unwrap().available);
     assert_eq!(culprit_core::facts::mssql::process_cpu_originals(&snapshot).len(), MAX_RECORDED_OPERATIONAL_READS + 3);
@@ -485,7 +486,7 @@ async fn boxed_cpu_nonadvancing_ticks_overlapping_acquisition_or_inconsistent_po
             if row.source != MSSQL_CPU_POOLS_SOURCE {
                 continue;
             }
-            let OperationalFact::CounterSet(sample) = &mut row.fact else { panic!() };
+            let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
             match alternative {
                 "equal-ticks" => {
                     sample.properties.insert("sample_ms_ticks".into(), "1000".into());
@@ -514,14 +515,14 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
     let [first, second] = test_support::process_cpu_interval_originals(test_support::ProcessCpuIntervalCase::Exact);
     let mut changed = second.clone();
     let row = changed.observations.iter_mut().find(|row| row.source == MSSQL_CPU_POOLS_SOURCE).unwrap();
-    let OperationalFact::CounterSet(sample) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
     sample.counters[0].value = MeasurementValue::Integer("2001".into());
     assert!(!changed.is_valid());
     assert!(culprit_checks::instance_resources::compare_cpu_originals(&first, &changed).is_err());
     for input in ["process_utilization", "system_idle"] {
         let mut altered = first.clone();
         let row = altered.observations.iter_mut().find(|row| row.source == MSSQL_CPU_HISTORY_SOURCE).unwrap();
-        let OperationalFact::CounterSet(sample) = &mut row.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
         sample.properties.insert(input.into(), "11".into());
         assert!(
             MssqlCpuHistoryPoint::from_sample(sample).is_ok(),

@@ -6,7 +6,10 @@ use culprit_evidence::analytical::test_support::table_temporal_evidence;
 fn compact_configuration_keeps_canonical_fields_and_limits_but_withholds_original_receipt_keys() {
     let (_, records) = table_temporal_evidence(TableTemporalCase::MixedAvailability);
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(native)) = &row.fact else {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTable(native),
+    )) = &row.body
+    else {
         panic!()
     };
     let mut snapshot: Snapshot =

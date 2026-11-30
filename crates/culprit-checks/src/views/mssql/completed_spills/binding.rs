@@ -21,8 +21,12 @@ pub(super) fn definitions<'a>(input: Option<&'a CompletedSpillEvidence<'a>>) -> 
     for row in input.into_iter().flat_map(|input| input.rows) {
         let record = row.definition().ok_or_else(invalid)?;
         let (context, statement) = match &record.fact {
-            ObjectDefinitionFact::MssqlCachedDefinition(definition) => (&definition.context, &definition.statement),
-            ObjectDefinitionFact::MssqlRetainedPlan(definition) => (&definition.context, &definition.statement),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+            )) => (&definition.context, &definition.statement),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+            )) => (&definition.context, &definition.statement),
             _ => return Err(invalid()),
         };
         let key = (context.database_id, context.identity.key().map_err(|_| invalid())?);

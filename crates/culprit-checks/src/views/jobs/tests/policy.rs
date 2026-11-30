@@ -10,11 +10,19 @@ fn snapshot() -> Box<culprit_core::Snapshot> {
     snapshot.server.engine = database.engine;
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
-    snapshot.set_jobs(Some(Box::new(JobsSnapshot::Timescale { snapshot: Box::new(read), read_complete: true })));
+    snapshot.set_jobs_fact(Some(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::TimescaleJobs { snapshot: Box::new(read), read_complete: true },
+    )));
     snapshot
 }
 fn replace_target(snapshot: &mut culprit_core::Snapshot, change: &str) {
-    let JobsSnapshot::Timescale { snapshot: read, .. } = snapshot.jobs_mut().unwrap() else { panic!() };
+    let culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobs {
+        snapshot: read,
+        ..
+    }) = snapshot.jobs_fact_mut().unwrap()
+    else {
+        panic!()
+    };
     let target = &mut read.context.target;
     let CollectionTarget::Database(database) = target else { panic!() };
     match change {
@@ -36,7 +44,7 @@ fn replace_target(snapshot: &mut culprit_core::Snapshot, change: &str) {
 #[test]
 fn matching_namespace_reuses_the_raw_view_without_modification_or_inferred_attribution() {
     let snapshot = snapshot();
-    let raw = snapshot.jobs().unwrap();
+    let raw = snapshot.jobs_fact().unwrap();
     let expected = explain(raw).unwrap();
     let before = serde_json::to_value(raw).unwrap();
     let actual = explain_snapshot(&snapshot).unwrap().unwrap();
@@ -52,8 +60,8 @@ fn valid_foreign_job_namespaces_are_rejected_without_invalidating_independent_ar
         } else {
             replace_target(&mut snapshot, change);
         }
-        let read = snapshot.jobs().unwrap();
-        assert!(read.is_valid(), "{change}: the original source remains individually valid");
+        let read = snapshot.jobs_fact().unwrap();
+        assert!(read.is_valid_jobs_read(), "{change}: the original source remains individually valid");
         let before = serde_json::to_value(read).unwrap();
         assert!(explain_snapshot(&snapshot).is_err(), "{change}");
         let independent = explain(read).unwrap();
@@ -73,13 +81,17 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
             }
             _ => snapshot.identity.as_mut().unwrap().incarnation = Some("known-outer-db".into()),
         }
-        let read = snapshot.jobs().unwrap();
+        let read = snapshot.jobs_fact().unwrap();
         assert_eq!(
-            read.context().target.snapshot_namespace_comparison(&snapshot).reason(),
+            read.jobs_context().unwrap().target.snapshot_namespace_comparison(&snapshot).reason(),
             Some(&ComparisonReason::UnknownIdentity)
         );
         let actual = explain_snapshot(&snapshot).unwrap().unwrap();
-        assert_eq!(actual.context, *read.context(), "the enclosing scan cannot replace original ownership");
+        assert_eq!(
+            actual.context,
+            *read.jobs_context().unwrap(),
+            "the enclosing scan cannot replace original ownership"
+        );
         assert!(actual.limitations.contains(&t!("view.observations.limit.namespace")));
         assert_eq!((actual.native_rows, actual.observed_rows), (1, 1));
     }
@@ -88,10 +100,10 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
 fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_source_instead_of_a_job_report() {
     let mut snapshot = snapshot();
     replace_target(&mut snapshot, "database");
-    let original = serde_json::to_value(snapshot.jobs()).unwrap();
+    let original = serde_json::to_value(snapshot.jobs_fact()).unwrap();
     let report = crate::analyze(*snapshot);
     assert!(report.jobs.is_none());
-    assert_eq!(serde_json::to_value(report.snapshot.jobs()).unwrap(), original);
+    assert_eq!(serde_json::to_value(report.snapshot.jobs_fact()).unwrap(), original);
     assert!(report.snapshot.sources.iter().any(|source| source.source == TIMESCALE_JOBS_SOURCE
         && source.state == SourceState::Unavailable
         && source.reason.as_ref().and_then(culprit_core::LocalizedText::source).cloned()

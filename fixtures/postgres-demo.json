@@ -31,7 +31,7 @@
       "reason": null
     }
   ],
-  "format": 59,
+  "format": 60,
   "id": "20261011T115421.485Z",
   "connection": "pg-demo",
   "environment": "local",

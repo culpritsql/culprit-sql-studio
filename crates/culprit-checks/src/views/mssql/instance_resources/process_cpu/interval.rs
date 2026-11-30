@@ -151,7 +151,7 @@ impl<'a> Pools<'a> {
         let mut points = BTreeMap::new();
         let mut cohort = None;
         for row in read.observations.iter().filter(|row| row.source == MSSQL_CPU_POOLS_SOURCE) {
-            let OperationalFact::CounterSet(sample) = &row.fact else { return Err(invalid()) };
+            let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
             let point = MssqlCpuPoolPoint::from_original(sample, &context)?;
             let sampled = (point.sample_ticks(), point.host_processors(), point.observed_at());
             if cohort.replace(sampled).is_some_and(|prior| prior != sampled) {

@@ -43,8 +43,8 @@ async fn a_read_only_snapshot_is_only_a_retention_candidate_with_zero_unknown_or
         let source = analysis.context.source.observation.snapshot().unwrap();
         let coverage = source.sources.iter().find(|source| source.source == source_id::VERSION_STORE).unwrap();
         let observed = analysis.context.records.iter().find_map(|row| match &row.row.record {
-            TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE => match &row.fact {
-                OperationalFact::Counter(counter) => Some(counter.value.clone()),
+            TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE => match &row.body {
+                culprit_core::ObservationBody::CounterSample(counter) => Some(counter.value.clone()),
                 _ => None,
             },
             _ => None,
@@ -88,14 +88,14 @@ async fn local_cleanup_distinguishes_logged_generator_from_zero_log_snapshot_and
         assert!(!analysis.report.entries.iter().any(|entry| entry.reference.source == source_id::VERSION_STORE));
         assert!(analysis.context.records.iter().any(|row| matches!(&row.row.record,
             TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE
-                && matches!(&row.fact, OperationalFact::Counter(counter)
+                && matches!(&row.body, culprit_core::ObservationBody::CounterSample(counter)
                     if counter.value == MeasurementValue::Integer("64".into())))));
     }
     let recovered = analyze_case(CleanupCase::LocalRecoveredHorizon).await;
     assert!(recovered.report.entries.iter().all(|entry| entry.mechanisms.is_empty()));
     assert!(
         recovered.context.records.iter().any(|row| matches!(&row.row.record,
-        TelemetryRecord::Operational(row) if matches!(&row.fact, OperationalFact::Counter(counter)
+        TelemetryRecord::Operational(row) if matches!(&row.body, culprit_core::ObservationBody::CounterSample(counter)
             if counter.value == MeasurementValue::Integer("64".into())))),
         "ending the original protection does not prove immediate native byte reclamation"
     );
@@ -190,14 +190,14 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
         else {
             unreachable!()
         };
-        let OperationalFact::Counter(counter) = &mut row.fact else { unreachable!() };
+        let culprit_core::ObservationBody::CounterSample(counter) = &mut row.body else { unreachable!() };
         let mut source = original.clone();
         match mutation {
             "source" => {
                 row.source = "foreign-cleanup-source".into();
                 let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
                 snapshot.sources.iter_mut().find(|source| source.source == source_id::VERSION_STORE).unwrap().source =
-                    row.source.clone();
+                    row.source.to_string();
             }
             "scope" => counter.scope = culprit_core::MeasurementScope::Server,
             "unit" => counter.unit = CounterUnit::Bytes,
@@ -232,7 +232,7 @@ async fn every_cleanup_population_uses_original_rows_sources_and_the_existing_pu
                 })
                 .unwrap_or_else(|| panic!("{case:?}: explanation must reference its exact original row"));
             if let Some(identity) = &entry.reference.identity {
-                let OperationalFact::Retention(holder) = &row.fact else { panic!("retainer reference") };
+                let culprit_core::ObservationBody::Retention(holder) = &row.body else { panic!("retainer reference") };
                 assert_eq!(identity, &holder.identity);
             }
         }
@@ -249,9 +249,9 @@ async fn pvs_precision_opaque_clocks_and_native_skip_reasons_never_turn_into_an_
         .records
         .iter()
         .find_map(|row| match &row.row.record {
-            TelemetryRecord::Operational(row) => match &row.fact {
-                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
-                    native,
+            TelemetryRecord::Operational(row) => match &row.body {
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(native),
                 )) => Some(native),
                 _ => None,
             },
@@ -308,10 +308,10 @@ async fn native_null_missing_columns_and_zero_keep_different_meanings_and_failur
             .records
             .iter()
             .find_map(|row| match &row.row.record {
-                TelemetryRecord::Operational(row) => match &row.fact {
-                    OperationalFact::Mssql(
-                        culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(native),
-                    ) => Some(native),
+                TelemetryRecord::Operational(row) => match &row.body {
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(native),
+                    )) => Some(native),
                     _ => None,
                 },
                 _ => None,
@@ -357,7 +357,7 @@ async fn pg_horizons_preserve_independent_oldest_ties_and_only_the_captured_cove
     assert!(!boundary(&tied.report, CleanupHorizon::SharedCatalog).complete);
     for row in &tied.context.records {
         if let TelemetryRecord::Operational(row) = &row.row.record
-            && let OperationalFact::Retention(holder) = &row.fact
+            && let culprit_core::ObservationBody::Retention(holder) = &row.body
         {
             assert!(holder.session.is_none() && holder.query.is_none());
             assert_eq!(holder.unresolved_session_id.as_deref(), Some("99"));
@@ -408,7 +408,7 @@ async fn losing_the_pg_metadata_row_in_the_warehouse_keeps_holder_prose_without_
     );
     assert_eq!(analysis.context.records.len(), 2);
     assert!(analysis.context.records.iter().all(|row| matches!(&row.row.record,
-        TelemetryRecord::Operational(row) if matches!(row.fact, OperationalFact::Retention(_)))));
+        TelemetryRecord::Operational(row) if matches!(row.body, culprit_core::ObservationBody::Retention(_)))));
 }
 
 #[tokio::test]
@@ -443,8 +443,8 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
         let holder = records
             .iter_mut()
             .find_map(|record| match record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Retention(holder),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::Retention(holder),
                     ..
                 }) => Some(holder),
                 _ => None,
@@ -482,8 +482,8 @@ async fn server_scoped_slot_and_walsender_horizons_preserve_foreign_database_con
     for kind in [CleanupHolder::ReplicationSlot, CleanupHolder::Session] {
         let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
         for record in &mut records {
-            if let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Retention(holder),
+            if let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::Retention(holder),
                 ..
             }) = record
             {
@@ -502,8 +502,8 @@ async fn server_scoped_slot_and_walsender_horizons_preserve_foreign_database_con
         assert!(boundary(&analysis.report, CleanupHorizon::Data).complete);
         assert_eq!(boundary(&analysis.report, CleanupHorizon::Data).oldest_observed.len(), 2);
         for record in analysis.context.records {
-            if let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::Retention(holder),
+            if let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::Retention(holder),
                 ..
             }) = record.row.record
             {

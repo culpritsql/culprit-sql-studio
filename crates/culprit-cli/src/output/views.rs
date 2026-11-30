@@ -5,10 +5,10 @@ use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind
 
 impl Out {
     pub fn plan(&self, plan: &Plan) {
-        let found = plan.insights.clone().unwrap_or_else(|| culprit_core::insights::PlanInsights {
+        let found = plan.insights.clone().unwrap_or_else(|| culprit_plans::insights::PlanInsights {
             scan_context: Some(false),
-            items: culprit_core::insights::insights(plan),
-            note: culprit_core::insights::coverage_note(plan),
+            items: culprit_plans::insights::insights(plan),
+            note: culprit_plans::insights::coverage_note(plan),
         });
         let summary = culprit_core::actual_summary(plan);
         if self.format == Format::Json {
@@ -106,7 +106,7 @@ impl Out {
     }
 
     /// Insights under the tree: what's wrong, how to fix it, how to check, most important first.
-    fn plan_insights(&self, found: &culprit_core::insights::PlanInsights, plan: &Plan) {
+    fn plan_insights(&self, found: &culprit_plans::insights::PlanInsights, plan: &Plan) {
         println!();
         if found.items.is_empty() {
             println!("{}", self.paint(BOLD, &t!("cli.plan.no_problems")));
@@ -122,7 +122,7 @@ impl Out {
             let operator = t!("cli.plan.operator", id = i.nodes.first().copied().unwrap_or(0).to_string());
             // A share of the work only where the plan states one (`insights::stated_share`): not a rule's own weight,
             // nor on a plan without costs, a cheap plan or a step whose cost rests on a guess.
-            let share = match culprit_core::insights::stated_share(plan, i) {
+            let share = match culprit_plans::insights::stated_share(plan, i) {
                 Some(share) => format!("{} · ", t!("cli.plan.share_of_work", share = format::percent(share))),
                 None => String::new(),
             };

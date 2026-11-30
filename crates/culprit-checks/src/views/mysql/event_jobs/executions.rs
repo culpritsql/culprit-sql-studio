@@ -1,10 +1,12 @@
 use super::*;
 pub(crate) fn entry(
-    row: &OperationalObservation,
+    row: &culprit_core::Observation,
     acquisition: &JobAcquisitionReference,
     catalog_time_zone: Option<&str>,
 ) -> Result<Option<JobExecution>> {
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(point)) = &row.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MysqlScheduledEvent(point),
+    )) = &row.body
     else {
         return Ok(None);
     };

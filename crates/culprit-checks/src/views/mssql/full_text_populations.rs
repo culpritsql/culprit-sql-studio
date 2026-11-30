@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 pub struct FullTextPopulationEvidence<'a> {
     pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub read_complete: bool,
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<FullTextPopulationReport> {
@@ -22,12 +22,15 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<FullTextPopula
 }
 pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopulationReport> {
     let context = full_text_population_context(evidence.source)?;
-    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        target,
-        metadata,
-        ..
-    }) = &evidence.source.observation
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                target,
+                metadata,
+                ..
+            }),
+    } = &evidence.source.observation
     else {
         return Err(invalid());
     };
@@ -38,8 +41,9 @@ pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopul
     let mut positions = BTreeSet::new();
     let mut points = Vec::new();
     for row in evidence.observations {
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
+        )) = &row.body
         else {
             return Err(invalid());
         };

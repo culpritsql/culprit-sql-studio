@@ -68,11 +68,22 @@ fn edited(s: &Snapshot, edit: impl FnOnce(&mut serde_json::Value)) -> Snapshot {
 }
 
 fn body_data<'a>(v: &'a mut serde_json::Value, kind: &str) -> &'a mut serde_json::Value {
-    &mut v["observations"].as_array_mut().unwrap().iter_mut().find(|obs| obs["body"]["kind"] == kind).unwrap()["body"]["data"]
+    let obs = v["observations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|obs| {
+            obs["body"]["kind"] == kind
+                || (obs["body"]["kind"] == "engine" && obs["body"]["data"]["fact"]["kind"] == kind)
+        })
+        .unwrap();
+    if obs["body"]["kind"] == "engine" { &mut obs["body"]["data"]["fact"]["data"] } else { &mut obs["body"]["data"] }
 }
 
 fn remove_body(v: &mut serde_json::Value, kind: &str) {
-    v["observations"].as_array_mut().unwrap().retain(|obs| obs["body"]["kind"] != kind);
+    v["observations"].as_array_mut().unwrap().retain(|obs| {
+        obs["body"]["kind"] != kind && !(obs["body"]["kind"] == "engine" && obs["body"]["data"]["fact"]["kind"] == kind)
+    });
 }
 
 fn timeline(w: &mut culprit_core::Workload, end: &str, hours: usize, time_ms: Vec<f64>) {

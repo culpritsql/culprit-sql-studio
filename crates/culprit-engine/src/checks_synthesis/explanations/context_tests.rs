@@ -70,11 +70,11 @@ async fn history_revision(revision: DiagnosticRevision, sequence: u64) -> Eviden
     retained(
         source,
         vec![
-            TelemetryRecord::Operational(OperationalObservation {
-                source: DIAGNOSTICS_SOURCE.into(),
-                key: revision.id.clone(),
-                fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-            }),
+            TelemetryRecord::Operational(culprit_core::Observation::sample(
+                DIAGNOSTICS_SOURCE,
+                revision.id.clone(),
+                culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+            )),
             TelemetryRecord::DiagnosticCheckpoint(checkpoint),
         ],
         sequence,
@@ -127,8 +127,13 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     let original = activity.verified_original().unwrap();
     let page = pages.verified_original().unwrap();
     let TelemetryRecord::Activity(waiter) = &original.records()[0].row().record else { panic!() };
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(point), .. }) =
-        &page.records()[0].row().record
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(point),
+            )),
+        ..
+    }) = &page.records()[0].row().record
     else {
         panic!()
     };
@@ -209,8 +214,13 @@ async fn temporary(
     .unwrap();
     let (source, mut records) = test_support::temporary_resource_result(&focus, &execution, state);
     for record in &mut records {
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(task), .. }) =
-            record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::TaskSpace(task),
+                )),
+            ..
+        }) = record
         else {
             panic!()
         };
@@ -292,7 +302,7 @@ async fn tempdb_answer_cannot_promote_an_unchecked_or_missing_request_by_asserti
         .iter()
         .position(|row| {
             matches!(&row.row().record,
-        TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(task), .. })
+        TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TaskSpace(task))), .. })
         if task.request_context()!=TaskRequestContext::CheckedAtBounds)
         })
         .unwrap();
@@ -331,8 +341,9 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
 async fn request_memory_candidates_preserve_native_session_context_without_bypassing_mars_refusal() {
     for (case, expected) in [(GrantOutputCase::Qualified, 1), (GrantOutputCase::NegativeMarsPeer, 0)] {
         let (source, mut records) = test_support::grant_output_evidence(case);
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::ExecutionGrant(grant), ..
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            ..
         }) = &mut records[0]
         else {
             panic!()
@@ -341,7 +352,7 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
         let captured = retained(source, records, 870_001).await;
         let original = captured.verified_original().unwrap();
         let position = original.records().iter().position(|row| matches!(&row.row().record,
-            TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::ExecutionGrant(grant), .. }) if grant.state==ExecutionGrantState::Waiting)).unwrap();
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. }) if grant.state==ExecutionGrantState::Waiting)).unwrap();
         let explanation = request_memory(&original, position).unwrap();
         assert_eq!(explanation.candidates.len(), expected, "{case:?}");
         for query in &explanation.candidates {
@@ -356,8 +367,12 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
 async fn holder_candidates_retain_the_same_native_caller_but_task_only_points_do_not_invent_one() {
     for (case, expected) in [(PageTaskHolderCase::QualifiedBoth, 1), (PageTaskHolderCase::TaskOnly, 0)] {
         let (source, mut records) = test_support::page_task_holder_evidence(case);
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::PageTaskHolders(holder), ..
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageTaskHolders(holder),
+                )),
+            ..
         }) = &mut records[0]
         else {
             panic!()
@@ -387,8 +402,11 @@ async fn holder_candidates_retain_the_same_native_caller_but_task_only_points_do
 async fn selected_writers_keep_native_caller_context_as_candidates_even_when_target_writes_are_proven() {
     for case in [PageWriterCase::TargetWriter, PageWriterCase::MissingRequest, PageWriterCase::ChangedRequest] {
         let (source, mut records) = test_support::page_writer_evidence(case);
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::PageWaitWriters(observation),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWaitWriters(observation),
+                )),
             ..
         }) = &mut records[0]
         else {
@@ -449,7 +467,7 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
 async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() {
     let (source, mut records) = test_support::current_request_work_evidence_cases().remove(0);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::CurrentRequestWork(point) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::CurrentRequestWork(point) = &mut row.body else { panic!() };
     let MysqlStageObservation::Observed { event } = &mut point.native.mysql_mut().unwrap().stage else { panic!() };
     event.event_name = "stage/sql/Converting HEAP to Aria".into();
     event.timer_wait_ps = Some("250000000000".into());

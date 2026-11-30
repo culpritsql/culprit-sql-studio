@@ -20,13 +20,13 @@ fn with_state(check: Option<TimescaleJobProcedure>) -> TimescaleJobsSnapshot {
         hypertable: None,
         statistics: None,
     };
-    snapshot.observations.push(OperationalObservation {
-        source: TIMESCALE_JOBS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(Box::new(
-            point,
-        ))),
-    });
+    snapshot.observations.push(culprit_core::Observation::sample(
+        TIMESCALE_JOBS_SOURCE,
+        point.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobState(Box::new(point)),
+        )),
+    ));
     snapshot.sources[0] = StateSourceCoverage::collected(TIMESCALE_JOBS_SOURCE.into(), 1);
     assert!(snapshot.is_valid());
     snapshot
@@ -72,8 +72,9 @@ fn validation_registration_does_not_change_success_unfinished_or_failed_native_o
         (Some(false), true, "view.jobs.run.failed_title"),
     ] {
         let mut snapshot = with_state(Some(check()));
-        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(run)) =
-            &mut snapshot.observations[0].fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobRun(run),
+        )) = &mut snapshot.observations[0].body
         else {
             panic!()
         };
@@ -108,9 +109,9 @@ fn partial_statistics_and_read_coverage_retain_the_recorded_check_but_invalid_na
         let mut invalid = snapshot.clone();
         match change {
             "clock" => {
-                let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(
-                    point,
-                )) = &mut invalid.observations[1].fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::TimescaleJobState(point),
+                )) = &mut invalid.observations[1].body
                 else {
                     panic!()
                 };

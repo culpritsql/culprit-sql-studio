@@ -86,10 +86,10 @@ fn print_snapshot(name: &str, report: &culprit_core::Report, out: &Out) {
     match out.format() {
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
-            if let Some(resources) = snapshot.node_resources() {
+            if let Some(resources) = culprit_core::facts::yugabyte::node_resources(snapshot) {
                 value["node_resources"] = json!(resources);
             }
-            if let Some(history) = snapshot.termination_history() {
+            if let Some(history) = culprit_core::facts::yugabyte::termination_history(snapshot) {
                 value["terminations"] = json!(history);
             }
             if let Some(view) = &report.query_compilation {
@@ -235,7 +235,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
     if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::SESSIONS]) {
         println!("\n{}", t!("cli.note", note = reason));
     }
-    if let Some(history) = snapshot.termination_history() {
+    if let Some(history) = culprit_core::facts::yugabyte::termination_history(snapshot) {
         let n = history.events.len();
         println!("\n{}", t!("cli.waits.terminations", source = &history.source, n = n, count = n.to_string()));
         println!(
@@ -269,7 +269,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
         print_storage(&p.files);
         print_replicas(&p.replicas);
     }
-    if let Some(resources) = snapshot.node_resources() {
+    if let Some(resources) = culprit_core::facts::yugabyte::node_resources(snapshot) {
         println!(
             "\n{}",
             t!(

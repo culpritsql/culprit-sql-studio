@@ -61,7 +61,7 @@ pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
             continue;
         }
         for node in plan.nodes() {
-            if culprit_core::insights::original_indexed_view_input(plan.engine, node) {
+            if culprit_plans::insights::original_indexed_view_input(plan.engine, node) {
                 continue;
             }
             if !matches!(node.kind, culprit_core::NodeKind::Scan | culprit_core::NodeKind::Seek) {
@@ -92,9 +92,9 @@ pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
             let guessed = node.facts().selectivity_guess.is_some()
                 || (snapshot.server.engine.spec().statement_metrics().reads == culprit_core::ReadUnit::RowsExamined
                     && node.facts().estimated_filtered_percent.is_some_and(|f| {
-                        culprit_core::insights::mysql_guessed_filtered(
+                        culprit_plans::insights::mysql_guessed_filtered(
                             f,
-                            culprit_core::insights::condition_count(predicate),
+                            culprit_plans::insights::condition_count(predicate),
                         )
                     }));
             let kept_share = if let (Some(read), Some(filter)) = (node.act_rows, filter_parent)

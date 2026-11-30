@@ -90,8 +90,11 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
 
     let answer = build_worker_answer(r_basis, r_worker, &focus)?;
     let w_orig = r_worker.verified_original()?;
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+            )),
         ..
     }) = &w_orig.records()[0].row().record
     else {
@@ -232,9 +235,9 @@ fn worker_queue_count(op_cap: &Captured) -> Result<u64> {
     let mut saw_scheduler = false;
     let mut total = 0u64;
     for r in &op_cap.records {
-        if let TelemetryRecord::Operational(OperationalObservation {
+        if let TelemetryRecord::Operational(culprit_core::Observation {
             source,
-            fact: OperationalFact::CounterSet(sample),
+            body: culprit_core::ObservationBody::CounterSet(sample),
             ..
         }) = &r.record
             && source == culprit_core::source_id::SCHEDULERS

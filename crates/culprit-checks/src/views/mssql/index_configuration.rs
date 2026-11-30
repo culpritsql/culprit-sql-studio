@@ -84,16 +84,16 @@ pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexConfigurationR
     let mut configurations = Vec::new();
     let mut missing = 0;
     for row in evidence.observations {
-        let configuration = match &row.fact {
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) => {
-                index.configuration.as_deref()
-            }
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table))
-                if table.is_heap != Some(false) =>
-            {
-                table.heap_configuration.as_deref()
-            }
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(_)) => continue,
+        let configuration = match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlIndex(index),
+            )) => index.configuration.as_deref(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(table),
+            )) if table.is_heap != Some(false) => table.heap_configuration.as_deref(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTable(_),
+            )) => continue,
             _ => return Err(invalid()),
         };
         if let Some(configuration) = configuration {

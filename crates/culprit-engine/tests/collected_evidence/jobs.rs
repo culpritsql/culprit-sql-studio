@@ -22,7 +22,7 @@ async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_p
                 row.clone()
             })
             .collect();
-        let snapshot = JobsSnapshot::from_source(&source, rows, true).unwrap();
+        let snapshot = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
         let expected = culprit_checks::jobs::explain(&snapshot).unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
@@ -139,10 +139,10 @@ async fn current_validation_function_survives_authenticated_readback_without_att
             .records
             .iter()
             .find_map(|record| match &record.row.record {
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact:
-                        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(
-                            point,
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::TimescaleJobState(point),
                         )),
                     ..
                 }) => Some(point),
@@ -183,16 +183,19 @@ async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withho
             row
         })
         .collect::<Vec<_>>();
-    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(point)) =
-        &mut rows[0].fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::MysqlScheduledEvent(point),
+    )) = &mut rows[0].body
     else {
         unreachable!()
     };
     point.name = "private-event-catalog-canary".into();
     rows[0].key = point.key().unwrap();
-    report.snapshot.set_jobs(Some(Box::new(JobsSnapshot::from_source(&source, rows, true).unwrap())));
+    report
+        .snapshot
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap()));
     let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
-    assert!(shared.jobs().is_none());
+    assert!(shared.jobs_fact().is_none());
     assert!(
         shared
             .sources

@@ -4,8 +4,8 @@ use culprit_core::{
     SourceState, format, t,
     telemetry::{
         CapturedOperationalRead, CollectionBudget, CounterNature, CounterUnit, MEMORY_CLERK_NATIVE_OBJECT,
-        MeasurementValue, NativeCounterSet, NativeReadContext, ObservationReadContext, OperationalFact,
-        OperationalObservation, StateSourceCoverage, digest, memory_clerk_candidate, memory_clerk_source_is_valid,
+        MeasurementValue, NativeCounterSet, NativeReadContext, ObservationReadContext, StateSourceCoverage, digest,
+        memory_clerk_candidate, memory_clerk_source_is_valid,
     },
 };
 use std::collections::BTreeSet;
@@ -17,7 +17,7 @@ pub enum MemoryClerkEvidence<'a> {
     Captured {
         context: &'a NativeReadContext,
         coverage: &'a StateSourceCoverage,
-        observations: &'a [&'a OperationalObservation],
+        observations: &'a [&'a culprit_core::Observation],
         read_complete: bool,
     },
     Snapshot {
@@ -53,7 +53,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<MemoryClerkRep
 pub fn explain_source(
     source: &culprit_core::telemetry::CollectionDescription,
     coverage: &StateSourceCoverage,
-    observations: &[&OperationalObservation],
+    observations: &[&culprit_core::Observation],
     read_complete: bool,
 ) -> Result<MemoryClerkReport> {
     let pool =
@@ -92,7 +92,9 @@ pub fn explain(evidence: MemoryClerkEvidence<'_>) -> Result<MemoryClerkReport> {
                 if !observation.is_valid() || observation.source != coverage.source {
                     return Err(invalid());
                 }
-                let OperationalFact::CounterSet(sample) = &observation.fact else { return Err(invalid()) };
+                let culprit_core::ObservationBody::CounterSet(sample) = &observation.body else {
+                    return Err(invalid());
+                };
                 samples.push(sample.as_ref());
             }
             let missing = !read_complete

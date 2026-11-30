@@ -663,7 +663,12 @@ async fn read_captures(
         (None, Some(range)) => {
             if !matches!(
                 capture.source().observation,
-                SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory { .. })
+                SourceObservation::EngineSnapshot {
+                    scope: culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::CacheEntryMemoryScope { .. }
+                    ),
+                    ..
+                }
             ) {
                 return Err(DeliveryProblem::UnsupportedSchema.error());
             }

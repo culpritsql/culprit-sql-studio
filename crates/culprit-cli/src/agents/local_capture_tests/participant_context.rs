@@ -11,7 +11,7 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
     let mut cases = request_memory_evidence_cases();
     let (source, mut rows) = cases[0].clone();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let OperationalFact::ExecutionGrant(grant) = &mut row.fact else { panic!() };
+    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { panic!() };
     grant.statement_relationship = GrantStatementRelationship::Unresolved;
     grant.requested_kibibytes = Some("9007199254740993".into());
     cases.push((source, rows));
@@ -21,8 +21,8 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
         let observations = expected
             .iter()
             .map(|row| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(grant),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
                     ..
                 }) = row
                 else {
@@ -48,7 +48,7 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
                 .iter()
                 .find_map(|row| {
                     let TelemetryRecord::Operational(row) = row else { return None };
-                    let OperationalFact::ExecutionGrant(grant) = &row.fact else { return None };
+                    let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body else { return None };
                     (json!(grant.observed_at) == entry["native_observation"]["observed_at"]
                         && json!(grant.state) == entry["native_observation"]["state"]
                         && json!(grant.request_association) == entry["native_observation"]["request_association"])
@@ -158,7 +158,12 @@ async fn task_participant_context_requires_both_original_checks_and_preserves_ex
                 .iter()
                 .find_map(|row| {
                     let TelemetryRecord::Operational(row) = row else { return None };
-                    let OperationalFact::TaskSpace(task) = &row.fact else { return None };
+                    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::TaskSpace(task),
+                    )) = &row.body
+                    else {
+                        return None;
+                    };
                     (json!(task.task) == entry["task"]).then_some(task)
                 })
                 .unwrap();
@@ -199,7 +204,7 @@ async fn focused_work_keeps_original_client_context_separate_from_the_native_poi
             .iter()
             .filter_map(|row| {
                 let TelemetryRecord::Operational(row) = row else { return None };
-                let OperationalFact::CurrentRequestWork(point) = &row.fact else { return None };
+                let culprit_core::ObservationBody::CurrentRequestWork(point) = &row.body else { return None };
                 Some(point.statement.clone())
             })
             .collect::<Vec<_>>();
@@ -244,8 +249,8 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
         let observations = rows
             .iter()
             .map(|row| {
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(grant),
+                let TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
                     ..
                 }) = row
                 else {

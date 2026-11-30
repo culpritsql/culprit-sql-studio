@@ -61,8 +61,11 @@ async fn original_definitions_recover_supported_compile_policy_without_replacing
             "{}",
             case.name
         );
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+                )),
             ..
         }) = &capture.records()[0].row().record
         else {

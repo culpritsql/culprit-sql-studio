@@ -11,7 +11,7 @@ pub use process_cpu::explain_source as explain_process_cpu_source;
 
 pub fn explain_source(
     source: &CollectionDescription,
-    observations: &[OperationalObservation],
+    observations: &[culprit_core::Observation],
     read_complete: bool,
 ) -> Result<InstanceResourceReport> {
     if source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::ProcessCpu) {

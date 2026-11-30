@@ -44,7 +44,7 @@ fn replay_rebuilds_chunk_ownership_from_saved_native_plans() {
         .collect();
     assert!(!chunks.is_empty(), "replayed native plans must retain hypertable context");
     assert!(chunks.iter().all(|n| n.facts().partition_parent.as_deref() == Some("public.sensor_readings")));
-    for insight in queries.iter().filter_map(|q| q.plan.as_ref()).flat_map(culprit_core::insights::insights) {
+    for insight in queries.iter().filter_map(|q| q.plan.as_ref()).flat_map(culprit_plans::insights::insights) {
         if let Some(sql) = insight.fix_sql {
             assert!(!sql.contains("ON _timescaledb_"), "{sql}");
             if sql.contains("sensor_readings") {

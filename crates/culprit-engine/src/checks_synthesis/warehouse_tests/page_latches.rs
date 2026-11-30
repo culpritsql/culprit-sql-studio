@@ -91,11 +91,11 @@ async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCaptu
         }),
     };
     let rows = vec![
-        TelemetryRecord::Operational(OperationalObservation {
-            source: DIAGNOSTICS_SOURCE.into(),
-            key: revision.id.clone(),
-            fact: OperationalFact::DiagnosticRevision(Box::new(revision)),
-        }),
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        )),
         TelemetryRecord::DiagnosticCheckpoint(checkpoint),
     ];
     seal(source, rows, seq, EvidenceFamily::OperationalSamples, "2020-01-01T12:00:05Z", "2020-01-01T12:00:06Z").await.1
@@ -132,9 +132,23 @@ async fn synthesize_writers(
 
     let mut source = fixture.source;
     let TelemetryRecord::Operational(mut op) = fixture.records.remove(0) else { panic!() };
-    let OperationalFact::PageWaitWriters(mut row) = op.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWaitWriters(mut row),
+    )) = op.body
+    else {
+        panic!()
+    };
     {
-        let SourceObservation::PageWaitWriters { focus, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus, ..
+                }),
+            ..
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         focus.waiter.participant.parent = waiter_ref.clone();
         focus.page = page_ref.clone();
         for ((focus_cand, row_cand), new_ref) in
@@ -157,10 +171,19 @@ async fn synthesize_writers(
         }
     }
     mutate_writers(&mut source, &mut row);
-    let SourceObservation::PageWaitWriters { focus, .. } = &source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope:
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+        ..
+    } = &source.observation
+    else {
+        panic!()
+    };
     row.focus_key = focus.key().unwrap();
     op.key = row.key().unwrap();
-    op.fact = OperationalFact::PageWaitWriters(row);
+    op.body = culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWaitWriters(row),
+    ));
     let focus_clone = focus.clone();
 
     let (_, writers_cap) = seal(
@@ -236,8 +259,13 @@ async fn synthesize_focused_page(
     seq: u64,
 ) -> DerivedDiagnosis {
     let fixture = page_writer_fixture(PageWriterCase::TargetWriter);
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(base_page), .. }) =
-        &fixture.page_rows[0]
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(base_page),
+            )),
+        ..
+    }) = &fixture.page_rows[0]
     else {
         panic!()
     };
@@ -294,24 +322,31 @@ async fn synthesize_focused_page(
         partition: act_source.partition.clone(),
         source: page.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: snapshot.clone(),
-            result: Box::new(ActivityWaitFocusResult {
-                focus: focus.clone(),
-                observed_from: snapshot.observed_from,
-                observed_until: snapshot.observed_until,
-                source: FocusSourceState::Matched,
-                request: page.after_check.as_ref().map_or(PageWaitRequestState::SameStatement, |check| check.request),
-                wait: page.after_check.as_ref().map_or(PageWaitRelation::OriginalObserved, |check| check.wait),
+            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(ActivityWaitFocusResult {
+                    focus: focus.clone(),
+                    observed_from: snapshot.observed_from,
+                    observed_until: snapshot.observed_until,
+                    source: FocusSourceState::Matched,
+                    request: page
+                        .after_check
+                        .as_ref()
+                        .map_or(PageWaitRequestState::SameStatement, |check| check.request),
+                    wait: page.after_check.as_ref().map_or(PageWaitRelation::OriginalObserved, |check| check.wait),
+                }),
             }),
         },
     };
     let page_key = page.key().unwrap();
-    let page_rec = TelemetryRecord::Operational(OperationalObservation {
-        source: page.source.clone(),
-        key: page_key,
-        fact: OperationalFact::PageWait(Box::new(page)),
-    });
+    let page_rec = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        page.source.clone(),
+        page_key,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+        )),
+    ));
     let (_, page_cap) = seal(
         focused_source,
         vec![page_rec],
@@ -399,16 +434,32 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
 
     let mut source = fixture.source;
     let TelemetryRecord::Operational(mut op) = fixture.records.remove(0) else { panic!() };
-    let OperationalFact::PageTaskHolders(mut row) = op.fact else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageTaskHolders(mut row),
+    )) = op.body
+    else {
+        panic!()
+    };
     let focus_clone = {
-        let SourceObservation::PageTaskHolders { focus, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus, ..
+                }),
+            ..
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         focus.participant.parent = parent_ref.clone();
         focus.page = page_ref.clone();
         row.focus_key = focus.key().unwrap();
         focus.clone()
     };
     op.key = row.key().unwrap();
-    op.fact = OperationalFact::PageTaskHolders(row);
+    op.body = culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageTaskHolders(row),
+    ));
 
     let (_, holders_cap) = seal(
         source,
@@ -551,7 +602,12 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         let cand_refs = (1..act_cap.records().len()).map(|idx| reference(&act_cap, idx)).collect::<Vec<_>>();
         let mut source = fixture.source;
         let TelemetryRecord::Operational(mut op) = fixture.records.remove(0) else { panic!() };
-        let OperationalFact::PageWaitWriters(mut row) = op.fact else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWaitWriters(mut row),
+        )) = op.body
+        else {
+            panic!()
+        };
         let second_plan_xml = format!(
             r#"<ShowPlanXML Version="1.539" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements>
             <StmtSimple StatementId="1" StatementText="{second_sql}" StatementType="INSERT" StatementSubTreeCost="0.1"><QueryPlan CachedPlanSize="16" CompileTime="1" CompileCPU="1" CompileMemory="128">
@@ -562,7 +618,17 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             <RelOp NodeId="2" PhysicalOp="Constant Scan" LogicalOp="Constant Scan" EstimateRows="1" EstimateCPU="0.001" EstimatedTotalSubtreeCost="0.001"><OutputList /><ConstantScan><Values><Row><ScalarOperator ScalarString="(9264)"><Const ConstValue="(9264)" /></ScalarOperator></Row></Values></ConstantScan></RelOp></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
         );
         {
-            let SourceObservation::PageWaitWriters { focus, .. } = &mut source.observation else { panic!() };
+            let SourceObservation::EngineSnapshot {
+                scope:
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        focus,
+                        ..
+                    }),
+                ..
+            } = &mut source.observation
+            else {
+                panic!()
+            };
             focus.waiter.participant.parent = waiter_ref.clone();
             focus.page = page_ref.clone();
             focus.candidates.push(PageWaitWriterRequest {
@@ -612,10 +678,21 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             }
             row.focus_key = focus.key().unwrap();
         }
-        let SourceObservation::PageWaitWriters { focus, .. } = &source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            scope:
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus, ..
+                }),
+            ..
+        } = &source.observation
+        else {
+            panic!()
+        };
         let focus_clone = focus.clone();
         op.key = row.key().unwrap();
-        op.fact = OperationalFact::PageWaitWriters(row);
+        op.body = culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWaitWriters(row),
+        ));
         let (_, writers_cap) = seal(
             source,
             vec![TelemetryRecord::Operational(op)],
@@ -806,8 +883,13 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
         let analyzed = crate::collected_resources::page_waits(&cap, None).unwrap();
         assert_eq!(analyzed.report.entries.len(), 1);
         assert!(analyzed.report.entries[0].verify.contains(&t!("view.page_waits.verify.allocation")));
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(obs), .. }) =
-            &cap.records()[0].row().record
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWait(obs),
+                )),
+            ..
+        }) = &cap.records()[0].row().record
         else {
             panic!()
         };

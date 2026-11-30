@@ -141,8 +141,8 @@ impl NativeArchive {
                 ordinal += 1;
                 batch.validate_row(&manifest.source, &manifest.capture, ordinal, &row)?;
                 match &row.record {
-                    TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::DiagnosticRevision(revision),
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
                         ..
                     }) => {
                         output.revisions.push(RetainedRevision {

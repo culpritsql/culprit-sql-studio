@@ -6,7 +6,7 @@ struct Fixture {
     definition_source: CollectionDescription,
     compiler_context: NativeReadContext,
     runtime: RuntimeMeasurement,
-    compilation: OperationalObservation,
+    compilation: culprit_core::Observation,
     definitions: Vec<QueryDefinition>,
 }
 impl Fixture {
@@ -58,13 +58,13 @@ impl Fixture {
             seconds_since_first_compile: 3600,
             reset: culprit_core::ResetMarker::Unknown,
         };
-        let compilation = OperationalObservation {
-            source: "original-compiler-source".into(),
-            key: native.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
-                Box::new(native),
+        let compilation = culprit_core::Observation::sample(
+            "original-compiler-source",
+            native.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
             )),
-        };
+        );
         let runtime = RuntimeMeasurement {
             key: NativeMeasurementKey {
                 native: NativeIdentity::new("17")
@@ -268,7 +268,7 @@ impl Fixture {
         complete: bool,
     ) -> Result<culprit_core::CompilationReport> {
         let outcome =
-            SourceOutcome { source: self.compilation.source.clone(), state: SourceState::Collected, reason: None };
+            SourceOutcome { source: self.compilation.source.to_string(), state: SourceState::Collected, reason: None };
         let read = self.definition_read(selected)?;
         crate::compilation::explain(crate::compilation::CompilationEvidence {
             context: Some(&self.compiler_context),

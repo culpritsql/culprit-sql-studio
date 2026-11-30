@@ -28,8 +28,8 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
     plan.root.warnings.clear();
     plan.root.self_cost = 100.0;
     plan.root.subtree_cost = 100.0;
-    assert!(culprit_core::insights::does_real_work(plan));
-    let context = culprit_core::insights::insights(plan)
+    assert!(culprit_plans::insights::does_real_work(plan));
+    let context = culprit_plans::insights::insights(plan)
         .into_iter()
         .find(|insight| insight.rule == "memory-grant")
         .expect("the plan viewer retains the estimated memory context");

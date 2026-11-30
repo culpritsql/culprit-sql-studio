@@ -15,7 +15,7 @@ pub fn finding_step<'a>(finding: &Finding, r: &QueryRef, plan: &'a Plan) -> Opti
     if !finding.facts.focuses_plan_view {
         return None;
     }
-    culprit_core::insights::working_step(plan).filter(|n| plan.step_share(n).is_some())
+    culprit_plans::insights::working_step(plan).filter(|n| plan.step_share(n).is_some())
 }
 
 /// The share of its plan's cost a finding's step is said to have: `Plan::step_share`, which states one only in a plan

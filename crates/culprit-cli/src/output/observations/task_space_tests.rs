@@ -5,7 +5,12 @@ use culprit_evidence::analytical::test_support::task_space_evidence_cases;
 fn observation() -> TaskSpaceObservation {
     let (_, records) = task_space_evidence_cases().remove(0);
     let TelemetryRecord::Operational(row) = records.into_iter().next().unwrap() else { unreachable!() };
-    let OperationalFact::TaskSpace(mut task) = row.fact else { unreachable!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::TaskSpace(mut task),
+    )) = row.body
+    else {
+        unreachable!()
+    };
     task.user_allocated_pages = Some("0".into());
     task.user_deallocated_pages = Some("0".into());
     task.internal_allocated_pages = Some("0".into());

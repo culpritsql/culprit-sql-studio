@@ -10,7 +10,7 @@ use culprit_evidence::analytical::test_support::CacheEntryMemoryCase;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
-fn observations(records: &[TelemetryRecord]) -> Vec<&OperationalObservation> {
+fn observations(records: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {
     records
         .iter()
         .map(|record| {
@@ -58,8 +58,9 @@ async fn a_multi_statement_object_reports_one_whole_footprint_without_charging_e
     assert_eq!(analysis.report.entries.len(), 1);
     assert_eq!(analysis.context.records.len(), 1);
     let TelemetryRecord::Operational(original) = &analysis.context.records[0].row.record else { panic!() };
-    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-        &original.fact
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+    )) = &original.body
     else {
         panic!()
     };
@@ -108,13 +109,15 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
             let entries = observations(&records);
             let left = entries.iter().find(|row| row.key == difference.left_observation_key).unwrap();
             let right = entries.iter().find(|row| row.key == difference.right_observation_key).unwrap();
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(left)) =
-                &left.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(left),
+            )) = &left.body
             else {
                 panic!()
             };
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(right)) =
-                &right.fact
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(right),
+            )) = &right.body
             else {
                 panic!()
             };
@@ -137,8 +140,9 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
             assert_eq!(difference.investigation, t!("view.cache_entry_memory.context.set_options_investigation"));
             assert_eq!(difference.attributes, ["set_options"]);
             for row in entries {
-                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-                    &row.fact
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+                )) = &row.body
                 else {
                     panic!()
                 };
@@ -182,8 +186,9 @@ async fn unknown_cache_keys_and_unavailable_sql_keep_the_original_positive_objec
         assert!(analysis.report.context_differences.is_empty());
         assert_eq!(analysis.context.source, source);
         let TelemetryRecord::Operational(row) = &analysis.context.records[0].row.record else { panic!() };
-        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
-            &row.fact
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+        )) = &row.body
         else {
             panic!()
         };

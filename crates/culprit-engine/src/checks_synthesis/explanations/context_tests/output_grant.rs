@@ -50,7 +50,7 @@ async fn scenario_with_peer_count(
         let template = rows[1].clone();
         for index in 1..peer_count {
             let TelemetryRecord::Operational(mut row) = template.clone() else { panic!() };
-            let OperationalFact::ExecutionGrant(grant) = &mut row.fact else { panic!() };
+            let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { panic!() };
             grant.identity = NativeIdentity::new(format!("native-concurrent-reservation-{index}"));
             let actor = grant.request.as_mut().unwrap();
             actor.key.session.id = (77 + index).to_string();

@@ -84,11 +84,11 @@ fn consumer(allocated: Option<u64>, used: Option<u64>) -> NativeCounterSet {
     }
 }
 
-fn rows(samples: Vec<NativeCounterSet>) -> Vec<OperationalObservation> {
+fn rows(samples: Vec<NativeCounterSet>) -> Vec<culprit_core::Observation> {
     samples
         .into_iter()
         .map(|sample| {
-            OperationalObservation::from_counters(culprit_core::source_id::TEMPDB_METADATA_MEMORY, sample).unwrap()
+            culprit_core::Observation::from_counters(culprit_core::source_id::TEMPDB_METADATA_MEMORY, sample).unwrap()
         })
         .collect()
 }
@@ -97,7 +97,7 @@ fn coverage(records: u32, complete: bool) -> StateSourceCoverage {
     StateSourceCoverage::observed(culprit_core::source_id::TEMPDB_METADATA_MEMORY.into(), records, complete)
 }
 
-fn report(rows: &[OperationalObservation], complete: bool) -> TempdbMetadataMemoryReport {
+fn report(rows: &[culprit_core::Observation], complete: bool) -> TempdbMetadataMemoryReport {
     explain(TempdbMetadataMemoryEvidence {
         context: &context(),
         coverage: &coverage(rows.len() as u32, complete),
@@ -394,7 +394,7 @@ fn duplicate_ids_mixed_native_points_and_wrong_source_families_withdraw_the_inte
         if changed == "source" {
             source.source = culprit_core::source_id::MEMORY_CLERKS.into();
             for row in &mut rows {
-                row.source = source.source.clone();
+                row.source = source.source.clone().into();
             }
         }
         let original = serde_json::to_value(&rows).unwrap();

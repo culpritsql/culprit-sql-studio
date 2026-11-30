@@ -4,7 +4,7 @@ use culprit_core::{CacheEntryPopulationComparison, CacheEntryRetainedChange};
 
 pub struct CacheEntryMemoryEvidence<'a> {
     pub context: &'a NativeReadContext,
-    pub observations: &'a [&'a OperationalObservation],
+    pub observations: &'a [&'a culprit_core::Observation],
     pub source: Option<&'a SourceOutcome>,
     /// Archive completeness is independent of the native source's intentionally selected population.
     pub read_complete: bool,

@@ -26,13 +26,13 @@ impl Evidence {
             last_execution_without_offset: Some("1900-01-01T00:00:00.003".into()),
             reset: culprit_core::ResetMarker::Unknown,
         };
-        let row = TelemetryRecord::Operational(OperationalObservation {
-            source: "native-cache".into(),
-            key: point.context.identity.key().unwrap(),
-            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(Box::new(
-                point,
-            ))),
-        });
+        let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            "native-cache",
+            point.context.identity.key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedRuntime(Box::new(point)),
+            )),
+        ));
         Self::new(SnapshotDataset::CachedRuntime, vec![row])
     }
     pub fn definition() -> Self {
@@ -59,7 +59,9 @@ impl Evidence {
             vec![TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(
                     "native-cache".into(),
-                    ObjectDefinitionFact::MssqlCachedDefinition(Box::new(point)),
+                    ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(point)),
+                    )),
                 )
                 .unwrap(),
             )],
@@ -157,7 +159,12 @@ impl Evidence {
     pub fn change_definition(&mut self, change: impl FnOnce(&mut MssqlCachedDefinition)) {
         let TelemetryRecord::ObjectDefinition(row) = &self.records[0] else { panic!() };
         let mut fact = row.fact.clone();
-        let ObjectDefinitionFact::MssqlCachedDefinition(point) = &mut fact else { panic!() };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCachedDefinition(point),
+        )) = &mut fact
+        else {
+            panic!()
+        };
         change(point);
         self.records[0] =
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(row.source.clone(), fact).unwrap());

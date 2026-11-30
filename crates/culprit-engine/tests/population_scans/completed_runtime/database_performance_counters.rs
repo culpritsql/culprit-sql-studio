@@ -15,9 +15,9 @@ fn with_shared_counters() -> PopulationSnapshots {
     let sets = rows
         .into_iter()
         .filter_map(|row| match row {
-            TelemetryRecord::Operational(OperationalObservation {
+            TelemetryRecord::Operational(culprit_core::Observation {
                 source,
-                fact: OperationalFact::CounterSet(set),
+                body: culprit_core::ObservationBody::CounterSet(set),
                 ..
             }) if source == culprit_core::source_id::PERFORMANCE_COUNTERS => Some(*set),
             _ => None,
@@ -36,7 +36,9 @@ fn selected(report: &Report) -> &PerformanceCounterReport {
     report.performance_counters.iter().find(|report| report.population == Population::SelectedDatabase).unwrap()
 }
 fn original(report: &Report) -> &CapturedOperationalRead {
-    let Some(RecordedPerformanceCounters::Captured { read }) = report.snapshot.database_performance_counters() else {
+    let Some(RecordedPerformanceCounters::Captured { read }) =
+        culprit_core::facts::mssql::database_performance_counters(&report.snapshot)
+    else {
         panic!("the exact captured original must remain retained")
     };
     read
@@ -56,8 +58,10 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_ne!(context.observed_from, report.snapshot.taken_at);
     assert!(selected(report).limitations.contains(&culprit_core::t!("view.performance_counters.limit.historical")));
     assert_eq!(
-        report.evidence.as_ref().unwrap().collected.as_ref().unwrap().database_performance_counters(),
-        report.snapshot.database_performance_counters(),
+        culprit_core::facts::mssql::database_performance_counters(
+            report.evidence.as_ref().unwrap().collected.as_ref().unwrap()
+        ),
+        culprit_core::facts::mssql::database_performance_counters(&report.snapshot),
     );
 }
 async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAnalysis {
@@ -120,8 +124,13 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
             }
         );
         assert!(database.ratios.is_none());
-        assert!(reports.populations.iter().all(|report| report.snapshot.database_performance_counters().is_none()
-            && report.performance_counters.iter().all(|report| report.population != Population::SelectedDatabase)));
+        assert!(
+            reports.populations.iter().all(|report| culprit_core::facts::mssql::database_performance_counters(
+                &report.snapshot
+            )
+            .is_none()
+                && report.performance_counters.iter().all(|report| report.population != Population::SelectedDatabase))
+        );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let id = reports.requested.snapshot.id.clone();
@@ -219,9 +228,12 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         let captured = Captured::from_source("shop", source, rows).await;
         let mut batch = with_shared_counters();
         if conflict {
-            batch.requested.set_database_performance_counters(Some(RecordedPerformanceCounters::Unavailable {
-                reason: culprit_core::message!("view.performance_counters.invalid"),
-            }));
+            culprit_core::facts::mssql::set_database_performance_counters(
+                &mut batch.requested,
+                Some(RecordedPerformanceCounters::Unavailable {
+                    reason: culprit_core::message!("view.performance_counters.invalid"),
+                }),
+            );
         }
         let (_home, workspace, state) =
             workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
@@ -256,7 +268,10 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
     .await
     .unwrap();
     let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
-    assert!(matches!(shared.database_performance_counters(), Some(RecordedPerformanceCounters::Unavailable { .. })));
+    assert!(matches!(
+        culprit_core::facts::mssql::database_performance_counters(&shared),
+        Some(RecordedPerformanceCounters::Unavailable { .. })
+    ));
     let reparsed: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
     let replay = culprit_checks::analyze(reparsed);
     assert_eq!(replay.performance_counters.len(), 2);
@@ -277,8 +292,8 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
         assert!(!text.contains(private), "{private}");
     }
     assert_eq!(
-        culprit_core::redact::redact_snapshot(&shared).database_performance_counters(),
-        shared.database_performance_counters(),
+        culprit_core::facts::mssql::database_performance_counters(&culprit_core::redact::redact_snapshot(&shared)),
+        culprit_core::facts::mssql::database_performance_counters(&shared),
     );
 }
 
@@ -330,9 +345,9 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     let sets = rows
         .into_iter()
         .filter_map(|row| match row {
-            TelemetryRecord::Operational(OperationalObservation {
+            TelemetryRecord::Operational(culprit_core::Observation {
                 source,
-                fact: OperationalFact::CounterSet(set),
+                body: culprit_core::ObservationBody::CounterSet(set),
                 ..
             }) if source == culprit_core::source_id::PERFORMANCE_COUNTERS => Some(*set),
             _ => None,

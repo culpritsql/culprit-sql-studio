@@ -11,7 +11,7 @@ async fn metadata_local_action_preserves_disabled_unknown_and_partial_native_evi
         let (source, mut records) = tempdb_metadata_memory_evidence(case);
         for record in &mut records {
             if let TelemetryRecord::Operational(row) = record
-                && let OperationalFact::CounterSet(sample) = &mut row.fact
+                && let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body
             {
                 sample.properties.insert("private_unused_proof".into(), "private-metadata-proof-canary".into());
                 sample.properties.insert("private_unused_sql".into(), "SELECT 'private-metadata-sql-canary'".into());
@@ -84,7 +84,7 @@ async fn metadata_local_action_caps_five_consumers_without_changing_native_count
     let mut rows = vec![feature];
     for index in 0..7 {
         let mut row = template.clone();
-        let OperationalFact::CounterSet(sample) = &mut row.fact else { panic!() };
+        let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
         sample.identity.id = (42 + index).to_string();
         sample.properties.insert("memory_consumer_desc".into(), format!("consumer-{index}"));
         row.key = sample.key().unwrap();

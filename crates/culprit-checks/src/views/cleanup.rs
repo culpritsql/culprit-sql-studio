@@ -14,7 +14,7 @@ mod retention;
 /// Sources passed to explain are the caller's exact selected cleanup inventory, including zero-row failures.
 pub struct CleanupEvidence<'a> {
     pub retention: Option<&'a RetentionSnapshot>,
-    pub native: &'a [&'a OperationalObservation],
+    pub native: &'a [&'a culprit_core::Observation],
 }
 
 pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Result<CleanupReport> {
@@ -70,10 +70,10 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
     })
 }
 
-pub(crate) fn native_source_is_consistent(source: Option<&SourceOutcome>, rows: &[&OperationalObservation]) -> bool {
+pub(crate) fn native_source_is_consistent(source: Option<&SourceOutcome>, rows: &[&culprit_core::Observation]) -> bool {
     if source
         .is_some_and(|source| source.state == SourceState::Empty && rows.iter().all(|row| row.source == source.source))
-        && rows.iter().all(|row| crate::views::mssql::cleanup_points::is_empty_cleanup_horizon(&row.fact))
+        && rows.iter().all(|row| crate::views::mssql::cleanup_points::is_empty_cleanup_horizon(&row.body))
     {
         return source_coverage::consistent_source(source, std::iter::empty());
     }
@@ -113,7 +113,7 @@ fn source_outcomes(evidence: &CleanupEvidence<'_>, sources: &[SourceOutcome]) ->
 
 struct Validated<'a> {
     holders: Vec<&'a RetentionObservation>,
-    points: Vec<&'a OperationalObservation>,
+    points: Vec<&'a culprit_core::Observation>,
     population: Option<Cow<'a, RetentionSnapshot>>,
     metadata_complete: bool,
     has_retention: bool,
@@ -155,18 +155,18 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
     let mut points = Vec::new();
     let mut metadata = None;
     for row in evidence.native {
-        if !row.is_valid() || !keys.insert((row.source.clone(), row.key.clone())) {
+        if !row.is_valid() || !keys.insert((row.source.to_string(), row.key.clone())) {
             return Err(invalid());
         }
-        *counts.entry(row.source.clone()).or_default() += 1;
-        match &row.fact {
-            OperationalFact::Retention(holder) => {
+        *counts.entry(row.source.to_string()).or_default() += 1;
+        match &row.body {
+            culprit_core::ObservationBody::Retention(holder) => {
                 if evidence.retention.is_some() || holder.source != row.source {
                     return Err(invalid());
                 }
                 holders.push(holder.as_ref());
             }
-            OperationalFact::RetentionCoverage(coverage) => {
+            culprit_core::ObservationBody::RetentionCoverage(coverage) => {
                 if evidence.retention.is_some()
                     || row.source != RetentionCoverage::SOURCE
                     || metadata.replace(coverage).is_some()
@@ -247,8 +247,8 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
     })
 }
 
-pub(crate) fn native_reference(row: &OperationalObservation) -> CleanupReference {
-    CleanupReference { source: row.source.clone(), observation_key: row.key.clone(), identity: None }
+pub(crate) fn native_reference(row: &culprit_core::Observation) -> CleanupReference {
+    CleanupReference { source: row.source.to_string(), observation_key: row.key.clone(), identity: None }
 }
 
 fn invalid() -> Error {

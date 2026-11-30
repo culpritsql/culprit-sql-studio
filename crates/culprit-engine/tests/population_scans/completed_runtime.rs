@@ -91,14 +91,22 @@ impl Captured {
                     };
                     CollectionSelection::ResourceHistory { from, until }
                 }
-                SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
-                    target,
+                SourceObservation::EngineSnapshot {
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                            target,
+                            ..
+                        }),
                     ..
-                }) => CollectionSelection::FullTextPopulations { target: target.clone() },
-                SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
-                    target,
+                } => CollectionSelection::FullTextPopulations { target: target.clone() },
+                SourceObservation::EngineSnapshot {
+                    scope:
+                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                            target,
+                            ..
+                        }),
                     ..
-                }) => CollectionSelection::TableMemory { target: target.clone() },
+                } => CollectionSelection::TableMemory { target: target.clone() },
                 _ => CollectionSelection::Snapshot { dataset: source.observation.snapshot().unwrap().dataset },
             },
             budget: CollectionBudget::default(),
