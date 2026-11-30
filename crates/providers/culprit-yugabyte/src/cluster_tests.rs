@@ -354,7 +354,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
         .await
         .unwrap();
     let paused = pause_fixture_node();
-    let observed = crate::deadline(std::time::Duration::from_secs(45), async {
+    let observed = crate::read::substep_deadline(std::time::Duration::from_secs(45), async {
         let began = std::time::Instant::now();
         let before = monitor.notices();
         let p = probe::read(&monitor.client).await?;

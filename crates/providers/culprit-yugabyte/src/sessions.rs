@@ -1,7 +1,7 @@
 use crate::probe::{self, node_id};
 use crate::read::query;
 use culprit_core::{Engine, Environment, Error, LiveState, LockWait, Result, Session, t};
-use culprit_pgwire::{Connector, NativeRead, ReadSession};
+use culprit_pgwire::{Connector, ReadSession};
 use serde_json::Value;
 use std::collections::HashMap;
 mod actions;
@@ -19,12 +19,9 @@ pub(crate) fn literal(s: &str) -> String {
 }
 
 pub(crate) async fn live(connector: &Connector, environment: Environment) -> Result<LiveState> {
-    let mut observed = crate::read::application(connector.clone(), std::time::Duration::ZERO);
+    let mut observed = crate::read::interactive_observe(connector.clone(), culprit_core::limits::OBSERVE_TIMEOUT);
     let result = read_live(&mut observed, connector, environment).await;
-    if observed.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-        return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
-    }
-    result
+    observed.finish(result).await
 }
 async fn read_live(observed: &mut ReadSession, connector: &Connector, environment: Environment) -> Result<LiveState> {
     let p = probe::read_from(observed).await?;

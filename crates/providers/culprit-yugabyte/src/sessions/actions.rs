@@ -1,7 +1,7 @@
 use super::{literal, text};
 use crate::{native, probe, read};
 use culprit_core::{Result, SessionAction, SessionActionOutcome, SessionActionTarget, telemetry::*};
-use culprit_pgwire::{Connector, NativeRead, QueryRead, activity};
+use culprit_pgwire::{Connector, QueryRead, activity};
 use serde_json::Value;
 
 const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
@@ -19,10 +19,7 @@ pub(crate) async fn interrupt(
     let mut reader =
         culprit_pgwire::ReadSession::for_engine(connector.clone(), budget.clone(), culprit_core::Engine::Yugabyte);
     let result = interrupt_from(&mut reader, &connector.host, connector.port, target, action, &budget).await;
-    if reader.close().await == SourceShutdown::Unconfirmed {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    result
+    reader.finish(result).await
 }
 
 async fn interrupt_from<R: QueryRead>(

@@ -26,7 +26,7 @@ mod wire_tests;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::limits::{OBSERVE_TIMEOUT, PREVIEW_TIMEOUT, QUERY_TIMEOUT};
+use culprit_core::limits::OBSERVE_TIMEOUT;
 use culprit_core::{
     AuthKind, ConnectionSpec, Engine, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
     Snapshot, SnapshotOptions, t,
@@ -160,20 +160,10 @@ impl Provider for YugabyteProvider {
                 t!("provider.yugabyte.error.production_analyze"),
             ));
         }
-        deadline(
-            match mode {
-                ExplainMode::Estimated => OBSERVE_TIMEOUT,
-                ExplainMode::Analyze => QUERY_TIMEOUT,
-            },
-            async { culprit_plans::yugabyte::native(self.explain_ysql(sql, mode).await?) },
-        )
-        .await
+        culprit_plans::yugabyte::native(self.explain_ysql(sql, mode).await?)
     }
     async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        deadline(OBSERVE_TIMEOUT, async {
-            culprit_plans::yugabyte::native(self.hypothetical_ysql(sql, indexes).await?)
-        })
-        .await
+        culprit_plans::yugabyte::native(self.hypothetical_ysql(sql, indexes).await?)
     }
     async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
@@ -209,66 +199,52 @@ impl Provider for YugabyteProvider {
         session.finish(result).await
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        deadline(QUERY_TIMEOUT, async {
-            if !culprit_core::sql::reads_only(sql, Engine::Yugabyte) {
-                return Err(Error::invalid(t!("provider.yugabyte.error.run_not_read_only")));
-            }
-            self.execution.run(sql, limit).await
-        })
-        .await
+        if !culprit_core::sql::reads_only(sql, Engine::Yugabyte) {
+            return Err(Error::invalid(t!("provider.yugabyte.error.run_not_read_only")));
+        }
+        self.execution.run(sql, limit).await
     }
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         if !culprit_core::sql::reads_only(sql, Engine::Yugabyte) {
             return Err(Error::invalid(t!("provider.yugabyte.error.preview_not_read_only")));
         }
-        deadline(PREVIEW_TIMEOUT, self.execution.preview(sql, limit)).await
+        self.execution.preview(sql, limit).await
     }
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        deadline(QUERY_TIMEOUT, async { self.execution.execute(sql, limit).await }).await
+        self.execution.execute(sql, limit).await
     }
     async fn live(&self) -> Result<LiveState> {
-        deadline(OBSERVE_TIMEOUT, async { sessions::live(&self.connector, self.spec.environment).await }).await
+        sessions::live(&self.connector, self.spec.environment).await
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         waits::sample(&self.connector, seconds).await
     }
     async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
-        deadline(OBSERVE_TIMEOUT, async {
-            let (mut progress, allowed) = progress::read(&self.connector, id, with_plan).await?;
-            if allowed && progress.phase.is_none() {
-                if let Some(statement) = &progress.statement {
-                    match self.explain(statement, ExplainMode::Estimated).await {
-                        Ok(plan) => progress.plan = Some(plan),
-                        Err(_) => {
-                            let unplanned = t!("provider.yugabyte.progress.unplanned");
-                            progress.note =
-                                Some(format!("{} {unplanned}", progress.note.as_deref().unwrap_or_default()));
-                        }
+        let (mut progress, allowed) = progress::read(&self.connector, id, with_plan).await?;
+        if allowed && progress.phase.is_none() {
+            if let Some(statement) = &progress.statement {
+                match self.explain(statement, ExplainMode::Estimated).await {
+                    Ok(plan) => progress.plan = Some(plan),
+                    Err(_) => {
+                        let unplanned = t!("provider.yugabyte.progress.unplanned");
+                        progress.note = Some(format!("{} {unplanned}", progress.note.as_deref().unwrap_or_default()));
                     }
                 }
-            } else if with_plan && progress.running == Some(true) && progress.phase.is_none() {
-                let unauthorized = t!("provider.yugabyte.progress.not_authorized");
-                progress.note = Some(format!("{} {unauthorized}", progress.note.as_deref().unwrap_or_default()));
             }
-            Ok(progress)
-        })
-        .await
+        } else if with_plan && progress.running == Some(true) && progress.phase.is_none() {
+            let unauthorized = t!("provider.yugabyte.progress.not_authorized");
+            progress.note = Some(format!("{} {unauthorized}", progress.note.as_deref().unwrap_or_default()));
+        }
+        Ok(progress)
     }
     async fn interrupt_session(
         &self,
         target: &culprit_core::SessionActionTarget,
         action: culprit_core::SessionAction,
     ) -> Result<culprit_core::SessionActionOutcome> {
-        deadline(OBSERVE_TIMEOUT, async {
-            if self.spec.environment.is_production() {
-                return Err(culprit_core::SessionActionTarget::production());
-            }
-            sessions::interrupt(&self.connector, target, action).await
-        })
-        .await
+        if self.spec.environment.is_production() {
+            return Err(culprit_core::SessionActionTarget::production());
+        }
+        sessions::interrupt(&self.connector, target, action).await
     }
-}
-
-async fn deadline<T>(budget: std::time::Duration, work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-    tokio::time::timeout(budget, work).await.unwrap_or_else(|_| Err(culprit_core::limits::timeout_error()))
 }

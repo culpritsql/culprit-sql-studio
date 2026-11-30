@@ -15,3 +15,11 @@ pub(crate) fn interactive_observe(connector: Connector, timeout: Duration) -> Re
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + timeout);
     ReadSession::application_for_engine(connector, INTERACTIVE, scope, Engine::Yugabyte)
 }
+
+/// Bounds a single borrowed sub-read inside an already-owned [`ReadSession`] whose caller still settles `.finish()`.
+pub(crate) async fn substep_deadline<T>(
+    budget: Duration,
+    work: impl std::future::Future<Output = culprit_core::Result<T>>,
+) -> culprit_core::Result<T> {
+    tokio::time::timeout(budget, work).await.unwrap_or_else(|_| Err(culprit_core::limits::timeout_error()))
+}

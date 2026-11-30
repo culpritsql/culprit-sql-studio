@@ -146,13 +146,9 @@ fn copy_step(
 
 pub(crate) async fn read(connector: &Connector, id: &str, with_plan: bool) -> Result<(QueryProgress, bool)> {
     target(id)?;
-    use culprit_pgwire::NativeRead;
-    let mut session = crate::read::application(connector.clone(), std::time::Duration::ZERO);
+    let mut session = crate::read::interactive_observe(connector.clone(), culprit_core::limits::OBSERVE_TIMEOUT);
     let result = read_from(&mut session, id, with_plan).await;
-    if session.close().await == SourceShutdown::Unconfirmed {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    result
+    session.finish(result).await
 }
 
 #[cfg(test)]

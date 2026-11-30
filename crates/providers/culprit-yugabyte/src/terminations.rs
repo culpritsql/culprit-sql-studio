@@ -16,8 +16,11 @@ pub(crate) async fn collect(
     options: &SnapshotOptions,
     coverage: &mut Coverage,
 ) -> Option<TerminationHistory> {
-    let result =
-        crate::deadline(culprit_core::limits::OBSERVE_TIMEOUT, read_from(session, probe, options, MAX_RECORDS)).await;
+    let result = crate::read::substep_deadline(
+        culprit_core::limits::OBSERVE_TIMEOUT,
+        read_from(session, probe, options, MAX_RECORDS),
+    )
+    .await;
     let history = coverage.read(&sources::TERMINATIONS, result)?;
     coverage.completed(&sources::TERMINATIONS, history.events.len());
     if history.partial {

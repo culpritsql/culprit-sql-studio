@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 const MAX_NODES: usize = 1000;
 
 pub(crate) async fn collect(session: &mut impl NoticeRead, coverage: &mut Coverage) -> Option<NodeResources> {
-    let result = crate::deadline(culprit_core::limits::OBSERVE_TIMEOUT, read_from(session, MAX_NODES)).await;
+    let result =
+        crate::read::substep_deadline(culprit_core::limits::OBSERVE_TIMEOUT, read_from(session, MAX_NODES)).await;
     let data = coverage.read(&sources::NODE_RESOURCES, result)?;
     coverage.completed(&sources::NODE_RESOURCES, data.nodes.len());
     if data.partial {
