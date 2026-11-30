@@ -34,7 +34,12 @@ impl EngineSpec for ClickHouse {
         MissingWaitEvidence::Unavailable { explanation: key!("core.engines.clickhouse.waits"), source: None }
     }
     fn connection_option(&self, normalized: &str) -> Option<&'static str> {
-        (normalized == "culpritendpoints").then_some("culprit_endpoints")
+        match normalized {
+            "culpritendpoints" => Some("culprit_endpoints"),
+            "sslmode" => Some("sslmode"),
+            "sslrootcert" | "sslca" => Some("sslrootcert"),
+            _ => None,
+        }
     }
     fn default_database(&self) -> &'static str {
         "default"
@@ -65,8 +70,7 @@ impl EngineSpec for ClickHouse {
                     key!("ui.connection_security.mode.verify_identity"),
                     key!("ui.connection_security.description.verify_identity"),
                 )
-                .verifies_identity()
-                .without_certificates(),
+                .verifies_identity(),
                 Mode::new(
                     "disable",
                     key!("ui.connection_security.mode.disabled"),
@@ -79,7 +83,7 @@ impl EngineSpec for ClickHouse {
             local_default_mode: "verify-full".into(),
             mode_aliases: vec!["sslmode".into()],
             mode_option: "sslmode".into(),
-            ca_aliases: vec![],
+            ca_aliases: vec!["sslrootcert".into(), "sslca".into()],
             ca_option: "sslrootcert".into(),
             trust_certificate_option: None,
             hostname_option: None,
@@ -187,16 +191,18 @@ impl Dialect for ClickHouse {
     fn quote(&self, ident: &str) -> String {
         format!("`{}`", ident.replace('\\', "\\\\").replace('`', "\\`"))
     }
-    fn create_index(&self, _: &NewIndex) -> String {
-        format!("-- {}", t!("core.engines.clickhouse.sort_key"))
+    fn create_index(&self, _: &NewIndex) -> Option<String> {
+        None
     }
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
         format!("ALTER TABLE {} DROP INDEX {};", self.qualified(&[schema, table]), self.quote(index))
     }
-    fn refresh_statistics(&self, _: &str) -> String {
-        format!("-- {}", t!("core.engines.clickhouse.sort_key"))
+    fn refresh_statistics(&self, _: &str) -> Option<String> {
+        None
     }
-    fn end_session(&self, session: &str) -> String {
-        format!("KILL QUERY WHERE query_id = '{}' SYNC;", session.replace('\\', "\\\\").replace('\'', "\\'"))
+    fn end_session(&self, session: &str) -> Option<String> {
+        self.validate_session_id(session).is_ok().then(|| {
+            format!("KILL QUERY WHERE query_id = '{}' SYNC;", session.replace('\\', "\\\\").replace('\'', "\\'"))
+        })
     }
 }

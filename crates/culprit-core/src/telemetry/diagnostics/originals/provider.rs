@@ -218,8 +218,8 @@ impl ProviderIncident {
                 Self::ArchiveFailure { .. } => "pg_stat_archiver",
                 Self::Replication { .. } | Self::ReplicationPressure { .. } => return false,
                 Self::YsqlStorageWait { .. } => YSQL_ASH_SOURCE,
-                Self::YsqlTermination { .. } => "yb_terminated_queries",
-                Self::TserverMemoryLimit { .. } => "yb_servers_metrics",
+                Self::YsqlTermination { .. } => YB_TERMINATED_QUERIES_SOURCE,
+                Self::TserverMemoryLimit { .. } => YB_SERVERS_METRICS_SOURCE,
                 Self::GaleraNonPrimary | Self::GaleraDisconnected => MARIADB_GALERA_SOURCE,
                 Self::TimescaleMaterializationLate { .. } => TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
                 Self::TimescaleJobFailed { .. } => TIMESCALE_JOB_RUNS_SOURCE,
@@ -299,12 +299,12 @@ impl ProviderIncident {
                 request: Box::new(YsqlStorageWaitEvidence::from_original(header, row)?.request),
             },
             (ProviderIncidentSource::YsqlOperational, OperationalFact::CounterSet(point))
-                if row.source == "yb_servers_metrics" && point.key().ok()? == row.key =>
+                if row.source == YB_SERVERS_METRICS_SOURCE && point.key().ok()? == row.key =>
             {
                 Self::tracked_memory_limit(header, point)?
             }
-            (ProviderIncidentSource::YsqlOperational, OperationalFact::CounterSet(point))
-                if row.source == "yb_terminated_queries" && point.key().ok()? == row.key =>
+            (ProviderIncidentSource::YsqlOperational, OperationalFact::YsqlTermination(point))
+                if row.source == YB_TERMINATED_QUERIES_SOURCE && point.key().ok()? == row.key =>
             {
                 Self::termination(header, point)?
             }

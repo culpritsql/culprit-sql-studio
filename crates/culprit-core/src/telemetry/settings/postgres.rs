@@ -50,6 +50,26 @@ impl SettingObservation {
             scope: scope.into(),
         })
     }
+
+    /// Project a node-qualified YugabyteDB `pg_settings` observation (`pg_catalog.pg_settings@<node>`).
+    pub fn to_yugabyte_setting(&self) -> Option<Setting> {
+        const PREFIX: &str = "pg_catalog.pg_settings@";
+        if !self.is_valid()
+            || !self.namespace.starts_with(PREFIX)
+            || self.namespace.len() <= PREFIX.len()
+            || self.scope != MeasurementScope::Node
+            || self.nature != SettingNature::Configuration
+        {
+            return None;
+        }
+        let observed = self.value_in_use.as_deref().or(self.value.as_deref())?;
+        Some(Setting {
+            name: self.name.clone(),
+            value: pretty_value(observed, self.unit.as_deref())?,
+            default_value: self.default_value.as_deref().and_then(|value| pretty_value(value, self.unit.as_deref())),
+            scope: "node".into(),
+        })
+    }
 }
 
 fn pretty_value(value: &str, unit: Option<&str>) -> Option<String> {

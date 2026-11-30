@@ -81,6 +81,28 @@ impl EngineSpec for Mssql {
         Some(1433)
     }
 
+    fn normalize_native_settings_version(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        raw_version: &str,
+    ) -> Option<String> {
+        use crate::telemetry::NativeSettingsFormat;
+        use std::ops::RangeInclusive;
+        // SQL Server 2016 (13) through SQL Server 2025 (17); Azure SQL Managed Instance starts at v12 (12).
+        const SUPPORTED_MSSQL_SETTINGS_MAJOR: RangeInclusive<u32> = 13..=17;
+        const SUPPORTED_MANAGED_INSTANCE_SETTINGS_MAJOR: RangeInclusive<u32> = 12..=17;
+        let major = raw_version.parse::<u32>().ok().filter(|n| n.to_string() == raw_version)?;
+        match format {
+            NativeSettingsFormat::MssqlSettings => {
+                SUPPORTED_MSSQL_SETTINGS_MAJOR.contains(&major).then(|| format!("{major}.0"))
+            }
+            NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
+                SUPPORTED_MANAGED_INSTANCE_SETTINGS_MAJOR.contains(&major).then(|| format!("{major}.0"))
+            }
+            _ => None,
+        }
+    }
+
     fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
         Some(&performance_counters::PROFILE)
     }
@@ -243,6 +265,12 @@ impl EngineSpec for Mssql {
     fn inactive_index_state(&self, _server: &ServerInfo) -> crate::IndexState {
         crate::IndexState::Disabled
     }
+    fn page_size_kb(&self) -> Option<u32> {
+        Some(8)
+    }
+    fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
+        true
+    }
     fn limitation_keys(&self) -> &'static [&'static str] {
         &[
             key!("core.engines.mssql.limitation.query_store"),
@@ -273,6 +301,15 @@ impl EngineSpec for Mssql {
 
     fn waiting_state(&self) -> &'static str {
         "suspended"
+    }
+
+    fn validates_statements_on_server(&self) -> bool {
+        true
+    }
+
+    fn is_server_read_statement(&self, statement_type: &str) -> bool {
+        const READ_TYPES: [&str; 4] = ["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"];
+        READ_TYPES.iter().any(|r| r.eq_ignore_ascii_case(statement_type.trim()))
     }
 
     fn dialect(&self) -> &'static dyn Dialect {
@@ -357,7 +394,7 @@ impl EngineSpec for Mssql {
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.mssql.refresh_statistics.summary"),
-            sql: Some(self.dialect().refresh_statistics(target)),
+            sql: self.dialect().refresh_statistics(target),
             cost: Some(t!("core.engines.mssql.refresh_statistics.cost")),
         }
     }
@@ -376,7 +413,7 @@ impl Dialect for Mssql {
         format!("[{}]", ident.replace(']', "]]"))
     }
 
-    fn create_index(&self, index: &NewIndex) -> String {
+    fn create_index(&self, index: &NewIndex) -> Option<String> {
         let mut sql = format!(
             "CREATE {}NONCLUSTERED INDEX {}\n    ON {} ({})",
             unique(index),
@@ -398,19 +435,19 @@ impl Dialect for Mssql {
                 ";\n-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.",
             ),
         }
-        sql
+        Some(sql)
     }
 
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
         format!("DROP INDEX {} ON {};", self.quote(index), self.qualified(&[schema, table]))
     }
 
-    fn refresh_statistics(&self, target: &str) -> String {
-        format!("UPDATE STATISTICS {target};")
+    fn refresh_statistics(&self, target: &str) -> Option<String> {
+        Some(format!("UPDATE STATISTICS {target};"))
     }
 
-    fn end_session(&self, session: &str) -> String {
-        format!("KILL {session};")
+    fn end_session(&self, session: &str) -> Option<String> {
+        Some(format!("KILL {session};"))
     }
 }
 

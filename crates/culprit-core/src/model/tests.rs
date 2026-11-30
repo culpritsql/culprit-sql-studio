@@ -88,6 +88,10 @@ fn engine_facts_are_exported_for_the_app() {
         }
         let text = serde_json::to_string_pretty(&InOrder).expect("facts") + "\n";
         std::fs::write(std::path::Path::new(&dir).join("engines.json"), text).expect("app/src/gen/engines.json");
+        let source_ids =
+            serde_json::to_string_pretty(&crate::source_id::exported_catalog()).expect("source-ids") + "\n";
+        std::fs::write(std::path::Path::new(&dir).join("source-ids.json"), source_ids)
+            .expect("app/src/gen/source-ids.json");
     }
 }
 

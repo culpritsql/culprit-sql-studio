@@ -107,12 +107,12 @@ fn a_native_function_is_not_a_dropped_table_when_the_call_stops_running() {
     let input = RelationalInput { kind: Kind::TableValuedFunction, provenance: Provenance::NativePlan };
     let mut plan = input_plan(Some(input), 100.0, 10_000.0);
     plan.root.object = Some("dbo.input_rows".into());
-    mark_table_indexes(&mut plan.root, &tables, true);
+    mark_table_indexes(plan.engine, &mut plan.root, &tables, true);
     assert!(plan.root.facts().table_missing.is_none());
     let concern = estimate_concern(&plan);
     assert!(concern.fix.contains("native function kind"));
     plan.root.facts_mut().relational_input = None;
-    mark_table_indexes(&mut plan.root, &tables, true);
+    mark_table_indexes(plan.engine, &mut plan.root, &tables, true);
     assert_eq!(plan.root.facts().table_missing.as_deref(), Some("dbo.input_rows"));
 }
 

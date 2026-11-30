@@ -294,6 +294,18 @@ fn mysql_literals_go_names_and_markers_stay() {
     assert_eq!(redact_sql("(`shop`.`orders`.`customer_id` = 7)", Engine::Mysql), "(`shop`.`orders`.`customer_id` = ?)");
     assert_eq!(redact_sql("SELECT 1--2", Engine::Mysql), "SELECT ?--?");
     assert_eq!(redact_sql("SELECT /*+ NO_INDEX(o) */ 1", Engine::Mysql), "SELECT /*+ NO_INDEX(o) */ ?");
+    assert_eq!(
+        redact_sql_in_mode(
+            "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = 'secret'",
+            Engine::Mysql,
+            true
+        ),
+        "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = '?'"
+    );
+    assert_eq!(
+        redact_sql(r"SELECT `col\`name` FROM t WHERE body = $$secret$$", Engine::Clickhouse),
+        r"SELECT `col\`name` FROM t WHERE body = '?'"
+    );
 }
 
 #[test]

@@ -642,6 +642,7 @@ pub enum OperationalFact {
     DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlCachedRuntime(Box<CachedStatementRuntime>),
     SuspectPages(Box<MssqlSuspectPageHistory>),
+    YsqlTermination(Box<YsqlTerminationObservation>),
 }
 impl OperationalFact {
     fn matches_key(&self, key: &str) -> bool {
@@ -701,6 +702,7 @@ impl OperationalFact {
             Self::HyperscaleLogComponent(point) => point.key(),
             Self::DatabaseProperties(point) => point.key(),
             Self::SuspectPages(point) => point.key(),
+            Self::YsqlTermination(point) => point.key(),
             Self::MssqlCachedRuntime(runtime) => runtime.context.identity.key(),
             Self::Space(_)
             | Self::Sequence(_)
@@ -794,7 +796,8 @@ impl OperationalFact {
             | Self::MssqlStatistics(_)
             | Self::MssqlMissingIndex(_)
             | Self::MssqlCachedRuntime(_)
-            | Self::SuspectPages(_) => {}
+            | Self::SuspectPages(_)
+            | Self::YsqlTermination(_) => {}
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -896,6 +899,7 @@ impl OperationalFact {
             Self::HyperscaleLogComponent(point) => point.is_valid(),
             Self::DatabaseProperties(point) => point.is_valid(),
             Self::MssqlCachedRuntime(runtime) => runtime.is_valid(),
+            Self::YsqlTermination(point) => point.is_valid(),
         }
     }
 }
@@ -969,6 +973,7 @@ impl OperationalObservation {
                 OperationalFact::HyperscaleLogComponent(_) => self.source == HYPERSCALE_LOG_COMPONENTS_SOURCE,
                 OperationalFact::DatabaseProperties(_) => self.source == DATABASE_PROPERTIES_SOURCE,
                 OperationalFact::SuspectPages(_) => self.source == crate::source_id::SUSPECT_PAGES,
+                OperationalFact::YsqlTermination(_) => self.source == YB_TERMINATED_QUERIES_SOURCE,
                 OperationalFact::MssqlDatabaseFile(_) => self.source == crate::source_id::FILE_CAPACITY,
                 OperationalFact::Space(space) if space.population == StoragePopulation::SharedTempdbTransactionLog => {
                     self.source == crate::source_id::LOG_CAPACITY

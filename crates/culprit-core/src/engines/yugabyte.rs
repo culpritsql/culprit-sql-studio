@@ -138,6 +138,9 @@ impl EngineSpec for Yugabyte {
             ..StatementMetrics::pg_stat_statements(WriteLog::TransactionLog)
         }
     }
+    fn shares_cluster_catalog_across_nodes(&self) -> bool {
+        true
+    }
     fn statement_counter_member(
         &self,
         identity: &crate::telemetry::NativeQueryIdentity,
@@ -317,7 +320,7 @@ impl EngineSpec for Yugabyte {
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.yugabyte.refresh_statistics.summary"),
-            sql: Some(self.dialect().refresh_statistics(target)),
+            sql: self.dialect().refresh_statistics(target),
             cost: Some(t!("core.engines.yugabyte.refresh_statistics.cost")),
         }
     }
@@ -337,7 +340,7 @@ impl Dialect for Yugabyte {
     fn quote(&self, name: &str) -> String {
         Postgres.quote(name)
     }
-    fn create_index(&self, index: &NewIndex) -> String {
+    fn create_index(&self, index: &NewIndex) -> Option<String> {
         // A bare first key defaults to HASH outside enhanced compatibility mode, and cannot serve a range filter.
         let keys = index
             .keys
@@ -359,23 +362,21 @@ impl Dialect for Yugabyte {
             sql.push_str(&format!("\n    WHERE {filter}"));
         }
         sql.push(';');
-        sql
+        Some(sql)
     }
     fn drop_index(&self, schema: &str, _: &str, name: &str) -> String {
         format!("DROP INDEX {};", self.qualified(&[schema, name]))
     }
-    fn refresh_statistics(&self, target: &str) -> String {
-        format!("ANALYZE {target};")
+    fn refresh_statistics(&self, target: &str) -> Option<String> {
+        Some(format!("ANALYZE {target};"))
     }
-    fn end_session(&self, session: &str) -> String {
-        let Ok((node, pid, started)) = session_target(session) else {
-            return "-- Select a node-qualified YSQL session from Live.".into();
-        };
-        format!(
+    fn end_session(&self, session: &str) -> Option<String> {
+        let (node, pid, started) = session_target(session).ok()?;
+        Some(format!(
             "SELECT pg_catalog.pg_terminate_backend(a.pid) FROM pg_catalog.pg_stat_activity a\nWHERE a.pid = {pid} AND a.datname = pg_catalog.current_database()\n  AND a.backend_type = 'client backend' AND a.pid <> pg_catalog.pg_backend_pid()\n  AND COALESCE(a.application_name, '') <> 'culprit' AND a.backend_start = '{}'::timestamptz\n  AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text, '-', '') = '{}';",
             started.replace('\'', "''"),
             node
-        )
+        ))
     }
 }
 
@@ -409,25 +410,27 @@ mod tests {
             "x/".repeat(1000),
         ] {
             assert!(Yugabyte.validate_session_id(&id).is_err(), "{id}");
-            assert!(Yugabyte.end_session(&id).starts_with("--"));
+            assert!(Yugabyte.end_session(&id).is_none());
         }
     }
     #[test]
     fn indexes_preserve_range_access_and_session_actions_require_node_identity() {
         let keys = vec!["created_at".into(), "id DESC".into()];
-        let sql = Yugabyte.create_index(&NewIndex {
-            target: "public.orders",
-            unique: false,
-            name: "by_time",
-            keys: &keys,
-            include: &[],
-            filter: None,
-            online: crate::Online::Unknown,
-        });
+        let sql = Yugabyte
+            .create_index(&NewIndex {
+                target: "public.orders",
+                unique: false,
+                name: "by_time",
+                keys: &keys,
+                include: &[],
+                filter: None,
+                online: crate::Online::Unknown,
+            })
+            .unwrap();
         assert!(sql.contains("(created_at ASC, id DESC)"));
         assert!(!sql.contains("CONCURRENTLY"));
-        assert!(Yugabyte.end_session("42").starts_with("--"));
-        let sql = Yugabyte.end_session("3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00Z");
+        assert!(Yugabyte.end_session("42").is_none());
+        let sql = Yugabyte.end_session("3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00Z").unwrap();
         assert!(
             sql.contains("yb_get_local_tserver_uuid")
                 && sql.contains("backend_start")

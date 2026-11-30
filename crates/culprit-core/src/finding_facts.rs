@@ -75,6 +75,94 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub uncosted_plan_explained: Option<bool>,
+    /// Whether and how this finding's `impact.db_time_share` explains query elapsed time for `heavy-query` coverage.
+    /// Defaults to `None` so external plugins and observational findings never accidentally suppress `heavy-query`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub explains_elapsed_time: Option<ElapsedTimeExplanation>,
+    /// Typed refinement role of this finding, eliminating check-ID string switches in `refine/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refine_role: Option<FindingRole>,
+    /// Typed action class of `fix.sql`, eliminating ad-hoc SQL string tokenization where the producer knows its action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fix_kind: Option<FixActionKind>,
+    /// Dashboard tile signal slot this finding headlines, eliminating check-ID string switches in `views/dashboard/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub signal_slot: Option<DashboardSignalSlot>,
+}
+
+/// How a finding's `impact.db_time_share` explains query elapsed time for `heavy-query` coverage.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum ElapsedTimeExplanation {
+    /// Direct root cause: covers a `heavy-query` finding of any severity when it accounts for >= 50% of its share.
+    Direct,
+    /// Plan warning or insight: covers `heavy-query` only when its own severity is >= `heavy-query`'s severity.
+    AtOwnSeverity,
+}
+
+/// Typed refinement role of a finding inside the cross-finding `refine` pipeline.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum FindingRole {
+    HeavyQuery,
+    ChattyQuery,
+    UnstableQuery,
+    ParameterSensitive,
+    LockTime,
+    FilteredScan,
+    MissingIndex,
+    UnindexedForeignKey,
+    PlanRegression,
+    Regression,
+    MissingHistogram,
+    StaleStats,
+    TuningAdvice,
+    PlanInsights,
+    CompilePressure,
+    HeldCleanup,
+    ReplicaLag,
+    TableBloat,
+    LogVolume,
+    TierLimit,
+}
+
+/// Typed action class of a finding's `fix.sql`.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum FixActionKind {
+    CreateIndex,
+    DropIndex,
+    AlterIndex,
+    RefreshStatistics,
+    ChangeSetting,
+    PinPlan,
+    EndSession,
+    Upkeep,
+    RewriteQuery,
+    Diagnostic,
+}
+
+/// Dashboard signal tile slot headlined by a finding.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum DashboardSignalSlot {
+    Deadlocks,
+    SlowStorage,
+    HeldCleanup,
+    ConnectionChurn,
+    ReplicaLag,
+    LoggedErrors,
+    FailingQuery,
+    OperationalHealth,
+    ClickHouseHealth,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

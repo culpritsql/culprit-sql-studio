@@ -293,6 +293,12 @@ pub struct Summary {
     pub index_counting: String,
     /// Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it.
     pub foreign_key_indexes: Vec<ForeignKeyIndex>,
+    /// Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub table_ddls: Vec<crate::dialect::TableDdl>,
+    /// Captured query-plan index usage keyed by lowercased `schema.table.index`, heaviest queries first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub index_usage: Vec<PlanIndexUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub no_workload_capability: Option<Capability>,
@@ -320,7 +326,94 @@ impl Summary {
         if let Some(message) = &self.takeaway_message {
             self.takeaway = Some(message.render());
         }
+        for ddl in &mut self.table_ddls {
+            ddl.render_recorded_messages();
+        }
     }
+}
+
+/// One captured query plan's use of a catalog index, keyed by `schema.table.index` (lowercased, unquoted).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct PlanIndexUse {
+    pub key: String,
+    pub query_id: String,
+    pub ops: Vec<String>,
+}
+
+fn clean_index_ident(raw: &str) -> String {
+    raw.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect::<String>().to_lowercase()
+}
+
+/// Canonical `schema.table.index` key shared by UI and MCP schema projections.
+pub fn canonical_index_key(schema: &str, table: &str, index: &str) -> String {
+    format!("{}.{}.{}", clean_index_ident(schema), clean_index_ident(table), clean_index_ident(index))
+}
+
+/// Which captured query plans touch each index, heaviest queries first, resolving unqualified `n.object` plan names
+/// against `snapshot.indexes` / `snapshot.tables` when unambiguous.
+pub fn snapshot_index_usage(snapshot: &crate::Snapshot) -> Vec<PlanIndexUse> {
+    let Some(w) = snapshot.workload.as_ref() else { return Vec::new() };
+    let mut queries: Vec<&crate::QueryStat> = w.queries.iter().filter(|q| q.plan.is_some()).collect();
+    queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
+    let mut out = Vec::new();
+    for query in queries {
+        let Some(plan) = &query.plan else { continue };
+        let mut seen: Vec<(String, Vec<String>)> = Vec::new();
+        for node in plan.nodes() {
+            let (Some(object), Some(index)) = (node.object.as_deref(), node.index.as_deref()) else { continue };
+            let cleaned_obj = clean_index_ident(object);
+            let parts: Vec<&str> = cleaned_obj.split('.').collect();
+            let table = parts.last().copied().unwrap_or_default();
+            if table.is_empty() {
+                continue;
+            }
+            let index_clean = clean_index_ident(index);
+            let schema: Option<String> = if parts.len() >= 2 && !parts[parts.len() - 2].is_empty() {
+                Some(parts[parts.len() - 2].to_string())
+            } else {
+                // Unqualified plan object (e.g. PostgreSQL or MySQL `orders`): resolve schema unambiguously from
+                // `snapshot.indexes`, falling back to `snapshot.tables`.
+                let mut idx_schemas = snapshot
+                    .indexes
+                    .iter()
+                    .filter(|i| clean_index_ident(&i.table) == table && clean_index_ident(&i.name) == index_clean)
+                    .map(|i| clean_index_ident(&i.schema))
+                    .collect::<Vec<_>>();
+                idx_schemas.sort_unstable();
+                idx_schemas.dedup();
+                if idx_schemas.len() == 1 {
+                    idx_schemas.pop()
+                } else if idx_schemas.len() > 1 {
+                    None
+                } else {
+                    let mut tbl_schemas = snapshot
+                        .tables
+                        .iter()
+                        .filter(|t| clean_index_ident(&t.name) == table)
+                        .map(|t| clean_index_ident(&t.schema))
+                        .collect::<Vec<_>>();
+                    tbl_schemas.sort_unstable();
+                    tbl_schemas.dedup();
+                    if tbl_schemas.len() == 1 { tbl_schemas.pop() } else { None }
+                }
+            };
+            let Some(schema) = schema else { continue };
+            let key = format!("{schema}.{table}.{index_clean}");
+            match seen.iter_mut().find(|(k, _)| k == &key) {
+                Some((_, ops)) => {
+                    if !ops.contains(&node.op) {
+                        ops.push(node.op.clone());
+                    }
+                }
+                None => seen.push((key, vec![node.op.clone()])),
+            }
+        }
+        for (key, ops) in seen {
+            out.push(PlanIndexUse { key, query_id: query.id.clone(), ops });
+        }
+    }
+    out
 }
 
 /// One line under an index in the schema view ([`Summary::index_notes`]).

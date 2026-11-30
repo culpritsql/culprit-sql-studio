@@ -28,7 +28,7 @@ pub(super) fn index_sql(
         .collect();
     let name = if engine == Engine::Mssql { name } else { name.to_ascii_lowercase() };
     let target = qualified(engine, table);
-    Some(engine.spec().table_dialect(kind).create_index(&crate::dialect::NewIndex {
+    engine.spec().table_dialect(kind).create_index(&crate::dialect::NewIndex {
         target: &target,
         unique: false,
         name: &name,
@@ -36,7 +36,7 @@ pub(super) fn index_sql(
         include,
         filter: None,
         online: crate::dialect::Online::Unknown,
-    }))
+    })
 }
 
 /// Output columns of an operator (`OutputList` on SQL Server), as plain names.
@@ -316,7 +316,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         match has {
             Some(Some((index, keys))) => {
                 d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &keys[0], table = &leaf);
-                d.fix_sql = Some(cx.engine().dialect().refresh_statistics(&qualified(cx.engine(), &table)));
+                d.fix_sql = cx.engine().dialect().refresh_statistics(&qualified(cx.engine(), &table));
             }
             Some(None) => {
                 let starts_with = if n.kind == NodeKind::Seek { format::list(&cols) } else { format::list_or(&cols) };
@@ -557,8 +557,10 @@ pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
                     columns = &columns,
                     table = &leaf
                 );
-                d.fix_sql =
-                    n.object.as_ref().map(|t| Engine::Mysql.dialect().refresh_statistics(&qualified(Engine::Mysql, t)));
+                d.fix_sql = n
+                    .object
+                    .as_ref()
+                    .and_then(|t| Engine::Mysql.dialect().refresh_statistics(&qualified(Engine::Mysql, t)));
             }
             None => {
                 // An index pays for a join when the rows to match are few next to the table: one lookup each against

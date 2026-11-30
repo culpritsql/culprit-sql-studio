@@ -380,6 +380,46 @@ impl ServerInfo {
     }
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[ts(export)]
+pub struct MssqlTableExt {
+    /// SQL Server's original table-scoped full-text catalog metadata; unavailable on other providers.
+    pub full_text: Option<crate::telemetry::MssqlTableFullText>,
+    /// Original SQL Server table configuration; it establishes neither memory pressure nor observed data loss.
+    pub storage_configuration: Option<crate::telemetry::MssqlTableStorageConfiguration>,
+    /// SQL Server's table enrollment at this catalog observation; NULL remains unknown.
+    pub tracked_by_cdc: Option<bool>,
+    /// Same-row SQL Server temporal/history configuration, not observed cleanup or history completeness.
+    pub temporal_configuration: Option<crate::telemetry::MssqlTableTemporalConfiguration>,
+    /// Original heap index-zero partition configuration; no whole-table compression is inferred.
+    pub heap_configuration: Option<Box<crate::telemetry::MssqlIndexConfiguration>>,
+}
+
+impl MssqlTableExt {
+    pub fn is_empty(&self) -> bool {
+        self.full_text.is_none()
+            && self.storage_configuration.is_none()
+            && self.tracked_by_cdc.is_none()
+            && self.temporal_configuration.is_none()
+            && self.heap_configuration.is_none()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[ts(export)]
+pub struct MssqlIndexExt {
+    /// Persisted SQL Server columnstore configuration from the same native index read; not rowgroup health.
+    pub columnstore: Option<Box<crate::telemetry::MssqlColumnstoreConfiguration>>,
+    /// Persisted native options and a bounded per-partition configuration, never physical state or advice.
+    pub configuration: Option<Box<crate::telemetry::MssqlIndexConfiguration>>,
+}
+
+impl MssqlIndexExt {
+    pub fn is_empty(&self) -> bool {
+        self.columnstore.is_none() && self.configuration.is_none()
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct TableStat {
@@ -408,16 +448,10 @@ pub struct TableStat {
     pub forwarded_fetches: Option<f64>,
     /// How updates land on its pages and how much is empty space (PostgreSQL).
     pub storage: Option<crate::signals::TableStorage>,
-    /// SQL Server's original table-scoped full-text catalog metadata; unavailable on other providers.
-    pub mssql_full_text: Option<crate::telemetry::MssqlTableFullText>,
-    /// Original SQL Server table configuration; it establishes neither memory pressure nor observed data loss.
-    pub mssql_storage_configuration: Option<crate::telemetry::MssqlTableStorageConfiguration>,
-    /// SQL Server's table enrollment at this catalog observation; NULL remains unknown.
-    pub mssql_tracked_by_cdc: Option<bool>,
-    /// Same-row SQL Server temporal/history configuration, not observed cleanup or history completeness.
-    pub mssql_temporal_configuration: Option<crate::telemetry::MssqlTableTemporalConfiguration>,
-    /// Original heap index-zero partition configuration; no whole-table compression is inferred.
-    pub mssql_heap_configuration: Option<Box<crate::telemetry::MssqlIndexConfiguration>>,
+    /// SQL Server table-scoped catalog metadata; absent on other engines or when none was collected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mssql: Option<MssqlTableExt>,
     /// Bytes of the table's own rows (its heap or clustered index) kept in the rows' pages. With `lob_bytes` and
     /// `overflow_bytes`, how its data splits between the rows and the large values kept apart from them. `None` where
     /// the engine doesn't say.
@@ -450,15 +484,19 @@ impl TableStat {
     pub fn is_virtual(&self) -> bool {
         self.kind.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("virtual"))
     }
+
+    pub fn mssql_mut(&mut self) -> &mut MssqlTableExt {
+        self.mssql.get_or_insert_with(MssqlTableExt::default)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct IndexStat {
-    /// Persisted SQL Server columnstore configuration from the same native index read; not rowgroup health.
-    pub mssql_columnstore: Option<Box<crate::telemetry::MssqlColumnstoreConfiguration>>,
-    /// Persisted native options and a bounded per-partition configuration, never physical state or advice.
-    pub mssql_configuration: Option<Box<crate::telemetry::MssqlIndexConfiguration>>,
+    /// SQL Server index-scoped catalog metadata; absent on other engines or when none was collected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mssql: Option<MssqlIndexExt>,
     pub schema: String,
     pub table: String,
     pub name: String,
@@ -515,6 +553,10 @@ pub struct IndexStat {
 }
 
 impl IndexStat {
+    pub fn mssql_mut(&mut self) -> &mut MssqlIndexExt {
+        self.mssql.get_or_insert_with(MssqlIndexExt::default)
+    }
+
     pub fn same_filter(&self, other: &Self) -> bool {
         match (&self.filter_facts, &other.filter_facts) {
             (Some(a), Some(b)) => a.fingerprint == b.fingerprint,

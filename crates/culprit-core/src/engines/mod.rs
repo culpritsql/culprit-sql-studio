@@ -314,6 +314,30 @@ pub trait EngineSpec: Send + Sync {
     fn mutating_function(&self, _name: &str) -> bool {
         false
     }
+    /// Fixed storage page size in KiB when this engine reports buffer/read counts in fixed-size pages (`Some(8)` on
+    /// PostgreSQL and SQL Server; `None` on DocDB/Yugabyte, MySQL, ClickHouse, SQLite).
+    fn page_size_kb(&self) -> Option<u32> {
+        None
+    }
+    /// Whether un-incarnated database captures require an explicit local member/owner witness before pairing catalogs.
+    fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
+        false
+    }
+    /// Whether target-level schema catalogs (`Tables`, `Indexes`, `Columns`, etc., excluding node-local `Settings`)
+    /// apply across node-partitioned captures within the same cluster incarnation.
+    fn shares_cluster_catalog_across_nodes(&self) -> bool {
+        false
+    }
+
+    /// Normalizes and validates a raw version string for a native telemetry Settings format owned by this engine.
+    /// Fails closed (`None`) on unsupported or unrecognized major versions.
+    fn normalize_native_settings_version(
+        &self,
+        _format: crate::telemetry::NativeSettingsFormat,
+        _raw_version: &str,
+    ) -> Option<String> {
+        None
+    }
     fn inactive_index_state(&self, server: &ServerInfo) -> crate::IndexState;
     /// A reversible alternative to dropping an index, only when this server supports it.
     fn hide_index(&self, _server: &ServerInfo, _schema: &str, _table: &str, _index: &str) -> Option<String> {
@@ -413,6 +437,17 @@ pub trait EngineSpec: Send + Sync {
     /// overrides the ones it can say better than this.
     fn refusal(&self, _ability: Ability) -> Refusal {
         Refusal::cant()
+    }
+
+    /// Whether the engine can compile a batch on the server (`SHOWPLAN`) to confirm statement count and read-only shape
+    /// before executing a read or measured run.
+    fn validates_statements_on_server(&self) -> bool {
+        false
+    }
+
+    /// Whether a server-reported statement type from `Provider::statement_types` is an allowed pure read.
+    fn is_server_read_statement(&self, statement_type: &str) -> bool {
+        statement_type.trim().eq_ignore_ascii_case("SELECT")
     }
 }
 
@@ -667,6 +702,7 @@ impl Connect {
 #[ts(export)]
 pub struct EngineFacts {
     pub default_port: Option<u16>,
+    pub page_size_kb: Option<u32>,
     pub evidence_presentation: EvidencePresentation,
     pub partition_tail: PartitionTail,
     pub label: String,
@@ -746,6 +782,7 @@ impl Engine {
         let abilities = spec.abilities();
         EngineFacts {
             default_port: spec.default_port(),
+            page_size_kb: spec.page_size_kb(),
             evidence_presentation: spec.evidence_presentation(),
             connection_security: spec.connection_security(),
             partition_tail: spec.partition_tail(),

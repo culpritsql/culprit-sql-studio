@@ -1628,6 +1628,9 @@ fn no_index_or_rewrite_advice_on_the_engines_own_objects() {
     for object in ["app.messages", "public.orders", "shop.system_events", "orders"] {
         assert!(!is_system_object(object), "{object}");
     }
+    assert!(is_engine_system_object(Engine::Clickhouse, "system.query_log"));
+    assert!(is_engine_system_object(Engine::Clickhouse, "`system`.`parts`"));
+    assert!(!is_engine_system_object(Engine::Postgres, "system.orders"));
 }
 
 // A `SELECT … FROM sys.query_store_*` reads Query Store's internal table-valued functions, which SQL Server names
@@ -1929,7 +1932,7 @@ fn scans_are_marked_with_their_tables_indexes() {
     let marked = |object: &str| {
         let mut n = node(1, "Seq Scan", NodeKind::Scan);
         n.object = Some(object.into());
-        mark_table_indexes(&mut n, &tables, false);
+        mark_table_indexes(Engine::Postgres, &mut n, &tables, false);
         n.props.get(TABLE_INDEXES).cloned()
     };
     assert_eq!(marked("public.orders").as_deref(), Some("orders_pkey=id"));

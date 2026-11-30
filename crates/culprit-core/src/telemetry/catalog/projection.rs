@@ -1,6 +1,9 @@
 //! Pure conversion of already decoded native catalog facts. Scans and retained evidence share one mapping.
 use super::*;
-use crate::{ColumnInfo, IndexFilterFacts, IndexStat, MeasurementScope, Setting, StatisticsInfo, TableStat};
+use crate::{
+    ColumnInfo, IndexFilterFacts, IndexStat, MeasurementScope, MssqlIndexExt, MssqlTableExt, Setting, StatisticsInfo,
+    TableStat,
+};
 
 /// Display SQL and an acquired optional UTC label stay separate from native offset-free facts.
 /// Retained callers supply only their known payload; no native local time is converted to UTC here.
@@ -45,11 +48,13 @@ impl MssqlTableSnapshot {
             forwarded_fetches: None,
             xid_age: None,
             storage: None,
-            mssql_full_text: Some(value.full_text),
-            mssql_heap_configuration: value.heap_configuration,
-            mssql_storage_configuration: Some(value.storage_configuration),
-            mssql_tracked_by_cdc: value.tracked_by_cdc,
-            mssql_temporal_configuration: Some(value.temporal_configuration),
+            mssql: Some(MssqlTableExt {
+                full_text: Some(value.full_text),
+                heap_configuration: value.heap_configuration,
+                storage_configuration: Some(value.storage_configuration),
+                tracked_by_cdc: value.tracked_by_cdc,
+                temporal_configuration: Some(value.temporal_configuration),
+            }),
             partition_of: None,
             counters_since: None,
         })
@@ -81,9 +86,9 @@ impl MssqlIndexSnapshot {
             .into_iter()
             .map(|column| if column.descending { format!("{} DESC", column.name) } else { column.name.clone() })
             .collect();
+        let mssql = MssqlIndexExt { columnstore: index.columnstore, configuration: index.configuration };
         Some(IndexStat {
-            mssql_columnstore: index.columnstore,
-            mssql_configuration: index.configuration,
+            mssql: (!mssql.is_empty()).then_some(mssql),
             docdb: None,
             filter_facts: presentation.filter_facts,
             schema: index.parent_schema,

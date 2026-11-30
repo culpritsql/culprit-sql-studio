@@ -130,6 +130,56 @@ impl EngineSpec for Mysql {
         Some(3306)
     }
 
+    fn normalize_native_settings_version(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        raw_version: &str,
+    ) -> Option<String> {
+        use crate::telemetry::NativeSettingsFormat;
+        fn canonical_number(value: &str) -> Option<u32> {
+            let number = value.parse::<u32>().ok()?;
+            (number.to_string() == value).then_some(number)
+        }
+        fn numeric_triplet(value: &str) -> Option<[u32; 3]> {
+            let parts = value.split('.').collect::<Vec<_>>();
+            if parts.len() != 3 {
+                return None;
+            }
+            let version = [canonical_number(parts[0])?, canonical_number(parts[1])?, canonical_number(parts[2])?];
+            (version[0] > 0).then_some(version)
+        }
+        fn build_suffix(value: &str) -> bool {
+            !value.is_empty()
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+' | b'~'))
+        }
+        match format {
+            NativeSettingsFormat::MysqlGlobalVariables => {
+                if raw_version.to_ascii_lowercase().contains("mariadb") {
+                    return None;
+                }
+                let (numeric, suffix) = raw_version
+                    .split_once('-')
+                    .map_or((raw_version, None), |(numeric, suffix)| (numeric, Some(suffix)));
+                if suffix.is_some_and(|suffix| !build_suffix(suffix)) {
+                    return None;
+                }
+                numeric_triplet(numeric).map(|_| raw_version.to_owned())
+            }
+            NativeSettingsFormat::MariaDbGlobalVariables => {
+                let version = raw_version.strip_prefix("5.5.5-").unwrap_or(raw_version);
+                let (numeric, suffix) = version.split_once("-MariaDB")?;
+                numeric_triplet(numeric)?;
+                if !suffix.is_empty() && (!suffix.starts_with('-') || !build_suffix(&suffix[1..])) {
+                    return None;
+                }
+                Some(version.into())
+            }
+            _ => None,
+        }
+    }
+
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         wait_instrument(native_type).map(|(class, _)| class)
     }
@@ -312,7 +362,7 @@ impl EngineSpec for Mysql {
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.mysql.refresh_statistics"),
-            sql: Some(self.dialect().refresh_statistics(target)),
+            sql: self.dialect().refresh_statistics(target),
             cost: None,
         }
     }
@@ -338,16 +388,16 @@ impl Dialect for Mysql {
         format!("`{}`", ident.replace('`', "``"))
     }
 
-    fn create_index(&self, index: &NewIndex) -> String {
+    fn create_index(&self, index: &NewIndex) -> Option<String> {
         // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
         // keys. No partial indexes either.
-        format!(
+        Some(format!(
             "CREATE {}INDEX {}\n    ON {} ({})\n    ALGORITHM=INPLACE LOCK=NONE;",
             unique(index),
             self.quote(index.name),
             index.target,
             keys(self, index)
-        )
+        ))
     }
 
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
@@ -359,12 +409,12 @@ impl Dialect for Mysql {
         )
     }
 
-    fn refresh_statistics(&self, target: &str) -> String {
-        format!("ANALYZE TABLE {target};")
+    fn refresh_statistics(&self, target: &str) -> Option<String> {
+        Some(format!("ANALYZE TABLE {target};"))
     }
 
-    fn end_session(&self, session: &str) -> String {
-        format!("KILL {session};")
+    fn end_session(&self, session: &str) -> Option<String> {
+        Some(format!("KILL {session};"))
     }
 }
 

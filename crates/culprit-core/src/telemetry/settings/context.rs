@@ -80,42 +80,7 @@ impl NativeSettingsContext {
         true
     }
     fn normalized_version(&self) -> Option<String> {
-        match self.format {
-            NativeSettingsFormat::PostgresSettings => {
-                let version = canonical_number(&self.version)?;
-                if version < 90_600 {
-                    return None;
-                }
-                Some(if version >= 100_000 {
-                    format!("{}.{}", version / 10_000, version % 10_000)
-                } else {
-                    format!("{}.{}.{}", version / 10_000, version / 100 % 100, version % 100)
-                })
-            }
-            NativeSettingsFormat::MysqlGlobalVariables => {
-                if self.version.to_ascii_lowercase().contains("mariadb") {
-                    return None;
-                }
-                version_parts(&self.version).map(|_| self.version.clone())
-            }
-            NativeSettingsFormat::MariaDbGlobalVariables => {
-                let version = self.version.strip_prefix("5.5.5-").unwrap_or(&self.version);
-                let (numeric, suffix) = version.split_once("-MariaDB")?;
-                numeric_triplet(numeric)?;
-                if !suffix.is_empty() && (!suffix.starts_with('-') || !build_suffix(&suffix[1..])) {
-                    return None;
-                }
-                Some(version.into())
-            }
-            NativeSettingsFormat::MssqlSettings => {
-                let major = canonical_number(&self.version)?;
-                (13..=17).contains(&major).then(|| format!("{major}.0"))
-            }
-            NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
-                let major = canonical_number(&self.version)?;
-                (12..=17).contains(&major).then(|| format!("{major}.0"))
-            }
-        }
+        self.format.engine().spec().normalize_native_settings_version(self.format, &self.version)
     }
 }
 impl NativeSettingsFormat {
@@ -134,30 +99,6 @@ impl NativeSettingsFormat {
             Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => DatabaseProduct::Mssql,
         }
     }
-}
-fn canonical_number(value: &str) -> Option<u32> {
-    let number = value.parse::<u32>().ok()?;
-    (number.to_string() == value).then_some(number)
-}
-fn numeric_triplet(value: &str) -> Option<[u32; 3]> {
-    let parts = value.split('.').collect::<Vec<_>>();
-    if parts.len() != 3 {
-        return None;
-    }
-    let version = [canonical_number(parts[0])?, canonical_number(parts[1])?, canonical_number(parts[2])?];
-    (version[0] > 0).then_some(version)
-}
-fn build_suffix(value: &str) -> bool {
-    !value.is_empty()
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+' | b'~'))
-}
-fn version_parts(version: &str) -> Option<[u32; 3]> {
-    let (numeric, suffix) =
-        version.split_once('-').map_or((version, None), |(numeric, suffix)| (numeric, Some(suffix)));
-    if suffix.is_some_and(|suffix| !build_suffix(suffix)) {
-        return None;
-    }
-    numeric_triplet(numeric)
 }
 
 #[cfg(test)]

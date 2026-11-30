@@ -79,6 +79,85 @@ pub fn share(plan: &Plan, node: &PlanNode) -> Option<f64> {
     plan.step_share(node)
 }
 
+fn clip_inline(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        flat
+    } else {
+        let mut cut: String = flat.chars().take(max).collect();
+        cut.push('…');
+        cut
+    }
+}
+
+fn tree_node_label(node: &PlanNode) -> String {
+    let mut label = node.op.clone();
+    if let Some(object) = &node.object {
+        label.push(' ');
+        label.push_str(object);
+    }
+    if let Some(index) = &node.index {
+        label.push_str(&format!(" ({index})"));
+    }
+    label
+}
+
+/// Render a [`Plan`] as a compact, indented plain-text operator tree (shared by MCP and portable tools).
+pub fn format_plan_tree(plan: &Plan) -> String {
+    let own_times = culprit_core::self_times(plan);
+    let node_share = |node: &PlanNode| -> Option<f64> {
+        if let Some(own) = &own_times {
+            let total: f64 = own.values().sum();
+            return (total > 0.0).then(|| own.get(&node.id).copied().unwrap_or(0.0) / total);
+        }
+        plan.step_share(node)
+    };
+    fn visit(
+        plan: &Plan,
+        node: &PlanNode,
+        depth: usize,
+        node_share: &dyn Fn(&PlanNode) -> Option<f64>,
+        out: &mut String,
+    ) {
+        let cost = node_share(node)
+            .map(|s| format!("{:>4}", culprit_core::format::percent(s)))
+            .unwrap_or_else(|| "   -".into());
+        let mut line = format!("{cost}  {}{}", "  ".repeat(depth), tree_node_label(node));
+        if plan.weighed() {
+            line.push_str(&format!("  rows est {}", culprit_core::format::count(node.est_rows_total())));
+        }
+        if let Some(actual) = node.act_rows {
+            line.push_str(&format!(" actual {}", culprit_core::format::count(actual)));
+        }
+        if let Some(read) = node.rows_read {
+            line.push_str(&format!(" read {}", culprit_core::format::count(read)));
+        }
+        if let Some(seek) = &node.seek_predicate {
+            line.push_str(&format!("  seek: {}", clip_inline(seek, 160)));
+        }
+        if let Some(filter) = &node.predicate {
+            line.push_str(&format!("  filter: {}", clip_inline(filter, 160)));
+        }
+        if !node.warnings.is_empty() {
+            let labels: Vec<String> = node.warnings.iter().map(|w| w.label()).collect();
+            line.push_str(&format!("  ⚠ {}", labels.join(", ")));
+        }
+        out.push_str(&line);
+        out.push('\n');
+        for child in &node.children {
+            visit(plan, child, depth + 1, node_share, out);
+        }
+    }
+    let mut out = String::new();
+    visit(plan, &plan.root, 0, &node_share, &mut out);
+    if own_times.is_none()
+        && let Some(note) = shares_note(plan, None)
+    {
+        out.push_str(&format!("   -  {note}\n"));
+    }
+    out
+}
+
 pub fn rows_out(node: &PlanNode) -> Option<f64> {
     node.act_rows.or_else(|| (!node.facts().estimated_rows_unavailable).then(|| node.est_rows_total()))
 }

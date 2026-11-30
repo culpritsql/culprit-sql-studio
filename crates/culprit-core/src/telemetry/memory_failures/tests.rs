@@ -47,7 +47,7 @@ fn snapshot(observations: Vec<MssqlOutOfMemoryObservation>) -> MemoryFailureSnap
         observed_until: "2026-11-13T08:00:01Z".into(),
         scope: MeasurementScope::Server,
         resource: None,
-        observations,
+        observations: observations.into_iter().map(MemoryFailureRecord::MssqlOutOfMemory).collect(),
     }
 }
 
@@ -340,11 +340,11 @@ fn observation_and_snapshot_counts_have_an_explicit_bound() {
         .map(|position| {
             let mut native = observation();
             native.position = position as u32;
-            native
+            MemoryFailureRecord::MssqlOutOfMemory(native)
         })
         .collect();
     assert!(captured.is_valid());
-    captured.observations.push(observation());
+    captured.observations.push(MemoryFailureRecord::MssqlOutOfMemory(observation()));
     assert!(!captured.is_valid());
 }
 

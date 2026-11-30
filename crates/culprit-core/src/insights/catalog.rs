@@ -9,7 +9,7 @@ use crate::plan::{NodeKind, Plan, PlanNode};
 use crate::sql::identifier_parts;
 
 use super::predicates::{column_reference, convert_calls, is_column_operand, same_type};
-use super::{conditions, is_system_object, relational_input_kind, statistics_note, table_leaf};
+use super::{conditions, is_engine_system_object, relational_input_kind, statistics_note, table_leaf};
 
 const STATISTICS_MAINTENANCE: &str = "Statistics maintenance";
 
@@ -137,7 +137,7 @@ pub fn mark_snapshot(snapshot: &mut Snapshot) {
             {
                 mark_logical_rows(&mut plan.root, rows);
             }
-            mark_table_indexes(&mut plan.root, &tables, quiet);
+            mark_table_indexes(plan.engine, &mut plan.root, &tables, quiet);
             if plan.engine == Engine::Mssql {
                 mark_parallel_settings(plan, &parallel);
             }
@@ -158,7 +158,7 @@ pub fn mark_plan(plan: &mut Plan, snapshot: &Snapshot) {
     if plan.engine == Engine::Yugabyte {
         mark_logical_rows(&mut plan.root, &logical_rows(&snapshot.tables));
     }
-    mark_table_indexes(&mut plan.root, &scanned_table_indexes(snapshot), false);
+    mark_table_indexes(plan.engine, &mut plan.root, &scanned_table_indexes(snapshot), false);
     if plan.engine == Engine::Mssql {
         mark_parallel_settings(plan, &parallel_settings(snapshot));
     }
@@ -349,7 +349,7 @@ pub fn catalog_table_matches(object: &str, schema: &str, table: &str) -> bool {
 /// names one table of the catalog: by its schema when the plan says it, else by a name only one schema has. In the plan
 /// of a statement that stopped running (`stopped`), an operator on a table the catalog lists in no schema is marked
 /// [`TABLE_GONE`]; not one the plan names without a schema (SQLite names a table by its alias) or a derived table.
-pub(super) fn mark_table_indexes(n: &mut PlanNode, tables: &[CatalogTable], stopped: bool) {
+pub(super) fn mark_table_indexes(engine: Engine, n: &mut PlanNode, tables: &[CatalogTable], stopped: bool) {
     n.facts_mut().table_indexes = None;
     n.facts_mut().table_missing = None;
     n.props.remove(TABLE_INDEXES);
@@ -379,14 +379,14 @@ pub(super) fn mark_table_indexes(n: &mut PlanNode, tables: &[CatalogTable], stop
             && stopped
             && identifier_parts(&object).is_some_and(|p| p.len() == 2)
             && !object.starts_with('<')
-            && !is_system_object(&object)
+            && !is_engine_system_object(engine, &object)
         {
             n.facts_mut().table_missing = Some(object.clone());
             n.props.insert(TABLE_GONE.into(), object);
         }
     }
     for child in &mut n.children {
-        mark_table_indexes(child, tables, stopped);
+        mark_table_indexes(engine, child, tables, stopped);
     }
 }
 

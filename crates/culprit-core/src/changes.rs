@@ -19,6 +19,111 @@ pub struct Period {
     pub end: String,
 }
 
+/// Which two periods to compare. Everything is optional: by default the recent period is the last half of the
+/// history (at most a day) and the baseline is the same length right before it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+#[ts(export)]
+pub struct ChangeRequest {
+    /// Compare only this exact source-owned execution population; no other group's history is a fallback.
+    pub workload_population: Option<crate::telemetry::NativeIdentity>,
+    /// Compare everything since this moment with the same length of time before it (a deploy, a plan change).
+    #[serde(default)]
+    pub since: Option<String>,
+    #[serde(default)]
+    pub recent_start: Option<String>,
+    #[serde(default)]
+    pub recent_end: Option<String>,
+    #[serde(default)]
+    pub baseline_start: Option<String>,
+    #[serde(default)]
+    pub baseline_end: Option<String>,
+    /// The recent period as "the last N hours".
+    #[serde(default)]
+    pub recent_hours: Option<f64>,
+    /// Runs a query needs in each period (default 10).
+    #[serde(default)]
+    pub min_executions: Option<f64>,
+    /// How many times slower or faster counts as a change (default 1.5).
+    #[serde(default)]
+    pub threshold: Option<f64>,
+    /// Read cloud metrics (CloudWatch, Azure Monitor) to spot throttling (default: yes, for cloud databases).
+    #[serde(default)]
+    pub cloud: Option<bool>,
+}
+
+impl ChangeRequest {
+    pub fn validate(&self) -> crate::Result<()> {
+        if self.workload_population.as_ref().is_some_and(|population| !population.is_valid()) {
+            return Err(crate::Error::invalid(t!("engine.changes.population_invalid")));
+        }
+        Ok(())
+    }
+
+    /// No period asked for: use the default comparison.
+    pub fn is_default(&self) -> bool {
+        self.since.is_none()
+            && self.recent_start.is_none()
+            && self.recent_end.is_none()
+            && self.baseline_start.is_none()
+            && self.baseline_end.is_none()
+            && self.recent_hours.is_none()
+    }
+}
+
+pub fn iso(seconds: f64) -> String {
+    chrono::DateTime::from_timestamp(seconds.floor() as i64, 0)
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_default()
+}
+
+fn parse_request_time(field: &str, value: &Option<String>) -> crate::Result<Option<f64>> {
+    value
+        .as_deref()
+        .map(|v| {
+            epoch(v).ok_or_else(|| {
+                crate::Error::invalid(t!("engine.changes.not_a_timestamp", field = field, value = v))
+                    .with_hint(t!("engine.changes.not_a_timestamp_hint"))
+            })
+        })
+        .transpose()
+}
+
+/// The two periods, with the baseline ending where the recent period starts unless the request says otherwise.
+/// `history` is where the source's data begins and ends (epoch seconds).
+pub fn resolve(request: &ChangeRequest, history: (f64, f64)) -> crate::Result<(Period, Period)> {
+    let (first, now) = history;
+    let recent_end = parse_request_time("recent_end", &request.recent_end)?.unwrap_or(now).min(now);
+    let recent_start = match (
+        parse_request_time("since", &request.since)?,
+        parse_request_time("recent_start", &request.recent_start)?,
+    ) {
+        (Some(since), _) => since,
+        (None, Some(start)) => start,
+        (None, None) => {
+            let hours = request.recent_hours.filter(|h| *h > 0.0).unwrap_or_else(|| {
+                let span = (recent_end - first).max(0.0) / 3600.0;
+                (span / 2.0).clamp(0.25, 24.0)
+            });
+            recent_end - hours * 3600.0
+        }
+    };
+    if recent_start >= recent_end {
+        return Err(crate::Error::invalid(t!("engine.changes.recent_empty")));
+    }
+    let length = recent_end - recent_start;
+    let baseline_end =
+        parse_request_time("baseline_end", &request.baseline_end)?.unwrap_or(recent_start).min(recent_start);
+    let baseline_start =
+        parse_request_time("baseline_start", &request.baseline_start)?.unwrap_or(baseline_end - length);
+    if baseline_start >= baseline_end {
+        return Err(crate::Error::invalid(t!("engine.changes.baseline_empty")));
+    }
+    Ok((
+        Period { start: iso(baseline_start), end: iso(baseline_end) },
+        Period { start: iso(recent_start), end: iso(recent_end) },
+    ))
+}
+
 impl Period {
     pub fn hours(&self) -> f64 {
         match (epoch(&self.start), epoch(&self.end)) {

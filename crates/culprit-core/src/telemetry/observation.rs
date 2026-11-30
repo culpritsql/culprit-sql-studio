@@ -603,7 +603,72 @@ pub enum SourceObservation {
     Snapshot(StateSnapshotDescription),
     PagedSnapshot(PagedSnapshotDescription),
 }
+/// Closed envelope classification of [`SourceObservation`] so generic envelope, count, and timestamp consumers
+/// match the 10 structural observation families once instead of duplicating 28 per-engine snapshot arms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceObservationEnvelope<'a> {
+    StateSnapshot(&'a StateSnapshotDescription),
+    PagedSnapshot(&'a PagedSnapshotDescription),
+    Activity(&'a ActivitySnapshotDescription),
+    SampleHistory(&'a SampleHistoryDescription),
+    ManagedInstanceResources(&'a MssqlManagedInstanceResourceHistory),
+    EventHistory(&'a EventHistoryDescription),
+    CollectorConnection(&'a CollectorConnectionDescription),
+    DerivedDiagnosis(&'a DerivedDiagnosisDescription),
+    Diagnostics(&'a DiagnosticCaptureDescription),
+    QueryHistory(&'a QueryHistoryDescription),
+}
+
 impl SourceObservation {
+    pub fn envelope(&self) -> SourceObservationEnvelope<'_> {
+        match self {
+            Self::Snapshot(snapshot)
+            | Self::SnapshotAcquisition { snapshot, .. }
+            | Self::LocalResource { snapshot, .. }
+            | Self::SourceRead { snapshot, .. }
+            | Self::Jobs { snapshot, .. }
+            | Self::MysqlEvents { snapshot, .. }
+            | Self::MssqlAgentJobs { snapshot, .. }
+            | Self::BackupHistory { snapshot, .. }
+            | Self::SuspectPages { snapshot, .. }
+            | Self::DatabasePerformanceCounters { snapshot, .. }
+            | Self::PageWaitTargets { snapshot, .. }
+            | Self::FocusedPageWait { snapshot, .. }
+            | Self::PageWaitWriters { snapshot, .. }
+            | Self::PageTaskHolders { snapshot, .. }
+            | Self::FocusedRequestMemory { snapshot, .. }
+            | Self::FocusedCompilationAdmission { snapshot, .. }
+            | Self::MaintenanceProgress { snapshot, .. }
+            | Self::CurrentRequestWork { snapshot, .. }
+            | Self::ColumnstoreRowgroups { snapshot, .. }
+            | Self::ClickHouseInvestigation { snapshot, .. }
+            | Self::TableMemory { snapshot, .. }
+            | Self::MssqlPoolCurrent { snapshot, .. }
+            | Self::MssqlPoolSettings { snapshot, .. }
+            | Self::MssqlReplication { snapshot, .. }
+            | Self::GroupReplication { snapshot, .. }
+            | Self::Galera { snapshot, .. }
+            | Self::FullTextPopulations { snapshot, .. }
+            | Self::CacheEntryMemory { snapshot, .. } => SourceObservationEnvelope::StateSnapshot(snapshot),
+            Self::PagedSnapshot(snapshot)
+            | Self::PagedSnapshotAcquisition { snapshot, .. }
+            | Self::PagedSourceRead { snapshot, .. } => SourceObservationEnvelope::PagedSnapshot(snapshot),
+            Self::Activity(snapshot)
+            | Self::FocusedBlocking { snapshot, .. }
+            | Self::MetadataLockContext { snapshot, .. } => SourceObservationEnvelope::Activity(snapshot),
+            Self::RetainedSamples(history) => SourceObservationEnvelope::SampleHistory(history),
+            Self::MssqlReadableResources(history) => SourceObservationEnvelope::SampleHistory(&history.history),
+            Self::MssqlManagedInstanceResources(history) => {
+                SourceObservationEnvelope::ManagedInstanceResources(history)
+            }
+            Self::RetainedEvents(history) => SourceObservationEnvelope::EventHistory(history),
+            Self::CollectorConnection(description) => SourceObservationEnvelope::CollectorConnection(description),
+            Self::DerivedDiagnosis(description) => SourceObservationEnvelope::DerivedDiagnosis(description),
+            Self::Diagnostics(description) => SourceObservationEnvelope::Diagnostics(description),
+            Self::QueryHistory(description) => SourceObservationEnvelope::QueryHistory(description),
+        }
+    }
+
     pub fn focus(&self) -> Option<&ActivityRequestFocus> {
         match self {
             Self::FocusedBlocking { result, .. } => Some(&result.focus),
@@ -961,157 +1026,64 @@ impl SourceObservation {
         }
     }
     pub fn events(&self) -> Option<&EventHistoryDescription> {
-        match self {
-            Self::RetainedEvents(history) => Some(history),
+        match self.envelope() {
+            SourceObservationEnvelope::EventHistory(history) => Some(history),
             _ => None,
         }
     }
     pub fn activity(&self) -> Option<&ActivitySnapshotDescription> {
-        match self {
-            Self::Activity(snapshot)
-            | Self::FocusedBlocking { snapshot, .. }
-            | Self::MetadataLockContext { snapshot, .. } => Some(snapshot),
+        match self.envelope() {
+            SourceObservationEnvelope::Activity(snapshot) => Some(snapshot),
             _ => None,
         }
     }
     pub fn snapshot(&self) -> Option<&StateSnapshotDescription> {
-        match self {
-            Self::Snapshot(snapshot)
-            | Self::SnapshotAcquisition { snapshot, .. }
-            | Self::LocalResource { snapshot, .. }
-            | Self::SourceRead { snapshot, .. }
-            | Self::Jobs { snapshot, .. }
-            | Self::MysqlEvents { snapshot, .. }
-            | Self::MssqlAgentJobs { snapshot, .. }
-            | Self::BackupHistory { snapshot, .. }
-            | Self::SuspectPages { snapshot, .. }
-            | Self::DatabasePerformanceCounters { snapshot, .. }
-            | Self::PageWaitTargets { snapshot, .. }
-            | Self::FocusedPageWait { snapshot, .. }
-            | Self::PageWaitWriters { snapshot, .. }
-            | Self::PageTaskHolders { snapshot, .. }
-            | Self::FocusedRequestMemory { snapshot, .. }
-            | Self::FocusedCompilationAdmission { snapshot, .. }
-            | Self::MaintenanceProgress { snapshot, .. }
-            | Self::CurrentRequestWork { snapshot, .. }
-            | Self::ColumnstoreRowgroups { snapshot, .. }
-            | Self::ClickHouseInvestigation { snapshot, .. }
-            | Self::TableMemory { snapshot, .. }
-            | Self::MssqlPoolCurrent { snapshot, .. }
-            | Self::MssqlPoolSettings { snapshot, .. }
-            | Self::MssqlReplication { snapshot, .. }
-            | Self::GroupReplication { snapshot, .. }
-            | Self::Galera { snapshot, .. }
-            | Self::FullTextPopulations { snapshot, .. }
-            | Self::CacheEntryMemory { snapshot, .. } => Some(snapshot),
+        match self.envelope() {
+            SourceObservationEnvelope::StateSnapshot(snapshot) => Some(snapshot),
             _ => None,
         }
     }
     pub fn accepts_snapshot_record(&self, stream: TelemetryStream, source: &str) -> bool {
-        match self {
-            Self::Snapshot(snapshot)
-            | Self::SnapshotAcquisition { snapshot, .. }
-            | Self::LocalResource { snapshot, .. }
-            | Self::SourceRead { snapshot, .. }
-            | Self::Jobs { snapshot, .. }
-            | Self::MysqlEvents { snapshot, .. }
-            | Self::MssqlAgentJobs { snapshot, .. }
-            | Self::BackupHistory { snapshot, .. }
-            | Self::SuspectPages { snapshot, .. }
-            | Self::DatabasePerformanceCounters { snapshot, .. }
-            | Self::PageWaitTargets { snapshot, .. }
-            | Self::FocusedPageWait { snapshot, .. }
-            | Self::PageWaitWriters { snapshot, .. }
-            | Self::PageTaskHolders { snapshot, .. }
-            | Self::FocusedRequestMemory { snapshot, .. }
-            | Self::FocusedCompilationAdmission { snapshot, .. }
-            | Self::MaintenanceProgress { snapshot, .. }
-            | Self::CurrentRequestWork { snapshot, .. }
-            | Self::ColumnstoreRowgroups { snapshot, .. }
-            | Self::ClickHouseInvestigation { snapshot, .. }
-            | Self::TableMemory { snapshot, .. }
-            | Self::MssqlPoolCurrent { snapshot, .. }
-            | Self::MssqlPoolSettings { snapshot, .. }
-            | Self::MssqlReplication { snapshot, .. }
-            | Self::GroupReplication { snapshot, .. }
-            | Self::Galera { snapshot, .. }
-            | Self::FullTextPopulations { snapshot, .. }
-            | Self::CacheEntryMemory { snapshot, .. } => snapshot.accepts(stream, source),
-            Self::Diagnostics(_) => stream == TelemetryStream::OperationalSamples && source == DIAGNOSTICS_SOURCE,
-            Self::PagedSnapshot(snapshot)
-            | Self::PagedSnapshotAcquisition { snapshot, .. }
-            | Self::PagedSourceRead { snapshot, .. } => snapshot.accepts(stream, source),
+        match self.envelope() {
+            SourceObservationEnvelope::StateSnapshot(snapshot) => snapshot.accepts(stream, source),
+            SourceObservationEnvelope::PagedSnapshot(snapshot) => snapshot.accepts(stream, source),
+            SourceObservationEnvelope::Diagnostics(_) => {
+                stream == TelemetryStream::OperationalSamples && source == DIAGNOSTICS_SOURCE
+            }
             _ => false,
         }
     }
     pub fn matches_file_counts(&self, files: &[CollectedFile]) -> bool {
         let count =
             |stream| files.iter().filter(|file| file.stream == stream).map(|file| u64::from(file.rows)).sum::<u64>();
-        match self {
-            Self::CollectorConnection(_) => count(TelemetryStream::CollectorConnections) == 1,
-            Self::QueryHistory(_) => true,
-            Self::RetainedEvents(history) => {
+        match self.envelope() {
+            SourceObservationEnvelope::CollectorConnection(_) => count(TelemetryStream::CollectorConnections) == 1,
+            SourceObservationEnvelope::QueryHistory(_) => true,
+            SourceObservationEnvelope::EventHistory(history) => {
                 history.unavailable_error.is_none() || count(TelemetryStream::DeadlockEvents) == 0
             }
-            Self::RetainedSamples(history) => {
+            SourceObservationEnvelope::SampleHistory(history) => {
                 count(TelemetryStream::ResourceSamples) == u64::from(history.expected_samples)
             }
-            Self::MssqlReadableResources(history) => {
-                count(TelemetryStream::ResourceSamples) == u64::from(history.history.expected_samples)
-            }
-            Self::MssqlManagedInstanceResources(history) => {
+            SourceObservationEnvelope::ManagedInstanceResources(history) => {
                 count(TelemetryStream::ResourceSamples) == u64::from(history.coverage.records)
             }
-            Self::Activity(snapshot)
-            | Self::FocusedBlocking { snapshot, .. }
-            | Self::MetadataLockContext { snapshot, .. } => {
+            SourceObservationEnvelope::Activity(snapshot) => {
                 count(TelemetryStream::ActivityObservations) == u64::from(snapshot.observations)
             }
-            Self::PageWaitTargets { snapshot, .. }
-            | Self::FocusedPageWait { snapshot, .. }
-            | Self::PageWaitWriters { snapshot, .. }
-            | Self::PageTaskHolders { snapshot, .. }
-            | Self::FocusedRequestMemory { snapshot, .. }
-            | Self::FocusedCompilationAdmission { snapshot, .. } => {
-                count(TelemetryStream::OperationalSamples) == u64::from(snapshot.records)
-            }
-            Self::MaintenanceProgress { snapshot, .. } | Self::CurrentRequestWork { snapshot, .. } => {
-                count(TelemetryStream::OperationalSamples) == u64::from(snapshot.records)
-            }
-            Self::Jobs { snapshot, .. }
-            | Self::MysqlEvents { snapshot, .. }
-            | Self::MssqlAgentJobs { snapshot, .. }
-            | Self::BackupHistory { snapshot, .. }
-            | Self::SuspectPages { snapshot, .. }
-            | Self::DatabasePerformanceCounters { snapshot, .. }
-            | Self::ColumnstoreRowgroups { snapshot, .. }
-            | Self::ClickHouseInvestigation { snapshot, .. }
-            | Self::TableMemory { snapshot, .. }
-            | Self::GroupReplication { snapshot, .. }
-            | Self::Galera { snapshot, .. }
-            | Self::FullTextPopulations { snapshot, .. }
-            | Self::CacheEntryMemory { snapshot, .. } => {
-                count(TelemetryStream::OperationalSamples) == u64::from(snapshot.records)
-            }
-            Self::DerivedDiagnosis(description) => {
+            SourceObservationEnvelope::DerivedDiagnosis(description) => {
                 count(TelemetryStream::DerivedIncidents) == u64::from(description.counts.incidents)
                     && count(TelemetryStream::DerivedFindings) == u64::from(description.counts.findings)
                     && count(TelemetryStream::DerivedChanges) == u64::from(description.counts.changes)
             }
-            Self::Diagnostics(description) => {
+            SourceObservationEnvelope::Diagnostics(description) => {
                 count(TelemetryStream::OperationalSamples) == u64::from(description.records)
                     && count(TelemetryStream::DiagnosticCheckpoints) == u64::from(description.checkpoint_records)
             }
-            Self::Snapshot(snapshot)
-            | Self::SnapshotAcquisition { snapshot, .. }
-            | Self::LocalResource { snapshot, .. }
-            | Self::SourceRead { snapshot, .. }
-            | Self::MssqlReplication { snapshot, .. }
-            | Self::MssqlPoolCurrent { snapshot, .. }
-            | Self::MssqlPoolSettings { snapshot, .. } => {
+            SourceObservationEnvelope::StateSnapshot(snapshot) => {
                 count(snapshot.dataset.stream()) == u64::from(snapshot.records)
             }
-            Self::PagedSnapshot(_) | Self::PagedSnapshotAcquisition { .. } | Self::PagedSourceRead { .. } => false,
+            SourceObservationEnvelope::PagedSnapshot(_) => false,
         }
     }
 }
@@ -1126,6 +1098,15 @@ pub struct CollectionDescription {
     pub continuity: SourceContinuity,
 }
 impl CollectionDescription {
+    /// Expected `TelemetryStream::ResourceSamples` row count for a completed resource-sample capture.
+    pub fn resource_sample_records(&self) -> Option<u32> {
+        match &self.observation {
+            SourceObservation::MssqlManagedInstanceResources(history) if history.matches_source(self) => {
+                Some(history.coverage.records)
+            }
+            _ => None,
+        }
+    }
     /// Validate one row against an already qualified source description. Collection admission, manifest reopening
     /// and archived analysis validate the complete immutable metadata before iterating rows.
     pub fn accepts_measurement(&self, key: &NativeMeasurementKey) -> bool {

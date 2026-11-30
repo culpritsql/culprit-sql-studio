@@ -147,6 +147,54 @@ pub mod source_id {
     pub const WAL_FILE: &str = "wal_file";
     pub const DEADLOCKS: &str = "deadlocks";
 
+    /// Canonical key/value map exported to `app/src/gen/source-ids.json` so the UI never hardcodes source-ID strings.
+    pub fn exported_catalog() -> std::collections::BTreeMap<&'static str, &'static str> {
+        std::collections::BTreeMap::from([
+            ("TABLES", TABLES),
+            ("INDEXES", INDEXES),
+            ("WAITS", WAITS),
+            ("SESSIONS", SESSIONS),
+            ("SCHEDULERS", SCHEDULERS),
+            ("FILE_CAPACITY", FILE_CAPACITY),
+            ("SUSPECT_PAGES", SUSPECT_PAGES),
+            ("PERFORMANCE_COUNTERS", PERFORMANCE_COUNTERS),
+            ("MEMORY_CLERKS", MEMORY_CLERKS),
+            ("TEMPDB_METADATA_MEMORY", TEMPDB_METADATA_MEMORY),
+            ("MEMORY_FAILURES", MEMORY_FAILURES),
+            ("NATIVE_FAILURES", NATIVE_FAILURES),
+            ("CURRENT_REQUEST_MEMORY", CURRENT_REQUEST_MEMORY),
+            ("SESSION_MEMORY", SESSION_MEMORY),
+            ("PAGE_WAIT_TARGETS", PAGE_WAIT_TARGETS),
+            ("TASK_SPACE", TASK_SPACE),
+            ("QUERY_COMPILATION", QUERY_COMPILATION),
+            ("COMPILATION_GATEWAYS", COMPILATION_GATEWAYS),
+            ("OPEN_TRANSACTIONS", OPEN_TRANSACTIONS),
+            ("PERSISTENT_VERSION_STORE", PERSISTENT_VERSION_STORE),
+            ("STATEMENT_RUNTIME_CACHE", crate::telemetry::CACHED_RUNTIME_READ_SOURCE),
+            ("INSTANCE_RESOURCES", crate::telemetry::INSTANCE_RESOURCES_SOURCE),
+            ("DATABASE_PROPERTIES", crate::telemetry::DATABASE_PROPERTIES_SOURCE),
+            ("HYPERSCALE_LOG_COMPONENTS", crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE),
+            ("CONFIGURED_LOG_RATES", crate::telemetry::CONFIGURED_LOG_RATES_SOURCE),
+            ("MSSQL_CPU_NODES", crate::telemetry::MSSQL_CPU_NODES_SOURCE),
+            ("MSSQL_MEMORY_NODES", crate::telemetry::MSSQL_MEMORY_NODES_SOURCE),
+            ("MSSQL_AGENT_JOBS", crate::telemetry::MSSQL_AGENT_JOBS_SOURCE),
+            ("MSSQL_AGENT_STEPS", crate::telemetry::MSSQL_AGENT_STEPS_SOURCE),
+            ("MSSQL_AGENT_HISTORY", crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE),
+            ("MSSQL_AGENT_CONTEXT", crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE),
+            ("MYSQL_SCHEDULED_EVENTS", crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE),
+            ("TIMESCALE_JOBS", crate::telemetry::TIMESCALE_JOBS_SOURCE),
+            ("TIMESCALE_JOB_RUNS", crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE),
+            ("TIMESCALE_CONTINUOUS_AGGREGATES", crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE),
+            ("MSSQL_CDC_STATUS", crate::telemetry::MSSQL_CDC_STATUS_SOURCE),
+            ("MSSQL_CDC_SCANS", crate::telemetry::MSSQL_CDC_SCANS_SOURCE),
+            ("MSSQL_CDC_ERRORS", crate::telemetry::MSSQL_CDC_ERRORS_SOURCE),
+            ("MSSQL_CHANGE_FEED_STATUS", crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE),
+            ("MSSQL_CHANGE_FEED_SCANS", crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE),
+            ("MSSQL_CHANGE_FEED_ERRORS", crate::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE),
+            ("QUERY_STORE", QUERY_STORE),
+        ])
+    }
+
     pub const ALL: &[&str] = &[
         CATALOG,
         TABLES,

@@ -1038,6 +1038,7 @@ impl TelemetryRecord {
                     (_, OperationalFact::HyperscaleLogComponent(point)) => accepted && point.fits_source(source),
                     (_, OperationalFact::DatabaseProperties(point)) => accepted && point.fits_source(source),
                     (_, OperationalFact::SuspectPages(point)) => accepted && point.fits_source(source),
+                    (_, OperationalFact::YsqlTermination(point)) => accepted && point.fits_source(source),
                     (SourceObservation::SuspectPages { .. }, _) => false,
                     (_, OperationalFact::Space(point)) => accepted && point.fits_source(source),
                     (_, OperationalFact::MssqlDatabaseFile(point)) => accepted && point.fits_source(source),
@@ -1297,6 +1298,7 @@ pub enum CollectionRead {
     Stopped(CollectionStop),
 }
 
+#[must_use = "SourceShutdown must be verified before returning provisional database evidence"]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceShutdown {
     Quiescent,
@@ -1494,6 +1496,8 @@ mod contracts_tests;
 
 mod ysql_storage_wait;
 pub use ysql_storage_wait::*;
+mod provider_sources;
+pub use provider_sources::*;
 
 mod mariadb_thread_pool;
 pub use mariadb_thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup};

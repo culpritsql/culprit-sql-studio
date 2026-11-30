@@ -158,6 +158,26 @@ impl EngineSpec for Postgres {
         Some(5432)
     }
 
+    fn normalize_native_settings_version(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        raw_version: &str,
+    ) -> Option<String> {
+        if format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
+            return None;
+        }
+        const MIN_POSTGRES_SETTINGS_VERSION_NUM: u32 = 90_600;
+        let version = raw_version.parse::<u32>().ok().filter(|n| n.to_string() == raw_version)?;
+        if version < MIN_POSTGRES_SETTINGS_VERSION_NUM {
+            return None;
+        }
+        Some(if version >= 100_000 {
+            format!("{}.{}", version / 10_000, version % 10_000)
+        } else {
+            format!("{}.{}.{}", version / 10_000, version / 100 % 100, version % 100)
+        })
+    }
+
     fn connection_outcome_profile(
         &self,
         source: &str,
@@ -274,6 +294,9 @@ impl EngineSpec for Postgres {
     fn inactive_index_state(&self, _server: &ServerInfo) -> crate::IndexState {
         crate::IndexState::Invalid
     }
+    fn page_size_kb(&self) -> Option<u32> {
+        Some(8)
+    }
     fn limitation_keys(&self) -> &'static [&'static str] {
         &[
             key!("core.engines.postgres.limitation.pg_stat_statements"),
@@ -366,10 +389,9 @@ impl EngineSpec for Postgres {
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.postgres.refresh_statistics.summary"),
-            sql: Some(format!(
-                "{}\nALTER TABLE {target} SET (autovacuum_analyze_scale_factor = 0.02);",
-                self.dialect().refresh_statistics(target)
-            )),
+            sql: self.dialect().refresh_statistics(target).map(|analyze| {
+                format!("{analyze}\nALTER TABLE {target} SET (autovacuum_analyze_scale_factor = 0.02);")
+            }),
             cost: Some(t!("core.engines.postgres.refresh_statistics.cost")),
         }
     }
@@ -393,7 +415,7 @@ impl Dialect for Postgres {
         if simple { ident.to_string() } else { format!("\"{}\"", ident.replace('"', "\"\"")) }
     }
 
-    fn create_index(&self, index: &NewIndex) -> String {
+    fn create_index(&self, index: &NewIndex) -> Option<String> {
         let mut sql = format!(
             "CREATE {}INDEX CONCURRENTLY {}\n    ON {} ({})",
             unique(index),
@@ -409,19 +431,19 @@ impl Dialect for Postgres {
             sql.push_str(&format!("\n    WHERE {filter}"));
         }
         sql.push(';');
-        sql
+        Some(sql)
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
         format!("DROP INDEX CONCURRENTLY {};", self.qualified(&[schema, index]))
     }
 
-    fn refresh_statistics(&self, target: &str) -> String {
-        format!("ANALYZE {target};")
+    fn refresh_statistics(&self, target: &str) -> Option<String> {
+        Some(format!("ANALYZE {target};"))
     }
 
-    fn end_session(&self, session: &str) -> String {
-        format!("SELECT pg_terminate_backend({session});")
+    fn end_session(&self, session: &str) -> Option<String> {
+        Some(format!("SELECT pg_terminate_backend({session});"))
     }
 }
 

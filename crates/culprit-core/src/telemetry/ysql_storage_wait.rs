@@ -125,7 +125,7 @@ impl YsqlStorageWaitEvidence {
 
     pub fn from_original(header: &CollectionDescription, row: &OperationalObservation) -> Option<Self> {
         let OperationalFact::CounterSet(point) = &row.fact else { return None };
-        let node = header.source.strip_prefix("ysql-operational-")?;
+        let node = ysql_operational_node(&header.source)?;
         let fields = &point.properties;
         if row.source != YSQL_ASH_SOURCE
             || header.target.engine() != Engine::Yugabyte

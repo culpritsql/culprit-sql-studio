@@ -24,8 +24,7 @@ mod tests;
 mod wait_counters;
 
 pub use plan::{redact_native, redact_parameter_context, redact_plan};
-pub(crate) use sql::{dollar_tag, skip_quoted_smart};
-pub use sql::{redact_prose, redact_sql, redact_strings, strip_database};
+pub use sql::{redact_prose, redact_prose_in_mode, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
 
 fn opaque(value: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -514,8 +513,14 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         missing.fix = None;
         missing.action = None;
     }
+    let ansi_quotes = engine == Engine::Mysql
+        && snapshot
+            .setting("sql_mode")
+            .is_some_and(|m| m.value.split(',').any(|f| f.trim().eq_ignore_ascii_case("ANSI_QUOTES")));
+    let redact_stmt = |text: &str| redact_sql_in_mode(text, engine, ansi_quotes);
+    let redact_words = |text: &str| redact_prose_in_mode(text, engine, ansi_quotes);
     for failure in &mut s.operations.log_failures {
-        failure.statement = redact_sql(&failure.statement, engine);
+        failure.statement = redact_stmt(&failure.statement);
     }
     if let Some(resource) = s.operations.memory_failures.as_mut().and_then(|evidence| evidence.resource.as_mut()) {
         redact_resource_identity(resource);
@@ -695,7 +700,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     }
     s.operations.render_recorded_messages();
     for table in &mut s.tables {
-        table.definition = table.definition.as_deref().map(|sql| redact_sql(sql, engine));
+        table.definition = table.definition.as_deref().map(redact_stmt);
         if let Some(storage) = &mut table.storage {
             for option in &mut storage.options {
                 if let Some(bound) = option.strip_prefix("partition_bound=") {
@@ -719,24 +724,23 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
                     .filter(|q| crate::index_filter::matches(&index.table, filter, &q.text))
                     .map(|q| q.id.clone())
                     .collect(),
-                equalities: crate::index_filter::filter_equalities(filter).map(|pairs| {
-                    pairs.into_iter().map(|(column, value)| (column, redact_sql(&value, engine))).collect()
-                }),
+                equalities: crate::index_filter::filter_equalities(filter)
+                    .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_stmt(&value))).collect()),
             });
         }
         if let Some(facts) = &mut index.filter_facts {
             facts.fingerprint = opaque(&facts.fingerprint);
             if let Some(equalities) = &mut facts.equalities {
                 for (_, value) in equalities {
-                    *value = redact_sql(value, engine);
+                    *value = redact_stmt(value);
                 }
             }
         }
-        index.filter = index.filter.as_deref().map(|sql| redact_sql(sql, engine));
-        index.definition = index.definition.as_deref().map(|sql| redact_sql(sql, engine));
+        index.filter = index.filter.as_deref().map(redact_stmt);
+        index.definition = index.definition.as_deref().map(redact_stmt);
     }
     for column in &mut s.columns {
-        column.default = column.default.as_deref().map(|sql| redact_sql(sql, engine));
+        column.default = column.default.as_deref().map(redact_stmt);
     }
     for point in s.contention_before.iter_mut().flat_map(|baseline| baseline.indexes.values_mut()) {
         if let Some(owner) = &mut point.source_owner {
@@ -792,7 +796,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
             q.native_identity = None;
             q.native_plan_identity = None;
-            q.text = redact_sql(&q.text, engine);
+            q.text = redact_stmt(&q.text);
             q.plan = q.plan.as_ref().map(redact_plan);
             if let Some(history) = &mut q.plan_history {
                 history.source.redact(redact_scoped_message);
@@ -807,15 +811,15 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     }
     if let Some(tuning) = &mut s.tuning {
         for recommendation in &mut tuning.recommendations {
-            recommendation.script = recommendation.script.as_deref().map(|sql| redact_sql(sql, engine));
-            recommendation.reason = recommendation.reason.as_deref().map(|t| redact_prose(t, engine));
+            recommendation.script = recommendation.script.as_deref().map(redact_stmt);
+            recommendation.reason = recommendation.reason.as_deref().map(redact_words);
         }
         for forced in &mut tuning.forced_plans {
             forced.last_failure_reason =
                 forced.last_failure_reason.as_deref().map(|_| "Failure details omitted from shared data.".into());
         }
         for hint in &mut tuning.hints {
-            hint.hint = redact_sql(&hint.hint, engine);
+            hint.hint = redact_stmt(&hint.hint);
             hint.last_failure_reason =
                 hint.last_failure_reason.as_deref().map(|_| "Failure details omitted from shared data.".into());
         }
@@ -869,7 +873,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         }
     }
     for f in &mut s.query_families {
-        f.sample = redact_sql(&f.sample, engine);
+        f.sample = redact_stmt(&f.sample);
     }
     if let Some(report) = &mut s.deadlocks {
         for d in &mut report.deadlocks {

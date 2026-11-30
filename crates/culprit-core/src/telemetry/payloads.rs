@@ -376,7 +376,8 @@ impl OperationalFact {
             | Self::MssqlCachedRuntime(_)
             | Self::MssqlOutOfMemory(_)
             | Self::MysqlErrorLog(_)
-            | Self::SuspectPages(_) => None,
+            | Self::SuspectPages(_)
+            | Self::YsqlTermination(_) => None,
         };
         payload.into_iter().collect()
     }

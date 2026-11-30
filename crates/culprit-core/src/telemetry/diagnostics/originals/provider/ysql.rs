@@ -26,7 +26,7 @@ impl ProviderIncident {
                 .find(|v| {
                     v.key == key
                         && v.native_name == name
-                        && v.native_object == "yb_servers_metrics"
+                        && v.native_object == YB_SERVERS_METRICS_SOURCE
                         && v.nature == CounterNature::Gauge
                         && v.unit == CounterUnit::Bytes
                         && v.scope == MeasurementScope::Node
@@ -38,30 +38,10 @@ impl ProviderIncident {
         let limit = gauge("tserver-root-hard-limit", "hard_limit")?;
         (limit > 0 && used >= limit).then(|| Self::TserverMemoryLimit { node: node.into() })
     }
-    pub(super) fn termination(header: &CollectionDescription, point: &NativeCounterSet) -> Option<Self> {
-        let node = header.source.strip_prefix("ysql-operational-")?;
-        let fields = &point.properties;
-        if point.scope != MeasurementScope::Node
-            || fields.get("observation-kind")? != "retained-record"
-            || point.identity.qualifiers.get("node")? != node
-            || positive(point.identity.qualifiers.get("database_oid")?).is_none()
-        {
+    pub(super) fn termination(header: &CollectionDescription, point: &YsqlTerminationObservation) -> Option<Self> {
+        if !point.fits_source(header) || point.emitter_node.as_deref() != Some(point.node.as_str()) {
             return None;
         }
-        // The provider stores the execution identity as this native tuple, including the emitting node.
-        type Execution = (Option<String>, Option<String>, Option<String>, String, TerminationReason);
-        let (query, emitter, start, ended_at, reason): Execution = serde_json::from_str(&point.identity.id).ok()?;
-        let reason_value = serde_json::to_value(reason).ok()?;
-        if emitter.as_deref() != Some(node)
-            || fields.get("ended-at")? != &ended_at
-            || fields.get("query-id") != query.as_ref()
-            || fields.get("started-at") != start.as_ref()
-            || fields.get("reason")? != reason_value.as_str()?
-            || start.as_deref().is_some_and(|at| ObservationBounds::new(at, &ended_at).is_none())
-            || ObservationBounds::new(&ended_at, &header.observation.snapshot()?.observed_until).is_none()
-        {
-            return None;
-        }
-        Some(Self::YsqlTermination { node: node.into(), reason, ended_at })
+        Some(Self::YsqlTermination { node: point.node.clone(), reason: point.reason, ended_at: point.ended_at.clone() })
     }
 }

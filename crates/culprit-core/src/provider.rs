@@ -106,26 +106,31 @@ pub enum ExplainMode {
     Analyze,
 }
 
-/// One database engine. Implementations open their own connections from the configuration they were built with.
-/// Interactive futures must release their sessions when dropped. Native work must observe an
-/// [`crate::limits::OperationGuard`] handle; result collectors use [`crate::limits::ResultBudget`] and drain
-/// completion/errors even after display retention stops.
+/// One statement reported by the database server's own parser without running it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerStatement {
+    /// Engine-native statement type label (`SELECT`, `COMMIT TRANSACTION`, `CREATE TABLE`), used for user-facing diagnostics.
+    pub label: String,
+    /// Whether the server's parser classifies this statement as a pure read.
+    pub reads_only: bool,
+}
+
+impl ServerStatement {
+    pub fn new(label: impl Into<String>, reads_only: bool) -> Self {
+        Self { label: label.into(), reads_only }
+    }
+
+    pub fn for_engine(engine: Engine, label: impl Into<String>) -> Self {
+        let label = label.into();
+        let reads_only = engine.spec().is_server_read_statement(&label);
+        Self { label, reads_only }
+    }
+}
+
+/// Opt-in bounded background telemetry and resource/interval discovery, separate from interactive [`Provider`] work.
+/// Construction must not start database work; async source methods own their native work until `close` settles it.
 #[async_trait]
-pub trait Provider: Send + Sync {
-    fn engine(&self) -> Engine;
-
-    /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
-    fn editor_catalog_queries(&self) -> Option<crate::engines::EditorCatalogQueries> {
-        self.engine().spec().editor_catalog_queries()
-    }
-
-    /// Native work across this provider's sessions must be settled before another observation starts.
-    /// Implementations that retain workers override this state; an uncertain cancellation must never be hidden in
-    /// a successful snapshot or collector note. A closed socket alone does not prove native shutdown.
-    fn source_shutdown(&self) -> crate::telemetry::SourceShutdown {
-        crate::telemetry::SourceShutdown::Quiescent
-    }
-
+pub trait TelemetryProvider: Send + Sync {
     /// Open an independent, bounded telemetry observation. This opt-in source is separate from report scans.
     /// Construction must not start database work. Async source methods own their native work until `close` settles it.
     /// The request selects a logical collection, independently of this provider's engine and any export destination.
@@ -173,6 +178,37 @@ pub trait Provider: Send + Sync {
         _request: &crate::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<crate::telemetry::CollectionResource>> {
         Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
+    }
+}
+
+/// One database engine. Implementations open their own connections from the configuration they were built with.
+/// Interactive futures must release their sessions when dropped. Native work must observe an
+/// [`crate::limits::OperationGuard`] handle; result collectors use [`crate::limits::ResultBudget`] and drain
+/// completion/errors even after display retention stops.
+#[async_trait]
+pub trait Provider: Send + Sync {
+    fn engine(&self) -> Engine;
+
+    /// Background telemetry reader for this provider when implemented; `None` for interactive-only embedders.
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        None
+    }
+
+    /// Require background telemetry support on this provider, failing closed with `Unsupported` when absent.
+    fn telemetry(&self) -> Result<&dyn TelemetryProvider> {
+        self.as_telemetry().ok_or_else(|| Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
+    }
+
+    /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
+    fn editor_catalog_queries(&self) -> Option<crate::engines::EditorCatalogQueries> {
+        self.engine().spec().editor_catalog_queries()
+    }
+
+    /// Native work across this provider's sessions must be settled before another observation starts.
+    /// Implementations that retain workers override this state; an uncertain cancellation must never be hidden in
+    /// a successful snapshot or collector note. A closed socket alone does not prove native shutdown.
+    fn source_shutdown(&self) -> crate::telemetry::SourceShutdown {
+        crate::telemetry::SourceShutdown::Quiescent
     }
 
     /// The collector that actually supplied this snapshot. Runtime wrappers need not claim a builtin's version.
@@ -243,11 +279,10 @@ pub trait Provider: Send + Sync {
         Err(self.engine().refused(crate::model::Ability::Writes))
     }
 
-    /// The statements the server itself would run for `sql`, by type (`SELECT`, `COMMIT TRANSACTION`, `CREATE TABLE`…),
-    /// read without running anything; `None` when the engine (or this login) can't tell. Confirms Culprit's own
-    /// classifier with the server's parser before a read or a measured run, so a lexing difference can't hide a
-    /// second statement.
-    async fn statement_types(&self, _sql: &str) -> Result<Option<Vec<String>>> {
+    /// The statements the server itself would run for `sql`, classified without running anything; `None` when the
+    /// engine (or this login) can't tell. Confirms Culprit's own classifier with the server's parser before a read or
+    /// a measured run, so a lexing difference can't hide a second statement.
+    async fn statement_types(&self, _sql: &str) -> Result<Option<Vec<ServerStatement>>> {
         Ok(None)
     }
 

@@ -371,7 +371,10 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
         objects.extend(involved.into_iter().filter_map(actionable_object));
     }
     let catalog_plan = reads_only_the_catalog(cx.plan);
-    !objects.is_empty() && objects.into_iter().all(|o| is_system_object(&o) || (catalog_plan && !o.contains('.')))
+    !objects.is_empty()
+        && objects
+            .into_iter()
+            .all(|o| is_engine_system_object(cx.plan.engine, &o) || (catalog_plan && !o.contains('.')))
 }
 
 /// Whether a SQL Server plan names a schema only for the engine's own objects. Its internal table-valued functions
@@ -385,12 +388,12 @@ fn reads_only_the_catalog(plan: &Plan) -> bool {
     }
     let nodes = plan.nodes();
     let mut qualified = nodes.iter().filter_map(|n| n.object.as_deref()).filter(|o| o.contains('.')).peekable();
-    qualified.peek().is_some() && qualified.all(is_system_object)
+    qualified.peek().is_some() && qualified.all(|o| is_engine_system_object(plan.engine, o))
 }
 
 /// Whether step `n` of `plan` reads a whole table in a way that can weigh on a run: it reads its table whole on every
 /// run ([`PlanNode::reads_table_whole`]), the table has [`SCAN_ROWS`](crate::plan::SCAN_ROWS) rows or more or the step
-/// reads that many over its runs, and the table isn't the engine's own (its catalog, [`is_system_object`], or an
+/// reads that many over its runs, and the table isn't the engine's own (its catalog, [`is_engine_system_object`], or an
 /// unqualified object in a plan that reads only SQL Server's catalog). Reading all 2 rows of `pg_database` on every
 /// run, or a table of a few hundred rows, is no reason a plan's runs cost what they do, and no surface says it as one.
 pub fn whole_read_matters(plan: &Plan, n: &PlanNode) -> bool {
@@ -398,16 +401,27 @@ pub fn whole_read_matters(plan: &Plan, n: &PlanNode) -> bool {
         return false;
     }
     let object = n.object.as_deref().unwrap_or_default();
-    if is_system_object(object) || (!object.contains('.') && reads_only_the_catalog(plan)) {
+    if is_engine_system_object(plan.engine, object) || (!object.contains('.') && reads_only_the_catalog(plan)) {
         return false;
     }
     let bar = crate::plan::SCAN_ROWS;
     n.table_rows.is_some_and(|rows| rows >= bar) || n.rows_read_total().is_some_and(|rows| rows >= bar)
 }
 
-/// Whether a plan's object is the engine's own, its catalog and statistics: SQL Server's `sys` schema (Query Store's
-/// `plan_persist_*` tables among them) and resource database, the standard `INFORMATION_SCHEMA`, PostgreSQL's
-/// `pg_catalog` and `pg_toast`, MySQL's `mysql` and `performance_schema` databases, and SQLite's `sqlite_*` tables.
+/// Engine-aware check for whether `object` belongs to the engine's catalog or [`EngineSpec::system_databases`].
+pub fn is_engine_system_object(engine: Engine, object: &str) -> bool {
+    if is_system_object(object) {
+        return true;
+    }
+    let parts: Vec<String> = object.split('.').map(|p| clean_identifier(p).to_ascii_lowercase()).collect();
+    let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);
+    let db = (parts.len() >= 3).then(|| parts[0].as_str());
+    let sys_dbs = engine.spec().system_databases();
+    schema.is_some_and(|s| sys_dbs.iter().any(|sys| sys.eq_ignore_ascii_case(s)))
+        || db.is_some_and(|d| sys_dbs.iter().any(|sys| sys.eq_ignore_ascii_case(d)))
+}
+
+/// Whether a plan's object is an unambiguously engine-owned catalog or statistics relation across dialects.
 pub fn is_system_object(object: &str) -> bool {
     let parts: Vec<String> = object.split('.').map(|p| clean_identifier(p).to_ascii_lowercase()).collect();
     let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);

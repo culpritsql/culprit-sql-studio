@@ -25,24 +25,24 @@ impl ProviderIncidentSource {
         let snapshot = source.observation.snapshot()?;
         let family = match &source.observation {
             SourceObservation::Snapshot(_)
-                if snapshot.dataset == SnapshotDataset::Cleanup && source.source == "postgres-cleanup" =>
+                if snapshot.dataset == SnapshotDataset::Cleanup && source.source == POSTGRES_CLEANUP_SOURCE =>
             {
                 Self::PostgresCleanup
             }
             SourceObservation::Snapshot(_) if snapshot.dataset == SnapshotDataset::Sequences => {
                 match source.source.as_str() {
-                    "postgres-sequences" => Self::PostgresSequences,
-                    "mysql-information_schema.tables" => Self::MysqlAllocators,
+                    POSTGRES_SEQUENCES_SOURCE => Self::PostgresSequences,
+                    MYSQL_TABLES_SOURCE => Self::MysqlAllocators,
                     _ => return None,
                 }
             }
             SourceObservation::Snapshot(_) if snapshot.dataset == SnapshotDataset::Operational => {
                 match source.source.as_str() {
                     MARIADB_THREAD_POOL_GROUPS => Self::MariaThreadPool,
-                    "mysql-global-status" => Self::MysqlOperational,
-                    "postgres-operational-state" => Self::PostgresDatabase,
-                    "postgres-instance-state" => Self::PostgresArchiver,
-                    name if name.starts_with("ysql-operational-") => Self::YsqlOperational,
+                    MYSQL_GLOBAL_STATUS_SOURCE => Self::MysqlOperational,
+                    POSTGRES_OPERATIONAL_STATE_SOURCE => Self::PostgresDatabase,
+                    POSTGRES_INSTANCE_STATE_SOURCE => Self::PostgresArchiver,
+                    name if ysql_operational_node(name).is_some() => Self::YsqlOperational,
                     _ => return None,
                 }
             }
@@ -100,20 +100,17 @@ impl ProviderIncidentSource {
                     && instance
                         .is_some_and(|resource| resource.namespace == NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE))
             }
-            Self::PostgresCleanup => source == "postgres-cleanup" && database_target(Engine::Postgres),
-            Self::PostgresSequences => source == "postgres-sequences" && database_target(Engine::Postgres),
-            Self::MysqlOperational => source == "mysql-global-status" && database_target(Engine::Mysql),
-            Self::MysqlAllocators => source == "mysql-information_schema.tables" && database_target(Engine::Mysql),
+            Self::PostgresCleanup => source == POSTGRES_CLEANUP_SOURCE && database_target(Engine::Postgres),
+            Self::PostgresSequences => source == POSTGRES_SEQUENCES_SOURCE && database_target(Engine::Postgres),
+            Self::MysqlOperational => source == MYSQL_GLOBAL_STATUS_SOURCE && database_target(Engine::Mysql),
+            Self::MysqlAllocators => source == MYSQL_TABLES_SOURCE && database_target(Engine::Mysql),
             Self::MysqlDigests => source == MYSQL_DIGEST_CAPTURE && database_on_instance(Engine::Mysql),
-            Self::PostgresSlots => source == "postgres-replication" && database_on_instance(Engine::Postgres),
-            Self::MysqlChannels => source == "mysql-replication-channels" && database_on_instance(Engine::Mysql),
-            Self::AvailabilityGroups => source == "replication-state" && database_on_instance(Engine::Mssql),
-            Self::YsqlOperational => {
-                database_target(Engine::Yugabyte)
-                    && source.strip_prefix("ysql-operational-").and_then(crate::engines::ysql_node_member).is_some()
-            }
-            Self::PostgresArchiver => source == "postgres-instance-state" && shared_instance(Engine::Postgres),
-            Self::PostgresDatabase => source == "postgres-operational-state" && database_target(Engine::Postgres),
+            Self::PostgresSlots => source == POSTGRES_REPLICATION_SOURCE && database_on_instance(Engine::Postgres),
+            Self::MysqlChannels => source == MYSQL_REPLICATION_CHANNELS_SOURCE && database_on_instance(Engine::Mysql),
+            Self::AvailabilityGroups => source == MSSQL_REPLICATION_STATE_SOURCE && database_on_instance(Engine::Mssql),
+            Self::YsqlOperational => database_target(Engine::Yugabyte) && ysql_operational_node(source).is_some(),
+            Self::PostgresArchiver => source == POSTGRES_INSTANCE_STATE_SOURCE && shared_instance(Engine::Postgres),
+            Self::PostgresDatabase => source == POSTGRES_OPERATIONAL_STATE_SOURCE && database_target(Engine::Postgres),
             Self::TimescaleJobs => source == TIMESCALE_JOBS_SOURCE && database_target(Engine::Postgres),
             Self::AgentJobs => source == MSSQL_AGENT_JOBS_SOURCE && shared_instance(Engine::Mssql),
             Self::GaleraComponent => source == MARIADB_GALERA_SOURCE && shared_instance(Engine::Mysql),

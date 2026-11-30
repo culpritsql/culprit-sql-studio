@@ -214,7 +214,7 @@ impl EngineSpec for Sqlite {
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.sqlite.refresh_statistics.summary"),
-            sql: Some(self.dialect().refresh_statistics(target)),
+            sql: self.dialect().refresh_statistics(target),
             cost: Some(t!("core.engines.sqlite.refresh_statistics.cost")),
         }
     }
@@ -237,7 +237,7 @@ impl Dialect for Sqlite {
         format!("\"{}\"", ident.replace('"', "\"\""))
     }
 
-    fn create_index(&self, index: &NewIndex) -> String {
+    fn create_index(&self, index: &NewIndex) -> Option<String> {
         // No INCLUDE and no online build: SQLite builds an index under the database's write lock, so writers wait.
         // SQLite qualifies the index, not the ON table. The target was quoted by this dialect: a dot inside a
         // quoted identifier (including one with doubled quotes) is part of the name, not a schema separator.
@@ -258,19 +258,18 @@ impl Dialect for Sqlite {
             sql.push_str(&format!("\n    WHERE {filter}"));
         }
         sql.push_str(";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.");
-        sql
+        Some(sql)
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
         format!("DROP INDEX IF EXISTS {};", self.qualified(&[schema, index]))
     }
 
-    fn refresh_statistics(&self, target: &str) -> String {
-        format!("ANALYZE {target};")
+    fn refresh_statistics(&self, target: &str) -> Option<String> {
+        Some(format!("ANALYZE {target};"))
     }
 
-    fn end_session(&self, _session: &str) -> String {
-        "-- SQLite has no sessions to end: the application that holds the write lock has to finish its transaction."
-            .into()
+    fn end_session(&self, _session: &str) -> Option<String> {
+        None
     }
 }

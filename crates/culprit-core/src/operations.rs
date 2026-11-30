@@ -301,7 +301,7 @@ pub struct MemoryFailureSnapshot {
     pub scope: crate::MeasurementScope,
     /// None is unowned hosting context. It does not fall back to a database or elastic-pool identity.
     pub resource: Option<crate::telemetry::SharedResourceIdentity>,
-    pub observations: Vec<crate::telemetry::MssqlOutOfMemoryObservation>,
+    pub observations: Vec<crate::telemetry::MemoryFailureRecord>,
 }
 
 /// Shared node measurements, separate from the selected database's pressure signals and workload period.

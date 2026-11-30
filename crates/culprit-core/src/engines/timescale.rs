@@ -12,7 +12,7 @@ impl Dialect for Timescale {
         Postgres.quote(ident)
     }
 
-    fn create_index(&self, index: &NewIndex) -> String {
+    fn create_index(&self, index: &NewIndex) -> Option<String> {
         let mut sql = format!(
             "CREATE {}INDEX {}\n    ON {} ({})",
             unique(index),
@@ -32,18 +32,18 @@ impl Dialect for Timescale {
             sql.push_str(&format!("\n    WHERE {filter}"));
         }
         sql.push(';');
-        sql
+        Some(sql)
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
         format!("DROP INDEX {};", self.qualified(&[schema, index]))
     }
 
-    fn refresh_statistics(&self, target: &str) -> String {
+    fn refresh_statistics(&self, target: &str) -> Option<String> {
         Postgres.refresh_statistics(target)
     }
 
-    fn end_session(&self, session: &str) -> String {
+    fn end_session(&self, session: &str) -> Option<String> {
         Postgres.end_session(session)
     }
 }
@@ -66,13 +66,14 @@ mod tests {
             online: Online::Unknown,
         };
         let engine = Engine::Postgres.spec();
-        let sql = engine.table_dialect(Some("hypertable")).create_index(&index);
+        let sql = engine.table_dialect(Some("hypertable")).create_index(&index).unwrap();
         assert!(!sql.contains("CONCURRENTLY"));
         assert!(sql.contains("WITH (timescaledb.transaction_per_chunk)\n    WHERE device_id > 0"));
-        let unique = engine.table_dialect(Some("hypertable")).create_index(&NewIndex { unique: true, ..index });
+        let unique =
+            engine.table_dialect(Some("hypertable")).create_index(&NewIndex { unique: true, ..index }).unwrap();
         assert!(!unique.contains("transaction_per_chunk") && unique.starts_with("CREATE UNIQUE INDEX"));
-        assert!(engine.table_dialect(None).create_index(&index).contains("CONCURRENTLY"));
-        let unknown = engine.table_dialect(Some("timescale-unresolved")).create_index(&index);
+        assert!(engine.table_dialect(None).create_index(&index).unwrap().contains("CONCURRENTLY"));
+        let unknown = engine.table_dialect(Some("timescale-unresolved")).create_index(&index).unwrap();
         assert!(!unknown.contains("CONCURRENTLY") && !unknown.contains("transaction_per_chunk"));
         assert!(
             !engine

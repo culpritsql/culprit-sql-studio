@@ -192,6 +192,10 @@ pub struct IndexCandidate {
     pub reason: String,
     /// Copy-only DDL; Culprit never runs it.
     pub sql: Option<String>,
+    /// Filter predicate when this candidate creates or widens a filtered/partial index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub filter: Option<String>,
     /// An existing index that already leads with these keys and should be widened instead.
     pub widens: Option<String>,
     pub queries: Vec<AdviceQuery>,
