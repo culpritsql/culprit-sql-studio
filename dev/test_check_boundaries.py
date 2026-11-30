@@ -26,8 +26,13 @@ class DependencyBoundaryTests(unittest.TestCase):
             self.assertEqual(BOUNDARIES.source_packages(root), {"culprit-first", "culprit-new"})
         rules = BOUNDARIES.default_rules()
         self.assertIn("culprit-clickhouse", BOUNDARIES.SOURCES)
-        for consumer in ("culprit-core", "culprit-checks", "culprit-collector", "culprit-evidence", *BOUNDARIES.STORES):
+        for consumer in ("culprit-core", "culprit-checks", "culprit-collector", "culprit-evidence", "culprit-pgwire", *BOUNDARIES.STORES):
             self.assertLessEqual(BOUNDARIES.SOURCES, rules[consumer], consumer)
+        for package in BOUNDARIES.SOURCES:
+            self.assertNotIn(package, rules[package])
+            self.assertLessEqual(BOUNDARIES.SOURCES - {package}, rules[package], package)
+            if package not in {"culprit-postgres", "culprit-yugabyte"}:
+                self.assertIn("culprit-pgwire", rules[package], package)
 
     def test_resolved_queries_separate_defaults_explicit_features_and_read_only_adapters(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-engine v0.5.6\nculprit-read v0.5.6\n")
@@ -51,7 +56,11 @@ class DependencyBoundaryTests(unittest.TestCase):
     def test_neutral_owner_forbids_source_destination_and_credential_discovery_dependencies(self):
         forbidden = BOUNDARIES.default_rules()["culprit-evidence"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.AUTHENTICATION |
-                         BOUNDARIES.CLOUD | {"culprit-auth", "culprit-engine", "tempfile", "rusqlite"}) <= forbidden)
+                         BOUNDARIES.CLOUD | {"culprit-auth", "culprit-synthesis", "culprit-engine", "tempfile", "rusqlite"}) <= forbidden)
+        synth_forbidden = BOUNDARIES.default_rules()["culprit-synthesis"]
+        self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.PGWIRE_SHARED | BOUNDARIES.AUTHENTICATION |
+                         BOUNDARIES.CLOUD | BOUNDARIES.NOTIFICATIONS | BOUNDARIES.DATABASE_DRIVERS |
+                         {"culprit-auth", "culprit-engine", "keyring", "process-wrap", "ureq", "tempfile", "rusqlite"}) <= synth_forbidden)
 
     def test_desktop_can_read_archives_while_ingestion_and_mcp_dependencies_stay_separate(self):
         rules = BOUNDARIES.default_rules()
@@ -257,6 +266,52 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
         self.save_report()
         with self.assertRaisesRegex(RuntimeError, "bounded stack policy"):
             BOUNDARIES.verify_wasm_artifacts(self.root)
+
+
+class SemanticBoundaryTests(unittest.TestCase):
+    def test_actual_repository_passes_semantic_boundaries(self):
+        with redirect_stdout(StringIO()):
+            BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)
+
+    def test_check_id_switches_source_literals_fail_open_archive_and_engine_leaks_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with redirect_stdout(StringIO()):
+                BOUNDARIES.verify_semantic_boundaries(root)
+
+            refine = root / "crates/culprit-checks/src/refine/coverage.rs"
+            refine.parent.mkdir(parents=True)
+            refine.write_text('fn bad(f: &Finding) -> bool { f.check == "heavy-query" }\n')
+            with self.assertRaisesRegex(RuntimeError, "check-ID string switch forbidden"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            refine.unlink()
+
+            diag = root / "crates/culprit-core/src/telemetry/diagnostics/source.rs"
+            diag.parent.mkdir(parents=True)
+            diag.write_text('const BAD: &str = "postgres-cleanup";\n')
+            with self.assertRaisesRegex(RuntimeError, "raw provider source literal"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            diag.unlink()
+
+            archive_ts = root / "app/src/lib/api/archive-web.ts"
+            archive_ts.parent.mkdir(parents=True)
+            archive_ts.write_text("import { demoApi } from '../demo';\n")
+            with self.assertRaisesRegex(RuntimeError, "cannot delegate to demoApi"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            archive_ts.unlink()
+
+            exec_rs = root / "crates/culprit-engine/src/execution.rs"
+            exec_rs.parent.mkdir(parents=True)
+            exec_rs.write_text("fn bad(e: Engine) -> bool { e == Engine::Mssql }\n")
+            with self.assertRaisesRegex(RuntimeError, "Engine:: branch forbidden"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            exec_rs.unlink()
+
+            live_tsx = root / "app/src/views/Live.tsx"
+            live_tsx.parent.mkdir(parents=True)
+            live_tsx.write_text('export const ok = (engine: string) => engine === "postgres";\n')
+            with self.assertRaisesRegex(RuntimeError, "engine === switches"):
+                BOUNDARIES.verify_semantic_boundaries(root)
 
 
 if __name__ == "__main__":

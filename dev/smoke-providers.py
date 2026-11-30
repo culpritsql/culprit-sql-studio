@@ -601,7 +601,7 @@ SELECT 1;"""
             self.test("culprit-engine", "live_providers::native_telemetry_", library=False)
             self.test("culprit-yugabyte", "telemetry::native_tests::")
             self.test("culprit-yugabyte", "tests::live_", skip="cluster_tests::")
-            self.test("culprit-postgres", "wire::tests::live_ysql_")
+            self.test("culprit-yugabyte", "wire_tests::live_ysql_")
             self.test("culprit-engine", "services::live_native_", library=False)
 
     def owns_container(self, *, timeout=COMMAND_BUDGET):

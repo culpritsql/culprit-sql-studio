@@ -23,16 +23,18 @@ with a fixture.
 |---|---|
 | `culprit-plans` | Pure plan/deadlock parsers, comparison, presentation and explicit-clock plan exports, shared by database providers and the browser. No drivers or native I/O. |
 | `culprit-wasm` | JSON ABI for the same plan operations; the typed JavaScript package reuses generated Core declarations. |
-| `culprit-read` | Provider-independent response budgets, bounded row delivery, native admission fences and snapshot/frame paging. No SQL, connections, scheduling or destination state. |
-| `culprit-core` | The model (`Snapshot`, `Plan`, `Finding`), the `Check` and `Provider` traits, plan insights, `Coverage`. No I/O. |
-| `culprit-mssql`, `culprit-postgres`, `culprit-yugabyte`, `culprit-mysql`, `culprit-sqlite` | Providers: the sources for one engine, and explain, live sessions, deadlocks where supported. YugabyteDB owns DocDB measurements and shares PostgreSQL wire transport, not its heap collectors. SQLite reads a file, read-only: schema, statistics, settings and plans, no sessions or waits. |
+| `culprit-read` | Provider-independent response budgets, bounded row delivery, `StreamingCursor`/`SettledSession` lifecycles, native admission fences and snapshot/frame paging. No SQL, connections, scheduling or destination state. |
+| `culprit-pgwire` | Shared PostgreSQL wire-protocol transport, TLS/certificate loading, and recorded-statement privilege isolation (`trust`), shared by `culprit-postgres` and `culprit-yugabyte` without sibling-provider coupling. |
+| `culprit-core` | The model (`Snapshot`, `Plan`, `Finding`, `FindingFacts`, closed per-engine extensions like `MssqlTableExt` / `MssqlIndexExt`), `EngineSpec`, `Dialect`, the `Check`, interactive `Provider` and background `TelemetryProvider` traits, plan insights, `Coverage`, and `reports/` DTOs. No I/O. |
+| `culprit-mssql`, `culprit-postgres`, `culprit-yugabyte`, `culprit-mysql`, `culprit-clickhouse`, `culprit-sqlite` | Providers: the sources for one engine, and explain, live sessions, deadlocks where supported. Every built-in `Provider::run` is read-only by construction. YugabyteDB owns DocDB measurements and shares `culprit-pgwire` wire transport, not PostgreSQL heap collectors. SQLite reads a file, read-only: schema, statistics, settings and plans, no sessions or waits. |
 | `culprit-querylog` | Logs an application's framework already writes (Rails, Django, EF Core, Phoenix/Ecto, JSON lines), read into a `Workload` for an engine that keeps no statement history: one module per format behind a `Format` trait, statements grouped by `culprit_core::fingerprint`. The log's own timestamps are its period (`Workload.log`), never "the last N hours". |
-| `culprit-checks` | The analysis pipeline, every check, the refine rules, and the views built on a report. |
+| `culprit-checks` | The analysis pipeline, every check, the refine rules (driven by typed `FindingFacts` policies rather than check-ID strings), and the views built on a report. |
+| `culprit-synthesis` | Pure retained-evidence, multi-engine `CatalogContext`, and incident synthesis (`ChecksSynthesizer`, `collected_evidence`, `collected_resources`) with zero database drivers, collectors, credentials or host process dependencies. |
 | `culprit-engine` | Connections and secret storage, adapter composition, scans, saved reports and history. |
 | `culprit-evidence` | Canonical warehouse schemas, projection and native-record decoding, immutable recovery/receipt proofs and bounded source-free evidence reads. No Collector, Outbox, scheduler or source database dependency. |
 | `culprit-collector` | Source-independent capture, local outbox, fleet scheduling, recovery mutations, analytical preparation and service lifecycles. It consumes the shared evidence contracts and verifier. |
 | `culprit-cloud` | Pluggable discovery and metrics with injected authentication, commands, HTTP and cache storage. |
-| `culprit-cli`, `culprit-mcp`, `app/` | Surfaces: the same report, worded for a terminal, a coding agent, a window. |
+| `culprit-cli`, `culprit-mcp`, `culprit-archive-web`, `app/` | Surfaces: the same report and archives, worded for a terminal, a coding agent, a fail-closed read-only archive viewer, or a desktop window. |
 
 Built-in database providers and built-in authentication adapters have independent Cargo features. The engine's
 shipped defaults include `auth-aws` and `auth-azure`; a build without them keeps the authentication and cloud
@@ -161,9 +163,9 @@ Pagination contracts: [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide
 
 ## 1. Sources: what a provider reads
 
-Native telemetry capture is separate from snapshot analysis. `Provider::telemetry_source` is an opt-in, owned source
-adapter for a logical `TelemetryCollection`. An engine's provider supplies collection adapters for query
-history, resource history and activity; an embedding application can supply the same contract through the existing runtime
+Native telemetry capture is separate from snapshot analysis. `TelemetryProvider` (`Provider::as_telemetry`) is an opt-in, owned source
+adapter for a logical `TelemetryCollection`, separate from interactive `Provider` operations (`snapshot`, `explain`, `run`, `preview`, `live`). An engine's provider supplies collection adapters for query
+history, resource history and activity; an embedding application can supply interactive `Provider` alone or opt into `TelemetryProvider` through the existing runtime
 provider factory. Unsupported collections fail explicitly. Source adapters own native identity, units, time semantics,
 paging and driver completion, with no filesystem, scheduling or destination responsibilities.
 
@@ -256,7 +258,7 @@ The shared export boundary canonicalizes runtime UTC instants without changing t
 offset or fractional spellings produce the same authenticated payload; oversized or subnanosecond values are
 rejected rather than truncated. Opaque native generation timestamps remain unchanged.
 
-Schedulers ask `Provider::telemetry_intervals` for bounded pages of closed native history intervals. SQL Server capture
+Schedulers ask `TelemetryProvider::telemetry_intervals` for bounded pages of closed native history intervals. SQL Server capture
 and discovery share `query_store::intervals`, including the boundary projection and decoder. Discovery fixes its server
 timestamp on the first page and binds continuation to the requested window and logical/physical database identity.
 Native interval metadata does not establish that all runtime or wait data was retained. `Workspace::discover_intervals`

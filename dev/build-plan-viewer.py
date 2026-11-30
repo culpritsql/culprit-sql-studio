@@ -99,6 +99,7 @@ def render_standalone_defaults(message_keys: list[str]) -> str:
     engines = {
         key: {
             "label": spec["label"],
+            "page_size_kb": spec.get("page_size_kb"),
             "abilities": {"plan_estimates": bool(spec["abilities"]["plan_estimates"])},
             "products": [{"id": p["id"], "label": p["label"], "prefix": p["prefix"]} for p in spec["products"]],
             "evidence_presentation": {
@@ -123,6 +124,7 @@ def render_standalone_defaults(message_keys: list[str]) -> str:
             "",
             "export type ViewerEngineSpec = {",
             "  label: string;",
+            "  page_size_kb: number | null;",
             "  abilities: { plan_estimates: boolean };",
             "  products: { id: string; label: string; prefix: string | null }[];",
             "  evidence_presentation: { generic_plan_context: string };",

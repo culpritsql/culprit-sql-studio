@@ -18,6 +18,8 @@ def source_packages(root):
 
 
 SOURCES = source_packages(ROOT)
+PGWIRE_SHARED = {"culprit-pgwire"}
+PGWIRE_CONSUMERS = {"culprit-postgres", "culprit-yugabyte"}
 STORES = {"culprit-store-adx", "culprit-store-clickhouse"}
 AUTHENTICATION = {"culprit-auth-azure", "culprit-auth-aws"}
 RECOVERY = {"culprit-blob-azure", "culprit-blob-s3"}
@@ -40,9 +42,9 @@ DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres
                     "rusqlite", "libsqlite3-sys"}
 NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_core", "aws-config",
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
-PORTABLE_FORBIDDEN = (FLEET | SOURCES | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
+PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO |
-                      {"culprit-auth", "culprit-read", "culprit-evidence", "culprit-engine", "culprit-checks"})
+                      {"culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-engine", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error"}
 
@@ -82,21 +84,32 @@ def verify_read_features(package, features=None):
 
 
 def default_rules():
+    lower_than_synthesis = {"culprit-engine", "culprit-synthesis"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS,
         "culprit-app": {"culprit-collector"} | NOTIFICATIONS,
-        "culprit-archive-web": {"culprit-collector"} | SOURCES | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
+        "culprit-archive-web": {"culprit-collector"} | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
+        "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
+        "culprit-synthesis": (
+            FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
+            DATABASE_DRIVERS | {"reqwest", "hyper", "object_store", "azure_core", "aws-config", "aws-sdk-s3",
+                                "ssh2", "openssh", "libssh2-sys", "keyring", "process-wrap", "ureq",
+                                "culprit-auth", "culprit-engine"}
+        ),
     }
-    rules.update({package: FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | {"culprit-engine"} for package in SOURCES})
-    rules.update({package: SOURCES | CLOUD | AUTHENTICATION | NOTIFICATIONS | {"culprit-engine"} for package in STORES | RECOVERY})
-    rules.update({package: FLEET | CLOUD | SOURCES | NOTIFICATIONS | {"culprit-engine"} for package in AUTHENTICATION})
-    rules.update({package: FLEET | SOURCES | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"culprit-engine"}
+    for package in SOURCES:
+        sibling_sources = SOURCES - {package}
+        extra_wire = set() if package in PGWIRE_CONSUMERS else PGWIRE_SHARED
+        rules[package] = sibling_sources | extra_wire | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
+    rules.update({package: SOURCES | PGWIRE_SHARED | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis for package in STORES | RECOVERY})
+    rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | lower_than_synthesis for package in AUTHENTICATION})
+    rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
                   for package in ["culprit-auth", "culprit-read", "culprit-core", "culprit-checks"]})
-    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | AUTHENTICATION | NOTIFICATIONS | {"culprit-engine"}
-    rules["culprit-cloud"] = FLEET | SOURCES | AUTHENTICATION | NOTIFICATIONS | {"culprit-engine"}
-    rules["culprit-evidence"] = FLEET | SOURCES | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth", "culprit-engine"}
-    notify_forbidden = (FLEET | SOURCES | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
-                        {"culprit-evidence", "culprit-engine", "culprit-checks", "ureq", "reqwest", "hyper"})
+    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
+    rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
+    rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth"} | lower_than_synthesis
+    notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
+                        {"culprit-evidence", "culprit-checks", "ureq", "reqwest", "hyper"} | lower_than_synthesis)
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
@@ -104,7 +117,7 @@ def default_rules():
 
 
 def engine_compositions():
-    read_only = {"culprit-collector"} | SOURCES | AUTHENTICATION | LOCAL_DATABASE_FILES | NOTIFICATIONS
+    read_only = {"culprit-collector"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | NOTIFICATIONS
     return [
         ("store-clickhouse,recovery-s3", {"culprit-store-adx", "culprit-blob-azure"} | NOTIFICATIONS),
         ("store-adx,recovery-azure", {"culprit-store-clickhouse", "culprit-blob-s3"} | NOTIFICATIONS),
@@ -114,7 +127,7 @@ def engine_compositions():
 
 
 def read_adapter_rules():
-    forbidden = {"culprit-collector", "culprit-engine"} | SOURCES | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
+    forbidden = {"culprit-collector", "culprit-engine"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
     return {package: forbidden | ((STORES | RECOVERY) - {package}) for package in STORES | RECOVERY}
 
 
@@ -298,7 +311,152 @@ def verify_plan_viewer_artifacts(root=ROOT):
     print("culprit-plan-viewer: closed standalone package, generated models and artifact digests verified")
 
 
+FORBIDDEN_SOURCE_LITERALS = (
+    '"postgres-cleanup"',
+    '"mysql-global-status"',
+    '"ysql-operational-"',
+    '"memory-failures"',
+    '"suspect-pages"',
+    '"database-properties"',
+    '"performance-counters"',
+    '"configured-log-rates"',
+    '"connection-outcomes"',
+)
+
+FRONTEND_ENGINE_SWITCH_CEILINGS = {
+    "app/src/lib/editor-sql.ts": 1,
+    "app/src/lib/plans.ts": 1,
+    "app/src/views/Plans.tsx": 2,
+    "app/src/views/archives/ArchiveQueryWorkers.tsx": 1,
+    "app/src/views/schema-table/ColumnstoreConfiguration.tsx": 1,
+    "app/src/views/schema-table/IndexConfiguration.tsx": 1,
+    "app/src/views/schema-table/Indexes.tsx": 1,
+    "app/src/views/schema-table/MssqlTableCatalog.tsx": 1,
+}
+
+CHECKS_VIEW_ENGINE_CEILINGS = {
+    "crates/culprit-checks/src/views/advisor.rs": 2,
+    "crates/culprit-checks/src/views/cache_entry_memory.rs": 1,
+    "crates/culprit-checks/src/views/change_capture.rs": 3,
+    "crates/culprit-checks/src/views/compilation.rs": 1,
+    "crates/culprit-checks/src/views/compilation/policy.rs": 1,
+    "crates/culprit-checks/src/views/completed_spills/validation.rs": 1,
+    "crates/culprit-checks/src/views/dashboard/signal_tiles.rs": 31,
+    "crates/culprit-checks/src/views/drift.rs": 1,
+    "crates/culprit-checks/src/views/history_diff.rs": 1,
+    "crates/culprit-checks/src/views/index_configuration.rs": 2,
+    "crates/culprit-checks/src/views/indexed_views.rs": 1,
+    "crates/culprit-checks/src/views/instance_resources/process_cpu.rs": 2,
+    "crates/culprit-checks/src/views/instance_resources/schedulers.rs": 2,
+    "crates/culprit-checks/src/views/jobs/continuous_aggregates.rs": 1,
+    "crates/culprit-checks/src/views/query_store_definitions.rs": 1,
+    "crates/culprit-checks/src/views/sql_lint/alter_table.rs": 7,
+    "crates/culprit-checks/src/views/sql_lint/index_ddl.rs": 15,
+    "crates/culprit-checks/src/views/storage/file_summary.rs": 1,
+    "crates/culprit-checks/src/views/suspect_pages.rs": 1,
+    "crates/culprit-checks/src/views/table_catalog.rs": 1,
+    "crates/culprit-checks/src/views/table_full_text.rs": 1,
+    "crates/culprit-checks/src/views/table_temporal.rs": 1,
+    "crates/culprit-checks/src/views/task_space/request_context.rs": 1,
+    "crates/culprit-checks/src/views/wait_counters.rs": 1,
+    "crates/culprit-checks/src/views/waits.rs": 20,
+}
+
+
+def _strip_rust_test_tail(text: str) -> str:
+    return re.split(r"\n#\[cfg\([^\]]*\btest\b[^\]]*\)\]\s*\nmod\s+tests\b", text, maxsplit=1)[0]
+
+
+def _iter_non_test_rust(directory: Path):
+    if not directory.is_dir():
+        return
+    for path in sorted(directory.rglob("*.rs")):
+        if "test" in path.name or any(part in {"tests", "test_support"} for part in path.parts):
+            continue
+        yield path, _strip_rust_test_tail(path.read_text())
+
+
+def verify_semantic_boundaries(root=ROOT):
+    # 1. Forbid check-ID string comparisons in refine/ and views/dashboard/ (must use FindingFacts).
+    check_id_switch = re.compile(r"\.check\s*(?:==|!=|\.as_str\(\))")
+    for rel_dir in ("crates/culprit-checks/src/refine", "crates/culprit-checks/src/views/dashboard"):
+        for path, body in _iter_non_test_rust(root / rel_dir):
+            for lineno, line in enumerate(body.splitlines(), 1):
+                if check_id_switch.search(line.split("//")[0]):
+                    rel = path.relative_to(root).as_posix()
+                    raise RuntimeError(f"check-ID string switch forbidden in {rel}:{lineno}; use FindingFacts")
+
+    # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.
+    for rel_dir in ("crates/culprit-core/src/telemetry/diagnostics", "crates/culprit-checks/src/views/dashboard"):
+        for path, body in _iter_non_test_rust(root / rel_dir):
+            for lineno, line in enumerate(body.splitlines(), 1):
+                code = line.split("//")[0]
+                for literal in FORBIDDEN_SOURCE_LITERALS:
+                    if literal in code:
+                        rel = path.relative_to(root).as_posix()
+                        raise RuntimeError(f"raw provider source literal {literal} forbidden in {rel}:{lineno}")
+    for rel_dir in ("app/src/components", "app/src/views"):
+        target = root / rel_dir
+        if target.is_dir():
+            for path in sorted(target.rglob("*")):
+                if path.suffix not in {".ts", ".tsx"} or ".test." in path.name:
+                    continue
+                for lineno, line in enumerate(path.read_text().splitlines(), 1):
+                    code = line.split("//")[0]
+                    for literal in FORBIDDEN_SOURCE_LITERALS:
+                        if literal in code:
+                            rel = path.relative_to(root).as_posix()
+                            raise RuntimeError(f"raw provider source literal {literal} forbidden in {rel}:{lineno}")
+
+    # 3. Fail-closed archive-web API & strict script CSP (no demoApi fallback, no inline <script> injection).
+    archive_ts = root / "app/src/lib/api/archive-web.ts"
+    if archive_ts.is_file():
+        archive_code = re.sub(r"/\*.*?\*/", "", archive_ts.read_text(), flags=re.DOTALL)
+        archive_code = "\n".join(line.split("//")[0] for line in archive_code.splitlines())
+        if "demoApi" in archive_code:
+            raise RuntimeError("archive-web.ts must fail closed and cannot delegate to demoApi")
+    for path, body in _iter_non_test_rust(root / "crates/culprit-archive-web/src"):
+        if "<script" in body or "script-src 'self' 'unsafe-inline'" in body:
+            rel = path.relative_to(root).as_posix()
+            raise RuntimeError(f"inline script or unsafe-inline script CSP forbidden in {rel}")
+
+    # 4. Zero Engine:: switches in Execution & CatalogContext selection, and closed ceilings in views & UI.
+    for zero_engine_file in (
+        "crates/culprit-engine/src/execution.rs",
+        "crates/culprit-synthesis/src/collected_evidence/catalogs/selection.rs",
+    ):
+        target = root / zero_engine_file
+        if target.is_file():
+            body = _strip_rust_test_tail(target.read_text())
+            for lineno, line in enumerate(body.splitlines(), 1):
+                if "Engine::" in line.split("//")[0]:
+                    raise RuntimeError(f"Engine:: branch forbidden in {zero_engine_file}:{lineno}; use EngineSpec")
+
+    for path, body in _iter_non_test_rust(root / "crates/culprit-checks/src/views"):
+        rel = path.relative_to(root).as_posix()
+        count = sum(1 for line in body.splitlines() if "Engine::" in line.split("//")[0])
+        ceiling = CHECKS_VIEW_ENGINE_CEILINGS.get(rel, 0)
+        if count > ceiling:
+            raise RuntimeError(f"{rel} has {count} Engine:: references (ratchet ceiling {ceiling}); use EngineSpec")
+
+    ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*['\"]")
+    for rel_dir in ("app/src", "packages/culprit-plan-viewer/src"):
+        target = root / rel_dir
+        if not target.is_dir():
+            continue
+        for path in sorted(target.rglob("*")):
+            if path.suffix not in {".ts", ".tsx"} or ".test." in path.name or "gen" in path.parts:
+                continue
+            rel = path.relative_to(root).as_posix()
+            count = sum(1 for line in path.read_text().splitlines() if ui_engine_switch.search(line.split("//")[0]))
+            ceiling = FRONTEND_ENGINE_SWITCH_CEILINGS.get(rel, 0)
+            if count > ceiling:
+                raise RuntimeError(f"{rel} has {count} engine === switches (ratchet ceiling {ceiling}); use can()/EngineFacts")
+    print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and EngineSpec ratchets verified")
+
+
 def main():
+    verify_semantic_boundaries()
     for package, forbidden in sorted(default_rules().items()):
         verify(package, None, forbidden)
     for features, forbidden in engine_compositions():
@@ -310,7 +468,7 @@ def main():
         verify_read_features(package, "")
     verify_read_features("culprit-app")
     verify_read_features("culprit-archive-web")
-    verify("culprit-archive-web", "", {"culprit-collector"} | SOURCES | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS)
+    verify("culprit-archive-web", "", {"culprit-collector"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS)
     verify_read_features("culprit-archive-web", "")
     verify_portable_graphs()
 

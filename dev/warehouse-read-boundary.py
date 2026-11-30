@@ -12,7 +12,7 @@ from pathlib import Path
 import tomllib
 import unittest
 
-FORBIDDEN = frozenset({"culprit-collector", "culprit-mssql", "culprit-postgres", "culprit-yugabyte", "culprit-mysql", "culprit-sqlite", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
+FORBIDDEN = frozenset({"culprit-collector", "culprit-mssql", "culprit-postgres", "culprit-yugabyte", "culprit-mysql", "culprit-sqlite", "culprit-clickhouse", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
 ADAPTERS = ("culprit-store-adx", "culprit-store-clickhouse", "culprit-blob-azure", "culprit-blob-s3")
 READ_FEATURES = (
     ("evidence",),
@@ -108,6 +108,7 @@ class Workspace:
         if unexpected or writer_features:
             raise AssertionError(f"{features}: forbidden packages {sorted(unexpected)}, writer features {sorted(writer_features)}")
         assert "culprit-evidence" in states
+        assert "culprit-synthesis" in states
         assert "culprit-read" in states
         return states
 
@@ -128,6 +129,10 @@ class BoundaryControls(unittest.TestCase):
         altered.packages["culprit-evidence"]["dependencies"]["culprit-collector"] = {"workspace": True}
         with self.assertRaises(AssertionError):
             altered.assert_reader(("evidence",))
+        altered_synth = copy.deepcopy(self.workspace)
+        altered_synth.packages["culprit-synthesis"]["dependencies"]["culprit-collector"] = {"workspace": True}
+        with self.assertRaises(AssertionError):
+            altered_synth.assert_reader(("evidence",))
     def test_an_accidental_read_adapter_default_is_detected(self):
         altered = copy.deepcopy(self.workspace)
         altered.packages["culprit-engine"]["dependencies"]["culprit-store-adx"]["default-features"] = True
