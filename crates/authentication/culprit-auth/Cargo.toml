@@ -10,7 +10,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
-culprit-core = { workspace = true, default-features = false, features = ["locales"] }
+culprit-core = { path = "../../culprit-core", default-features = false, features = ["locales"] }
 async-trait.workspace = true
 zeroize.workspace = true
 serde.workspace = true

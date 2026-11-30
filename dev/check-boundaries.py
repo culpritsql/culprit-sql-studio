@@ -459,6 +459,25 @@ def verify_semantic_boundaries(root=ROOT):
             ceiling = FRONTEND_ENGINE_SWITCH_CEILINGS.get(rel, 0)
             if count > ceiling:
                 raise RuntimeError(f"{rel} has {count} engine === switches (ratchet ceiling {ceiling}); use can()/EngineFacts")
+    # 5. Cargo < 1.86 compatibility (used by cargo-deny-action): member manifests cannot set
+    # `workspace = true, default-features = false` unless `[workspace.dependencies]` also sets `default-features = false`.
+    root_toml = root / "Cargo.toml"
+    if root_toml.is_file():
+        ws_deps = tomllib.loads(root_toml.read_text()).get("workspace", {}).get("dependencies", {})
+        for manifest_path in sorted(root.rglob("Cargo.toml")):
+            if manifest_path == root_toml or "target" in manifest_path.parts or "node_modules" in manifest_path.parts:
+                continue
+            manifest = tomllib.loads(manifest_path.read_text())
+            for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+                for dep, spec in manifest.get(section, {}).items():
+                    if isinstance(spec, dict) and spec.get("workspace") is True and spec.get("default-features") is False:
+                        ws_spec = ws_deps.get(dep)
+                        if not (isinstance(ws_spec, dict) and ws_spec.get("default-features") is False):
+                            rel = manifest_path.relative_to(root).as_posix()
+                            raise RuntimeError(
+                                f"{rel} [{section}.{dep}] sets workspace=true with default-features=false while "
+                                f"[workspace.dependencies.{dep}] enables default features; use an explicit path dependency"
+                            )
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and EngineSpec ratchets verified")
 
 
