@@ -1,11 +1,11 @@
 import { useState } from "react";
-import type { ClickHouseExecution } from "../gen/ClickHouseExecution";
-import type { ClickHouseQueryResources } from "../gen/ClickHouseQueryResources";
-import type { ClickHouseRequestIdentity } from "../gen/ClickHouseRequestIdentity";
-import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
-import { copyAndTell } from "../lib/clipboard";
-import { bytes, count, duration, when } from "../lib/format";
-import { t } from "../lib/i18n";
+import type { ClickHouseExecution } from "../../gen/ClickHouseExecution";
+import type { ClickHouseQueryResources } from "../../gen/ClickHouseQueryResources";
+import type { ClickHouseRequestIdentity } from "../../gen/ClickHouseRequestIdentity";
+import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
+import { copyAndTell } from "../../lib/clipboard";
+import { bytes, count, duration, when } from "../../lib/format";
+import { t } from "../../lib/i18n";
 
 export function CollectorSelection({
   request,

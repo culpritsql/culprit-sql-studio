@@ -2,6 +2,6 @@
 import type { SqliteFileHealth } from "./SqliteFileHealth";
 
 /**
- * SQLite records carried on [`crate::Snapshot::observations`].
+ * Closed catalog of SQLite facts.
  */
 export type SqliteFact = { "kind": "file-health", "data": SqliteFileHealth };

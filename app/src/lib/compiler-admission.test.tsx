@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CompilerAdmission } from "../components/CompilerAdmission";
+import { CompilerAdmission } from "../views/mssql/CompilerAdmission";
 import { HealthTab } from "../components/Health";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import { compilerAdmissionEvidence, compilerAdmissionReport, compilerGateway, compilerWaiter, COMPILER_ADMISSION_SOURCE } from "../test/compiler-admission";
@@ -25,8 +25,8 @@ test("compiler admission keeps separate affected requests and exact gateway valu
 test("same numeric actors with replaced generations, other sources and duplicate row keys cannot supply compiler context", () => {
   const original = compilerWaiter();
   const replaced = compilerWaiter();
-  if (replaced.fact.kind !== "compiler-waiter") throw new Error("waiter fixture");
-  replaced.fact.data.request.key.request!.generation = "replacement-request";
+  if (replaced.body.kind !== "engine" || replaced.body.data.engine !== "mssql" || replaced.body.data.fact.kind !== "compiler-waiter") throw new Error("waiter fixture");
+  replaced.body.data.fact.data.request.key.request!.generation = "replacement-request";
   const otherSource = compilerWaiter();
   otherSource.source = "other-native-source";
   for (const rows of [[replaced], [otherSource], [original, original]]) {
@@ -36,9 +36,9 @@ test("same numeric actors with replaced generations, other sources and duplicate
     expect(html).not.toContain("Original request is waiting to compile");
   }
   const gateway = compilerGateway();
-  if (gateway.fact.kind !== "counter-set") throw new Error("gateway fixture");
+  if (gateway.body.kind !== "counter-set") throw new Error("gateway fixture");
   const view = structuredClone(compilerAdmissionReport([gateway]));
-  gateway.fact.data.identity.qualifiers.resource_pool_id = "99";
+  gateway.body.data.identity.qualifiers.resource_pool_id = "99";
   const html = renderToStaticMarkup(<CompilerAdmission evidence={compilerAdmissionEvidence([gateway])} report={view} />);
   expect(html).toContain(t("ui.memory_failures.missing_row"));
   expect(html).not.toContain("9007199254740993");

@@ -28,10 +28,10 @@ test("a digest cannot borrow another schema, clock, reset, source or repeated ro
   const reset = statementPoint();
   const source = statementPoint();
   for (const row of [schema, clock, reset]) {
-    if (row.fact.kind !== "statement-counters") throw new Error("fixture");
-    if (row === schema) row.fact.data.identity.qualifiers.schema = "another-schema";
-    if (row === clock) row.fact.data.observed_at = "2020-01-01T12:00:00.999999Z";
-    if (row === reset) row.fact.data.reset = { kind: "generation", value: "another-epoch" };
+    if (row.body.kind !== "statement-counters") throw new Error("fixture");
+    if (row === schema) row.body.data.identity.qualifiers.schema = "another-schema";
+    if (row === clock) row.body.data.observed_at = "2020-01-01T12:00:00.999999Z";
+    if (row === reset) row.body.data.reset = { kind: "generation", value: "another-epoch" };
   }
   source.source = "another-native-source";
   for (const rows of [[schema], [clock], [reset], [source], [original, original]]) {
@@ -56,8 +56,8 @@ test("an unreported outcome remains unknown while a measured zero stays visible"
 
 test("native schema labels render as text without links or HTML", () => {
   const row = statementPoint();
-  if (row.fact.kind !== "statement-counters") throw new Error("fixture");
-  row.fact.data.identity.qualifiers.schema = '<script>alert("private")</script>https://fixture.invalid';
+  if (row.body.kind !== "statement-counters") throw new Error("fixture");
+  row.body.data.identity.qualifiers.schema = '<script>alert("private")</script>https://fixture.invalid';
   const html = renderToStaticMarkup(<StatementWork evidence={statementEvidence([row])} report={statementReport([row])} />);
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<script>");

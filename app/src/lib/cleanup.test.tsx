@@ -101,7 +101,7 @@ test("failed reads and raw evidence without an admitted explanation remain visib
     const report = healthReportFixture({ snapshot: {
       server: { engine: "mssql" },
       sources: [{ source: PVS_SOURCE, state: failed ? "unavailable" : "collected", reason: failed ? { text: "Native cleanup permission denied." } : null }],
-      observations: failed ? [] : [observationFixture({ kind: "cleanup", data: persistentVersionRead() }, PVS_SOURCE)],
+      observations: failed ? [] : [observationFixture({ kind: "engine", data: { engine: "mssql", fact: { kind: "cleanup", data: persistentVersionRead() } } }, PVS_SOURCE)],
     } });
     const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
     expect(html).toContain(english["view.cleanup.title"]);

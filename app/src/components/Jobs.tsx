@@ -1,28 +1,40 @@
+import type { EngineFact } from "../gen/EngineFact";
 import type { JobExecution } from "../gen/JobExecution";
 import type { JobsReport } from "../gen/JobsReport";
-import type { JobsSnapshot } from "../gen/JobsSnapshot";
 import { findingMetric } from "../lib/format";
 import { t } from "../lib/i18n";
 import { observationRowsBySource } from "../lib/observation-rows";
-import { ALL_JOB_SOURCES, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "../views/engine-registry";
+import {
+  ALL_JOB_SOURCES,
+  fromNativeJobsFact,
+  type JobsViewEvidence,
+  matchNativeJobEntry,
+  renderNativeJobExecutionTime,
+  resolveNativeJobsHeader,
+} from "../views/engine-registry";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
 export const JOBS_SOURCES = ALL_JOB_SOURCES;
 
+function normalizeJobsEvidence(evidence: JobsViewEvidence | EngineFact): JobsViewEvidence | null {
+  return "engine" in evidence ? fromNativeJobsFact(evidence) : evidence;
+}
+
 /** Rust words the native conditions; references locate only the exact original row, never a current worker. */
-export function Jobs({ evidence, report }: { evidence: JobsSnapshot; report: JobsReport }) {
-  const native = evidence.snapshot;
-  const sources = observationRowsBySource(native.observations, (row) => row.key);
+export function Jobs({ evidence: rawEvidence, report }: { evidence: JobsViewEvidence | EngineFact; report: JobsReport }) {
+  const evidence = normalizeJobsEvidence(rawEvidence);
+  if (!evidence) return null;
+  const sources = observationRowsBySource(evidence.observations, (row) => row.key ?? "");
   const sameRead = sameJobRead(evidence, report);
   const header = resolveNativeJobsHeader(evidence, report.sources);
   return <ObservationList collapseEntries source={header.source} report={report}
     scope={header.scope} entriesLabel={t("ui.jobs.inspect")}
-    time={<>{t("ui.memory_failures.read_between", { from: native.context.observed_from, until: native.context.observed_until })} {header.windowNote}</>}
+    time={<>{t("ui.memory_failures.read_between", { from: evidence.context.observed_from, until: evidence.context.observed_until })} {header.windowNote}</>}
     renderEntry={(entry) => {
       const row = sources.get(entry.source)?.get(entry.observation_key);
-      const matched = Boolean(sameRead && row && matchNativeJobEntry(entry, row.fact));
-      const execution = sameRead ? report.executions.entries.find((value) => value.reference.source === entry.source && value.reference.observation_key === entry.observation_key && value.reference.acquisition.observed_from === native.context.observed_from && value.reference.acquisition.observed_until === native.context.observed_until) : undefined;
+      const matched = Boolean(sameRead && row && matchNativeJobEntry(entry, row.body));
+      const execution = sameRead ? report.executions.entries.find((value) => value.reference.source === entry.source && value.reference.observation_key === entry.observation_key && value.reference.acquisition.observed_from === evidence.context.observed_from && value.reference.acquisition.observed_until === evidence.context.observed_until) : undefined;
       return matched ? <article className="operational-card" key={`${entry.source}:${entry.observation_key}`}>
         <h4>{entry.title}</h4><p>{entry.explanation}</p>
         {execution && <ExecutionFields entry={execution} />}
@@ -46,12 +58,13 @@ function ExecutionFields({ entry }: { entry: JobExecution }) {
 }
 
 /** Context retained beside a UTC comparison, without assigning native-local rows to either period. */
-export function JobComparisonContext({ evidence, report }: { evidence?: JobsSnapshot | null; report?: JobsReport | null }) {
+export function JobComparisonContext({ evidence: rawEvidence, report }: { evidence?: JobsViewEvidence | EngineFact | null; report?: JobsReport | null }) {
   if (!report) return null;
   const assessment = report.executions.assessment;
   const unplaced = assessment.unplaced_records > 0;
   const incomplete = !assessment.read_complete || assessment.omitted_entries > 0 || assessment.sources.some((source) => !source.complete_scope || (source.state !== "collected" && source.state !== "empty"));
   if (!unplaced && !incomplete) return null;
+  const evidence = rawEvidence ? normalizeJobsEvidence(rawEvidence) : null;
   const matched = evidence != null && sameJobRead(evidence, report);
   return <details className="wc-group" aria-label={t("ui.what_changed.jobs_context.title")}>
     <summary>{t("ui.what_changed.jobs_context.title")}</summary>
@@ -64,6 +77,6 @@ export function JobComparisonContext({ evidence, report }: { evidence?: JobsSnap
   </details>;
 }
 
-function sameJobRead(evidence: JobsSnapshot, report: JobsReport): boolean {
-  return JSON.stringify(evidence.snapshot.context) === JSON.stringify(report.context);
+function sameJobRead(evidence: JobsViewEvidence, report: JobsReport): boolean {
+  return JSON.stringify(evidence.context) === JSON.stringify(report.context);
 }

@@ -1,8 +1,8 @@
 import { ChevronRight, Database } from "lucide-react";
 import { useState } from "react";
-import { ClickHouseQueryWork, CollectorSelection, ExecutionDetails } from "../../components/ClickHouseExecutions";
-import { ClickHouseTimeline } from "../../components/ClickHouseTimeline";
-import "../../components/clickhouse-health.css";
+import { ClickHouseQueryWork, CollectorSelection, ExecutionDetails } from "./ClickHouseExecutions";
+import { ClickHouseTimeline } from "./ClickHouseTimeline";
+import "./clickhouse-health.css";
 import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
 import sourceNames from "../../gen/clickhouse-observation-sources.json" with { type: "json" };
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";

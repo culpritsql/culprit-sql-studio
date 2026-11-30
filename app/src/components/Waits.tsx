@@ -6,7 +6,7 @@ import { percent } from "../lib/format";
 import { foldActivity, foldWaits, signalValue, waitColor } from "../lib/waits";
 import { can, waitHistoryExplanation } from "../lib/engines";
 import { t, useLanguage } from "../lib/i18n";
-import { activityHistory, nodeResources } from "../lib/observations";
+import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "../views/engine-registry";
 
 /** Which part of the waits panel to open. */
 export type WaitsTab = "waits" | "now" | "health";
@@ -43,7 +43,7 @@ function activate(e: KeyboardEvent, run: () => void) {
  * place on every engine; when the scan recorded no waits it offers a live sample instead.
  */
 export function WaitsVital({ report, onOpen }: { report: Report; onOpen: OpenWaits }) {
-  const activity = activityHistory(report.snapshot);
+  const activity = extractNativeActivityHistory(report.snapshot);
   // Folding labels the activity in the app's language, so a new language folds it again.
   const language = useLanguage();
   const sampled = useMemo(() => {
@@ -121,9 +121,8 @@ const RANK: Record<Signal["status"], number> = { bad: 0, watch: 1, info: 2, good
 /** One calm line under the vitals: the signals that need a look, or a note that all is well. */
 export function HealthLine({ report, onOpen }: { report: Report; onOpen: OpenWaits }) {
   const signals = report.snapshot.pressure?.signals ?? [];
-  const resources = nodeResources(report.snapshot);
-  const resourceMissing = report.snapshot.sources?.some((s) => s.source === "docdb-node-resources" && s.state === "unavailable");
-  if (signals.length === 0 && !resources && !resourceMissing) return null;
+  const nodeSummary = resolveNativeNodeHealthSummary(report.snapshot);
+  if (signals.length === 0 && !nodeSummary) return null;
   const notable = signals.filter((s) => s.status === "bad" || s.status === "watch").sort((a, b) => RANK[a.status] - RANK[b.status]);
   const graded = signals.filter((s) => s.status !== "info").length;
   return (
@@ -131,7 +130,7 @@ export function HealthLine({ report, onOpen }: { report: Report; onOpen: OpenWai
       <span className="health-line-label">{t("ui.waits.health")}</span>
       {notable.length === 0 ? (
         <span className="health-pill">
-          <i className={`sig-dot ${graded > 0 ? "good" : "info"}`} /> {graded > 0 ? t("ui.waits.healthy_signals", { count: graded }) : signals.length === 0 ? resources?.nodes.some((n) => n.available) ? t("ui.waits.node_observations") : t("ui.waits.node_unavailable") : t("ui.waits.no_verdict")}
+          <i className={`sig-dot ${graded > 0 ? "good" : "info"}`} /> {graded > 0 ? t("ui.waits.healthy_signals", { count: graded }) : signals.length === 0 ? nodeSummary === "available" ? t("ui.waits.node_observations") : t("ui.waits.node_unavailable") : t("ui.waits.no_verdict")}
         </span>
       ) : (
         notable.slice(0, 1).map((s) => (

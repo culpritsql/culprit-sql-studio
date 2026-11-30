@@ -1,6 +1,6 @@
-import type { ClickHousePartRetention } from "../gen/ClickHousePartRetention";
-import { bytes, dateFormat } from "../lib/format";
-import { t } from "../lib/i18n";
+import type { ClickHousePartRetention } from "../../gen/ClickHousePartRetention";
+import { bytes, dateFormat } from "../../lib/format";
+import { t } from "../../lib/i18n";
 
 export function PartRetentionTable({ parts }: { parts: ClickHousePartRetention[] }) {
   const first = parts[0];

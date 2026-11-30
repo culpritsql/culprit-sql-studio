@@ -1,10 +1,18 @@
-import { ClickHouseArchiveEvidence } from "../../components/ClickHouseArchiveEvidence";
-import { ArchiveQueryWorkers } from "../archives/ArchiveQueryWorkers";
+import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
+import type { QueryStat } from "../../gen/QueryStat";
 import type { NativeEngineViews } from "../engine-registry";
+import { ArchiveQueryWorkers } from "./ArchiveQueryWorkers";
+import { ClickHouseArchiveEvidence } from "./ClickHouseArchiveEvidence";
+import { ClickHouseQueryWork } from "./ClickHouseExecutions";
 import { ClickHouseHealth } from "./ClickHouseHealth";
+
+function ClickHouseQueryWorkPanel({ query, target }: { query: QueryStat; target: DatabaseIdentity | null }) {
+  return query.costs?.clickhouse ? <ClickHouseQueryWork resources={query.costs.clickhouse} executions={query.executions} target={target} /> : null;
+}
 
 export const clickhouseViews: NativeEngineViews = {
   HealthLeadPanel: ClickHouseHealth,
   ArchivePanel: ClickHouseArchiveEvidence,
   ArchiveLookupPanel: ArchiveQueryWorkers,
+  QueryWork: ClickHouseQueryWorkPanel,
 };

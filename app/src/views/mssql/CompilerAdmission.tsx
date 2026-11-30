@@ -1,19 +1,19 @@
-import type { ActivityKey } from "../gen/ActivityKey";
-import type { CompilerAdmissionReport } from "../gen/CompilerAdmissionReport";
-import type { CompilerAdmissionSnapshot } from "../gen/CompilerAdmissionSnapshot";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { nativeIdentityKey } from "../lib/native-identity";
-import { observationRows } from "../lib/observation-rows";
-import { NativeReference, NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { ActivityKey } from "../../gen/ActivityKey";
+import type { CompilerAdmissionReport } from "../../gen/CompilerAdmissionReport";
+import type { CompilerAdmissionSnapshot } from "../../gen/CompilerAdmissionSnapshot";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { nativeIdentityKey } from "../../lib/native-identity";
+import { observationRows } from "../../lib/observation-rows";
+import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 type Entry = { kind: "waiter"; value: CompilerAdmissionReport["waiters"][number] }
   | { kind: "gateway"; value: CompilerAdmissionReport["gateways"][number] };
 
 /** Original raw observations own the native actor and counters. The view never links a request to a gateway. */
 export function CompilerAdmission({ evidence, report }: { evidence: CompilerAdmissionSnapshot; report: CompilerAdmissionReport }) {
-  const rows = observationRows(evidence.observations, evidence.source, (row) => row.key);
+  const rows = observationRows(evidence.observations, evidence.source, (row) => row.key ?? "");
   const entries: Entry[] = [
     ...report.waiters.map((value): Entry => ({ kind: "waiter", value })),
     ...report.gateways.map((value): Entry => ({ kind: "gateway", value })),
@@ -25,10 +25,10 @@ export function CompilerAdmission({ evidence, report }: { evidence: CompilerAdmi
     renderEntry={(entry) => {
       const value = entry.value;
       const row = rows.get(value.observation_key);
-      if (entry.kind === "waiter" && row?.fact.kind === "compiler-waiter"
-        && activityKey(entry.value.activity) === activityKey(row.fact.data.request.key)
-        && row.fact.data.request.scope === "request-database" && row.fact.data.request.wait?.class === "compilation-admission") {
-        const waiter = row.fact.data;
+      if (entry.kind === "waiter" && row?.body.kind === "engine" && row.body.data.engine === "mssql" && row.body.data.fact.kind === "compiler-waiter"
+        && activityKey(entry.value.activity) === activityKey(row.body.data.fact.data.request.key)
+        && row.body.data.fact.data.request.scope === "request-database" && row.body.data.fact.data.request.wait?.class === "compilation-admission") {
+        const waiter = row.body.data.fact.data;
         const request = waiter.request;
         return <article className="operational-card" key={value.observation_key}>
           <h4>{value.title}</h4><p>{value.explanation}</p>
@@ -46,9 +46,9 @@ export function CompilerAdmission({ evidence, report }: { evidence: CompilerAdmi
           </details>
         </article>;
       }
-      if (entry.kind === "gateway" && row?.fact.kind === "counter-set"
-        && nativeIdentityKey(entry.value.identity) === nativeIdentityKey(row.fact.data.identity)) {
-        const gateway = row.fact.data;
+      if (entry.kind === "gateway" && row?.body.kind === "counter-set"
+        && nativeIdentityKey(entry.value.identity) === nativeIdentityKey(row.body.data.identity)) {
+        const gateway = row.body.data;
         return <article className="operational-card" key={value.observation_key}>
           <h4>{value.title}</h4><p>{value.explanation}</p>
           <details><summary>{t("ui.memory_participants.native_properties")}</summary>

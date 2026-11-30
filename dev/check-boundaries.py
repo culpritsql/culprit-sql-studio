@@ -105,8 +105,9 @@ def default_rules():
         rules[package] = sibling_sources | extra_wire | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules.update({package: SOURCES | PGWIRE_SHARED | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis for package in STORES | RECOVERY})
     rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis for package in AUTHENTICATION})
-    rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
-                  for package in ["culprit-read", "culprit-core", "culprit-checks"]})
+    rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
+                  for package in ["culprit-read", "culprit-core"]})
+    rules["culprit-checks"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
     rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
@@ -341,6 +342,27 @@ FORBIDDEN_SOURCE_LITERALS = (
 ENGINE_DIRS = {"mssql", "postgres", "mysql", "yugabyte", "clickhouse", "sqlite"}
 FRONTEND_ENGINE_SWITCH_CEILINGS: dict[str, int] = {}
 CHECKS_VIEW_ENGINE_CEILINGS: dict[str, int] = {}
+RETIRED_MODEL_TYPES = (
+    "OperationalStats",
+    "OperationalFact",
+    "OperationalObservation",
+    "MssqlOperationalFact",
+    "PostgresOperationalFact",
+    "MysqlOperationalFact",
+    "YugabyteOperationalFact",
+    "ClickHouseOperationalFact",
+    "MssqlSourceObservation",
+    "PostgresSourceObservation",
+    "MysqlSourceObservation",
+    "ClickHouseSourceObservation",
+    "JobsSnapshot",
+    "NativeFailureRecord",
+    "NativeFailureSnapshot",
+    "MemoryFailureRecord",
+    "DatabasePropertiesProfile",
+    "MssqlCommitPipelineFact",
+)
+RETIRED_MODEL_RE = re.compile(r"\b(?:" + "|".join(RETIRED_MODEL_TYPES) + r")\b")
 
 
 def _strip_rust_test_tail(text: str) -> str:
@@ -419,6 +441,7 @@ def verify_semantic_boundaries(root=ROOT):
     checks_engine_re = re.compile(r"\bEngine::(?!ALL\b|engines_where\b)[A-Za-z0-9_]+")
     engine_fact_re = re.compile(
         r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)(?:Fact|OperationalFact|SourceObservation)\b"
+        r"|\bEngineFact::(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)\b"
         r"|\bfacts::(?:mssql|postgres|mysql|yugabyte|clickhouse|sqlite)\b"
     )
     checks_src = root / "crates/culprit-checks/src"
@@ -438,13 +461,44 @@ def verify_semantic_boundaries(root=ROOT):
         rel = path.relative_to(root).as_posix()
         if rel != "crates/culprit-pgwire/src/connect.rs" and "connect_unsettled_for_test" in body:
             raise RuntimeError(f"connect_unsettled_for_test forbidden in production code ({rel}); use connect_settled")
-        if "OperationalStats" in body:
-            raise RuntimeError(f"OperationalStats is retired ({rel}); use Snapshot::observations")
+        for lineno, line in enumerate(body.splitlines(), 1):
+            match = RETIRED_MODEL_RE.search(line.split("//")[0])
+            if match:
+                raise RuntimeError(f"{match.group(0)} is retired ({rel}:{lineno}); use Observation and <Engine>Fact")
+
+    facts_dir = root / "crates/culprit-core/src/facts"
+    if facts_dir.is_dir():
+        pub_enum_re = re.compile(r"^\s*pub\s+enum\s+([A-Za-z0-9_]+)", re.MULTILINE)
+        for engine in sorted(ENGINE_DIRS):
+            fact_file = facts_dir / f"{engine}.rs"
+            if fact_file.is_file():
+                enums = pub_enum_re.findall(_strip_rust_test_tail(fact_file.read_text()))
+                if len(enums) != 1:
+                    raise RuntimeError(
+                        f"crates/culprit-core/src/facts/{engine}.rs must define exactly one pub enum (<Engine>Fact), found: {enums}"
+                    )
+
+    for tagged_rel in (
+        "crates/culprit-core/src/observation.rs",
+        "crates/culprit-core/src/telemetry/observations.rs",
+        "crates/culprit-core/src/telemetry/record.rs",
+    ):
+        tagged_file = root / tagged_rel
+        if tagged_file.is_file() and "serde(untagged)" in _strip_rust_test_tail(tagged_file.read_text()):
+            raise RuntimeError(f"serde(untagged) forbidden in {tagged_rel}; keep observation/telemetry catalogs explicitly tagged")
+    if facts_dir.is_dir():
+        for path, body in _iter_non_test_rust(facts_dir):
+            if "serde(untagged)" in body:
+                rel = path.relative_to(root).as_posix()
+                raise RuntimeError(f"serde(untagged) forbidden in {rel}; keep EngineFact catalogs explicitly tagged")
 
     ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*['\"]")
     ui_engine_fact = re.compile(
         r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)(?:Fact|OperationalFact|SourceObservation)\b"
         r"|fact\??\.kind\s*(?:===|!==)\s*['\"](?:mssql-|postgres-|mysql-|timescale-|mariadb-|hyperscale-)"
+    )
+    app_shared_engine_type = re.compile(
+        r"\b(?:Mssql|Postgres|PostgreSql|Timescale|Mysql|Mariadb|Galera|Yugabyte|Ysql|Docdb|ClickHouse|Clickhouse|Sqlite)[A-Za-z0-9_]+\b"
     )
     for rel_dir in ("app/src", "packages/culprit-plan-viewer/src"):
         target = root / rel_dir
@@ -455,8 +509,12 @@ def verify_semantic_boundaries(root=ROOT):
                 continue
             rel = path.relative_to(root).as_posix()
             text = path.read_text()
-            if "snapshot.operations" in text or "OperationalStats" in text:
-                raise RuntimeError(f"{rel} references retired snapshot.operations/OperationalStats; use observations.ts")
+            if "snapshot.operations" in text:
+                raise RuntimeError(f"{rel} references retired snapshot.operations; use observations.ts")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                retired_match = RETIRED_MODEL_RE.search(line.split("//")[0])
+                if retired_match:
+                    raise RuntimeError(f"{rel}:{lineno} references retired {retired_match.group(0)}; use Observation and EngineFact")
             in_engine_view = (
                 rel_dir == "app/src"
                 and len(path.relative_to(target).parts) >= 2
@@ -471,6 +529,8 @@ def verify_semantic_boundaries(root=ROOT):
                     raise RuntimeError(f"{rel}:{lineno} has engine === switch outside views/<engine>/; use can()/EngineFacts")
                 if ui_engine_fact.search(code):
                     raise RuntimeError(f"{rel}:{lineno} matches engine-specific facts outside views/<engine>/; use engine-registry")
+                if rel_dir == "app/src" and app_shared_engine_type.search(code):
+                    raise RuntimeError(f"{rel}:{lineno} references engine-prefixed type outside views/<engine>/; move to views/<engine>/")
     # 5. Cargo < 1.86 compatibility (used by cargo-deny-action): member manifests cannot set
     # `workspace = true, default-features = false` unless `[workspace.dependencies]` also sets `default-features = false`.
     root_toml = root / "Cargo.toml"
@@ -515,6 +575,7 @@ def main():
     verify_read_features("culprit-archive-web", "")
     verify_no_telemetry_feature("culprit-read", "")
     verify("culprit-read", "", {"roxmltree"})
+    verify("culprit-core", "", {"roxmltree"})
     for package in sorted({"culprit-auth"} | AUTHENTICATION | NOTIFICATIONS):
         verify_no_telemetry_feature(package)
     verify_portable_graphs()

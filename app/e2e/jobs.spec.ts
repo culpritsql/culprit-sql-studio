@@ -16,7 +16,10 @@ test("recorded native jobs disclose bounded exact points and limits without work
     const state = getState();
     if (state.report.status !== "ready") throw new Error("Ready fixture report required");
     const next = structuredClone(state.report.report);
-    next.snapshot.observations = [...(next.snapshot.observations ?? []).filter((o) => o.body.kind !== "jobs"), { source, scope: "database", body: { kind: "jobs", data: evidence } }];
+    next.snapshot.observations = [
+      ...(next.snapshot.observations ?? []).filter((o) => !(o.body.kind === "engine" && o.body.data.engine === "postgres" && o.body.data.fact.kind === "timescale-jobs")),
+      { source, scope: "database", body: { kind: "engine", data: evidence.fact } },
+    ];
     next.snapshot.sources = [{ source, state: "partial", reason: { text: "Native job visibility is partial." } }];
     next.jobs = report;
     setState({ report: { ...state.report, report: next } });
@@ -53,7 +56,7 @@ test("Agent retained history opens as exact native text with independent local-t
   await page.evaluate(async ({evidence,report,path}) => {
     const {getState,setState}=await import(path) as {getState:()=>State;setState:(patch:Partial<State>)=>void};
     const state=getState();if (state.report.status!=="ready") throw new Error("Ready fixture report required");
-    const next=structuredClone(state.report.report);next.snapshot.observations=[...(next.snapshot.observations ?? []).filter((o) => o.body.kind !== "jobs"), {source:"mssql-agent-job-history",scope:"server",body:{kind:"jobs",data:evidence}}];next.snapshot.sources=[{source:"mssql-agent-job-history",state:"partial",reason:{ text: "Retained history is partial." }}];next.jobs=report;
+    const next=structuredClone(state.report.report);next.snapshot.observations=[...(next.snapshot.observations ?? []).filter((o) => !(o.body.kind === "engine" && o.body.data.engine === "mssql" && o.body.data.fact.kind === "agent-jobs")), {source:"mssql-agent-job-history",scope:"server",body:{kind:"engine",data:evidence.fact}}];next.snapshot.sources=[{source:"mssql-agent-job-history",state:"partial",reason:{ text: "Retained history is partial." }}];next.jobs=report;
     setState({report:{...state.report,report:next}});
   }, {evidence,report,path:"/src/lib/store.ts"});
   await page.locator('[data-tile="health"]').click();const region=page.getByRole("region",{name:report.title,exact:true});await expect(region).toBeVisible();await expect(region.locator("details[open]")).toHaveCount(0);
@@ -84,7 +87,10 @@ test("What Changed keeps unplaced job context folded and opens the original hist
     const state = store.getState();
     if (state.report.status !== "ready") throw new Error("Ready fixture report required");
     const next = structuredClone(state.report.report);
-    next.snapshot.observations = [...(next.snapshot.observations ?? []).filter((o) => o.body.kind !== "jobs"), { source: "jobs", scope: "database", body: { kind: "jobs", data: evidence } }];
+    next.snapshot.observations = [
+      ...(next.snapshot.observations ?? []).filter((o) => !(o.body.kind === "engine" && o.body.data.engine === "mssql" && o.body.data.fact.kind === "agent-jobs")),
+      { source: "jobs", scope: "database", body: { kind: "engine", data: evidence.fact } },
+    ];
     next.jobs = report;
     store.setState({ view: "overview", report: { ...state.report, report: next }, changes: store.changeRequest() });
   }, { evidence, report, path: "/src/lib/store.ts" });

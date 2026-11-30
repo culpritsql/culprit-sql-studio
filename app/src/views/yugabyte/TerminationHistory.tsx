@@ -1,10 +1,10 @@
 import { useState } from "react";
-import type { TerminationHistory } from "../gen/TerminationHistory";
-import type { TerminationReason } from "../gen/TerminationReason";
-import type { Report } from "../gen/Report";
-import { when } from "../lib/format";
-import { t } from "../lib/i18n";
-import { setState } from "../lib/store";
+import type { TerminationHistory } from "../../gen/TerminationHistory";
+import type { TerminationReason } from "../../gen/TerminationReason";
+import type { Report } from "../../gen/Report";
+import { when } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { setState } from "../../lib/store";
 
 const REASONS: Record<TerminationReason, () => string> = {
   "temp-file-limit": () => t("ui.termination_history.reason.temp_file_limit"),

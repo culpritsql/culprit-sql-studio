@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Galera } from "../components/Galera";
+import { Galera } from "../views/mysql/Galera";
 import { HealthTab } from "../components/Health";
 import { ReplicationFields } from "../components/ReplicationEvidence";
 import { galeraHealthReport, galeraReport } from "../test/galera";

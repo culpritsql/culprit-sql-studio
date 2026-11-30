@@ -14,13 +14,13 @@ const STANDARD_OUTCOMES: readonly string[] = [key("view.statement_work.outcome.e
 
 /** Counts and explanations come from Rust. Only the exact native point can supply its displayed context. */
 export function StatementWork({ evidence, report }: { evidence: StatementCounterSnapshot; report: StatementWorkReport }) {
-  const rows = observationRows(evidence.observations, evidence.source, (row) => row.key);
+  const rows = observationRows(evidence.observations, evidence.source, (row) => row.key ?? "");
   return <ObservationList collapseEntries source={evidence.source} report={report} scope={t("ui.statement_work.scope")}
     entriesLabel={t("ui.statement_work.inspect")}
     time={evidence.context && t("ui.memory_failures.read_between", { from: evidence.context.observed_from, until: evidence.context.observed_until })}
     renderEntry={(entry) => {
       const row = rows.get(entry.observation_key);
-      const native = row?.fact.kind === "statement-counters" ? row.fact.data : null;
+      const native = row?.body.kind === "statement-counters" ? row.body.data : null;
       const matches = evidence.source === report.source && entry.source === evidence.source && native
         && queryKey(native.identity) === queryKey(entry.identity)
         && native.scope === entry.scope && native.observed_at === entry.observed_at && sameReset(native.reset, entry.reset);

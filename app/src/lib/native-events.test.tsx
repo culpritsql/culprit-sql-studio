@@ -36,9 +36,9 @@ test("partial malformed and unplaced artifacts keep the existing limitation and 
   analysis.stopped = { kind: "input-limit" };
   analysis.source.state = "partial";
   analysis.report.source_state = "partial";
-  const original = analysis.evidence.observations[0]!;
-  if (original.native !== "mssql-extended-event") throw new Error("Expected presentation event");
-  analysis.evidence.observations = Array.from({ length: 11 }, (_, position) => ({ ...original, observation: { ...original.observation, position } }));
+  if (analysis.evidence.engine !== "mssql" || analysis.evidence.fact.kind !== "extended-events") throw new Error("Expected presentation event");
+  const original = analysis.evidence.fact.data.observations[0]!;
+  analysis.evidence.fact.data.observations = Array.from({ length: 11 }, (_, position) => ({ ...original, position }));
   const explanation = analysis.report.entries[0]!;
   analysis.report.entries = Array.from({ length: 11 }, (_, position) => ({ ...explanation, position }));
   const html = renderToStaticMarkup(<NativeEventsRead analysis={analysis} />);

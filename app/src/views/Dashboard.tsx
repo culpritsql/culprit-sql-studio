@@ -19,10 +19,10 @@ import { isActionable } from "../lib/findings";
 import { ago, duration } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
-import { terminationHistory } from "../lib/observations";
 import { figures } from "../lib/rates";
 import { changeRequest, setState, useStore } from "../lib/store";
 import { waitColor } from "../lib/waits";
+import { hasNativeTerminationHistory } from "./engine-registry";
 import { NowTile, useLiveNow } from "./dashboard/NowTile";
 import {
   DeadlocksTile,
@@ -160,9 +160,9 @@ export default function Dashboard({ report, connection }: { report: Report; conn
         <SignalsTile
           tile={tile("failures")}
           report={report}
-          action={terminationHistory(report.snapshot) ? t("ui.dashboard.action.terminations") : t("ui.common.view.findings")}
-          onOpen={() => terminationHistory(report.snapshot) ? openWaits("health") : setState({ view: "overview" })}
-          onRow={(item) => terminationHistory(report.snapshot) ? openWaits("health") : item.query_id ? openQuery(item.query_id) : setState({ view: "overview" })}
+          action={hasNativeTerminationHistory(report.snapshot) ? t("ui.dashboard.action.terminations") : t("ui.common.view.findings")}
+          onOpen={() => hasNativeTerminationHistory(report.snapshot) ? openWaits("health") : setState({ view: "overview" })}
+          onRow={(item) => hasNativeTerminationHistory(report.snapshot) ? openWaits("health") : item.query_id ? openQuery(item.query_id) : setState({ view: "overview" })}
         />
         <StatisticsTile tile={tile("statistics")} report={report} />
       </div>

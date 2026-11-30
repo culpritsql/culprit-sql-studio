@@ -27,9 +27,9 @@ test("statement outcomes stay folded and paged while preserving exact errors, me
   await openConnection(page, "mysql-demo");
   const rows = Array.from({ length: 12 }, (_, index) => statementPoint(index));
   const hostile = rows[0]!;
-  if (hostile.fact.kind !== "statement-counters") throw new Error("Statement fixture required");
+  if (hostile.body.kind !== "statement-counters") throw new Error("Statement fixture required");
   const label = "<script>statement_context()</script>https://fixture.invalid";
-  hostile.fact.data.identity.qualifiers.schema = label;
+  hostile.body.data.identity.qualifiers.schema = label;
   const view = statementReport(rows);
   await inject(page, statementEvidence([...rows].reverse()), view);
   await page.locator('[data-tile="health"]').click();
@@ -65,8 +65,8 @@ test("statement source failures and a changed native schema cannot turn into bor
   await openConnection(page, "mysql-demo");
   const view = statementReport();
   const changed = statementPoint();
-  if (changed.fact.kind !== "statement-counters") throw new Error("Statement fixture required");
-  changed.fact.data.identity.qualifiers.schema = "unrelated-schema";
+  if (changed.body.kind !== "statement-counters") throw new Error("Statement fixture required");
+  changed.body.data.identity.qualifiers.schema = "unrelated-schema";
   await inject(page, statementEvidence([changed]), view);
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: view.title, exact: true });
@@ -96,11 +96,11 @@ test("statement source failures and a changed native schema cannot turn into bor
 test("a node statement displays the retry reasons supplied by its offline report", async ({ page }) => {
   await openConnection(page, "yugabyte-demo");
   const row = statementPoint();
-  if (row.fact.kind !== "statement-counters") throw new Error("Statement fixture required");
+  if (row.body.kind !== "statement-counters") throw new Error("Statement fixture required");
   row.source = "ysql-node-pg-stat-statements";
-  row.fact.data.scope = "node";
-  row.fact.data.identity = { query_id: "-42", qualifiers: { node: "0123456789abcdef0123456789abcdef", userid: "10", database_oid: "16384" } };
-  row.fact.data.totals = [{ key: { kind: "native", name: "ysql.conflict_retries" }, unit: { kind: "count" }, total: { kind: "integer", value: "1220" } }];
+  row.body.data.scope = "node";
+  row.body.data.identity = { query_id: "-42", qualifiers: { node: "0123456789abcdef0123456789abcdef", userid: "10", database_oid: "16384" } };
+  row.body.data.totals = [{ key: { kind: "native", name: "ysql.conflict_retries" }, unit: { kind: "count" }, total: { kind: "integer", value: "1220" } }];
   const evidence = statementEvidence([row]);
   evidence.source = row.source;
   evidence.coverage.source = row.source;

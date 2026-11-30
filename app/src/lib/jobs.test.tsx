@@ -3,22 +3,22 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { JobComparisonContext, Jobs } from "../components/Jobs";
 import { chartEvents } from "../components/ChangeTimeline";
 import { HealthTab } from "../components/Health";
-import type { OperationalObservation } from "../gen/OperationalObservation";
+import type { Observation } from "../gen/Observation";
 import { partial } from "../test/fixtures";
 import { JOBS_SOURCE, jobPoint, jobsEvidence, jobsReport, agentJobEvidence, agentJobsReport, mysqlEventEvidence, mysqlEventsReport } from "../test/jobs";
 import { t } from "./i18n";
 import { healthReportFixture } from "../test/health-report";
 
 test("continuous-aggregate settings render as exact folded text without becoming a job or refresh verdict", () => {
-  const row = partial<OperationalObservation>({ source: "timescale-continuous-aggregates", key: "original-catalog-point", fact: { kind: "timescale-continuous-aggregate", data: {
+  const row = partial<Observation>({ source: "timescale-continuous-aggregates", key: "original-catalog-point", scope: "database", body: { kind: "engine", data: { engine: "postgres", fact: { kind: "timescale-continuous-aggregate", data: {
     position: 1, observed_at: "2026-11-15T12:00:00.123456Z", view: { schema: "public", name: "hourly <script>aggregate-canary</script>" },
     source_hypertable: { schema: "public", name: "readings" }, materialization_hypertable: { schema: "_timescaledb_internal", name: "_materialized_hypertable_2" },
     owner: "native_catalog_owner", materialized_only: false, compression_enabled: true, granular_refresh_enabled: null,
-  } } });
+  } } } } });
   const evidence = jobsEvidence([row]);
   const report = jobsReport([]);
   report.native_rows = 1; report.observed_rows = 1;
-  report.entries = [{ source: row.source, observation_key: row.key, job_id: null, kind: "continuous-aggregate", title: "hourly <script>aggregate-canary</script>",
+  report.entries = [{ source: row.source, observation_key: row.key ?? "", job_id: null, kind: "continuous-aggregate", title: "hourly <script>aggregate-canary</script>",
     explanation: t("view.jobs.continuous_aggregates.explanation"), metrics: [], investigation: t("view.jobs.continuous_aggregates.investigate"), verify: t("view.jobs.continuous_aggregates.verify") }];
   const html = renderToStaticMarkup(<Jobs evidence={evidence} report={report} />);
   expect(html).toContain("hourly &lt;script&gt;aggregate-canary&lt;/script&gt;");
@@ -54,8 +54,8 @@ test("a missing, duplicate, foreign-source or different-job row cannot supply di
   const original = jobPoint();
   const otherSource = structuredClone(original); otherSource.source = "another-native-source";
   const otherJob = structuredClone(original);
-  if (otherJob.fact.kind !== "timescale-job-state") throw new Error("Job state fixture required");
-  otherJob.fact.data.job_id = "2000";
+  if (otherJob.body.kind !== "engine" || otherJob.body.data.engine !== "postgres" || otherJob.body.data.fact.kind !== "timescale-job-state") throw new Error("Job state fixture required");
+  otherJob.body.data.fact.data.job_id = "2000";
   for (const rows of [[], [original, original], [otherSource], [otherJob]]) {
     const html = renderToStaticMarkup(<Jobs evidence={jobsEvidence(rows)} report={jobsReport([original])} />);
     expect(html).toContain(t("ui.memory_failures.missing_row"));
@@ -125,7 +125,7 @@ test("scheduled-event context stays folded plain text and requires its original 
   expect(html).toContain("nightly &lt;script&gt;event-canary&lt;/script&gt;"); expect(html).not.toContain("<script>");
   expect(html).toContain(report.limitations[0]!); expect(html).not.toContain("private-native-event-host");
   expect(html).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
-  evidence.snapshot.context = structuredClone(evidence.snapshot.context); evidence.snapshot.context.observed_until = "2026-11-15T12:00:02.123456Z";
+  evidence.context = structuredClone(evidence.context); evidence.context.observed_until = "2026-11-15T12:00:02.123456Z";
   const changed = renderToStaticMarkup(<Jobs evidence={evidence} report={report} />);
   expect(changed).toContain(t("ui.memory_failures.missing_row")); expect(changed).not.toContain("event-canary");
 });
@@ -174,8 +174,8 @@ test("What Changed keeps unplaced Agent evidence folded with original scope/acqu
   const html = renderToStaticMarkup(<JobComparisonContext evidence={evidence} report={report} />);
   expect(html).toContain(t("ui.what_changed.jobs_context.clock"));
   expect(html).toContain(t("ui.what_changed.jobs_context.scope", { scope: "shared" }));
-  expect(html).toContain(evidence.snapshot.context.observed_from);
-  expect(html).toContain(evidence.snapshot.context.observed_until);
+  expect(html).toContain(evidence.context.observed_from);
+  expect(html).toContain(evidence.context.observed_until);
   expect(html).toContain(t("ui.jobs.execution.status", { status: "failed" }));
   expect(html).toContain("20261115"); expect(html).toContain("250101");
   expect(html).toContain("stored &lt;script&gt;agent-canary&lt;/script&gt;"); expect(html).not.toContain("<script>");
@@ -187,14 +187,14 @@ test("What Changed keeps unplaced Agent evidence folded with original scope/acqu
 
 test("unplaced in-progress history retains the write-clock role without turning a DST local time into a start or UTC end", () => {
   const evidence = agentJobEvidence(); const report = agentJobsReport(evidence);
-  const raw = evidence.snapshot.observations[0]!;
-  if (raw.fact.kind !== "mssql-agent-history") throw new Error("Agent history fixture");
-  raw.fact.data.run_status = 4; raw.fact.data.run_date = "20261025"; raw.fact.data.run_time = "33000";
+  const raw = evidence.observations[0]!;
+  if (raw.body.kind !== "engine" || raw.body.data.engine !== "mssql" || raw.body.data.fact.kind !== "mssql-agent-history") throw new Error("Agent history fixture");
+  raw.body.data.fact.data.run_status = 4; raw.body.data.fact.data.run_date = "20261025"; raw.body.data.fact.data.run_time = "33000";
   const entry = report.executions.entries[0]!;
   if (entry.time.kind !== "mssql-local" || entry.reference.native.kind !== "mssql-agent-history" || entry.diagnostics.kind !== "mssql") throw new Error("Agent execution fixture");
   entry.status = "in-progress"; entry.diagnostics.native_status = 4;
-  entry.time.run_date = raw.fact.data.run_date; entry.reference.native.run_date = raw.fact.data.run_date;
-  entry.time.run_time = raw.fact.data.run_time; entry.reference.native.run_time = raw.fact.data.run_time;
+  entry.time.run_date = raw.body.data.fact.data.run_date; entry.reference.native.run_date = raw.body.data.fact.data.run_date;
+  entry.time.run_time = raw.body.data.fact.data.run_time; entry.reference.native.run_time = raw.body.data.fact.data.run_time;
   entry.time.started_without_offset = "2026-10-25T03:30:00"; entry.time.history_written_time = true;
   report.entries[0]!.explanation = "This retained history write reports work in progress.";
   const html = renderToStaticMarkup(<JobComparisonContext evidence={evidence} report={report} />);
@@ -217,8 +217,8 @@ test("a missing or different original read cannot supply native details beside a
 });
 
 test("denied or partial retained coverage stays explicit without claiming that no job ran", () => {
-  const evidence = agentJobEvidence(); evidence.snapshot.observations = [];
-  evidence.read_complete = false; evidence.snapshot.sources[0]!.records = 0; evidence.snapshot.sources[0]!.state = "unavailable";
+  const evidence = agentJobEvidence(); evidence.observations = [];
+  evidence.read_complete = false; evidence.sources[0]!.records = 0; evidence.sources[0]!.state = "unavailable";
   const report = agentJobsReport(); report.entries = []; report.executions.entries = [];
   report.native_rows = 0; report.observed_rows = 0; report.summary = "Native history is unavailable.";
   report.executions.assessment.sources[0]!.native_rows = 0; report.executions.assessment.sources[0]!.observed_rows = 0;
@@ -233,7 +233,7 @@ test("denied or partial retained coverage stays explicit without claiming that n
 
 test("complete zero-unplaced records do not duplicate UTC job markers or create an unplaced section", () => {
   const evidence = jobsEvidence([]); const report = jobsReport([]);
-  evidence.snapshot.sources.forEach((source) => { source.complete_scope = true; source.state = "empty"; });
+  evidence.sources.forEach((source) => { source.complete_scope = true; source.state = "empty"; });
   report.sources.forEach((source) => { source.state = "empty"; source.reason = null; });
   report.executions.assessment.sources.forEach((source) => { source.complete_scope = true; source.state = "empty"; });
   expect(renderToStaticMarkup(<JobComparisonContext evidence={evidence} report={report} />)).toBe("");
@@ -242,36 +242,43 @@ test("complete zero-unplaced records do not duplicate UTC job markers or create 
 
 test("source-qualified active Agent job renders bounded UTC window without adding a fake offset to local start", () => {
   const evidence = agentJobEvidence();
-  evidence.snapshot.observations = [{
+  evidence.observations = [{
     source: "mssql-agent-jobs",
     key: "original-agent-job",
-    fact: {
-      kind: "mssql-agent-job",
+    scope: "server",
+    body: {
+      kind: "engine",
       data: {
-        observed_at: "2026-11-15T12:00:00.500000Z",
-        job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
-        name: "Nightly <script>active-canary</script>",
-        enabled: true,
-        start_step_id: "1",
-        version_number: "77",
-        created_without_offset: "2026-10-15T12:00:00.000",
-        modified_without_offset: "2026-11-15T12:00:00.000",
-        activity: {
-          agent_session_id: "2147483647",
-          requested_without_offset: null,
-          request_source: "4",
-          queued_without_offset: null,
-          started_without_offset: "2026-11-15T13:59:00.000",
-          stopped_without_offset: null,
-          last_executed_step_id: "2",
-          last_executed_step_without_offset: "2026-11-15T13:59:30.000",
-          next_scheduled_without_offset: null,
+        engine: "mssql",
+        fact: {
+          kind: "mssql-agent-job",
+          data: {
+            observed_at: "2026-11-15T12:00:00.500000Z",
+            job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
+            name: "Nightly <script>active-canary</script>",
+            enabled: true,
+            start_step_id: "1",
+            version_number: "77",
+            created_without_offset: "2026-10-15T12:00:00.000",
+            modified_without_offset: "2026-11-15T12:00:00.000",
+            activity: {
+              agent_session_id: "2147483647",
+              requested_without_offset: null,
+              request_source: "4",
+              queued_without_offset: null,
+              started_without_offset: "2026-11-15T13:59:00.000",
+              stopped_without_offset: null,
+              last_executed_step_id: "2",
+              last_executed_step_without_offset: "2026-11-15T13:59:30.000",
+              next_scheduled_without_offset: null,
+            },
+          },
         },
       },
     },
   }];
   const report = agentJobsReport(agentJobEvidence());
-  report.context = evidence.snapshot.context;
+  report.context = evidence.context;
   report.entries = [{
     source: "mssql-agent-jobs",
     observation_key: "original-agent-job",
@@ -296,8 +303,8 @@ test("source-qualified active Agent job renders bounded UTC window without addin
         member_id: "b".repeat(64),
         process_generation: "c".repeat(64),
         namespace: "d".repeat(64),
-        observed_from: evidence.snapshot.context.observed_from,
-        observed_until: evidence.snapshot.context.observed_until,
+        observed_from: evidence.context.observed_from,
+        observed_until: evidence.context.observed_until,
       },
       native: {
         kind: "mssql-agent-active",
@@ -310,9 +317,9 @@ test("source-qualified active Agent job renders bounded UTC window without addin
     label: { text: "Nightly <script>active-canary</script>", origin: "current-definition" },
     time: {
       kind: "mssql-agent-active",
-      observed_from: evidence.snapshot.context.observed_from,
+      observed_from: evidence.context.observed_from,
       observed_at: "2026-11-15T12:00:00.500000Z",
-      observed_until: evidence.snapshot.context.observed_until,
+      observed_until: evidence.context.observed_until,
       started_without_offset: "2026-11-15T13:59:00.000",
       last_executed_step_id: "2",
       last_executed_step_without_offset: "2026-11-15T13:59:30.000",

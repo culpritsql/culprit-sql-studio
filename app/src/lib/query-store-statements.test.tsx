@@ -62,8 +62,8 @@ test("compilation reuses the same disclosure only beside the exact native observ
   expect(html).toContain(report.entries[0]!.statement!.preview!);
   expect(html).toContain("9007199254740993");
   const changed = compilationObservation();
-  if (changed.fact.kind !== "mssql-query-compilation") throw new Error("Compilation fixture required");
-  changed.fact.data.identity.qualifiers.context_settings_id = "different-original-context";
+  if (changed.body.kind !== "engine" || changed.body.data.engine !== "mssql" || changed.body.data.fact.kind !== "mssql-query-compilation") throw new Error("Compilation fixture required");
+  changed.body.data.fact.data.identity.qualifiers.context_settings_id = "different-original-context";
   const mismatch = renderToStaticMarkup(<QueryCompilation evidence={compilationEvidence([changed])} report={report} />);
   expect(mismatch).toContain(t("ui.memory_failures.missing_row"));
   expect(mismatch).not.toContain(report.entries[0]!.statement!.preview!);

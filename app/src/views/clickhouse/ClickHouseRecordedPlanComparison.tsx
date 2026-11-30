@@ -1,6 +1,6 @@
-import type { ClickHousePlanComparison } from "../gen/ClickHousePlanComparison";
-import { count, dateFormat } from "../lib/format";
-import { t } from "../lib/i18n";
+import type { ClickHousePlanComparison } from "../../gen/ClickHousePlanComparison";
+import { count, dateFormat } from "../../lib/format";
+import { t } from "../../lib/i18n";
 
 export function RecordedPlanComparison({ comparison }: { comparison: ClickHousePlanComparison }) {
   const { earlier, recent, earlier_shape, recent_shape } = comparison;

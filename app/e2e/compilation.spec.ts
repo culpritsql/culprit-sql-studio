@@ -39,16 +39,16 @@ test("compilation history keeps exact native identities in collapsed paged recor
   await openConnection(page, "mssql-demo");
   const rows = Array.from({ length: 12 }, (_, index) => compilationObservation(index));
   const firstNative = rows[0]!;
-  if (firstNative.fact.kind !== "mssql-query-compilation") throw new Error("Compilation fixture required");
-  firstNative.fact.data.identity.qualifiers["native-context"] = NATIVE_CONTEXT;
+  if (firstNative.body.kind !== "engine" || firstNative.body.data.engine !== "mssql" || firstNative.body.data.fact.kind !== "mssql-query-compilation") throw new Error("Compilation fixture required");
+  firstNative.body.data.fact.data.identity.qualifiers["native-context"] = NATIVE_CONTEXT;
   // Freeze explanation references before changing the supplied native rows. Reusing a numeric query ID or key
   // must not mutate the explanation into agreement with unrelated evidence.
   const view = structuredClone(compilationReport(rows));
   view.title = TITLE;
   rows[1]!.source = "unrelated native source";
   const changed = rows[2]!;
-  if (changed.fact.kind !== "mssql-query-compilation") throw new Error("Compilation fixture required");
-  changed.fact.data.identity.qualifiers.context_settings_id = "6";
+  if (changed.body.kind !== "engine" || changed.body.data.engine !== "mssql" || changed.body.data.fact.kind !== "mssql-query-compilation") throw new Error("Compilation fixture required");
+  changed.body.data.fact.data.identity.qualifiers.context_settings_id = "6";
   await inject(page, compilationEvidence([...rows].reverse()), view, {
     source: COMPILATION_SOURCE, state: "partial", reason: { text: "Some retained entries were not visible." },
   });

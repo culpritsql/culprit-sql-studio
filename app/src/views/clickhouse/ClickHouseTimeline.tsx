@@ -1,12 +1,12 @@
 import { Activity, Cpu, HardDrive, Layers, MemoryStick, Server } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { ClickHouseObservation } from "../gen/ClickHouseObservation";
-import type { ClickHouseNodeMinute } from "../gen/ClickHouseNodeMinute";
-import type { ClickHouseActivityMinute } from "../gen/ClickHouseActivityMinute";
-import type { ClickHouseDiskSpace } from "../gen/ClickHouseDiskSpace";
-import { bytes, count, duration, percent, when } from "../lib/format";
-import { key, t } from "../lib/i18n";
-import { type Bucket, TimeChart, VH, rangeLabel } from "./TimeChart";
+import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
+import type { ClickHouseNodeMinute } from "../../gen/ClickHouseNodeMinute";
+import type { ClickHouseActivityMinute } from "../../gen/ClickHouseActivityMinute";
+import type { ClickHouseDiskSpace } from "../../gen/ClickHouseDiskSpace";
+import { bytes, count, duration, percent, when } from "../../lib/format";
+import { key, t } from "../../lib/i18n";
+import { type Bucket, TimeChart, VH, rangeLabel } from "../../components/TimeChart";
 
 function pressureSummary(point: Extract<ClickHouseObservation, { kind: "node-pressure" }>["observation"]) {
   const { node, metric, values } = point;

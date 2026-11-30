@@ -7,6 +7,7 @@ import type { SourceId } from "./SourceId";
 import type { SourceOutcome } from "./SourceOutcome";
 
 /**
- * One source-qualified observation recorded in [`crate::Snapshot::observations`].
+ * One source-qualified observation recorded in [`crate::Snapshot::observations`],
+ * [`crate::telemetry::TelemetryRecord::Operational`], and [`crate::telemetry::CapturedOperationalRead`].
  */
-export type Observation = { source: SourceId, scope: MeasurementScope, identity?: NativeIdentity, window?: ObservationWindow, coverage?: SourceOutcome, body: ObservationBody, };
+export type Observation = { source: SourceId, key?: string, scope: MeasurementScope, identity?: NativeIdentity, window?: ObservationWindow, coverage?: SourceOutcome, body: ObservationBody, };

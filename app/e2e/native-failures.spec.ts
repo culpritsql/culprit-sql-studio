@@ -1,43 +1,40 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { NativeFailureSnapshot } from "../src/gen/NativeFailureSnapshot";
+import type { MysqlErrorLogSnapshot } from "../src/gen/MysqlErrorLogSnapshot";
 import type { RetainedFailureReport } from "../src/gen/RetainedFailureReport";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { openConnection } from "./demo";
 
-function evidence(): NativeFailureSnapshot {
+function evidence(): MysqlErrorLogSnapshot {
   return {
     source: "native failures",
     observed_from: "2026-11-13T10:00:00Z",
     observed_until: "2026-11-13T10:00:01Z",
     resource: null,
     observations: Array.from({ length: 12 }, (_, position) => ({
-      native: "mysql-error-log",
-      observation: {
-        position, logged_at: "2020-01-01T01:02:03.000001Z", thread_id: "18446744073709551615",
-        priority: "Warning", error_code: "MY-999999", subsystem: "Server", message: "PRIVATE_LOG_MESSAGE",
-      },
+      position, logged_at: "2020-01-01T01:02:03.000001Z", thread_id: "18446744073709551615",
+      priority: "Warning", error_code: "MY-999999", subsystem: "Server", message: "PRIVATE_LOG_MESSAGE",
     })),
   };
 }
 
-function explanations(evidence: NativeFailureSnapshot): RetainedFailureReport {
+function explanations(evidence: MysqlErrorLogSnapshot): RetainedFailureReport {
   return {
     title: "Retained native diagnostics", summary: "12 retained diagnostic records; no incident count established.",
     incident_input: { kind: "ineligible", reason: "original-source-unavailable" },
     incident_input_explanation: english["view.incident_input.original_unavailable"],
     source_state: "partial", source_reason: "The bounded native read retained only a subset.",
     limitations: ["No historical query owner is established."],
-    entries: evidence.observations.map(({ observation }) => ({
-      position: observation.position, title: `Native diagnostic ${observation.position}`,
+    entries: evidence.observations.map(({ position }) => ({
+      position, title: `Native diagnostic ${position}`,
       explanation: "The backend has not classified this native code.",
       investigation: "Use the same instance and period.", verify: "Measure the effect of a tested change.",
     })),
   };
 }
 
-async function inject(page: Page, evidence: NativeFailureSnapshot | null, view: RetainedFailureReport | null, source: SourceOutcome, requested = true) {
+async function inject(page: Page, evidence: MysqlErrorLogSnapshot | null, view: RetainedFailureReport | null, source: SourceOutcome, requested = true) {
   await expect.poll(async () => page.evaluate(async (path) => {
     const { getState } = await import(path) as { getState: () => State };
     const report = getState().report;
@@ -55,8 +52,14 @@ async function inject(page: Page, evidence: NativeFailureSnapshot | null, view: 
     report.snapshot.resources = [];
     report.snapshot.options.collect_native_failures = requested;
     report.snapshot.observations = [
-      ...(report.snapshot.observations ?? []).filter((o) => o.body.kind !== "native-failures" && o.body.kind !== "memory-failures"),
-      ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "native-failures" as const, data: evidence } }] : []),
+      ...(report.snapshot.observations ?? []).filter((o) => !(
+        o.body.kind === "engine" && (
+          (o.body.data.engine === "mysql" && o.body.data.fact.kind === "error-log")
+          || (o.body.data.engine === "postgres" && o.body.data.fact.kind === "log-failures")
+          || (o.body.data.engine === "mssql" && (o.body.data.fact.kind === "extended-events" || o.body.data.fact.kind === "memory-failures"))
+        )
+      )),
+      ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mysql" as const, fact: { kind: "error-log" as const, data: evidence } } } }] : []),
     ];
     report.snapshot.sources = [source];
     report.memory_failures = undefined;

@@ -117,7 +117,9 @@ test("An unavailable wait sample uses the engine's own explanation on the dashbo
     report.snapshot.server.engine = engine;
     report.snapshot.server.product = engine;
     report.snapshot.waits = [];
-    report.snapshot.observations = (report.snapshot.observations ?? []).filter((obs) => obs.body.kind !== "activity-history");
+    report.snapshot.observations = (report.snapshot.observations ?? []).filter(
+      (obs) => !(obs.body.kind === "engine" && obs.body.data.engine === "yugabyte" && obs.body.data.fact.kind === "activity-history"),
+    );
     const html = renderToStaticMarkup(createElement(WaitsVital, { report, onOpen: () => {} }));
     check(html.includes(`title="${explanation}`) && html.includes(`class="hint">${explanation}`), html);
   }

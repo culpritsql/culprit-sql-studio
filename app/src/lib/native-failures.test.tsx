@@ -1,28 +1,31 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NativeFailureSourceIssue, RetainedNativeFailures, nativeFailureReadIssue } from "../components/RetainedNativeFailures";
-import type { NativeFailureSnapshot } from "../gen/NativeFailureSnapshot";
+import type { EngineFact } from "../gen/EngineFact";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { SourceOutcome } from "../gen/SourceOutcome";
 
-function evidence(positions = [0]): NativeFailureSnapshot {
+function evidence(positions = [0]): EngineFact {
   return {
-    source: "native failures",
-    observed_from: "2026-11-13T10:00:00Z",
-    observed_until: "2026-11-13T10:00:01Z",
-    resource: null,
-    observations: positions.map((position) => ({
-      native: "mysql-error-log",
-      observation: {
-        position,
-        logged_at: "2020-01-01T01:02:03.000001Z",
-        thread_id: "18446744073709551615",
-        priority: "Error",
-        error_code: "MY-010935",
-        subsystem: "Server",
-        message: "private application SQL with a secret",
+    engine: "mysql",
+    fact: {
+      kind: "error-log",
+      data: {
+        source: "native failures",
+        observed_from: "2026-11-13T10:00:00Z",
+        observed_until: "2026-11-13T10:00:01Z",
+        resource: null,
+        observations: positions.map((position) => ({
+          position,
+          logged_at: "2020-01-01T01:02:03.000001Z",
+          thread_id: "18446744073709551615",
+          priority: "Error",
+          error_code: "MY-010935",
+          subsystem: "Server",
+          message: "private application SQL with a secret",
+        })),
       },
-    })),
+    },
   };
 }
 
@@ -49,10 +52,11 @@ function show(native = evidence(), report = explanation()): string {
   return renderToStaticMarkup(<RetainedNativeFailures evidence={native} report={report} />);
 }
 
-function mysqlRow(snapshot: NativeFailureSnapshot, index = 0) {
-  const row = snapshot.observations[index];
-  if (row?.native !== "mysql-error-log") throw new Error("Expected native MySQL fixture metadata");
-  return row.observation;
+function mysqlRow(snapshot: EngineFact, index = 0) {
+  if (snapshot.engine !== "mysql" || snapshot.fact.kind !== "error-log") throw new Error("Expected native MySQL fixture metadata");
+  const row = snapshot.fact.data.observations[index];
+  if (!row) throw new Error("Expected native MySQL fixture row");
+  return row;
 }
 
 test("native diagnostic explanations come from the backend and never expose omitted messages or invent query ownership", () => {
@@ -121,7 +125,8 @@ test("missing native rows and unqualified resource identities cannot acquire inv
   expect(html).not.toContain("MY-010935");
   expect(html).toContain("Resource scope not established");
   const native = evidence();
-  native.resource = { engine: "mysql", kind: "pool", namespace: { id: "unknown", qualifiers: {} }, native: { id: "unknown", qualifiers: {} } };
+  if (native.engine !== "mysql" || native.fact.kind !== "error-log") throw new Error("Expected MySQL fixture");
+  native.fact.data.resource = { engine: "mysql", kind: "pool", namespace: { id: "unknown", qualifiers: {} }, native: { id: "unknown", qualifiers: {} } };
   expect(show(native)).not.toContain("Shared hosting-engine context");
 });
 
@@ -153,19 +158,27 @@ test("native source issues preserve exact canonical and custom source identities
 });
 
 test("PostgreSQL metadata preserves unqualified local time and signed identities without MySQL labels or owner inference", () => {
-  const native = evidence();
-  native.observations = [{
-    native: "postgres-log",
-    observation: {
-      position: 0, timestamp: "2026-11-13 12:00:00.123 CEST", timestamp_utc: null,
-      sql_state: "53200", severity: "ERROR", database: "shop", process_id: "71", session_id: "5f0b.47",
-      session_start: "2026-11-13 11:00:00 CEST", session_line_number: "9007199254740993",
-      virtual_transaction_id: null, transaction_id: null, query_id: "-9223372036854775808",
-      leader_process_id: null, backend_type: "client backend",
-      statement: { state: "available", text: "SELECT <redacted>", sha256: "0".repeat(64), redaction_version: 1 },
-      deadlock: null,
+  const native: EngineFact = {
+    engine: "postgres",
+    fact: {
+      kind: "log-failures",
+      data: {
+        source: "native failures",
+        observed_from: "2026-11-13T10:00:00Z",
+        observed_until: "2026-11-13T10:00:01Z",
+        resource: null,
+        observations: [{
+          position: 0, timestamp: "2026-11-13 12:00:00.123 CEST", timestamp_utc: null,
+          sql_state: "53200", severity: "ERROR", database: "shop", process_id: "71", session_id: "5f0b.47",
+          session_start: "2026-11-13 11:00:00 CEST", session_line_number: "9007199254740993",
+          virtual_transaction_id: null, transaction_id: null, query_id: "-9223372036854775808",
+          leader_process_id: null, backend_type: "client backend",
+          statement: { state: "available", text: "SELECT <redacted>", sha256: "0".repeat(64), redaction_version: 1 },
+          deadlock: null,
+        }],
+      },
     },
-  }];
+  };
   const html = show(native);
   expect(html).toContain("2026-11-13 12:00:00.123 CEST");
   expect(html).toContain("UTC offset not established");

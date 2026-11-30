@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { CDC_HISTORY_SOURCES, CHANGE_FEED_HISTORY_SOURCES, ChangeCaptureHistory, changeCaptureHistoryState } from "../../components/ChangeCaptureHistory";
 import { CompletedSpills } from "../../components/CompletedSpills";
+import { DatabaseProperties } from "../../components/DatabaseProperties";
 import { FullTextPopulations } from "../../components/FullTextPopulations";
 import { HyperscaleLogComponents } from "../../components/HyperscaleLogComponents";
 import { IndexConfigurations } from "../../components/IndexConfigurations";
@@ -11,41 +12,62 @@ import { MemoryClerks } from "../../components/MemoryClerks";
 import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
 import { PageServerReads, pageServerReadIssue } from "../../components/PageServerReads";
+import { PageWaitTargets } from "../../components/PageWaitTargets";
 import { PoolSettings } from "../../components/PoolSettings";
+import { QueryWaitFragments } from "../../components/QueryWaitFragments";
+import { RuntimeFragments } from "../../components/RuntimeFragments";
+import { StorageEvidence } from "../../components/StorageEvidence";
 import { SuspectPageHistory } from "../../components/SuspectPageHistory";
 import { TableMemory } from "../../components/TableMemory";
+import { TaskSpace } from "../../components/TaskSpace";
 import { TempdbMetadataMemory } from "../../components/TempdbMetadataMemory";
+import type { EngineFact } from "../../gen/EngineFact";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { JobEntry } from "../../gen/JobEntry";
 import type { JobExecutionTime } from "../../gen/JobExecutionTime";
-import type { JobsSnapshot } from "../../gen/JobsSnapshot";
+import type { MssqlAgentJobsSnapshot } from "../../gen/MssqlAgentJobsSnapshot";
+import type { MssqlExtendedEventObservation } from "../../gen/MssqlExtendedEventObservation";
+import type { MssqlExtendedEventsSnapshot } from "../../gen/MssqlExtendedEventsSnapshot";
 import type { NativeActivityIdentity } from "../../gen/NativeActivityIdentity";
-import type { OperationalFact } from "../../gen/OperationalFact";
+import type { ObservationBody } from "../../gen/ObservationBody";
 import type { Report } from "../../gen/Report";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { SourceOutcome } from "../../gen/SourceOutcome";
 import type { SourceState } from "../../gen/SourceState";
 import type { TableStat } from "../../gen/TableStat";
+import { contextPreview } from "../../lib/context-preview";
+import { digits } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
+import type { JobsViewEvidence, NativeEngineViews, NativeFailureViewEvidence } from "../engine-registry";
 import { FullText } from "../schema-table/FullText";
-import type { NativeEngineViews } from "../engine-registry";
 import { CdcEnrollment } from "./CdcEnrollment";
 import { ColumnstoreConfiguration } from "./ColumnstoreConfiguration";
+import { CompilerAdmission } from "./CompilerAdmission";
 import {
+  agentJobs,
   cachedRuntime,
   changeCapture,
+  cleanupReads,
+  compilerAdmission as compilerAdmissionRead,
+  databasePropertiesRead as databasePropertiesReadOf,
+  extendedEvents,
   hyperscaleLogComponents as hyperscaleLogComponentsRead,
   managedInstanceResources as managedInstanceResourcesReadOf,
+  memoryFailures as memoryFailuresRead,
   numaNodes as numaNodesRead,
+  pageWaits as pageWaitsRead,
   poolSettings as poolSettingsReadOf,
   processCpuOriginals,
   queryCompilation,
+  storageRead as storageReadOf,
   suspectPages as suspectPagesRead,
+  taskSpace as taskSpaceRead,
   tempdbMetadataMemory as tempdbMetadataReadOf,
 } from "./facts";
 import { IndexConfiguration } from "./IndexConfiguration";
 import { QueryCompilation } from "./QueryCompilation";
+import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "./RetainedMemoryFailures";
 import { StorageConfiguration } from "./StorageConfiguration";
 import { TemporalConfiguration } from "./TemporalConfiguration";
 
@@ -56,8 +78,49 @@ export const AGENT_JOB_SOURCES = [
   SOURCE_IDS.MSSQL_AGENT_CONTEXT,
 ] as const;
 
+function agentJobsView(data: { snapshot: MssqlAgentJobsSnapshot; read_complete: boolean }): JobsViewEvidence {
+  return {
+    context: data.snapshot.context,
+    read_complete: data.read_complete,
+    sources: data.snapshot.sources,
+    observations: data.snapshot.observations,
+    fact: { engine: "mssql", fact: { kind: "agent-jobs", data } },
+  };
+}
+
+function extendedEventsView(data: MssqlExtendedEventsSnapshot): NativeFailureViewEvidence {
+  return {
+    source: data.source,
+    observed_from: data.observed_from,
+    observed_until: data.observed_until,
+    resource: data.resource,
+    fact: { engine: "mssql", fact: { kind: "extended-events", data } },
+  };
+}
+
 function mssqlHealthState(report: Report) {
   const sources = report.snapshot.sources ?? [];
+  const memoryFailures = memoryFailuresRead(report.snapshot);
+  const memoryReport = report.memory_failures;
+  const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.options?.collect_memory_failures === true);
+  const pageWaits = pageWaitsRead(report.snapshot);
+  const pageReport = report.page_waits;
+  const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.options?.collect_page_wait_targets === true);
+  const tasks = taskSpaceRead(report.snapshot);
+  const taskReport = report.task_space;
+  const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.options?.collect_task_space === true);
+  const compilerAdmission = compilerAdmissionRead(report.snapshot);
+  const compilerAdmissionReport = report.compiler_admission;
+  const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, sources);
+  const storage = report.storage;
+  const storageRead = storageReadOf(report.snapshot);
+  const storageIssue = observationReadIssue(SOURCE_IDS.FILE_CAPACITY, sources, Boolean(storageRead));
+  const databaseProperties = report.database_properties;
+  const databasePropertiesRead = databasePropertiesReadOf(report.snapshot);
+  const databasePropertiesRecorded = sources.some((source) => source.source === SOURCE_IDS.DATABASE_PROPERTIES);
+  const databasePropertiesIssue = observationReadIssue(SOURCE_IDS.DATABASE_PROPERTIES, sources, Boolean(databasePropertiesRead || databasePropertiesRecorded));
+  const runtimeFragments = report.runtime_fragments;
+  const queryWaitFragments = report.query_wait_fragments;
   const compilation = queryCompilation(report.snapshot);
   const compilationReport = report.query_compilation;
   const compilationIssue = observationReadIssue(compilation?.source ?? SOURCE_IDS.QUERY_COMPILATION, sources);
@@ -96,6 +159,13 @@ function mssqlHealthState(report: Report) {
   const pageServerCarrier = report.snapshot.workload?.queries.some((query) => query.plans?.some((plan) => Boolean(plan.page_server_reads))) ?? false;
   const pageServerIssue = pageServerReadIssue(sources);
   return {
+    memoryFailures, memoryReport, memoryIssue,
+    pageWaits, pageReport, pageIssue,
+    tasks, taskReport, taskIssue,
+    compilerAdmission, compilerAdmissionReport, compilerAdmissionIssue,
+    storage, storageRead, storageIssue,
+    databaseProperties, databasePropertiesRead, databasePropertiesRecorded, databasePropertiesIssue,
+    runtimeFragments, queryWaitFragments,
     compilation, compilationReport, compilationIssue,
     completedSpillRead, completedSpillReport, completedSpillIssue, completedSpillUnexplained,
     hyperscaleLogComponents, hyperscaleLogRead, hyperscaleLogRecorded, hyperscaleLogIssue,
@@ -115,6 +185,22 @@ function mssqlHealthState(report: Report) {
 function MssqlHealthPanels({ report }: { report: Report }) {
   const s = mssqlHealthState(report);
   return <>
+    {s.memoryFailures && s.memoryReport && <RetainedMemoryFailures key={`retained-memory-failures:${s.memoryFailures.observed_until}`} evidence={s.memoryFailures} report={s.memoryReport} />}
+    {!(s.memoryFailures && s.memoryReport) && s.memoryIssue && <MemoryFailureSourceIssue source={s.memoryIssue} />}
+    {s.pageWaits && s.pageReport && <PageWaitTargets key={`page-wait-targets:${s.pageWaits.observed_until}`} evidence={s.pageWaits} report={s.pageReport} />}
+    {!(s.pageWaits && s.pageReport) && s.pageIssue && <ObservationSourceIssue source={s.pageIssue} title={t("view.page_waits.title")} />}
+    {s.tasks && s.taskReport && <TaskSpace key={`task-space:${s.tasks.observed_until}`} evidence={s.tasks} report={s.taskReport} />}
+    {!(s.tasks && s.taskReport) && s.taskIssue && <ObservationSourceIssue source={s.taskIssue} title={t("view.task_space.title")} />}
+    {s.compilerAdmission && s.compilerAdmissionReport && <CompilerAdmission key={`compiler-admission:${report.snapshot.id}`} evidence={s.compilerAdmission} report={s.compilerAdmissionReport} />}
+    {!(s.compilerAdmission && s.compilerAdmissionReport) && s.compilerAdmissionIssue && <ObservationSourceIssue source={s.compilerAdmissionIssue} title={t("view.compiler_admission.title")} />}
+    {s.storage && <StorageEvidence key={`storage-evidence:${report.snapshot.id}`} report={s.storage} />}
+    {!s.storage && s.storageIssue && <ObservationSourceIssue source={s.storageIssue} title={t("view.storage.title")} />}
+    {!s.storage && s.storageRead && !s.storageIssue && <ObservationExplanationIssue title={t("view.storage.title")} reason={t("view.storage.invalid")} />}
+    {s.databaseProperties && <DatabaseProperties key={`database-properties:${report.snapshot.id}`} report={s.databaseProperties} />}
+    {!s.databaseProperties && s.databasePropertiesIssue && <ObservationSourceIssue source={s.databasePropertiesIssue} title={t("view.database_properties.title")} />}
+    {!s.databaseProperties && (s.databasePropertiesRead || s.databasePropertiesRecorded) && !s.databasePropertiesIssue && <ObservationExplanationIssue title={t("view.database_properties.title")} reason={t("view.database_properties.invalid")} />}
+    {s.runtimeFragments && <RuntimeFragments report={s.runtimeFragments} />}
+    {s.queryWaitFragments && <QueryWaitFragments report={s.queryWaitFragments} />}
     {s.compilation && s.compilationReport && <QueryCompilation key={`query-compilation:${s.compilation.observed_until}`} evidence={s.compilation} report={s.compilationReport} />}
     {!(s.compilation && s.compilationReport) && s.compilationIssue && <ObservationSourceIssue source={s.compilationIssue} title={t("view.compilation.title")} />}
     {s.completedSpillRead && s.completedSpillReport && <CompletedSpills key={`completed-spills:${report.snapshot.id}`} report={s.completedSpillReport} />}
@@ -180,11 +266,35 @@ function TransactionContext({ session, transaction }: { session: NativeActivityI
   </dl>;
 }
 
+function MssqlMetadata({ row }: { row: MssqlExtendedEventObservation }) {
+  const text = (value: string | null) => value === null ? t("ui.common.unknown") : contextPreview(value).text;
+  return <>
+    <dl>
+      <div><dt>{t("ui.native_failures.database_context")}</dt><dd>{text(row.database ?? row.database_id)}</dd></div>
+      <div><dt>{t("ui.native_failures.session_id")}</dt><dd>{text(row.session_id)}</dd></div>
+      <div><dt>{t("native_events.field.request")}</dt><dd>{text(row.request_id)}</dd></div>
+      <div><dt>{t("native_events.field.application")}</dt><dd>{text(row.client?.application ?? null)}</dd></div>
+      <div><dt>{t("native_events.field.user")}</dt><dd>{text(row.client?.user ?? null)}</dd></div>
+      <div><dt>{t("native_events.field.host")}</dt><dd>{text(row.client?.host ?? null)}</dd></div>
+      {row.kind.event === "error-reported" && <><div><dt>{t("ui.native_failures.error_code")}</dt><dd>{digits(String(row.kind.number))}</dd></div><div><dt>{t("ui.native_failures.severity")}</dt><dd>{digits(String(row.kind.severity))}</dd></div></>}
+    </dl>
+    <p className="muted">{t("native_events.context")}</p>
+    {row.statement.state === "available" && <details><summary>{t("native_events.statement")}</summary><pre className="mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "18rem", overflow: "auto" }}>{row.statement.text}</pre></details>}
+  </>;
+}
+
 export const mssqlViews: NativeEngineViews = {
   hasInstanceResourceOriginals: (snapshot: Snapshot) => processCpuOriginals(snapshot).length > 0,
   hasHealthEvidence: (report: Report) => {
     const s = mssqlHealthState(report);
     return [
+      s.memoryFailures && s.memoryReport,
+      s.pageWaits && s.pageReport,
+      s.tasks && s.taskReport,
+      s.compilerAdmission && s.compilerAdmissionReport,
+      s.storage, s.storageRead,
+      s.databaseProperties, s.databasePropertiesRead, s.databasePropertiesRecorded,
+      s.runtimeFragments, s.queryWaitFragments,
       s.numaNodes.length > 0, s.numaRecorded, s.cdcHistory.present, s.changeFeedHistory.present,
       s.compilation && s.compilationReport, s.completedSpillRead, s.completedSpillReport,
       s.indexConfiguration.length > 0, s.indexedViews.length > 0, s.tableMemory.length > 0, s.fullTextPopulations.length > 0,
@@ -198,6 +308,8 @@ export const mssqlViews: NativeEngineViews = {
   hasHealthReadIssue: (report: Report) => {
     const s = mssqlHealthState(report);
     return [
+      s.memoryIssue, s.pageIssue, s.taskIssue, s.compilerAdmissionIssue,
+      s.storageIssue, s.databasePropertiesIssue,
       s.cdcHistory.issue, s.changeFeedHistory.issue, s.compilationIssue, s.completedSpillIssue,
       s.suspectIssue, s.memoryClerkIssue, s.tempdbMetadataIssue, s.hyperscaleLogIssue, s.pageServerIssue,
     ].some(Boolean);
@@ -205,11 +317,14 @@ export const mssqlViews: NativeEngineViews = {
   HealthPanels: MssqlHealthPanels,
   SchemaTableHeaderPanels: MssqlSchemaTableHeaderPanels,
   SchemaIndexRows: MssqlSchemaIndexRows,
-  matchCleanupFact: (fact?: OperationalFact) => {
-    if (fact?.kind === "mssql-persistent-version-store") {
+  extractCleanupReads: cleanupReads,
+  matchCleanupFact: (body?: ObservationBody) => {
+    if (body?.kind !== "engine" || body.data.engine !== "mssql") return null;
+    const fact = body.data.fact;
+    if (fact.kind === "mssql-persistent-version-store") {
       return { detail: <dl><NativeValue label={t("ui.cleanup.native_columns")} value={<code>{fact.data.available_columns.join(", ")}</code>} /></dl> };
     }
-    if (fact?.kind === "mssql-cleanup-horizon") {
+    if (fact.kind === "mssql-cleanup-horizon") {
       return {
         detail: <>
           {fact.data.oldest_confirmed && <TransactionContext session={fact.data.oldest_confirmed.session} transaction={fact.data.oldest_confirmed.transaction} />}
@@ -220,13 +335,24 @@ export const mssqlViews: NativeEngineViews = {
     return null;
   },
   jobSources: AGENT_JOB_SOURCES,
-  resolveJobsHeader: (evidence: JobsSnapshot | null, sources: SourceOutcome[]) => {
-    if (evidence?.kind === "mssql-agent" || (!evidence && sources.some((o) => AGENT_JOB_SOURCES.some((s) => s === o.source)))) {
+  extractJobs: (snapshot) => {
+    const data = agentJobs(snapshot);
+    return data ? agentJobsView(data) : null;
+  },
+  fromJobsFact: (fact: EngineFact) =>
+    fact.engine === "mssql" && fact.fact.kind === "agent-jobs" ? agentJobsView(fact.fact.data) : null,
+  resolveJobsHeader: (evidence: JobsViewEvidence | null, sources: SourceOutcome[]) => {
+    if (
+      (evidence?.fact.engine === "mssql" && evidence.fact.fact.kind === "agent-jobs")
+      || (!evidence && sources.some((o) => AGENT_JOB_SOURCES.some((s) => s === o.source)))
+    ) {
       return { source: AGENT_JOB_SOURCES[0], scope: t("view.mssql_agent_jobs.ui.scope"), title: t("view.mssql_agent_jobs.title") };
     }
     return null;
   },
-  matchJobEntry: (entry: JobEntry, fact: OperationalFact) => {
+  matchJobEntry: (entry: JobEntry, body: ObservationBody) => {
+    if (body.kind !== "engine" || body.data.engine !== "mssql") return false;
+    const fact = body.data.fact;
     const shapeMatches = (entry.kind === "state" && (fact.kind === "mssql-agent-job" || fact.kind === "mssql-agent-step"))
       || (entry.kind === "retained-run" && fact.kind === "mssql-agent-history" && fact.data.step_id === "0")
       || (entry.kind === "retained-step" && fact.kind === "mssql-agent-history" && fact.data.step_id !== "0")
@@ -254,5 +380,20 @@ export const mssqlViews: NativeEngineViews = {
       </>;
     }
     return null;
+  },
+  extractNativeFailures: (snapshot) => {
+    const data = extendedEvents(snapshot);
+    return data ? extendedEventsView(data) : null;
+  },
+  fromNativeFailureFact: (fact: EngineFact) =>
+    fact.engine === "mssql" && fact.fact.kind === "extended-events" ? extendedEventsView(fact.fact.data) : null,
+  matchNativeFailureRow: (fact: EngineFact, position: number) => {
+    if (fact.engine !== "mssql" || fact.fact.kind !== "extended-events") return null;
+    const row = fact.fact.data.observations.find((item) => item.position === position);
+    if (!row) return null;
+    return {
+      eventTime: <p className="muted">{row.timestamp_utc ? t("ui.native_failures.event_time") : t("ui.native_failures.local_event_time")} <code>{contextPreview(row.timestamp_utc ?? row.timestamp ?? t("ui.common.unknown")).text}</code></p>,
+      metadata: <MssqlMetadata row={row} />,
+    };
   },
 };

@@ -24,7 +24,7 @@ async function inject(page: Page, evidence: TaskSpaceSnapshot | null, view: Task
     report.snapshot.options.collect_task_space = true;
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "task-space", data: evidence } }] : [];
+    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "task-space-read", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
     report.memory_failures = undefined;
     report.native_failures = undefined;

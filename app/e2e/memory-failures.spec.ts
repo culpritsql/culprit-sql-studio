@@ -45,10 +45,7 @@ function retainedEvidence(): MemoryFailureSnapshot {
     scope: "server",
     resource: null,
     // Native fields are identical; only the capture-local position distinguishes these retained rows.
-    observations: Array.from({ length: 12 }, (_, position) => ({
-      native: "mssql-out-of-memory" as const,
-      observation: observation(position),
-    })),
+    observations: Array.from({ length: 12 }, (_, position) => observation(position)),
   };
 }
 
@@ -61,8 +58,7 @@ function explanations(evidence: MemoryFailureSnapshot): RetainedFailureReport {
     source_state: "partial",
     source_reason: "Only a bounded native buffer was read.",
     limitations: ["Native clocks have no established UTC offset.", "Affected statements and memory owners are unresolved."],
-    entries: evidence.observations.map((record) => {
-      const { position } = record.observation;
+    entries: evidence.observations.map(({ position }) => {
       return {
         position,
         title: `Retained native observation ${position}`,
@@ -91,7 +87,7 @@ async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, 
     const report = structuredClone(state.report.report);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "server", body: { kind: "memory-failures", data: evidence } }] : [];
+    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "memory-failures", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
     report.memory_failures = view ?? undefined;
     setState({ report: { ...state.report, report } });

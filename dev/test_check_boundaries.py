@@ -57,6 +57,8 @@ class DependencyBoundaryTests(unittest.TestCase):
         forbidden = BOUNDARIES.default_rules()["culprit-evidence"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.AUTHENTICATION |
                          BOUNDARIES.CLOUD | {"culprit-auth", "culprit-synthesis", "culprit-engine", "tempfile", "rusqlite"}) <= forbidden)
+        for core_pkg in ("culprit-core", "culprit-read"):
+            self.assertIn("roxmltree", BOUNDARIES.default_rules()[core_pkg], core_pkg)
         synth_forbidden = BOUNDARIES.default_rules()["culprit-synthesis"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.PGWIRE_SHARED | BOUNDARIES.AUTHENTICATION |
                          BOUNDARIES.CLOUD | BOUNDARIES.NOTIFICATIONS | BOUNDARIES.DATABASE_DRIVERS |
@@ -344,6 +346,34 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "connect_unsettled_for_test forbidden"):
                 BOUNDARIES.verify_semantic_boundaries(root)
             unsettled.unlink()
+
+            retired = root / "crates/culprit-core/src/legacy.rs"
+            retired.parent.mkdir(parents=True, exist_ok=True)
+            retired.write_text("pub enum JobsSnapshot {}\n")
+            with self.assertRaisesRegex(RuntimeError, "JobsSnapshot is retired"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            retired.unlink()
+
+            two_enums = root / "crates/culprit-core/src/facts/mssql.rs"
+            two_enums.parent.mkdir(parents=True, exist_ok=True)
+            two_enums.write_text("pub enum MssqlFact {}\npub enum ExtraMssqlEnum {}\n")
+            with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            two_enums.unlink()
+
+            untagged = root / "crates/culprit-core/src/observation.rs"
+            untagged.parent.mkdir(parents=True, exist_ok=True)
+            untagged.write_text("#[serde(untagged)]\npub enum ObservationBody {}\n")
+            with self.assertRaisesRegex(RuntimeError, r"serde\(untagged\) forbidden"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            untagged.unlink()
+
+            shared_ui_type = root / "app/src/components/Portable.tsx"
+            shared_ui_type.parent.mkdir(parents=True, exist_ok=True)
+            shared_ui_type.write_text("export type Leak = MssqlExtendedEventObservation;\n")
+            with self.assertRaisesRegex(RuntimeError, "engine-prefixed type outside views/<engine>/"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            shared_ui_type.unlink()
 
 
 if __name__ == "__main__":

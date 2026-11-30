@@ -21,7 +21,7 @@ export function CleanupEvidence({ reads, retention, report }: {
 }) {
   const native = observationRowsBySource(reads.flatMap((read) => read.observations
     .filter((row) => row.source === read.source)
-    .map((row) => ({ ...row, read }))), (row) => row.key);
+    .map((row) => ({ ...row, read }))), (row) => row.key ?? "");
   const holders = observationRowsBySource(retention?.holders ?? [], (row) => nativeIdentityKey(row.identity));
   const presentation = { ...report, limitations: [...report.limitations, ...report.boundaries.map((boundary) =>
     t(boundary.complete ? key("ui.cleanup.boundary_qualified") : key("ui.cleanup.boundary_unqualified"), { horizon: horizonName(boundary.horizon) }))] };
@@ -31,7 +31,7 @@ export function CleanupEvidence({ reads, retention, report }: {
       const reference = entry.reference;
       const holder = reference.identity ? holders.get(reference.source)?.get(nativeIdentityKey(reference.identity)) : null;
       const row = reference.identity ? null : native.get(reference.source)?.get(reference.observation_key);
-      const nativeMatch = matchNativeCleanupFact(row?.fact);
+      const nativeMatch = matchNativeCleanupFact(row?.body);
       const matched = Boolean(holder || nativeMatch);
       const entryKey = JSON.stringify([reference.source, reference.observation_key]);
       return matched ? <CleanupEntry key={entryKey} entry={entry}>

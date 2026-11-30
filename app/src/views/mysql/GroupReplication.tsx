@@ -1,10 +1,10 @@
-import type { GroupReplicationReport } from "../gen/GroupReplicationReport";
-import { digits } from "../lib/format";
-import { contextPreview } from "../lib/context-preview";
-import { t } from "../lib/i18n";
-import { ObservationList, ObservationReadQualifications, ObservationReadReasons } from "./ObservationList";
-import { ReplicationEntryEvidence } from "./ReplicationEvidence";
-import { NativeValue } from "./NativeObservationFields";
+import type { GroupReplicationReport } from "../../gen/GroupReplicationReport";
+import { digits } from "../../lib/format";
+import { contextPreview } from "../../lib/context-preview";
+import { t } from "../../lib/i18n";
+import { ObservationList, ObservationReadQualifications, ObservationReadReasons } from "../../components/ObservationList";
+import { ReplicationEntryEvidence } from "../../components/ReplicationEvidence";
+import { NativeValue } from "../../components/NativeObservationFields";
 
 /** Each historical observer/group capture retains its own native bounds; no current-database association. */
 export function GroupReplication({ reports }: { reports: GroupReplicationReport[] }) {

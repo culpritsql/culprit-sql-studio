@@ -2,7 +2,7 @@ import english from "../../../locales/en.json" with { type: "json" };
 import type { CleanupExplanation } from "../gen/CleanupExplanation";
 import type { CleanupReport } from "../gen/CleanupReport";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
-import type { OperationalObservation } from "../gen/OperationalObservation";
+import type { Observation } from "../gen/Observation";
 import type { Pressure } from "../gen/Pressure";
 import type { RetentionObservation } from "../gen/RetentionObservation";
 import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
@@ -15,18 +15,32 @@ export const EXACT_REASON_COUNT = "9007199254740993";
 export const NATIVE_COLUMN_CANARY = `<script>native-column-canary</script>${"x".repeat(384)}`;
 export const PREPARED_AT = "2026-11-13T09:45:00.000001Z";
 
-export function persistentVersionObservation(): OperationalObservation {
-  return { source: PVS_SOURCE, key: "native-pvs-point", fact: { kind: "mssql-persistent-version-store", data: {
-    available_columns: ["persistent_version_store_size_kb", "pvs_off_row_page_skipped_oldest_active_xdesid", NATIVE_COLUMN_CANARY],
-    filegroup_id: null, off_row_kibibytes: "4096", online_index_kibibytes: null, aborted_transactions: null,
-    oldest_active_transaction_id: null, oldest_aborted_transaction_id: null,
-    minimum_transaction_timestamp: null, online_index_minimum_timestamp: null, secondary_low_water_mark: null,
-    off_row_cleanup: { started_without_offset: null, ended_without_offset: null },
-    aborted_cleanup: { started_without_offset: null, ended_without_offset: null },
-    pages_skipped_for_secondaries: null, pages_skipped_for_aborted_transactions: null,
-    pages_skipped_for_oldest_active_transaction: EXACT_REASON_COUNT, pages_skipped_for_long_snapshot_scan: null,
-    pages_skipped_for_online_index_rebuild: null, pages_skipped_for_oldest_aborted_transaction: null,
-  } } };
+export function persistentVersionObservation(): Observation {
+  return {
+    source: PVS_SOURCE,
+    key: "native-pvs-point",
+    scope: "database",
+    body: {
+      kind: "engine",
+      data: {
+        engine: "mssql",
+        fact: {
+          kind: "mssql-persistent-version-store",
+          data: {
+            available_columns: ["persistent_version_store_size_kb", "pvs_off_row_page_skipped_oldest_active_xdesid", NATIVE_COLUMN_CANARY],
+            filegroup_id: null, off_row_kibibytes: "4096", online_index_kibibytes: null, aborted_transactions: null,
+            oldest_active_transaction_id: null, oldest_aborted_transaction_id: null,
+            minimum_transaction_timestamp: null, online_index_minimum_timestamp: null, secondary_low_water_mark: null,
+            off_row_cleanup: { started_without_offset: null, ended_without_offset: null },
+            aborted_cleanup: { started_without_offset: null, ended_without_offset: null },
+            pages_skipped_for_secondaries: null, pages_skipped_for_aborted_transactions: null,
+            pages_skipped_for_oldest_active_transaction: EXACT_REASON_COUNT, pages_skipped_for_long_snapshot_scan: null,
+            pages_skipped_for_online_index_rebuild: null, pages_skipped_for_oldest_aborted_transaction: null,
+          },
+        },
+      },
+    },
+  };
 }
 
 export function persistentVersionRead(observations = [persistentVersionObservation()]): CleanupSnapshot {
@@ -34,12 +48,15 @@ export function persistentVersionRead(observations = [persistentVersionObservati
 }
 
 export function persistentVersionReport(row = persistentVersionObservation()): CleanupReport {
-  if (row.fact.kind !== "mssql-persistent-version-store") throw new Error("PVS fixture required");
+  if (row.body.kind !== "engine" || row.body.data.engine !== "mssql" || row.body.data.fact.kind !== "mssql-persistent-version-store") {
+    throw new Error("PVS fixture required");
+  }
+  const data = row.body.data.fact.data;
   return report([{ source: PVS_SOURCE, state: "partial", reason: { text: "Only this bounded native point was read." } }], [{
-    reference: { source: row.source, observation_key: row.key, identity: null },
+    reference: { source: row.source, observation_key: row.key ?? "", identity: null },
     mechanisms: ["persistent-version-store", "oldest-active-transaction"], title: "Native persistent version store",
     explanation: "A native counter records skipped pages; the responsible application code is unresolved.",
-    metrics: [{ key: "pvs_off_row_page_skipped_oldest_active_xdesid", label: "Native pages skipped for the oldest active transaction", value: 0, unit: "text", text: row.fact.data.pages_skipped_for_oldest_active_transaction }],
+    metrics: [{ key: "pvs_off_row_page_skipped_oldest_active_xdesid", label: "Native pages skipped for the oldest active transaction", value: 0, unit: "text", text: data.pages_skipped_for_oldest_active_transaction }],
     investigation: "Compare independently qualified native transaction context.",
     verify: "Compare native points with matching scope and reset evidence.",
   }]);

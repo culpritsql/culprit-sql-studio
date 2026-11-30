@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { GroupReplication } from "../components/GroupReplication";
+import { GroupReplication } from "../views/mysql/GroupReplication";
 import { HealthTab } from "../components/Health";
 import { ReplicationFields } from "../components/ReplicationEvidence";
 import { groupReplicationHealthReport, groupReplicationReport } from "../test/group-replication";

@@ -2,7 +2,7 @@ import english from "../../../locales/en.json" with { type: "json" };
 import type { CachedRuntimeRead } from "../gen/CachedRuntimeRead";
 import type { CompletedSpillReport } from "../gen/CompletedSpillReport";
 import type { NativeReadContext } from "../gen/NativeReadContext";
-import type { OperationalObservation } from "../gen/OperationalObservation";
+import type { Observation } from "../gen/Observation";
 
 export const COMPLETED_SPILL_SOURCE = "statement-runtime-cache";
 export const EXACT_SPILL_COUNT = "9007199254740993";
@@ -17,16 +17,30 @@ const context = (): NativeReadContext => ({
   observed_from: SPILL_FROM, observed_until: SPILL_UNTIL, database_writable: null,
 });
 
-function observation(index: number): OperationalObservation {
-  return { source: COMPLETED_SPILL_SOURCE, key: String(index).padStart(64, "a"), fact: { kind: "mssql-cached-runtime", data: {
-    context: { identity: { plan_handle: "0xaabbccdd", sql_handle: "0xeeff0011", statement_start_bytes: 0, statement_end_bytes: -1,
-      created_without_offset: "2026-11-13T09:00:00.003", plan_generation: String(index + 1) },
-      database_id: 7, query_hash: "0x0123456789ABCDEF", origin: "unknown", monitoring_template_id: null,
-      source_text_bytes: null, source_text_complete: false },
-    query_plan_hash: null, executions: "17", reset: { kind: "unknown" }, last_execution_without_offset: "2026-11-13T09:59:00.003",
-    counters: Object.fromEntries(["worker-microseconds", "elapsed-microseconds", "clr-microseconds", "logical-reads", "physical-reads", "logical-writes", "rows", "spilled-pages"].map((metric) =>
-      [metric, { total: EXACT_SPILL_COUNT, last: "3", minimum: "0", maximum: "4" }])),
-  } } };
+function observation(index: number): Observation {
+  return {
+    source: COMPLETED_SPILL_SOURCE,
+    key: String(index).padStart(64, "a"),
+    scope: "database",
+    body: {
+      kind: "engine",
+      data: {
+        engine: "mssql",
+        fact: {
+          kind: "mssql-cached-runtime",
+          data: {
+            context: { identity: { plan_handle: "0xaabbccdd", sql_handle: "0xeeff0011", statement_start_bytes: 0, statement_end_bytes: -1,
+              created_without_offset: "2026-11-13T09:00:00.003", plan_generation: String(index + 1) },
+              database_id: 7, query_hash: "0x0123456789ABCDEF", origin: "unknown", monitoring_template_id: null,
+              source_text_bytes: null, source_text_complete: false },
+            query_plan_hash: null, executions: "17", reset: { kind: "unknown" }, last_execution_without_offset: "2026-11-13T09:59:00.003",
+            counters: Object.fromEntries(["worker-microseconds", "elapsed-microseconds", "clr-microseconds", "logical-reads", "physical-reads", "logical-writes", "rows", "spilled-pages"].map((metric) =>
+              [metric, { total: EXACT_SPILL_COUNT, last: "3", minimum: "0", maximum: "4" }])),
+          },
+        },
+      },
+    },
+  };
 }
 
 /** Synthetic transport data; native classification and receipt authentication stay in Rust tests. */
@@ -46,9 +60,12 @@ export function completedSpillFixture(count = 12): { read: CachedRuntimeRead; re
     summary: count === 0 ? english["view.completed_spills.summary.missing"] : "Recorded completed-statement entries.",
     limitations: [english["view.completed_spills.limit.cause"], english["view.completed_spills.limit.population"]],
     entries: rows.map((row, index) => {
-      if (row.fact.kind !== "mssql-cached-runtime") throw new Error("Cache-runtime fixture required");
-      return { observation: { kind: "native-read", read_key: "d".repeat(64), observation_key: row.key },
-        identity: row.fact.data.context.identity, database_id: 7, origin: "unknown", reset: { kind: "unknown" },
+      if (row.body.kind !== "engine" || row.body.data.engine !== "mssql" || row.body.data.fact.kind !== "mssql-cached-runtime") {
+        throw new Error("Cache-runtime fixture required");
+      }
+      const data = row.body.data.fact.data;
+      return { observation: { kind: "native-read", read_key: "d".repeat(64), observation_key: row.key ?? "" },
+        identity: data.context.identity, database_id: 7, origin: "unknown", reset: { kind: "unknown" },
         monitoring_template_id: null, state: "recorded-spills", statement_binding: "not-requested", definition: null,
         statement_preview: null, statement_preview_truncated: false, statement_unavailable: "not-collected",
         title: `Completed statement ${index + 1}`,

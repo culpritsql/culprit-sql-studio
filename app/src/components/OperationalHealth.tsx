@@ -4,20 +4,20 @@ import type { Report } from "../gen/Report";
 import { bytes, count } from "../lib/format";
 import { t } from "../lib/i18n";
 import { slot, withElements } from "../lib/message-parts";
-import { counters, nodeResources, sequences as sequencesOf, spaces as spacesOf, terminationHistory } from "../lib/observations";
-import { hasNativeOperationalHealth, NativeOperationalHealthCards, NativeOperationalHealthDetails } from "../views/engine-registry";
-import { NodeResourcesView } from "./NodeResources";
-import { TerminationHistoryView } from "./TerminationHistory";
+import { counters, sequences as sequencesOf, spaces as spacesOf } from "../lib/observations";
+import {
+  hasNativeOperationalHealth,
+  NativeOperationalHealthCards,
+  NativeOperationalHealthDetails,
+  NativeOperationalHealthLeadCards,
+} from "../views/engine-registry";
 
 export function hasOperationalHealth(report: Report): boolean {
   const s = report.snapshot;
   return spacesOf(s).length > 0
     || counters(s).length > 0
     || sequencesOf(s).length > 0
-    || Boolean(terminationHistory(s))
-    || Boolean(nodeResources(s))
-    || hasNativeOperationalHealth(report)
-    || Boolean(s.sources?.some((src) => ["docdb-terminations", "docdb-node-resources"].includes(src.source) && src.state === "unavailable"));
+    || hasNativeOperationalHealth(report);
 }
 
 const COUNTERS: Record<OperationalCounterKind, () => string> = {
@@ -43,8 +43,6 @@ const scopeLabel = (scope: string) => (scope === "server" ? t("ui.operational_he
 export function OperationalHealth({ report }: { report: Report }) {
   if (!hasOperationalHealth(report)) return null;
   const s = report.snapshot;
-  const resources = nodeResources(s);
-  const terminations = terminationHistory(s);
   const spaces = spacesOf(s);
   const counterRows = counters(s);
   const allSequences = sequencesOf(s);
@@ -54,8 +52,7 @@ export function OperationalHealth({ report }: { report: Report }) {
   return <section className="operational-health">
     <h3>{t("ui.operational_health.title")}</h3>
     <p className="muted">{t("ui.operational_health.intro")}</p>
-    {resources ? <NodeResourcesView key={resources.observed_until} resources={resources} /> : s.sources?.filter((src) => src.source === "docdb-node-resources" && src.state === "unavailable").map((src) => <div className="operational-card" key={src.source}><h4>{t("ui.operational_health.node_resources_unavailable")}</h4><p>{src.reason?.text}</p></div>)}
-    {terminations ? <TerminationHistoryView key={terminations.requested_end} history={terminations} report={report} /> : s.sources?.filter((src) => src.source === "docdb-terminations" && src.state === "unavailable").map((src) => <div className="operational-card" key={src.source}><h4>{t("ui.operational_health.terminations_unavailable")}</h4><p>{src.reason?.text}</p></div>)}
+    <NativeOperationalHealthLeadCards report={report} />
     {spaces.length > 0 && <div className="operational-grid">{spaces.map((sp) => {
       const growth = sp.growth_enabled === null ? "unmeasured" : sp.growth_enabled ? "configured" : "unavailable";
       return <div className="operational-card" key={`${sp.scope}:${sp.name}`}>

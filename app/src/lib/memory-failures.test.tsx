@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "../components/RetainedMemoryFailures";
+import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "../views/mssql/RetainedMemoryFailures";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { MemoryFailureSnapshot } from "../gen/MemoryFailureSnapshot";
 import type { SourceOutcome } from "../gen/SourceOutcome";
@@ -14,28 +14,25 @@ function nativeEvidence(positions = [0]): MemoryFailureSnapshot {
     scope: "server",
     resource: null,
     observations: positions.map((position) => ({
-      native: "mssql-out-of-memory",
-      observation: {
-        position,
-        event_time_without_offset: "2099-01-01T11:30:00.003",
-        oom_cause: 255,
-        oom_cause_desc: "UNRECOGNIZED_NATIVE_CODE",
-        oom_factor: 11,
-        oom_factor_desc: "UNINTERPRETED_INTERNAL_FACTOR",
-        available_physical_memory_mb: -1,
-        process_memory_usage_mb: 2_147_483_647,
-        non_sos_memory_usage_mb: 64,
-        committed_memory_target_mb: 1024,
-        committed_memory_mb: 1000,
-        allocation_potential_memory_mb: -1,
-        initial_job_object_memory_limit_mb: null,
-        current_job_object_memory_limit_mb: 0,
-        possible_non_sos_leaked_memory_mb: null,
-        oom_resource_pools: { raw: "null", qualification: "parsed" },
-        top_memory_clerks: { raw: '<script>alert("owner")</script>', qualification: "unparsed" },
-        top_resource_pools: { raw: '{"unknown-shape":"<img src=x onerror=alert(1)>"}', qualification: "parsed" },
-        possible_leaked_memory_clerks: null,
-      },
+      position,
+      event_time_without_offset: "2099-01-01T11:30:00.003",
+      oom_cause: 255,
+      oom_cause_desc: "UNRECOGNIZED_NATIVE_CODE",
+      oom_factor: 11,
+      oom_factor_desc: "UNINTERPRETED_INTERNAL_FACTOR",
+      available_physical_memory_mb: -1,
+      process_memory_usage_mb: 2_147_483_647,
+      non_sos_memory_usage_mb: 64,
+      committed_memory_target_mb: 1024,
+      committed_memory_mb: 1000,
+      allocation_potential_memory_mb: -1,
+      initial_job_object_memory_limit_mb: null,
+      current_job_object_memory_limit_mb: 0,
+      possible_non_sos_leaked_memory_mb: null,
+      oom_resource_pools: { raw: "null", qualification: "parsed" },
+      top_memory_clerks: { raw: '<script>alert("owner")</script>', qualification: "unparsed" },
+      top_resource_pools: { raw: '{"unknown-shape":"<img src=x onerror=alert(1)>"}', qualification: "parsed" },
+      possible_leaked_memory_clerks: null,
     })),
   });
 }

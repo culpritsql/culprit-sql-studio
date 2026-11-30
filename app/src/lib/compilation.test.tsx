@@ -20,8 +20,8 @@ test("compilation records retain exact counts and native context inside collapse
 
 test("reused numeric query IDs, duplicate rows and wrong sources cannot supply a compilation explanation", () => {
   const changed = compilationObservation();
-  if (changed.fact.kind !== "mssql-query-compilation") throw new Error("fixture");
-  changed.fact.data.identity.qualifiers.context_settings_id = "6";
+  if (changed.body.kind !== "engine" || changed.body.data.engine !== "mssql" || changed.body.data.fact.kind !== "mssql-query-compilation") throw new Error("fixture");
+  changed.body.data.fact.data.identity.qualifiers.context_settings_id = "6";
   const wrongSource = compilationObservation();
   wrongSource.source = "unrelated source";
   for (const rows of [[changed], [compilationObservation(), compilationObservation()], [wrongSource]]) {
@@ -33,8 +33,8 @@ test("reused numeric query IDs, duplicate rows and wrong sources cannot supply a
 
 test("native context stays text and a failed read remains visible without an admitted report", () => {
   const row = compilationObservation();
-  if (row.fact.kind !== "mssql-query-compilation") throw new Error("fixture");
-  row.fact.data.identity.qualifiers.object_id = "<script>native-context</script>";
+  if (row.body.kind !== "engine" || row.body.data.engine !== "mssql" || row.body.data.fact.kind !== "mssql-query-compilation") throw new Error("fixture");
+  row.body.data.fact.data.identity.qualifiers.object_id = "<script>native-context</script>";
   const html = renderToStaticMarkup(<QueryCompilation evidence={compilationEvidence([row])} report={compilationReport([row])} />);
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<script>");

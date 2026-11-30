@@ -1,8 +1,8 @@
-import type { GaleraReport } from "../gen/GaleraReport";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { ObservationList, ObservationReadQualifications, ObservationReadReasons } from "./ObservationList";
-import { ReplicationEntryEvidence } from "./ReplicationEvidence";
+import type { GaleraReport } from "../../gen/GaleraReport";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { ObservationList, ObservationReadQualifications, ObservationReadReasons } from "../../components/ObservationList";
+import { ReplicationEntryEvidence } from "../../components/ReplicationEvidence";
 
 /** Independent historical native node observations never grade the current scan database. */
 export function Galera({ reports }: { reports: GaleraReport[] }) {

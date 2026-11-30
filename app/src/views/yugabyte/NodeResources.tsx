@@ -1,8 +1,8 @@
 import { useState } from "react";
-import type { MemoryLimit } from "../gen/MemoryLimit";
-import type { NodeResources } from "../gen/NodeResources";
-import { bytes, percent, when } from "../lib/format";
-import { t } from "../lib/i18n";
+import type { MemoryLimit } from "../../gen/MemoryLimit";
+import type { NodeResources } from "../../gen/NodeResources";
+import { bytes, percent, when } from "../../lib/format";
+import { t } from "../../lib/i18n";
 
 const PAGE_SIZE = 12;
 const memory = (n: number | null) => n === null ? t("ui.node_resources.not_provided") : bytes(n);

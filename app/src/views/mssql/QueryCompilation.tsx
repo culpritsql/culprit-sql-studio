@@ -10,7 +10,7 @@ import { observationRows } from "../../lib/observation-rows";
 
 /** The explanation must name this exact native observation; a reused query number cannot supply another row. */
 export function QueryCompilation({ evidence, report }: { evidence: CompilationSnapshot; report: CompilationReport }) {
-  const rows = observationRows(evidence.observations, evidence.source, (row) => row.key);
+  const rows = observationRows(evidence.observations, evidence.source, (row) => row.key ?? "");
   const comparison = report.comparison;
   const changes = new Map(comparison?.entries.map((entry) => [entry.observation_key, entry]) ?? []);
   const display = comparison ? { ...report, summary: `${report.summary} ${comparison.summary}`,
@@ -21,7 +21,8 @@ export function QueryCompilation({ evidence, report }: { evidence: CompilationSn
       {comparison?.observed_from && comparison.observed_until && <> {t("view.compilation.comparison.bounds", { from: comparison.observed_from, until: comparison.observed_until })}</>}</>}
     renderEntry={(entry) => {
       const row = rows.get(entry.observation_key);
-      const native = row?.fact.kind === "mssql-query-compilation" ? row.fact.data : null;
+      const native = row?.body.kind === "engine" && row.body.data.engine === "mssql" && row.body.data.fact.kind === "mssql-query-compilation"
+        ? row.body.data.fact.data : null;
       const identity = { id: entry.identity.query_id, qualifiers: entry.identity.qualifiers };
       const matched = native && nativeIdentityKey(identity) === nativeIdentityKey({ id: native.identity.query_id, qualifiers: native.identity.qualifiers });
       const change = changes.get(entry.observation_key);

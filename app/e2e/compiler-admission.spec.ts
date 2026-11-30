@@ -17,8 +17,8 @@ async function inject(page: Page, evidence: CompilerAdmissionSnapshot | null, vi
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.observations = [
-      ...(report.snapshot.observations ?? []).filter((o) => o.body.kind !== "compiler-admission"),
-      ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "compiler-admission" as const, data: evidence } }] : []),
+      ...(report.snapshot.observations ?? []).filter((o) => !(o.body.kind === "engine" && o.body.data.engine === "mssql" && o.body.data.fact.kind === "compiler-admission")),
+      ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "compiler-admission" as const, data: evidence } } } }] : []),
     ];
     report.snapshot.sources = [source];
     report.compiler_admission = view ?? undefined;
@@ -32,8 +32,8 @@ test("compiler admission separates the affected actor from gateway context and k
   const view = structuredClone(compilerAdmissionReport(rows));
   rows[1]!.source = "other-native-source";
   const changed = rows[2]!;
-  if (changed.fact.kind !== "counter-set") throw new Error("gateway fixture");
-  changed.fact.data.identity.qualifiers.resource_pool_id = "different-native-pool";
+  if (changed.body.kind !== "counter-set") throw new Error("gateway fixture");
+  changed.body.data.identity.qualifiers.resource_pool_id = "different-native-pool";
   await inject(page, compilerAdmissionEvidence([...rows].reverse()), view, { source: COMPILER_ADMISSION_SOURCE, state: "partial", reason: { text: "Native gateway visibility is partial." } });
   await page.locator('[data-tile="health"]').click();
   await page.getByRole("dialog", { name: "Database health", exact: true }).waitFor();

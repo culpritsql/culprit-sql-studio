@@ -28,7 +28,11 @@ async function inject(page: Page, reads: CleanupSnapshot[], retention: Retention
     report.snapshot.pressure = pressure;
     report.snapshot.resources = [];
     report.snapshot.sources = sources;
-    report.snapshot.observations = reads.map((read) => ({ source: read.source, scope: "database", body: { kind: "cleanup", data: read } }));
+    report.snapshot.observations = reads.map((read) => ({
+      source: read.source,
+      scope: "database" as const,
+      body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "cleanup" as const, data: read } } },
+    }));
     report.memory_failures = undefined;
     report.native_failures = undefined;
     report.request_memory = undefined;
