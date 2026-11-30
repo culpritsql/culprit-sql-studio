@@ -16,14 +16,6 @@ from .markdown_render import summarize_markdown
 REPOS: tuple[tuple[str, str, str, str], ...] = (
     # (repo_name, product_key, product_label, filter_group)
     ("culprit-sql-studio", "studio", "Culprit SQL Studio", "studio"),
-    ("culprit-fleet", "fleet", "Culprit Fleet", "studio"),
-    ("culprit-explain", "explain", "Culprit Explain", "wasm"),
-    ("culprit-vscode", "vscode", "Culprit SQL for VS Code", "vscode"),
-    ("culprit-ci", "ci", "@culpritsql/ci", "ci"),
-    ("culprit-devtools", "devtools", "@culpritsql/devtools", "ci"),
-    ("culprit-test", "test", "@culpritsql/test", "ci"),
-    ("culprit-plans", "plans", "@culpritsql/plans", "wasm"),
-    ("culprit-plan-viewer", "plan-viewer", "@culpritsql/plan-viewer", "wasm"),
 )
 
 GROUP_BY_PRODUCT: dict[str, str] = {prod: grp for _, prod, _, grp in REPOS}
@@ -143,6 +135,8 @@ def load_releases(root: Path) -> list[dict]:
     if not items and seed_path.exists():
         items = json.loads(seed_path.read_text(encoding="utf-8"))
 
+    items = [r for r in items if r.get("repo") == "culprit-sql-studio" or r.get("product") == "studio"]
+
     changelog_map = parse_local_changelog(root / "CHANGELOG.md")
     seen_studio_tags = {r["tag"] for r in items if r["product"] == "studio"}
 
@@ -211,66 +205,41 @@ def load_releases(root: Path) -> list[dict]:
 
 
 def latest_by_product(releases: list[dict], studio_version: str) -> list[dict]:
-    """Return the 8-tile current artifact matrix across the platform."""
-    latest: dict[str, dict] = {}
-    for r in releases:
-        if r.get("prerelease"):
-            continue
-        prod = r["product"]
-        prev = latest.get(prod)
-        if prev is None or (parse_semver(r["tag"]), r.get("publishedAt") or "") > (
-            parse_semver(prev["tag"]),
-            prev.get("publishedAt") or "",
-        ):
-            latest[prod] = r
-
-    studio_rel = latest.get("studio")
+    """Return the 4-tile current Culprit SQL Studio & CLI artifact matrix."""
+    studio_rel = next(
+        (r for r in releases if r["product"] == "studio" and not r.get("prerelease") and r.get("assets")),
+        next((r for r in releases if r["product"] == "studio" and not r.get("prerelease")), None),
+    )
     studio_tag = studio_rel["tag"] if studio_rel else f"v{studio_version}"
     studio_date = studio_rel["dateShort"] if studio_rel else "2026-11-27"
+    dl_base = "https://github.com/culpritsql/culprit-sql-studio/releases/latest/download/"
 
-    tiles = [
+    return [
         {
-            "title": "Culprit SQL Studio & CLI",
+            "title": "Culprit SQL Studio · macOS",
             "version": studio_tag,
-            "meta": f"{studio_date} · macOS / Win / Linux",
+            "meta": f"{studio_date} · Apple Silicon & Intel (.dmg)",
+            "href": f"{dl_base}Culprit-SQL-Studio-macOS.dmg",
+        },
+        {
+            "title": "Culprit SQL Studio · Windows",
+            "version": studio_tag,
+            "meta": f"{studio_date} · Windows x64 Installer (.exe)",
+            "href": f"{dl_base}Culprit-SQL-Studio-Windows-x64-setup.exe",
+        },
+        {
+            "title": "Culprit SQL Studio · Linux",
+            "version": studio_tag,
+            "meta": f"{studio_date} · x86_64 AppImage & .deb",
+            "href": f"{dl_base}Culprit-SQL-Studio-Linux-x86_64.AppImage",
+        },
+        {
+            "title": "Culprit CLI & Checksums",
+            "version": studio_tag,
+            "meta": f"{studio_date} · CLI tarballs & SHA256SUMS",
             "href": f"/releases/{studio_rel['slug']}/" if studio_rel and studio_rel.get("slug") else "/studio/#download",
         },
-        {
-            "title": "Culprit Collector & Helm",
-            "version": studio_tag,
-            "meta": "GHCR multi-arch · OCI chart",
-            "href": "/fleet/",
-        },
-        {
-            "title": "Culprit Fleet Web",
-            "version": "Live",
-            "meta": "ADX & ClickHouse · 0 DB drivers",
-            "href": "https://fleet.culpritsql.com",
-        },
-        {
-            "title": "Culprit Explain",
-            "version": "Wasm",
-            "meta": "9 locales · Plans & .xel",
-            "href": "https://explain.culpritsql.com",
-        },
     ]
-
-    for prod_key, default_title, meta_hint in (
-        ("vscode", "Culprit SQL for VS Code", "VS Code Marketplace & .vsix"),
-        ("ci", "@culpritsql/ci", "GitHub Action & SARIF CLI"),
-        ("plans", "@culpritsql/plans", "Rust -> Wasm parser SDK"),
-        ("test", "@culpritsql/test", "Vitest & Jest SQL assertions"),
-    ):
-        rel = latest.get(prod_key)
-        tiles.append(
-            {
-                "title": default_title,
-                "version": rel["tag"] if rel else "latest",
-                "meta": f"{rel['dateShort']} · {meta_hint}" if rel else meta_hint,
-                "href": rel["url"] if rel else f"https://github.com/culpritsql/culprit-{prod_key}",
-            }
-        )
-    return tiles
 
 
 def format_bytes(size: int) -> str:
@@ -307,9 +276,9 @@ def write_releases_rss(site_dir: Path, releases: list[dict]) -> None:
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n'
         "  <channel>\n"
-        "    <title>Culprit SQL Releases</title>\n"
+        "    <title>Culprit SQL Studio Releases</title>\n"
         "    <link>https://culpritsql.com/releases/</link>\n"
-        "    <description>Official release notes across Culprit SQL Studio, Collector, VS Code, CI, and WebAssembly SDKs.</description>\n"
+        "    <description>Official release notes, downloads, and SHA-256 checksums for Culprit SQL Studio and CLI.</description>\n"
         "    <language>en-us</language>\n"
         '    <atom:link href="https://culpritsql.com/releases/rss.xml" rel="self" type="application/rss+xml" />\n'
         + "\n".join(items_xml)

@@ -1,5 +1,5 @@
 // Culprit SQL — culpritsql.com. Theme sync (culprit:theme), popover dismissal, OS-aware downloads,
-// accessible tabs, release category filtering, and clipboard buttons. Every page works without JS.
+// accessible tabs, and clipboard buttons. Every page works without JS.
 
 (() => {
   window.plausible = window.plausible || function () { (window.plausible.q = window.plausible.q || []).push(arguments); };
@@ -128,21 +128,6 @@
           e.preventDefault();
           select(next);
           next.focus();
-        }
-      });
-    }
-  }
-
-  // Release Notes category filter pills.
-  const filterBtns = [...document.querySelectorAll("[data-release-filter]")];
-  if (filterBtns.length) {
-    const entries = [...document.querySelectorAll("[data-release-group]")];
-    for (const btn of filterBtns) {
-      btn.addEventListener("click", () => {
-        const target = btn.dataset.releaseFilter;
-        for (const b of filterBtns) b.setAttribute("aria-pressed", String(b === btn));
-        for (const el of entries) {
-          el.hidden = target !== "all" && el.dataset.releaseGroup !== target;
         }
       });
     }

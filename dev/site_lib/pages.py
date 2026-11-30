@@ -1653,13 +1653,7 @@ def build_releases_index_page(locale: LocaleSpec, *, releases: list[dict[str, An
         </div>
 
         <div class="release-filters">
-          <div class="filter-pills" role="group" aria-label="Filter releases">
-            <button type="button" aria-pressed="true" data-release-filter="all">{e(rel_copy["filter_all"])}</button>
-            <button type="button" aria-pressed="false" data-release-filter="studio">{e(rel_copy["filter_studio"])}</button>
-            <button type="button" aria-pressed="false" data-release-filter="vscode">{e(rel_copy["filter_vscode"])}</button>
-            <button type="button" aria-pressed="false" data-release-filter="ci">{e(rel_copy["filter_ci"])}</button>
-            <button type="button" aria-pressed="false" data-release-filter="wasm">{e(rel_copy["filter_wasm"])}</button>
-          </div>
+          <a class="mono-badge" href="https://github.com/culpritsql/culprit-sql-studio/releases" rel="noopener">github.com/culpritsql/culprit-sql-studio/releases ↗</a>
           <a class="btn ghost" href="/releases/rss.xml">{e(c["rss_feed"])} (RSS)</a>
         </div>
 
