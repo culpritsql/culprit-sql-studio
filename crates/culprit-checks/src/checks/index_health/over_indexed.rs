@@ -117,7 +117,9 @@ fn over_indexed_tables(snapshot: &Snapshot) -> Vec<OverIndexed<'_>> {
                         && i.maintained == Some(true)
                         && !i.is_unique
                         && !too_new(snapshot, i)
-                        && (snapshot.server.engine == Engine::Postgres || i.reads == Some(0.0)))
+                        && (snapshot.server.engine.spec().inactive_index_state(&snapshot.server)
+                            == culprit_core::IndexState::Invalid
+                            || i.reads == Some(0.0)))
             })
             .collect();
         let severity = if idle.is_empty() { Severity::Low } else { Severity::Medium };

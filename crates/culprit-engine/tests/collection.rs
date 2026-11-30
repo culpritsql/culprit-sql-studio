@@ -516,7 +516,7 @@ impl TelemetrySource for TestSource {
 }
 struct TestProvider(Arc<State>);
 #[async_trait]
-impl Provider for TestProvider {
+impl culprit_core::TelemetryProvider for TestProvider {
     async fn telemetry_resources(
         &self,
         _: &culprit_core::telemetry::ResourceDiscoveryRequest,
@@ -561,16 +561,6 @@ impl Provider for TestProvider {
             vec![resource]
         })
     }
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
-        if matches!(self.0.scenario, Scenario::ResourceDiscoveryUnconfirmed) {
-            culprit_core::telemetry::SourceShutdown::Unconfirmed
-        } else {
-            culprit_core::telemetry::SourceShutdown::Quiescent
-        }
-    }
-    fn engine(&self) -> Engine {
-        Engine::Postgres
-    }
     fn telemetry_source(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         if matches!(
             self.0.scenario,
@@ -582,6 +572,22 @@ impl Provider for TestProvider {
             return Ok(Box::new(PagedStateSource { state: self.0.clone(), offset: 0 }));
         }
         Ok(Box::new(TestSource(self.0.clone(), self.0.polls.fetch_add(1, Ordering::SeqCst))))
+    }
+}
+#[async_trait]
+impl Provider for TestProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+        if matches!(self.0.scenario, Scenario::ResourceDiscoveryUnconfirmed) {
+            culprit_core::telemetry::SourceShutdown::Unconfirmed
+        } else {
+            culprit_core::telemetry::SourceShutdown::Quiescent
+        }
+    }
+    fn engine(&self) -> Engine {
+        Engine::Postgres
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("telemetry must not trigger a report probe")

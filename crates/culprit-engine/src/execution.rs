@@ -3,7 +3,7 @@
 
 use crate::{ConnectionInfo, catalog, connection::Connections, deadlocks, reporting::Reports};
 use culprit_core::{
-    DeadlockReport, Engine, Error, ErrorCode, ExplainMode, LiveState, Plan, Report, Result, ResultSet, SessionAction,
+    DeadlockReport, Error, ErrorCode, ExplainMode, LiveState, Plan, Report, Result, ResultSet, SessionAction,
     SessionActionOutcome, SessionActionRequest, SessionActionTarget, t,
 };
 
@@ -101,8 +101,9 @@ impl Execution<'_> {
         // (`… COMMIT …` on SQL Server, which needs no semicolons) could end that transaction early.
         culprit_core::sql::single_statement(sql, info.engine)?;
         guard_execution(&info, sql, mode == ExplainMode::Analyze, confirmed)?;
-        let provider = self.connections.provider(name).await?;
-        crate::operation::within(
+        let observed = self.connections.observed_provider(name).await?;
+        let provider = observed.provider();
+        let result = crate::operation::within(
             if mode == ExplainMode::Analyze {
                 culprit_core::limits::QUERY_TIMEOUT
             } else {
@@ -118,7 +119,7 @@ impl Execution<'_> {
                     if types.len() != 1 {
                         return Err(Error::invalid(t!("engine.execution.one_statement")).with_hint(seen));
                     }
-                    if info.environment.is_production() && !is_read_type(&types[0]) {
+                    if info.environment.is_production() && !types[0].reads_only {
                         let message = t!("engine.execution.analyze_production", name = &info.name);
                         return Err(Error::new(ErrorCode::PermissionDenied, message)
                             .with_hint(format!("{seen} {}", t!("engine.execution.analyze_production_hint"))));
@@ -130,7 +131,8 @@ impl Execution<'_> {
                 Ok(plan)
             },
         )
-        .await
+        .await;
+        observed.finish(result).await
     }
 
     /// Estimated plan of `sql` with one or more virtual indexes (`CREATE INDEX ...`) in planner memory (`hypopg`).
@@ -143,14 +145,16 @@ impl Execution<'_> {
                 return Err(Error::invalid(t!("engine.execution.not_an_index")));
             }
         }
-        let provider = self.connections.provider(name).await?;
-        crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let observed = self.connections.observed_provider(name).await?;
+        let provider = observed.provider();
+        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
             let mut plan = self.connections.forget_rejected(name, provider.explain_hypothetical(sql, indexes).await)?;
             culprit_core::insights::annotate(&mut plan);
             culprit_plans::view::present_plan(&mut plan, None);
             Ok(plan)
         })
-        .await
+        .await;
+        observed.finish(result).await
     }
 
     /// Compare a statement's current estimated plan against its estimated plan with one or more virtual indexes
@@ -609,8 +613,11 @@ impl Execution<'_> {
         // An engine Culprit only reads (a SQLite file, opened read-only) never changes: say so before asking anyone to
         // confirm.
         if !info.engine.abilities().writes {
-            let provider = self.connections.provider(name).await?;
-            return self.connections.forget_rejected(name, crate::operation::run(provider.execute(sql, limit)).await);
+            let observed = self.connections.observed_provider(name).await?;
+            let provider = observed.provider();
+            let result =
+                self.connections.forget_rejected(name, crate::operation::run(provider.execute(sql, limit)).await);
+            return observed.finish(result).await;
         }
         if info.environment.is_production() && !confirmed {
             // A read-shaped statement Culprit can't prove reads (a locking read, a function call) may write; a verb
@@ -625,8 +632,10 @@ impl Execution<'_> {
             return Err(Error::new(ErrorCode::ConfirmationRequired, message)
                 .with_hint(check.warning.unwrap_or_else(|| t!("engine.execution.confirm_hint"))));
         }
-        let provider = self.connections.provider(name).await?;
-        self.connections.forget_rejected(name, crate::operation::run(provider.execute(sql, limit)).await)
+        let observed = self.connections.observed_provider(name).await?;
+        let provider = observed.provider();
+        let result = self.connections.forget_rejected(name, crate::operation::run(provider.execute(sql, limit)).await);
+        observed.finish(result).await
     }
 
     /// Run a statement that must only read (agents, previews, the editor's reads). Refused unless Culprit's classifier
@@ -644,33 +653,39 @@ impl Execution<'_> {
             return Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.reads_only"))
                 .with_hint(t!("engine.execution.reads_only_hint")));
         }
-        let provider = self.connections.provider(name).await?;
-        crate::operation::within(
-            if preview { culprit_core::limits::OBSERVE_TIMEOUT } else { culprit_core::limits::QUERY_TIMEOUT },
+        let observed = self.connections.observed_provider(name).await?;
+        let provider = observed.provider();
+        let result = crate::operation::within(
+            if preview { culprit_core::limits::PREVIEW_TIMEOUT } else { culprit_core::limits::QUERY_TIMEOUT },
             async {
                 // The server's own parser has the last word where it can give one (SQL Server compiles the text under SHOWPLAN):
                 // exactly one statement, and a read.
+                let spec = info.engine.spec();
                 let server_checked =
                     match self.connections.forget_rejected(name, provider.statement_types(statement).await)? {
-                        Some(types) if !(types.len() == 1 && is_read_type(&types[0])) => {
+                        Some(types) if !(types.len() == 1 && types[0].reads_only) => {
                             return Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.reads_only"))
                                 .with_hint(reads_as(&types)));
                         }
                         Some(_) => true,
                         None => false,
                     };
-                let batch = read_only_batch(info.engine, statement);
-                let read =
-                    if preview { provider.preview(&batch, limit).await } else { provider.run(&batch, limit).await };
+                // Every built-in Provider::run / preview enforces its own read-only session or rolled-back transaction.
+                let read = if preview {
+                    provider.preview(statement, limit).await
+                } else {
+                    provider.run(statement, limit).await
+                };
                 let mut result = self.connections.forget_rejected(name, read)?;
                 // Say so when the second opinion couldn't be asked for: the person (or the agent's approver) should know.
-                if !server_checked && info.engine == Engine::Mssql {
+                if !server_checked && spec.validates_statements_on_server() {
                     result.messages.push(t!("engine.execution.no_showplan"));
                 }
                 Ok(result)
             },
         )
-        .await
+        .await;
+        observed.finish(result).await
     }
 
     /// Databases, tables, views and columns for editor completion, read live through the read-only run path.
@@ -696,31 +711,10 @@ impl Execution<'_> {
     }
 }
 
-/// The statement types SQL Server's showplan reports for a read. An allow-list: anything else (`SELECT INTO`, writes,
-/// types a later version adds) is refused and named in the error, so a new kind of read fails safe.
-const READ_TYPES: [&str; 4] = ["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"];
-
-fn is_read_type(t: &str) -> bool {
-    READ_TYPES.iter().any(|r| r.eq_ignore_ascii_case(t.trim()))
-}
-
-/// PostgreSQL and MySQL providers already run reads inside a read-only transaction. SQL Server has no read-only
-/// transactions, so a read runs inside one that is always rolled back.
-pub(crate) fn read_only_batch(engine: Engine, statement: &str) -> String {
-    match engine {
-        Engine::Mssql => {
-            format!("SET XACT_ABORT ON; BEGIN TRANSACTION;\n{statement}\n;IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;")
-        }
-        // SQLite's file is opened read-only: nothing to wrap.
-        Engine::Postgres | Engine::Yugabyte | Engine::Mysql | Engine::Sqlite | Engine::Clickhouse => {
-            statement.to_string()
-        }
-    }
-}
-
 /// "The server reads this text as: select, insert.": the statement types the server's own parser reported.
-fn reads_as(types: &[String]) -> String {
-    t!("engine.execution.reads_as", types = types.join(", ").to_lowercase())
+fn reads_as(types: &[culprit_core::ServerStatement]) -> String {
+    let labels: Vec<&str> = types.iter().map(|s| s.label.as_str()).collect();
+    t!("engine.execution.reads_as", types = labels.join(", ").to_lowercase())
 }
 
 /// Explain Analyze executes the statement. On production it only does that for a statement Culprit's classifier proves
@@ -756,7 +750,7 @@ mod tests {
         assert_eq!(ws.preview_table("missing", &options).await.unwrap_err().code, ErrorCode::NotFound);
         let _ = std::fs::remove_dir_all(home);
     }
-    use culprit_core::{AuthKind, Environment};
+    use culprit_core::{AuthKind, Engine, Environment, ServerStatement};
 
     fn info(engine: Engine, environment: Environment) -> ConnectionInfo {
         ConnectionInfo {
@@ -781,10 +775,10 @@ mod tests {
     #[test]
     fn reads_are_the_select_types_showplan_reports() {
         for t in ["SELECT", "select", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"] {
-            assert!(is_read_type(t), "{t}");
+            assert!(ServerStatement::for_engine(Engine::Mssql, t).reads_only, "{t}");
         }
         for t in ["SELECT INTO", "INSERT", "UPDATE", "DELETE", "MERGE", "EXECUTE PROC", "COND", "SELECT INTO XML", ""] {
-            assert!(!is_read_type(t), "{t}");
+            assert!(!ServerStatement::for_engine(Engine::Mssql, t).reads_only, "{t}");
         }
     }
 

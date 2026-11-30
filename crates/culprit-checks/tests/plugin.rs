@@ -142,3 +142,77 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
     assert!(earlier.refinement.is_empty(), "older reports load without a decision trace");
     assert_eq!(earlier.findings.len(), report.findings.len());
 }
+
+#[test]
+fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explicit_opt_in() {
+    struct ObservationalQueryPolicy;
+    impl Check for ObservationalQueryPolicy {
+        fn info(&self) -> CheckInfo {
+            CheckInfo {
+                id: "acme.query-tag-audit".into(),
+                title: "Queries missing caller tags".into(),
+                category: Category::Queries,
+                engines: vec![Engine::Postgres],
+                requires: vec![Capability::TableStats],
+                description: "Flags queries lacking caller metadata.".into(),
+            }
+        }
+        fn version(&self) -> Option<&str> {
+            Some("2.4.1")
+        }
+        fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
+            snapshot
+                .queries()
+                .iter()
+                .map(|q| Finding {
+                    id: format!("acme.query-tag-audit:{}", q.id),
+                    check: "acme.query-tag-audit".into(),
+                    category: Category::Queries,
+                    severity: Severity::Low,
+                    actionability: Default::default(),
+                    confidence: Confidence::High,
+                    title: format!("Query {} lacks caller tag", q.id),
+                    summary: "Caller tag comment is missing.".into(),
+                    subject: Subject { kind: SubjectKind::Query, name: q.id.clone() },
+                    impact: Impact {
+                        score: 10.0,
+                        label: "Policy".into(),
+                        db_time_share: Some(1.0),
+                        ..Default::default()
+                    },
+                    metrics: Vec::new(),
+                    queries: vec![culprit_core::QueryRef { id: q.id.clone(), plan_node: None, note: None }],
+                    fix: None,
+                    verify: Vec::new(),
+                    verification_basis: Default::default(),
+                    caveats: Vec::new(),
+                    last_seen: None,
+                    inactive: false,
+                    facts: Default::default(),
+                })
+                .collect()
+        }
+    }
+
+    let mut s = demo_snapshot();
+    // Strip plans so built-in plan checks do not cover the top heavy query; heavy-query must remain visible!
+    for q in s.workload.as_mut().unwrap().queries.iter_mut() {
+        q.plan = None;
+    }
+    let baseline = culprit_checks::analyze(s.clone());
+    let heavy_ids: Vec<String> =
+        baseline.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect();
+    assert!(!heavy_ids.is_empty(), "fixture without plans must emit heavy-query");
+
+    let extra: Vec<Arc<dyn Check>> = vec![Arc::new(ObservationalQueryPolicy)];
+    let with_plugin = culprit_checks::analyze_with(s, &extra);
+    let after_heavy_ids: Vec<String> =
+        with_plugin.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect();
+    assert_eq!(
+        after_heavy_ids, heavy_ids,
+        "a plugin check carrying db_time_share must not suppress heavy-query unless facts.explains_elapsed_time is set"
+    );
+    let provenance = with_plugin.provenance.as_ref().expect("provenance");
+    let ext = provenance.extensions.iter().find(|e| e.id == "acme.query-tag-audit").expect("plugin extension");
+    assert_eq!(ext.version.as_deref(), Some("2.4.1"), "plugin Check::version() must be retained");
+}

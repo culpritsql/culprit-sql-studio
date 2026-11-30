@@ -456,7 +456,7 @@ fn create_sql(target: &Snapshot, index: &IndexStat) -> Option<String> {
     }
     let dialect = target.server.engine.spec().table_dialect(kind);
     let online = if supports_online_index(target) { culprit_core::Online::Yes } else { culprit_core::Online::No };
-    Some(dialect.create_index(&culprit_core::NewIndex {
+    dialect.create_index(&culprit_core::NewIndex {
         target: &dialect.qualified(&[&index.schema, &index.table]),
         unique: index.is_unique,
         name: &index.name,
@@ -464,7 +464,7 @@ fn create_sql(target: &Snapshot, index: &IndexStat) -> Option<String> {
         include: &index.include,
         filter: index.filter.as_deref(),
         online,
-    }))
+    })
 }
 
 /// Column types compare without MySQL's integer display widths: 8.0.19+ dropped `int(11)` to `int`, MariaDB keeps it,

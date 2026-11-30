@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use culprit_core::{
-    Engine, Finding, FindingCause, QueryStat, Severity, Snapshot, SubjectKind, WorkloadDependency, format, key, t,
+    Engine, Finding, FindingCause, FindingRole, QueryStat, Severity, Snapshot, SubjectKind, WorkloadDependency, format,
+    key, t,
 };
 
 use crate::pipeline::Refine;
@@ -72,8 +73,11 @@ pub(crate) fn rules() -> Vec<Arc<dyn Refine>> {
 fn does_not_explain_elapsed_time(s: &Snapshot, f: &Finding) -> bool {
     f.facts.runtime_variation.is_some()
         || f.facts.cause == Some(FindingCause::Spill)
-        || matches!(f.check.as_str(), "missing-histogram" | "stale-stats")
-        || (f.check == "tuning-advice"
+        || matches!(
+            f.facts.refine_role,
+            Some(culprit_core::FindingRole::MissingHistogram | culprit_core::FindingRole::StaleStats)
+        )
+        || (f.facts.refine_role == Some(culprit_core::FindingRole::TuningAdvice)
             && (crate::tuning::plan_workload(s).is_none()
                 || (f.facts.recommended_plan.is_none() && f.facts.cause != Some(FindingCause::ForcedPlanScan))))
 }
@@ -228,6 +232,13 @@ fn about_queries(f: &Finding) -> bool {
 /// Whether fix SQL creates something in the database: an index or statistics (`CREATE …`, `ALTER TABLE … ADD`, an
 /// index rebuilt with more columns). An event session (`CREATE EVENT SESSION`) only watches, and a setting or a plan
 /// forced creates no object. Comments don't count.
+pub(crate) fn creates_something_for(f: &Finding) -> bool {
+    if let Some(kind) = f.facts.fix_kind {
+        return matches!(kind, culprit_core::FixActionKind::CreateIndex | culprit_core::FixActionKind::AlterIndex);
+    }
+    f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(creates_something)
+}
+
 pub(crate) fn creates_something(sql: &str) -> bool {
     let text: Vec<&str> = sql.lines().map(|line| line.split("--").next().unwrap_or("")).collect();
     let words: Vec<String> = text.join(" ").split_whitespace().map(|w| w.to_ascii_lowercase()).collect();

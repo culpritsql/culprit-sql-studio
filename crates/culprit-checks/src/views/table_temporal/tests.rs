@@ -8,7 +8,7 @@ fn snapshot() -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.tables.truncate(1);
-    snapshot.tables[0].mssql_temporal_configuration = Some(configuration());
+    snapshot.tables[0].mssql_mut().temporal_configuration = Some(configuration());
     snapshot.sources.retain(|source| source.source != source_id::TABLES);
     snapshot.sources.push(SourceOutcome {
         source: source_id::TABLES.into(),
@@ -31,7 +31,7 @@ fn configuration_renders_six_native_fields_and_retains_limits_without_changing_f
     assert!(report.entries[0].observation_key.is_none());
     assert!(report.observed_from.is_none());
     let mut without = input.clone();
-    without.tables[0].mssql_temporal_configuration = None;
+    without.tables[0].mssql = None;
     assert_eq!(
         serde_json::to_value(crate::analyze(input).findings).unwrap(),
         serde_json::to_value(crate::analyze(without).findings).unwrap()
@@ -46,7 +46,7 @@ fn native_null_and_each_column_availability_remain_distinct_without_overwriting_
         (MssqlCatalogAvailability::Unknown, t!("view.table_temporal.unknown")),
     ] {
         let mut input = snapshot();
-        let value = input.tables[0].mssql_temporal_configuration.as_mut().unwrap();
+        let value = input.tables[0].mssql_mut().temporal_configuration.as_mut().unwrap();
         value.history_retention_period_unit_availability = availability;
         value.history_retention_period_unit = None;
         let report = explain_snapshot(&input).unwrap().unwrap();
@@ -70,7 +70,8 @@ fn partial_or_unknown_catalog_keeps_qualification_and_unavailable_or_foreign_sou
     input.sources.last_mut().unwrap().state = SourceState::Unavailable;
     assert!(explain_snapshot(&input).is_err());
     input = snapshot();
-    input.tables[0].mssql_temporal_configuration.as_mut().unwrap().temporal_type_desc = Some("HISTORY_TABLE".into());
+    input.tables[0].mssql_mut().temporal_configuration.as_mut().unwrap().temporal_type_desc =
+        Some("HISTORY_TABLE".into());
     assert!(explain_snapshot(&input).is_err());
 }
 #[test]
@@ -78,10 +79,10 @@ fn selected_table_does_not_borrow_another_tables_settings_or_interpret_a_native_
     let mut input = snapshot();
     let mut other = input.tables[0].clone();
     other.name = "Independent".into();
-    other.mssql_temporal_configuration = None;
+    other.mssql = None;
     input.tables.push(other);
     assert!(explain_table(&input, &input.tables[1]).unwrap().is_none());
-    let native = input.tables[0].mssql_temporal_configuration.as_mut().unwrap();
+    let native = input.tables[0].mssql_mut().temporal_configuration.as_mut().unwrap();
     native.temporal_type = Some(0);
     native.temporal_type_desc = Some("NON_TEMPORAL_TABLE".into());
     let report = explain_table(&input, &input.tables[0]).unwrap().unwrap();

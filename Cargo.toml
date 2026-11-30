@@ -41,8 +41,10 @@ culprit-plans = { path = "crates/culprit-plans" }
 culprit-read = { path = "crates/culprit-read" }
 culprit-collector = { path = "crates/culprit-collector" }
 culprit-evidence = { path = "crates/culprit-evidence" }
+culprit-synthesis = { path = "crates/culprit-synthesis" }
 culprit-checks = { path = "crates/culprit-checks" }
 culprit-mssql = { path = "crates/providers/culprit-mssql" }
+culprit-pgwire = { path = "crates/culprit-pgwire" }
 culprit-postgres = { path = "crates/providers/culprit-postgres" }
 culprit-clickhouse = { path = "crates/providers/culprit-clickhouse" }
 culprit-yugabyte = { path = "crates/providers/culprit-yugabyte" }
@@ -57,7 +59,6 @@ culprit-notify-teams = { path = "crates/notify/culprit-notify-teams" }
 culprit-notify-pagerduty = { path = "crates/notify/culprit-notify-pagerduty" }
 culprit-notify-webhook = { path = "crates/notify/culprit-notify-webhook" }
 culprit-notify-github = { path = "crates/notify/culprit-notify-github" }
-anyhow = "1.0.105"
 async-trait = "0.1.92"
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std", "serde"] }

@@ -73,16 +73,14 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Option<Decision
     // Timeline evidence joins the engine's recommendation before that recommendation joins a sensitivity finding.
     if matches!(policy, Policy::PlanStory) {
         crate::tuning::plan_workload(s)?;
-        for (into, rec) in findings
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.check == "tuning-advice" && f.facts.recommended_plan.is_some())
-        {
+        for (into, rec) in findings.iter().enumerate().filter(|(_, f)| {
+            f.facts.refine_role == Some(FindingRole::TuningAdvice) && f.facts.recommended_plan.is_some()
+        }) {
             let Some(id) = single(rec).filter(|id| w.query(id).is_some()) else { continue };
-            if let Some(from) = findings
-                .iter()
-                .position(|f| matches!(f.check.as_str(), "regression" | "plan-regression") && single(f) == Some(id))
-            {
+            if let Some(from) = findings.iter().position(|f| {
+                matches!(f.facts.refine_role, Some(FindingRole::Regression | FindingRole::PlanRegression))
+                    && single(f) == Some(id)
+            }) {
                 return Some(Decision { from, into, action: Action::Timeline });
             }
         }
@@ -91,13 +89,15 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Option<Decision
     for (from, f) in findings.iter().enumerate() {
         let Some(q) = single(f).and_then(|id| w.query(id)) else { continue };
         match policy {
-            Policy::ScanRegression if matches!(f.check.as_str(), "regression" | "plan-regression") => {
+            Policy::ScanRegression
+                if matches!(f.facts.refine_role, Some(FindingRole::Regression | FindingRole::PlanRegression)) =>
+            {
                 let Some(reads) = f.facts.plan_change.as_ref().and_then(|change| ReadChange::recorded(q, change))
                 else {
                     continue;
                 };
                 if let Some(into) = findings.iter().position(|g| {
-                    matches!(g.check.as_str(), "filtered-scan" | "missing-index")
+                    matches!(g.facts.refine_role, Some(FindingRole::FilteredScan | FindingRole::MissingIndex))
                         && g.queries.iter().any(|r| r.id == q.id && r.plan_node.is_some())
                 }) {
                     return Some(Decision { from, into, action: Action::Scan(reads) });
@@ -120,9 +120,9 @@ fn add_metrics(target: &mut Finding, source: &Finding) {
 /// timeline: until …"): naming the statement where that finding is about several (`named`).
 fn timeline(s: &Snapshot, source: &Finding, named: bool) -> Option<String> {
     let query = single(source)?;
-    match source.check.as_str() {
-        "regression" => crate::queries::regression_timeline(s, query),
-        "plan-regression" => crate::queries::plan_regression_timeline(s, query, named),
+    match source.facts.refine_role {
+        Some(FindingRole::Regression) => crate::queries::regression_timeline(s, query),
+        Some(FindingRole::PlanRegression) => crate::queries::plan_regression_timeline(s, query, named),
         _ => None,
     }
 }
@@ -266,10 +266,13 @@ mod scope_tests {
         let mut timeline = native.clone();
         timeline.id = "regression:original".into();
         timeline.check = "regression".into();
+        timeline.facts.refine_role = Some(FindingRole::Regression);
         timeline.facts.recommended_plan = None;
         let mut heavy = timeline.clone();
         heavy.id = "heavy-query:original".into();
         heavy.check = "heavy-query".into();
+        heavy.facts.refine_role = Some(FindingRole::HeavyQuery);
+        heavy.facts.explains_elapsed_time = None;
         heavy.impact.db_time_share = Some(0.1);
         let stories = vec![native.clone(), timeline];
         let causes = vec![native, heavy];

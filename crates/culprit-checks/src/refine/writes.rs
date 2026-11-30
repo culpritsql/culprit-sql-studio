@@ -58,7 +58,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Option<Decision
     for (from, f) in findings.iter().enumerate() {
         let table = finding_table(f);
         let (into, evidence) = match policy {
-            Policy::DeadRows if f.check == "table-bloat" => {
+            Policy::DeadRows if f.facts.refine_role == Some(FindingRole::TableBloat) => {
                 let Some(bloat) = &f.facts.bloat else { continue };
                 if !s
                     .tables
@@ -72,7 +72,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Option<Decision
                 let Some(into) = position_on(findings, FindingCause::DeadRows, &table) else { continue };
                 (into, Evidence::Bloat(bloat.clone()))
             }
-            Policy::ColdUpdates | Policy::LargeValues if f.check == "log-volume" => {
+            Policy::ColdUpdates | Policy::LargeValues if f.facts.refine_role == Some(FindingRole::LogVolume) => {
                 let Some(queries) = merge::complete_queries(s, f) else { continue };
                 let [q] = queries.as_slice() else { continue };
                 let Some((verb, table)) = written_table(s, q) else { continue };

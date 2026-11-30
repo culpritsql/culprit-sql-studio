@@ -152,7 +152,7 @@ pub(crate) fn late_filter_rewrite(
         .filter(|n| {
             n.kind == NodeKind::Scan
                 && n.reads_table_whole()
-                && n.object.as_deref().is_some_and(|o| !culprit_core::insights::is_system_object(o))
+                && n.object.as_deref().is_some_and(|o| !culprit_core::insights::is_engine_system_object(plan.engine, o))
         })
         .collect();
     scans.sort_by(|a, b| b.table_rows.unwrap_or(0.0).total_cmp(&a.table_rows.unwrap_or(0.0)));

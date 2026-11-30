@@ -105,7 +105,10 @@ fn the_first_of_equally_severe_findings_leads() {
     };
     report.findings.retain(|f| f.check != "failing-query");
     report.findings.extend([make("first"), make("second")]);
-    assert_eq!(worst_finding(&report, "failing-query").map(|f| f.title.as_str()), Some("first fails"));
+    assert_eq!(
+        worst_finding(&report, DashboardSignalSlot::FailingQuery).map(|f| f.title.as_str()),
+        Some("first fails")
+    );
 }
 
 // Each kind of waiting as the waits tile names it mid-sentence ("Most time goes to disk reads (40%)"), word for word.

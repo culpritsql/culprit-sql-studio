@@ -267,7 +267,11 @@ fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
 /// Why SQL Server's waits aren't tied to queries, and what would tie them. Query Store captures waits per query from
 /// SQL Server 2017 (and on Azure SQL); it has to be on for that, and on 2016 it can't.
 fn waits_capture_note(snapshot: &Snapshot) -> String {
-    let totals = t!("view.waits.query_store.totals");
+    let totals = if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
+        t!("view.waits.query_store.database_totals")
+    } else {
+        t!("view.waits.query_store.totals")
+    };
     let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
     let mode = state.as_deref().and_then(culprit_core::engines::QueryStoreReadMode::from_native);
     let on = mode.is_some();
@@ -311,6 +315,20 @@ fn scope_and_source(snapshot: &Snapshot) -> (WaitScope, String) {
             ];
             (WaitScope::Window, per_unit(hours.unwrap_or_default(), keys, &[]))
         }
+        Engine::Mssql if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) => (
+            WaitScope::SinceStartup,
+            match uptime {
+                Some(uptime) => {
+                    let keys = [
+                        key!("view.waits.source.database_totals_days_ago"),
+                        key!("view.waits.source.database_totals_hours_ago"),
+                        key!("view.waits.source.database_totals_minutes_ago"),
+                    ];
+                    per_unit(uptime, keys, &[])
+                }
+                None => t!("view.waits.source.database_totals"),
+            },
+        ),
         Engine::Mssql => (
             WaitScope::SinceStartup,
             match uptime {

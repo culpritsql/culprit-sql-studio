@@ -26,7 +26,7 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
             .map(|record| {
                 let TelemetryRecord::Operational(observation) = record else { panic!("native fixture") };
                 let OperationalFact::MssqlOutOfMemory(failure) = &observation.fact else { panic!("OOM fixture") };
-                failure.as_ref().clone()
+                MemoryFailureRecord::MssqlOutOfMemory(failure.as_ref().clone())
             })
             .collect(),
     });

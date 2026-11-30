@@ -880,16 +880,13 @@ pub(crate) fn database_file_input(path: &std::path::Path) -> String {
     if known { text } else { format!("sqlite:{text}") }
 }
 
+#[cfg(feature = "collector")]
+pub(crate) use discovery::resolve_cloud_target;
+
 fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
-    let mut spec = match new.engine {
-        Some(Engine::Sqlite) => connstr::parse_sqlite(&new.input)?,
-        _ => connstr::parse(&new.input)?,
-    };
+    let mut spec = connstr::parse_as(&new.input, new.engine)?;
     if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
         spec.password = std::env::var(var).ok().or(spec.password);
-    }
-    if let Some(engine) = new.engine {
-        spec.engine = Some(engine);
     }
     if let Some(db) = new.database.clone().filter(|d| !d.is_empty()) {
         spec.database = Some(db);
@@ -1086,6 +1083,20 @@ mod tests {
         assert_eq!(sqlserver.auth, AuthKind::Password, "RDS for SQL Server has no IAM database auth");
 
         assert_eq!(ws.set_password("shop-api", "x").unwrap_err().code, ErrorCode::InvalidInput);
+
+        let saved_mysql = ws
+            .add_connection(NewConnection {
+                name: "explicit-mysql".into(),
+                input: "mysql://app@db.example:3306/shop".into(),
+                engine: Some(Engine::Postgres),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            saved_mysql.engine,
+            Engine::Mysql,
+            "explicit URL scheme must win over a stale picker engine in add_connection"
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 

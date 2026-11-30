@@ -259,7 +259,9 @@ fn unread_finding(snapshot: &Snapshot, u: UnreadIndexes<'_>) -> Finding {
 /// `REINDEX CONCURRENTLY` that neither duplicate an active index (`redundant_indexes`) nor serve a scan that
 /// recommends rebuilding them (`disabled_leading_index`).
 fn invalid_postgres_indexes<'s>(snapshot: &'s Snapshot, redundant: &[(&str, &str, &str)]) -> Vec<InvalidIndex<'s>> {
-    if snapshot.server.engine != Engine::Postgres || !watched_long_enough(snapshot) {
+    if snapshot.server.engine.spec().inactive_index_state(&snapshot.server) != culprit_core::IndexState::Invalid
+        || !watched_long_enough(snapshot)
+    {
         return Vec::new();
     }
     let scans = scan_groups(snapshot);

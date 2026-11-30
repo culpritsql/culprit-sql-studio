@@ -58,7 +58,7 @@ async fn sealed_query_original_reuses_native_checks_without_warehouse_handles_or
                 let expected = crate::collected_evidence::analyze_original_with_catalogs(
                     &native,
                     &native.original().key()?,
-                    &policy.pipeline,
+                    policy.pipeline(),
                     &crate::collected_evidence::catalogs::CatalogContext::default(),
                 )?;
                 let output = policy.synthesize(&input)?;

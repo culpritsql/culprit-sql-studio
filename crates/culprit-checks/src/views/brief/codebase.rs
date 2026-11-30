@@ -3,7 +3,7 @@
 //! non-work waits (`Waited`).
 
 use super::*;
-use culprit_core::{AdviceDisposition, ApplicationAdvice, StatementQuote};
+use culprit_core::{AdviceDisposition, ApplicationAdvice, FindingRole, FixActionKind, StatementQuote};
 
 /// What a coding agent does about the finding in the project: where the change lives (the application's statements, its
 /// schema, the server's settings, the database's upkeep, the connection pool) and whether there is one to make. Only for
@@ -37,7 +37,7 @@ pub(super) fn codebase(report: &Report, finding: &Finding) -> String {
     }
     let sql = FixSql::read(finding, s.server.engine);
     let mut said: Vec<String> = Vec::new();
-    if finding.inactive && statements.is_empty() && finding.check == "missing-index" {
+    if finding.inactive && statements.is_empty() && finding.facts.refine_role == Some(FindingRole::MissingIndex) {
         said.push("This scan identifies no statement behind this historical index request. Make no change for it unless the optimizer asks again; a later scan can show the new request.".into());
     } else if finding.inactive {
         // Unchanged since Culprit's first scan, that scan is only the latest they can have run: they may have stopped
@@ -87,7 +87,7 @@ fn where_the_change_is(
     let declines = advises_no_change(finding);
     // Reaching a cloud cap has two routes: reduce the workload first, then change capacity if needed. Its
     // Configuration category doesn't make batching the application's writes a server setting.
-    if finding.check == "tier-limit" {
+    if finding.facts.refine_role == Some(FindingRole::TierLimit) {
         let workload = if finding.id == "tier-limit:log-write" {
             "First change the application or job that writes the rows: batch small writes into fewer transactions \
              and avoid row-by-row changes."
@@ -414,7 +414,7 @@ fn verify_line(
     let one = statements.len() <= 1;
     let (runs, does) = if one { ("it runs", "it does") } else { ("they run", "they do") };
     // The slowest run and the spread are kept since the reset whatever runs after it: a scan can't show the change.
-    if finding.check == "unstable-query"
+    if finding.facts.refine_role == Some(FindingRole::UnstableQuery)
         && let Some(w) = workload.filter(|w| !w.is_windowed())
     {
         let kept = format!(
@@ -601,7 +601,22 @@ impl FixSql {
             } else if culprit_core::sql::reads_only(statement, engine) {
                 out.reads = true;
             } else {
-                out.other = true;
+                match finding.facts.fix_kind {
+                    Some(FixActionKind::CreateIndex) => {
+                        out.schema = true;
+                        out.index = true;
+                        out.creates_index = true;
+                    }
+                    Some(FixActionKind::DropIndex | FixActionKind::AlterIndex) => {
+                        out.schema = true;
+                        out.index = true;
+                    }
+                    Some(FixActionKind::RefreshStatistics | FixActionKind::Upkeep) => out.upkeep = true,
+                    Some(FixActionKind::ChangeSetting) => out.setting = true,
+                    Some(FixActionKind::PinPlan) => out.plan_pin = true,
+                    Some(FixActionKind::Diagnostic) => out.reads = true,
+                    Some(FixActionKind::EndSession | FixActionKind::RewriteQuery) | None => out.other = true,
+                }
             }
         }
         out
@@ -699,11 +714,11 @@ fn wait_investigation(s: &Snapshot, finding: &Finding, app: &[&QueryStat]) -> Op
     if sql.upkeep || sql.schema || sql.plan_pin || sql.local || sql.other || sql.in_the_application {
         return None;
     }
-    match finding.check.as_str() {
-        "unstable-query" | "parameter-sensitive" => Some(Waited::SlowRuns),
+    match finding.facts.refine_role {
+        Some(FindingRole::UnstableQuery | FindingRole::ParameterSensitive) => Some(Waited::SlowRuns),
         // A lock total establishes waiting, not its resource, holder or exclusive cause.
-        "lock-time" => Some(Waited::Locks),
-        "heavy-query" => match crate::queries::idle_kind(s, app.first()?)? {
+        Some(FindingRole::LockTime) => Some(Waited::Locks),
+        Some(FindingRole::HeavyQuery) => match crate::queries::idle_kind(s, app.first()?)? {
             IdleKind::Locks => Some(Waited::Locks),
             IdleKind::AppLock => Some(Waited::AppLock),
             IdleKind::Sleep => Some(Waited::Sleep),

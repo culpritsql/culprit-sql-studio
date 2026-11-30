@@ -2,16 +2,14 @@
 //! and renders GitOps-ready Helm values or collector service configurations with zero inline secrets.
 
 use crate::{
-    discover::{Cloud, DiscoveredDatabase, DiscoveryResult},
+    discover::{DiscoveredDatabase, DiscoveryResult},
     private_fs,
     store::StoredConnection,
 };
 use culprit_collector::fleet::onboarding::{
     OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory,
 };
-use culprit_core::{
-    AuthKind, Engine, Error, Result, aws_iam_host_allowed, entra_host_allowed, t, telemetry::OutboxLimits,
-};
+use culprit_core::{AuthKind, Error, Result, t, telemetry::OutboxLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -114,73 +112,18 @@ pub fn candidates_from_discovery(result: &DiscoveryResult) -> Result<Vec<Onboard
 }
 
 pub fn candidate_from_discovered(d: &DiscoveredDatabase) -> Result<OnboardingCandidate> {
-    if d.cloud == Cloud::Azure && d.engine == Engine::Yugabyte {
-        return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure")));
-    }
-    let mut options = BTreeMap::new();
-    let (auth, port) = match d.cloud {
-        Cloud::Azure => match d.engine {
-            Engine::Mssql => {
-                options.insert("encrypt".into(), "True".into());
-                (AuthKind::Entra, d.port.or(Some(1433)))
-            }
-            Engine::Mysql => {
-                options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
-                let auth = if d.auth == AuthKind::Entra && entra_host_allowed(d.engine, &d.host) {
-                    AuthKind::Entra
-                } else {
-                    AuthKind::Password
-                };
-                (auth, d.port.or(Some(3306)))
-            }
-            _ => {
-                options.insert("sslmode".into(), "verify-full".into());
-                let auth = if d.auth == AuthKind::Entra && entra_host_allowed(d.engine, &d.host) {
-                    AuthKind::Entra
-                } else {
-                    AuthKind::Password
-                };
-                (auth, d.port.or(Some(5432)))
-            }
-        },
-        Cloud::Aws => {
-            if let Some(region) = d.region.as_deref().filter(|r| !r.is_empty()) {
-                options.insert("region".into(), region.to_string());
-            }
-            let auth = if d.auth == AuthKind::AwsIam && d.engine != Engine::Mssql && aws_iam_host_allowed(&d.host) {
-                AuthKind::AwsIam
-            } else {
-                AuthKind::Password
-            };
-            let default_port = match d.engine {
-                Engine::Mssql => {
-                    options.insert("encrypt".into(), "True".into());
-                    1433
-                }
-                Engine::Mysql => {
-                    options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
-                    3306
-                }
-                _ => {
-                    options.insert("sslmode".into(), "verify-full".into());
-                    5432
-                }
-            };
-            (auth, d.port.or(Some(default_port)))
-        }
-    };
-
+    let resolved = crate::connection::resolve_cloud_target(d)?;
     Ok(OnboardingCandidate {
         alias: d.alias.clone(),
         engine: d.engine,
         environment: d.environment,
         server_group: d.server.clone(),
         host: d.host.clone(),
-        port,
+        port: resolved.port,
         database: d.database.clone(),
-        user: d.user.clone(),
-        auth,
-        options,
+        user: resolved.user,
+        auth: resolved.auth,
+        options: resolved.options,
     })
 }
 
@@ -643,7 +586,8 @@ fn emit_yaml_value(value: &Value, indent: usize, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Environment;
+    use crate::discover::Cloud;
+    use culprit_core::{Engine, Environment, cloud::aws};
 
     fn sample_discovery() -> DiscoveryResult {
         DiscoveryResult {
@@ -846,5 +790,47 @@ mod tests {
         let out = renderer.render(&plan, &OnboardingTargetSpec::default_azure("db-telemetry")).unwrap();
         assert_eq!(out.len(), 1);
         assert!(out[0].contents.contains("shard-00.yaml"));
+    }
+
+    #[test]
+    fn candidate_from_discovered_enforces_exhaustive_engine_ports_rds_ca_and_unsupported_engines() {
+        let base = DiscoveredDatabase {
+            alias: "db-1".into(),
+            cloud: Cloud::Aws,
+            engine: Engine::Postgres,
+            environment: Environment::Production,
+            server: "db-1".into(),
+            host: "db-1.abc.us-east-1.rds.amazonaws.com".into(),
+            database: "shop".into(),
+            location: "us-east-1".into(),
+            subscription: "123456789012".into(),
+            resource_group: String::new(),
+            port: None,
+            user: Some("reader".into()),
+            region: Some("us-east-1".into()),
+            auth: AuthKind::AwsIam,
+            saved_as: None,
+        };
+        let pg = candidate_from_discovered(&base).unwrap();
+        assert_eq!((pg.port, pg.auth), (Some(5432), AuthKind::AwsIam));
+        assert_eq!(pg.options.get("sslrootcert").map(String::as_str), Some(aws::RDS_CA));
+
+        let my = candidate_from_discovered(&DiscoveredDatabase { engine: Engine::Mysql, ..base.clone() }).unwrap();
+        assert_eq!((my.port, my.auth), (Some(3306), AuthKind::AwsIam));
+        assert_eq!(my.options.get("ssl-ca").map(String::as_str), Some(aws::RDS_CA));
+
+        let ms = candidate_from_discovered(&DiscoveredDatabase { engine: Engine::Mssql, ..base.clone() }).unwrap();
+        assert_eq!((ms.port, ms.auth), (Some(1433), AuthKind::Password));
+        assert_eq!(ms.options.get("trustServerCertificateCA").map(String::as_str), Some(aws::RDS_CA));
+
+        for cloud in [Cloud::Aws, Cloud::Azure] {
+            for unsupported in [Engine::Clickhouse, Engine::Yugabyte, Engine::Sqlite] {
+                assert!(
+                    candidate_from_discovered(&DiscoveredDatabase { cloud, engine: unsupported, ..base.clone() })
+                        .is_err(),
+                    "{cloud:?} {unsupported:?} must not fall through to PostgreSQL 5432"
+                );
+            }
+        }
     }
 }

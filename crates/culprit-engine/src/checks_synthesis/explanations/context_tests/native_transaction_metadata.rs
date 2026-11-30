@@ -19,6 +19,7 @@ use culprit_collector::{
     capture::SourceFactory,
 };
 use culprit_core::Provider;
+use culprit_core::TelemetryProvider;
 use culprit_postgres::{
     PostgresProvider,
     native_test_support::{

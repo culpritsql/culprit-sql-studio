@@ -1199,6 +1199,7 @@ dependencies = [
  "culprit-sqlite",
  "culprit-store-adx",
  "culprit-store-clickhouse",
+ "culprit-synthesis",
  "culprit-yugabyte",
  "dirs",
  "keyring",
@@ -1387,6 +1388,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-pgwire"
+version = "0.6.5"
+dependencies = [
+ "async-trait",
+ "culprit-core",
+ "culprit-plans",
+ "culprit-read",
+ "futures-util",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "tokio-postgres-rustls",
+ "webpki-roots",
+]
+
+[[package]]
 name = "culprit-plans"
 version = "0.6.5"
 dependencies = [
@@ -1405,18 +1425,15 @@ dependencies = [
  "culprit-collector",
  "culprit-core",
  "culprit-evidence",
+ "culprit-pgwire",
  "culprit-plans",
  "culprit-read",
  "futures-util",
- "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-postgres",
- "tokio-postgres-rustls",
- "webpki-roots",
 ]
 
 [[package]]
@@ -1496,6 +1513,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-synthesis"
+version = "0.6.5"
+dependencies = [
+ "chrono",
+ "culprit-checks",
+ "culprit-core",
+ "culprit-evidence",
+ "culprit-plans",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "culprit-wasm"
 version = "0.6.5"
 dependencies = [
@@ -1512,8 +1543,8 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "culprit-core",
+ "culprit-pgwire",
  "culprit-plans",
- "culprit-postgres",
  "culprit-read",
  "futures-util",
  "serde",

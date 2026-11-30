@@ -104,14 +104,19 @@ impl UnusedSecrets {
     }
 }
 struct ProviderProbe(Arc<Boundaries>);
-#[async_trait::async_trait]
-impl Provider for ProviderProbe {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
-    }
+impl culprit_core::TelemetryProvider for ProviderProbe {
     fn telemetry_source(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.0.sources.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(SourceProbe(self.0.clone())))
+    }
+}
+#[async_trait::async_trait]
+impl Provider for ProviderProbe {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+    fn engine(&self) -> Engine {
+        Engine::Postgres
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(unused())

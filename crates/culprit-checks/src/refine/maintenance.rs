@@ -48,7 +48,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     match policy {
         Policy::Compiles => {
             if let (Some(from), Some(into)) = (
-                findings.iter().position(|f| f.check == "compile-pressure"),
+                findings.iter().position(|f| f.facts.refine_role == Some(FindingRole::CompilePressure)),
                 findings.iter().position(|f| f.facts.cause == Some(FindingCause::PlanCache)),
             ) {
                 out.push(Decision { from, into, evidence: Evidence::Compiles });
@@ -77,7 +77,11 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
             else {
                 return out;
             };
-            for (from, finding) in findings.iter().enumerate().filter(|(_, finding)| finding.check == "held-cleanup") {
+            for (from, finding) in findings
+                .iter()
+                .enumerate()
+                .filter(|(_, finding)| finding.facts.refine_role == Some(FindingRole::HeldCleanup))
+            {
                 let (Some(key), Some(horizon)) = (&finding.facts.cleanup_retention_key, finding.facts.cleanup_horizon)
                 else {
                     continue;
@@ -94,8 +98,9 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     continue;
                 };
                 let Some(transactions) = holder.transactions_behind(horizon).filter(|age| *age > 0) else { continue };
-                if let Some(into) =
-                    findings.iter().position(|f| f.check == "replica-lag" && f.subject.name == holder.name)
+                if let Some(into) = findings
+                    .iter()
+                    .position(|f| f.facts.refine_role == Some(FindingRole::ReplicaLag) && f.subject.name == holder.name)
                 {
                     out.push(Decision {
                         from,

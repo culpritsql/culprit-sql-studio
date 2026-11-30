@@ -1141,13 +1141,12 @@ caveat: YugabyteDB counts connections for the whole server, so other databases' 
 caveat: A rate since startup: one busy reconnect storm counts for the whole period.
 
 id: connection-churn:server
-title: The whole server recorded 12 new connections a second on average
+title: This database recorded 12 new connections a second on average
 summary: Since SQLite started or its statistics were reset, 3.0 days ago the server accepted 12 new connections a second on average. SQLite has no connections to pool: each one opens the file. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 12/s new connections
 metric: New connections per second
 fix: Keep one connection open per worker instead of opening the file for each request.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
-caveat: SQLite counts connections for the whole server, so other databases' applications are in this number.
 caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
     );
 }

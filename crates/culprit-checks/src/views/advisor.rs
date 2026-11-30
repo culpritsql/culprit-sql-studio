@@ -35,9 +35,17 @@ fn engine_built(s: &Snapshot) -> Vec<EngineBuiltGroup<'_>> {
     for q in app_queries(s) {
         let Some(plan) = &q.plan else { continue };
         for built in culprit_core::insights::engine_built_indexes(plan) {
-            let leaf = built.table.rsplit('.').next().unwrap_or(&built.table);
-            // The plan names the table; the snapshot says which schema it's in.
-            let Some(table) = s.tables.iter().find(|t| t.name.eq_ignore_ascii_case(leaf)) else { continue };
+            let table = if let Some((schema, leaf)) = built.table.rsplit_once('.') {
+                let schema = culprit_core::sql::unquote_identifier(schema);
+                let leaf = culprit_core::sql::unquote_identifier(leaf);
+                s.tables.iter().find(|t| same_table(&t.schema, &t.name, &schema, &leaf))
+            } else {
+                let leaf = culprit_core::sql::unquote_identifier(&built.table);
+                let mut matches = s.tables.iter().filter(|t| t.name.eq_ignore_ascii_case(&leaf));
+                let first = matches.next();
+                if matches.next().is_some() { None } else { first }
+            };
+            let Some(table) = table else { continue };
             match out.iter_mut().find(|g| {
                 same_table(&g.schema, &g.table, &table.schema, &table.name)
                     && lower_set(&g.keys) == lower_set(&built.keys)
@@ -172,10 +180,11 @@ fn collect_optimizer_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<I
             notes.push(t!("view.advisor.optimizer.too_many_includes", count = c.include.len().to_string()));
             c.include.clear();
         }
-        let (index_keys, include, sql, widens, mut verify) = match &parameterized {
+        let (index_keys, include, sql, filter, widens, mut verify) = match &parameterized {
             Some(p) => {
                 let remainder = p.remainder(&c.include);
                 let Some((sql, widens)) = p.remainder_sql(s, &remainder) else { continue };
+                let filter = p.index.filter.clone();
                 let columns = format::list(&p.columns());
                 let verify = vec![
                     t!("view.advisor.optimizer.verify_literal", literals = p.literals()),
@@ -196,7 +205,7 @@ fn collect_optimizer_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<I
                             range = format::list(&p.missing_range)
                         ));
                         reason.push(t!("view.advisor.optimizer.rest_filtered"));
-                        (keys, include, Some(sql), widens, verify)
+                        (keys, include, Some(sql), filter, widens, verify)
                     }
                     crate::indexes::Remainder::Include(missing) => {
                         reason.push(t!(
@@ -209,7 +218,7 @@ fn collect_optimizer_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<I
                         ));
                         reason.push(t!("view.advisor.optimizer.rest_included", n = missing.len()));
                         let keys = p.index.key_names().iter().map(|k| k.to_string()).collect();
-                        (keys, missing, Some(sql), widens, verify)
+                        (keys, missing, Some(sql), filter, widens, verify)
                     }
                     crate::indexes::Remainder::Nothing => continue,
                 }
@@ -238,9 +247,9 @@ fn collect_optimizer_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<I
                             }
                         }
                         let keys = i.key_names().iter().map(|k| k.to_string()).collect();
-                        (keys, include, fix.fix.sql, fix.widens, Vec::new())
+                        (keys, include, fix.fix.sql, i.filter.clone(), fix.widens, Vec::new())
                     }
-                    None => (keys.clone(), c.include.clone(), fix.fix.sql, fix.widens, Vec::new()),
+                    None => (keys.clone(), c.include.clone(), fix.fix.sql, None, fix.widens, Vec::new()),
                 }
             }
         };
@@ -280,6 +289,7 @@ fn collect_optimizer_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<I
             source: CandidateSource::Optimizer,
             reason: reason.join(" "),
             sql,
+            filter,
             widens,
             queries: asking.iter().map(|q| advice_query(s, q)).collect(),
             requests,
@@ -307,7 +317,7 @@ fn collect_plan_scan_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<I
         let finding_id = format!("filtered-scan:{table_name}({})", g.keys.join(","));
         if !scope.ids.contains(finding_id.as_str()) {
             let absorbed_by = report.findings.iter().find(|f| {
-                f.check == "missing-index"
+                f.facts.refine_role == Some(culprit_core::FindingRole::MissingIndex)
                     && g.queries
                         .iter()
                         .all(|(q, node)| f.queries.iter().any(|r| r.id == q.id && r.plan_node == Some(*node)))
@@ -344,8 +354,9 @@ fn collect_plan_scan_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<I
             .replace("  ", " "),
             sql: match disabled {
                 Some(i) => widen_fix(s, i, &[]).sql,
-                None => Some(create_index_sql(s, &g.schema, &g.table, &g.keys, &[])),
+                None => create_index_sql(s, &g.schema, &g.table, &g.keys, &[]),
             },
+            filter: disabled.and_then(|i| i.filter.clone()),
             widens: disabled.map(|i| i.name.clone()),
             queries: group_queries.iter().map(|q| advice_query(s, q)).collect(),
             requests: Vec::new(),
@@ -406,7 +417,8 @@ fn collect_engine_built_candidates(scope: &AdvisorScope<'_>, candidates: &mut Ve
             include: Vec::new(),
             source: CandidateSource::EngineBuilt,
             reason: reason.join(" "),
-            sql: Some(create_index_sql(s, &g.schema, &g.table, &g.keys, &[])),
+            sql: create_index_sql(s, &g.schema, &g.table, &g.keys, &[]),
+            filter: None,
             widens: None,
             queries: g.queries.iter().map(|q| advice_query(s, q)).collect(),
             requests: Vec::new(),
@@ -457,7 +469,7 @@ fn collect_foreign_key_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec
             same_table(&c.schema, &c.table, &fk.schema, &fk.table)
                 && c.keys.len() >= fk.columns.len()
                 && lower_set(&c.keys[..fk.columns.len()]) == lower_set(&fk.columns)
-                && !c.sql.as_deref().is_some_and(|sql| sql.to_ascii_uppercase().contains(" WHERE "))
+                && c.filter.is_none()
                 && !history(c)
         }) {
             let added = slowed.iter().filter(|q| !planned.queries.iter().any(|x| x.id == q.id)).count();
@@ -512,7 +524,8 @@ fn collect_foreign_key_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec
             .chain(crate::indexes::parent_never_deletes(s, fk))
             .collect::<Vec<_>>()
             .join(" "),
-            sql: Some(create_index_sql(s, &fk.schema, &fk.table, &fk.columns, &[])),
+            sql: create_index_sql(s, &fk.schema, &fk.table, &fk.columns, &[]),
+            filter: None,
             widens: None,
             queries: through_key.iter().take(5).map(|q| advice_query(s, q)).collect(),
             requests: Vec::new(),
@@ -703,7 +716,9 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
             finding_id: scope.link(format!("unused-index:{table_name}")),
         });
     }
-    if engine == Engine::Postgres && crate::indexes::watched_long_enough(s) {
+    if engine.spec().inactive_index_state(&s.server) == culprit_core::IndexState::Invalid
+        && crate::indexes::watched_long_enough(s)
+    {
         for i in s.indexes.iter().filter(|i| {
             i.is_disabled
                 && !i.is_primary_key
@@ -821,6 +836,9 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
         if secondary >= crate::index_health::MANY_INDEXES
             && let Some(w) = crate::index_health::index_writes(s, t)
             && w.total / w.days >= crate::index_health::MANY_WRITES_A_DAY
+            && report.findings.iter().any(|f| {
+                f.check == "over-indexed" && f.subject.kind == SubjectKind::Table && f.subject.name == table_name
+            })
         {
             let writes = w.total / w.days;
             tables.push(TableAdvice {
@@ -1078,5 +1096,64 @@ mod tests {
         assert!(!optimizer.is_empty());
         assert!(optimizer.iter().all(|c| !c.requests.is_empty()));
         assert!(advice.notes.is_empty() || advice.notes.iter().all(|n| !n.contains("PostgreSQL")));
+    }
+
+    #[test]
+    fn advisor_resolves_qualified_engine_built_tables_structured_filters_and_yugabyte_invalid_indexes() {
+        let mut r = report("pg-demo.report.json");
+        r.snapshot.server.engine = Engine::Yugabyte;
+        r.snapshot.server.product = "YugabyteDB 2.20.1.0".into();
+        r.snapshot.taken_at = "2026-10-25T12:00:00Z".into();
+        r.snapshot.sources.push(culprit_core::SourceOutcome {
+            source: culprit_core::source_id::DOCDB_INDEX_USAGE.into(),
+            state: culprit_core::SourceState::Collected,
+            reason: None,
+        });
+        let mut invalid = r.snapshot.indexes[0].clone();
+        invalid.schema = "public".into();
+        invalid.table = "orders".into();
+        invalid.name = "idx_orders_unfinished_build".into();
+        invalid.columns = vec!["status".into()];
+        invalid.is_primary_key = false;
+        invalid.is_unique = false;
+        invalid.is_disabled = true;
+        invalid.maintained = Some(true);
+        invalid.size_bytes = Some(8.0 * 1024.0 * 1024.0);
+        r.snapshot.indexes.push(invalid);
+        for idx in &mut r.snapshot.indexes {
+            idx.docdb = Some(culprit_core::signals::DocdbIndex::default());
+            idx.counters_since = Some("2026-10-01T12:00:00Z".into());
+        }
+        let advice = index_advice(&r);
+        assert!(
+            advice.cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
+            "YugabyteDB invalid indexes share IndexState::Invalid cleanup with PostgreSQL"
+        );
+
+        // Two schemas sharing a table name must not bind an unqualified engine-built plan object arbitrarily.
+        let mut ambiguous = r.snapshot.clone();
+        let mut duplicate = ambiguous.tables.iter().find(|t| t.name == "orders").unwrap().clone();
+        duplicate.schema = "archive".into();
+        ambiguous.tables.push(duplicate);
+        let q = &mut ambiguous.workload.as_mut().unwrap().queries[0];
+        let mut plan = q.plan.clone().unwrap();
+        plan.engine = Engine::Sqlite;
+        plan.root.facts.automatic_index =
+            Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns: vec!["customer_id".into()] });
+        q.plan = Some(plan.clone());
+        assert!(
+            engine_built(&ambiguous).is_empty(),
+            "ambiguous unqualified table names across schemas must not guess the first schema"
+        );
+        // Qualifying the object selects the exact schema.
+        let q = &mut ambiguous.workload.as_mut().unwrap().queries[0];
+        plan.root.facts.automatic_index = Some(culprit_core::PlanAutomaticIndex {
+            table: "archive.orders".into(),
+            columns: vec!["customer_id".into()],
+        });
+        q.plan = Some(plan);
+        let resolved = engine_built(&ambiguous);
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].schema, "archive");
     }
 }

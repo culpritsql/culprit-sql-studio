@@ -76,7 +76,7 @@ impl ParameterizedFilter<'_> {
                     keys,
                     include,
                     index.filter.as_deref()?,
-                ),
+                )?,
                 None,
             )),
         }

@@ -2,7 +2,7 @@
 //! or proof that a contemporaneous query owned the exhausted memory.
 
 use culprit_core::operations::MemoryFailureSnapshot;
-use culprit_core::telemetry::MssqlOutOfMemoryObservation;
+use culprit_core::telemetry::{MemoryFailureRecord, MssqlOutOfMemoryObservation};
 use culprit_core::{
     Error, RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, format, key, t,
 };
@@ -14,10 +14,11 @@ pub fn explain(
     source: Option<&SourceOutcome>,
 ) -> culprit_core::Result<RetainedFailureReport> {
     validate_input(evidence, source)?;
-    let cases = evidence
-        .observations
-        .iter()
-        .map(|observation| MemoryFailureCase { observation, cause: NativeMemoryCause::of(observation.oom_cause) });
+    let cases = evidence.observations.iter().map(|record| match record {
+        MemoryFailureRecord::MssqlOutOfMemory(observation) => {
+            MemoryFailureCase { observation, cause: NativeMemoryCause::of(observation.oom_cause) }
+        }
+    });
     let mut limitations = vec![
         t!("view.memory_failures.limit.retention"),
         t!("view.memory_failures.limit.clock"),

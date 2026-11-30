@@ -29,7 +29,7 @@ fn qualified_table(
     source: Option<&SourceOutcome>,
     table: &TableStat,
 ) -> Result<Option<TableFullTextEntry>> {
-    let Some(state) = &table.mssql_full_text else { return Ok(None) };
+    let Some(state) = table.mssql.as_ref().and_then(|m| m.full_text.as_ref()) else { return Ok(None) };
     if engine != Engine::Mssql || !super::source_coverage::consistent_source(source, [source_id::TABLES]) {
         return Err(invalid());
     }

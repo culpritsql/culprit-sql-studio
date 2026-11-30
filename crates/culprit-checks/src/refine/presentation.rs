@@ -128,11 +128,18 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     let title = f
                         .impact
                         .db_time_share
-                        .filter(|_| f.check == "heavy-query")
+                        .filter(|_| f.facts.refine_role == Some(FindingRole::HeavyQuery))
                         .zip(queries.iter().find(|q| q.id == f.subject.name))
                         .and_then(|(share, q)| crate::queries::title_with_cost(s, q, share, &cost));
-                    let direct =
-                        matches!(f.check.as_str(), "heavy-query" | "chatty-query" | "missing-index" | "filtered-scan");
+                    let direct = matches!(
+                        f.facts.refine_role,
+                        Some(
+                            FindingRole::HeavyQuery
+                                | FindingRole::ChattyQuery
+                                | FindingRole::MissingIndex
+                                | FindingRole::FilteredScan
+                        )
+                    );
                     out.push(Decision { at, change: Change::Cost { cost, title, direct } });
                 }
                 if f.subject.kind == SubjectKind::Query

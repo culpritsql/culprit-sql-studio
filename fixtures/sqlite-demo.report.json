@@ -131,6 +131,7 @@
             "table": "orders"
           }
         ],
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [
           "customer_id"
@@ -139,7 +140,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "unindexed-foreign-key"
       },
       "fix": {
         "cost": null,
@@ -241,6 +243,7 @@
             "table": "order_items"
           }
         ],
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [
           "product_id"
@@ -249,7 +252,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "unindexed-foreign-key"
       },
       "fix": {
         "cost": null,
@@ -495,7 +499,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.4"
+      "version": "0.6.5"
     },
     "baselines": [],
     "collection": null,
@@ -622,7 +626,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.3"
+      "version": "0.6.4"
     }
   },
   "refinement": [
@@ -951,8 +955,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "sqlite_autoindex_customers_1",
         "opclasses": null,
         "partition_of": null,
@@ -985,8 +987,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "sqlite_autoindex_order_items_1",
         "opclasses": null,
         "partition_of": null,
@@ -1018,8 +1018,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "ix_orders_status_again",
         "opclasses": null,
         "partition_of": null,
@@ -1051,8 +1049,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "ix_orders_status",
         "opclasses": null,
         "partition_of": null,
@@ -1251,11 +1247,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "customers",
         "overflow_bytes": null,
         "partition_of": null,
@@ -1285,11 +1276,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "import_staging",
         "overflow_bytes": null,
         "partition_of": null,
@@ -1319,11 +1305,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "order_items",
         "overflow_bytes": null,
         "partition_of": null,
@@ -1353,11 +1334,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "orders",
         "overflow_bytes": null,
         "partition_of": null,
@@ -1387,11 +1363,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "products",
         "overflow_bytes": null,
         "partition_of": null,
@@ -2759,10 +2730,103 @@
         "tone": "medium"
       }
     ],
+    "index_usage": [
+      {
+        "key": "main.orders.ix_orders_status_again",
+        "ops": [
+          "Search"
+        ],
+        "query_id": "3c81e035bd6f73fa"
+      },
+      {
+        "key": "main.orders.automatic index",
+        "ops": [
+          "Search"
+        ],
+        "query_id": "500217f7b40055be"
+      },
+      {
+        "key": "main.customers.integer primary key",
+        "ops": [
+          "Search"
+        ],
+        "query_id": "4971a2de8aecdcc6"
+      },
+      {
+        "key": "main.order_items.primary key",
+        "ops": [
+          "Search"
+        ],
+        "query_id": "84456a5661cab4aa"
+      }
+    ],
     "no_workload": null,
     "opportunities": 5,
     "over_scans": [],
     "runs_said": [],
+    "table_ddls": [
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"customers\" (\n  \"id\" INTEGER NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"region\" TEXT NOT NULL,\n  \"created_at\" TEXT NOT NULL\n);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "customers",
+        "text": "CREATE TABLE \"main\".\"customers\" (\n  \"id\" INTEGER NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"region\" TEXT NOT NULL,\n  \"created_at\" TEXT NOT NULL\n);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"import_staging\" (\n  \"id\" INTEGER NOT NULL,\n  \"payload\" TEXT NOT NULL\n);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "import_staging",
+        "text": "CREATE TABLE \"main\".\"import_staging\" (\n  \"id\" INTEGER NOT NULL,\n  \"payload\" TEXT NOT NULL\n);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"order_items\" (\n  \"order_id\" INTEGER NOT NULL,\n  \"product_id\" INTEGER NOT NULL,\n  \"quantity\" INTEGER NOT NULL,\n  CONSTRAINT \"sqlite_autoindex_order_items_1\" PRIMARY KEY (\"order_id\", \"product_id\"),\n  CONSTRAINT \"order_items_fk_0\" FOREIGN KEY (\"product_id\") REFERENCES \"main\".\"products\" (\"id\"),\n  CONSTRAINT \"order_items_fk_1\" FOREIGN KEY (\"order_id\") REFERENCES \"main\".\"orders\" (\"id\")\n);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "order_items",
+        "text": "CREATE TABLE \"main\".\"order_items\" (\n  \"order_id\" INTEGER NOT NULL,\n  \"product_id\" INTEGER NOT NULL,\n  \"quantity\" INTEGER NOT NULL,\n  CONSTRAINT \"sqlite_autoindex_order_items_1\" PRIMARY KEY (\"order_id\", \"product_id\"),\n  CONSTRAINT \"order_items_fk_0\" FOREIGN KEY (\"product_id\") REFERENCES \"main\".\"products\" (\"id\"),\n  CONSTRAINT \"order_items_fk_1\" FOREIGN KEY (\"order_id\") REFERENCES \"main\".\"orders\" (\"id\")\n);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"orders\" (\n  \"id\" INTEGER NOT NULL,\n  \"customer_id\" INTEGER NOT NULL,\n  \"status\" TEXT NOT NULL,\n  \"total\" REAL NOT NULL,\n  \"created_at\" TEXT NOT NULL,\n  CONSTRAINT \"orders_fk_0\" FOREIGN KEY (\"customer_id\") REFERENCES \"main\".\"customers\" (\"id\")\n);"
+          },
+          {
+            "sql": "CREATE INDEX ix_orders_status_again ON orders (status);"
+          },
+          {
+            "sql": "CREATE INDEX ix_orders_status ON orders (status);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "orders",
+        "text": "CREATE TABLE \"main\".\"orders\" (\n  \"id\" INTEGER NOT NULL,\n  \"customer_id\" INTEGER NOT NULL,\n  \"status\" TEXT NOT NULL,\n  \"total\" REAL NOT NULL,\n  \"created_at\" TEXT NOT NULL,\n  CONSTRAINT \"orders_fk_0\" FOREIGN KEY (\"customer_id\") REFERENCES \"main\".\"customers\" (\"id\")\n);\n\nCREATE INDEX ix_orders_status_again ON orders (status);\n\nCREATE INDEX ix_orders_status ON orders (status);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"products\" (\n  \"id\" INTEGER NOT NULL,\n  \"name\" TEXT NOT NULL,\n  \"price\" REAL NOT NULL\n);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "products",
+        "text": "CREATE TABLE \"main\".\"products\" (\n  \"id\" INTEGER NOT NULL,\n  \"name\" TEXT NOT NULL,\n  \"price\" REAL NOT NULL\n);"
+      }
+    ],
     "takeaway": "The top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
     "takeaway_message": {
       "kind": "sequence",

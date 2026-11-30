@@ -797,6 +797,7 @@ fn slow_runs_that_waited_change_no_statement() {
         None,
     );
     (waited.check, waited.verify) = ("unstable-query".into(), Vec::new());
+    waited.facts.refine_role = Some(culprit_core::FindingRole::UnstableQuery);
     waited.queries = vec![QueryRef { id: "insert".into(), plan_node: None, note: None }];
     let section = codebase(&agent_brief(&postgres, &waited));
     assert!(section.contains("The fix changes no statement"), "{section}");

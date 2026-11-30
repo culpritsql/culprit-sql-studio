@@ -42,14 +42,19 @@ fn native_state(fixture: &QualificationFixture) -> Arc<NativeState> {
 struct NativeProvider {
     fixture: QualificationFixture,
 }
-#[async_trait::async_trait]
-impl Provider for NativeProvider {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
-    }
+impl culprit_core::TelemetryProvider for NativeProvider {
     fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         assert!(self.fixture.source.matches_request(request));
         Ok(self.fixture.telemetry_source())
+    }
+}
+#[async_trait::async_trait]
+impl Provider for NativeProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+    fn engine(&self) -> Engine {
+        Engine::Mssql
     }
     async fn probe(&self) -> Result<ServerInfo> {
         panic!("no native probe")
@@ -154,7 +159,7 @@ fn registration(
                 vec![fixture.recipe.selector],
                 Arc::new(move |provider, request, profile| {
                     Ok(Box::new(ProfileRead {
-                        source: provider.telemetry_source(request)?,
+                        source: provider.telemetry()?.telemetry_source(request)?,
                         profile: profile.clone(),
                         native: native.clone(),
                     }))
@@ -547,7 +552,7 @@ fn standard_native_intake_cannot_be_declared_for_an_eager_or_unverified_factory_
         unverified
             .with_profile_source(
                 vec![fixture.recipe.selector],
-                Arc::new(|provider, request, _| provider.telemetry_source(request))
+                Arc::new(|provider, request, _| provider.telemetry()?.telemetry_source(request))
             )
             .is_err()
     );
@@ -557,7 +562,7 @@ fn standard_native_intake_cannot_be_declared_for_an_eager_or_unverified_factory_
         declared
             .with_profile_source(
                 vec![RecipeSelector::Collection(TelemetryCollection::Activity)],
-                Arc::new(|provider, request, _| provider.telemetry_source(request))
+                Arc::new(|provider, request, _| provider.telemetry()?.telemetry_source(request))
             )
             .is_err()
     );
@@ -631,7 +636,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     .unwrap()
     .with_profile_source(
         vec![RecipeSelector::Collection(TelemetryCollection::Activity)],
-        Arc::new(|provider, request, profile| provider.telemetry_source_for_profile(request, profile)),
+        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
     let runtime = CollectorRuntime::empty().with_provider(Engine::Postgres, registration);
@@ -770,7 +775,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     .unwrap()
     .with_profile_source(
         culprit_mssql::telemetry_profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry_source_for_profile(request, profile)),
+        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
     let runtime = CollectorRuntime::empty().with_provider(Engine::Mssql, registration);
@@ -860,7 +865,7 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     .unwrap()
     .with_profile_source(
         culprit_postgres::telemetry_profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry_source_for_profile(request, profile)),
+        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
     let runtime = CollectorRuntime::empty().with_provider(Engine::Postgres, registration);

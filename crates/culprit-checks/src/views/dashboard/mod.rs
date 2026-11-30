@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_core::signals::{FileIo, FileKind, Replica, ReplicaRole};
 use culprit_core::{
-    Capability, Dashboard, Engine, Finding, ItemKind, LiveState, QueryStat, Report, ServerInfo, Severity, Signal,
-    SignalStatus, SignalUnit, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope, Workload, format,
-    t,
+    Capability, Dashboard, DashboardSignalSlot, Engine, Finding, ItemKind, LiveState, QueryStat, Report, ServerInfo,
+    Severity, Signal, SignalStatus, SignalUnit, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope,
+    Workload, format, t,
 };
 
 use crate::support::{app_queries, query_handle, statement_handle, top_findings_share, window_phrase};

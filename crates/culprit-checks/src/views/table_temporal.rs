@@ -27,7 +27,9 @@ fn qualified_table(
     source: Option<&SourceOutcome>,
     table: &TableStat,
 ) -> Result<Option<TableTemporalEntry>> {
-    let Some(configuration) = &table.mssql_temporal_configuration else { return Ok(None) };
+    let Some(configuration) = table.mssql.as_ref().and_then(|m| m.temporal_configuration.as_ref()) else {
+        return Ok(None);
+    };
     if engine != Engine::Mssql || !super::source_coverage::consistent_source(source, [source_id::TABLES]) {
         return Err(invalid());
     }

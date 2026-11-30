@@ -76,7 +76,7 @@ impl CompletedCaptureScanInput<'_> {
         if matches!(self.analysis, CompletedCaptureAnalysis::ManagedInstanceResources) {
             let original = self
                 .delivery
-                .completed_managed_instance_resources_for_connection_until(
+                .completed_resource_samples_for_connection_until(
                     connection,
                     self.attempt,
                     budget,
@@ -85,7 +85,7 @@ impl CompletedCaptureScanInput<'_> {
                 )
                 .await?;
             let bytes = original.bytes_read();
-            let original = original.into_read()?;
+            let original = original.into_managed_instance_read()?;
             let rows = original.observations.len();
             let read = super::CapturedScanEvidence::managed_instance_resources(Box::new(original))?;
             if self.cancellation.is_cancelled() {

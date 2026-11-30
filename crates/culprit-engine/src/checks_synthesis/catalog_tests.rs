@@ -1353,3 +1353,138 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     );
     assert!(retained.report.findings.iter().any(|f| f.check == "untrusted-constraint"));
 }
+
+#[tokio::test]
+async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_through_shared_catalog_context() {
+    use culprit_core::telemetry::*;
+
+    // 1. PostgreSQL SnapshotAcquisition Settings comparison + companion CatalogContext
+    let pg_db = DatabaseIdentity::server(Engine::Postgres, "shop", "pg.example.invalid", 5432, None);
+    let pg_member = SharedResourceIdentity {
+        engine: Engine::Postgres,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("pg_control_system"),
+        native: NativeIdentity::new("pg-sys-1"),
+    };
+    let pg_part = SourcePartition::InstanceLocal { member: Some(pg_member), epoch: Some("boot-1".into()) };
+    let pg_settings_cap = |seq: u64, from: &'static str, until: &'static str, work_mem_kb: &'static str| {
+        let target = CollectionTarget::Database(pg_db.clone());
+        let exec = NativeReadContext {
+            target: target.clone(),
+            partition: pg_part.clone(),
+            observed_from: from.into(),
+            observed_until: until.into(),
+            database_writable: Some(true),
+        };
+        let source = CollectionDescription {
+            target,
+            partition: SourcePartition::Target,
+            source: "postgres-settings".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::SnapshotAcquisition {
+                snapshot: StateSnapshotDescription {
+                    dataset: SnapshotDataset::Settings,
+                    observed_from: from.into(),
+                    observed_until: until.into(),
+                    records: 1,
+                    sources: vec![StateSourceCoverage::collected("pg_settings".into(), 1)],
+                },
+                execution: Box::new(exec),
+                settings_context: Some(NativeSettingsContext {
+                    format: NativeSettingsFormat::PostgresSettings,
+                    version: "160004".into(),
+                }),
+            },
+        };
+        let row = TelemetryRecord::Setting(SettingObservation {
+            source: "pg_settings".into(),
+            namespace: "pg_catalog.pg_settings".into(),
+            name: "work_mem".into(),
+            scope: MeasurementScope::Server,
+            nature: SettingNature::Configuration,
+            value: None,
+            value_in_use: Some(work_mem_kb.into()),
+            value_for_secondary: None,
+            unit: Some("kB".into()),
+            native_context: Some("user".into()),
+            native_source: Some("configuration file".into()),
+            pending_restart: Some(false),
+            native_is_default: None,
+            default_value: Some("4096".into()),
+            default_source: SettingDefaultSource::NativeValue,
+        });
+        capture(source, vec![row], seq, from, EvidenceFamily::SettingObservations)
+    };
+    let pg_s1 = pg_settings_cap(400, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", "4096").await;
+    let pg_s2 = pg_settings_cap(401, "2020-01-01T11:00:00Z", "2020-01-01T11:00:01Z", "16384").await;
+    let pg_gold = policy().synthesize_captures(&pg_s2, &[&pg_s1], "2020-01-01T12:02:00Z", &display()).unwrap();
+    pg_gold.validate().unwrap();
+    assert_eq!(pg_gold.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert!(
+        pg_gold.changes.iter().any(|c| c.change.object.as_deref() == Some("work_mem")),
+        "PostgreSQL settings history must emit work_mem change: {:?}",
+        pg_gold.changes
+    );
+
+    // Companion catalog context on PostgreSQL: s1 acts as companion Settings to s2
+    let pg_s1_orig = pg_s1.verified_original().unwrap();
+    let pg_s2_orig = pg_s2.verified_original().unwrap();
+    let pg_ctx = CatalogContext::from_originals(&pg_s2_orig, &[&pg_s2_orig, &pg_s1_orig]).unwrap();
+    assert!(pg_ctx.settings_complete(), "PostgreSQL companion settings must project cleanly: {:?}", pg_ctx.issues());
+
+    // 2. MySQL SnapshotAcquisition Settings comparison
+    let my_db = DatabaseIdentity::server(Engine::Mysql, "shop", "mysql.example.invalid", 3306, None);
+    let my_member = SharedResourceIdentity {
+        engine: Engine::Mysql,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("server_uuid"),
+        native: NativeIdentity::new("mysql-uuid-1"),
+    };
+    let my_part = SourcePartition::InstanceLocal { member: Some(my_member), epoch: Some("boot-1".into()) };
+    let my_settings_cap = |seq: u64, from: &'static str, until: &'static str, pool_bytes: &'static str| {
+        let target = CollectionTarget::Database(my_db.clone());
+        let exec = NativeReadContext {
+            target: target.clone(),
+            partition: my_part.clone(),
+            observed_from: from.into(),
+            observed_until: until.into(),
+            database_writable: Some(true),
+        };
+        let source = CollectionDescription {
+            target,
+            partition: SourcePartition::Target,
+            source: "mysql-settings".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::SnapshotAcquisition {
+                snapshot: StateSnapshotDescription {
+                    dataset: SnapshotDataset::Settings,
+                    observed_from: from.into(),
+                    observed_until: until.into(),
+                    records: 1,
+                    sources: vec![StateSourceCoverage::collected("global-variables".into(), 1)],
+                },
+                execution: Box::new(exec),
+                settings_context: Some(NativeSettingsContext {
+                    format: NativeSettingsFormat::MysqlGlobalVariables,
+                    version: "8.0.36".into(),
+                }),
+            },
+        };
+        let row = TelemetryRecord::Setting(
+            NativeSettingsFormat::MysqlGlobalVariables
+                .global_variable("innodb_buffer_pool_size", Some(pool_bytes.into()))
+                .unwrap(),
+        );
+        capture(source, vec![row], seq, from, EvidenceFamily::SettingObservations)
+    };
+    let my_s1 = my_settings_cap(402, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", "134217728").await;
+    let my_s2 = my_settings_cap(403, "2020-01-01T11:00:00Z", "2020-01-01T11:00:01Z", "268435456").await;
+    let my_gold = policy().synthesize_captures(&my_s2, &[&my_s1], "2020-01-01T12:02:00Z", &display()).unwrap();
+    my_gold.validate().unwrap();
+    assert_eq!(my_gold.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert!(
+        my_gold.changes.iter().any(|c| c.change.object.as_deref() == Some("innodb_buffer_pool_size")),
+        "MySQL settings history must emit innodb_buffer_pool_size change: {:?}",
+        my_gold.changes
+    );
+}

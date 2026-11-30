@@ -475,6 +475,9 @@ impl<'a> WriteWaits<'a> {
             .into_iter()
             .find(|b| *b >= mean_ms * 20.0)
             .unwrap_or(10_000.0);
+        if snapshot.workload.as_ref().and_then(|w| w.kind()) == Some(culprit_core::WorkloadKind::QueryStore) {
+            return Some((t!("check.unstable_query.fix.query_store_waits"), None));
+        }
         match snapshot.server.engine {
             Engine::Mssql => Some((t!("check.unstable_query.fix.query_store_waits"), None)),
             Engine::Clickhouse | Engine::Sqlite => None,
@@ -610,8 +613,7 @@ mod tests {
         s.workload.as_mut().unwrap().total_time_ms = total;
         let pkey = s.indexes.iter().find(|i| i.name == "order_items_pkey").cloned().expect("demo index");
         s.indexes.push(culprit_core::IndexStat {
-            mssql_configuration: None,
-            mssql_columnstore: None,
+            mssql: None,
             filter_facts: None,
             name: "order_items_order_product_key".into(),
             columns: vec!["order_id".into(), "product_id".into()],

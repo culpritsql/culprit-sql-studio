@@ -222,11 +222,24 @@ impl Reports<'_> {
     /// Where the latest scan's database time went, by wait category, with the queries behind each. `None` when the scan
     /// recorded no waits (PostgreSQL without track_io_timing, logins that can't read wait statistics).
     pub(crate) fn waits(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<culprit_core::WaitsReport>> {
-        let report = self.latest_report(name, window_minutes)?.ok_or_else(|| {
-            Error::not_found(t!("engine.reporting.no_report_yet", name = name))
-                .with_hint(t!("engine.reporting.no_report_yet_hint"))
-        })?;
-        Ok(explain_waits(&report.snapshot))
+        self.waits_for(name, window_minutes, None)
+    }
+
+    /// Where the displayed scan's database time went (`report_id` when given, otherwise `latest_report` for `window_minutes`).
+    pub(crate) fn waits_for(
+        &self,
+        name: &str,
+        window_minutes: Option<u32>,
+        report_id: Option<&str>,
+    ) -> Result<Option<culprit_core::WaitsReport>> {
+        let report = match report_id {
+            Some(id) => self.report_at(name, id)?,
+            None => self.latest_report(name, window_minutes)?.ok_or_else(|| {
+                Error::not_found(t!("engine.reporting.no_report_yet", name = name))
+                    .with_hint(t!("engine.reporting.no_report_yet_hint"))
+            })?,
+        };
+        Ok(crate::explain_waits(&report.snapshot))
     }
 }
 

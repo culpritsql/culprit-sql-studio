@@ -35,7 +35,7 @@ fn evidence(observations: Vec<MssqlOutOfMemoryObservation>) -> MemoryFailureSnap
         observed_until: "2026-11-13T08:00:01Z".into(),
         scope: MeasurementScope::Server,
         resource: None,
-        observations,
+        observations: observations.into_iter().map(MemoryFailureRecord::MssqlOutOfMemory).collect(),
     }
 }
 
@@ -106,8 +106,9 @@ fn duplicate_native_rows_preserve_positions_without_incident_count_or_utc_window
     assert!(report.summary.contains("2 retained observations"));
     assert!(report.limitations.iter().any(|text| text.contains("UTC offset")));
     assert!(report.limitations.iter().any(|text| text.contains("query owner")));
-    assert_eq!(evidence.observations[0].available_physical_memory_mb, -1);
-    assert_eq!(evidence.observations[0].process_memory_usage_mb, i32::MAX);
+    let MemoryFailureRecord::MssqlOutOfMemory(first) = &evidence.observations[0];
+    assert_eq!(first.available_physical_memory_mb, -1);
+    assert_eq!(first.process_memory_usage_mb, i32::MAX);
 }
 
 #[test]

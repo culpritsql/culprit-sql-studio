@@ -5,7 +5,8 @@ fn snapshot(state: Option<MssqlTableFullText>) -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.tables.truncate(1);
-    snapshot.tables[0].mssql_full_text = state;
+    snapshot.tables[0].mssql =
+        state.map(|full_text| culprit_core::MssqlTableExt { full_text: Some(full_text), ..Default::default() });
     snapshot.sources.retain(|source| source.source != source_id::TABLES);
     snapshot.sources.push(SourceOutcome {
         source: source_id::TABLES.into(),
@@ -92,7 +93,7 @@ fn all_tracking_modes_and_partial_source_are_context_without_changing_findings()
         assert_eq!(report.source_state, Some(SourceState::Partial));
         assert!(report.limitations.contains(&t!("view.table_full_text.limit.partial")));
         let mut without = input.clone();
-        without.tables[0].mssql_full_text = None;
+        without.tables[0].mssql = None;
         assert_eq!(
             serde_json::to_value(crate::analyze(input).findings).unwrap(),
             serde_json::to_value(crate::analyze(without).findings).unwrap()

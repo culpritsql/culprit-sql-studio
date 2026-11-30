@@ -178,7 +178,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                 }
             }
             Policy::Creation if f.inactive && s.workload.is_some() => {
-                if f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(creates_something) {
+                if creates_something_for(f) {
                     let q = known_queries(s, f).unwrap_or_default();
                     let successor = (q.len() == 1).then(|| query_successor(s, q[0])).flatten().map(|q| q.id.clone());
                     push(at, Change::Creation { one: f.queries.len() <= 1, successor }, Vec::new());
@@ -186,17 +186,30 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
             }
             Policy::Verification if f.inactive => push(at, Change::Verification, Vec::new()),
             Policy::IndexWork if !f.inactive => {
-                if f.check == "unindexed-fk"
+                if f.facts.refine_role == Some(culprit_core::FindingRole::UnindexedForeignKey)
                     || (f.queries.is_empty()
                         && !matches!(
-                            f.check.as_str(),
-                            "missing-index" | "filtered-scan" | "plan-insights" | "tuning-advice"
+                            f.facts.refine_role,
+                            Some(
+                                culprit_core::FindingRole::MissingIndex
+                                    | culprit_core::FindingRole::FilteredScan
+                                    | culprit_core::FindingRole::PlanInsights
+                                    | culprit_core::FindingRole::TuningAdvice
+                            )
                         ))
                 {
                     continue;
                 }
-                let Some(sql) = f.fix.as_ref().and_then(|fix| fix.sql.as_deref()) else { continue };
-                if culprit_core::sql::creates_index(sql, s.server.engine) && !has_measured_index_work(s, f) {
+                let creates_idx = match f.facts.fix_kind {
+                    Some(culprit_core::FixActionKind::CreateIndex) => true,
+                    Some(_) => false,
+                    None => f
+                        .fix
+                        .as_ref()
+                        .and_then(|fix| fix.sql.as_deref())
+                        .is_some_and(|sql| culprit_core::sql::creates_index(sql, s.server.engine)),
+                };
+                if creates_idx && !has_measured_index_work(s, f) {
                     push(at, Change::IndexWork, Vec::new());
                 }
             }
@@ -375,7 +388,9 @@ impl Decision {
                 }
                 f.facts.nothing_to_check = Some(NothingToCheck::UntilItReturns);
                 f.facts.advice.running_totals_explained = false;
-                f.verify = vec![if f.queries.is_empty() && f.check == "missing-index" {
+                f.verify = vec![if f.queries.is_empty()
+                    && f.facts.refine_role == Some(culprit_core::FindingRole::MissingIndex)
+                {
                     t!("refine.lifecycle.verify_if_asked_again")
                 } else if f.queries.len() <= 1 {
                     t!("refine.lifecycle.verify_if_it_runs_again")

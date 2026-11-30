@@ -810,7 +810,7 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
     f.queries = query_refs(&k.listed.iter().copied().take(5).collect::<Vec<_>>());
     f.fix = Some(Fix {
         summary: t!("check.unindexed_fk.fix", n = fk.columns.len(), child = &child),
-        sql: Some(create_index_sql(snapshot, &fk.schema, &fk.table, &fk.columns, &[])),
+        sql: create_index_sql(snapshot, &fk.schema, &fk.table, &fk.columns, &[]),
         cost: write_cost(snapshot, &fk.schema, &fk.table),
     });
     f.facts.advice.disappears_after_rescan = true;
@@ -1059,15 +1059,14 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
     if snapshot.server.engine == Engine::Postgres {
         fix.push(t!("check.unindexed_fk.fix.pattern_postgres"));
     }
+    let scripts: Vec<String> = p
+        .small
+        .iter()
+        .filter_map(|(fk, _)| create_index_sql(snapshot, &fk.schema, &fk.table, &fk.columns, &[]))
+        .collect();
     f.fix = Some(Fix {
         summary: fix.join(" "),
-        sql: Some(
-            p.small
-                .iter()
-                .map(|(fk, _)| create_index_sql(snapshot, &fk.schema, &fk.table, &fk.columns, &[]))
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-        ),
+        sql: (!scripts.is_empty()).then(|| scripts.join("\n\n")),
         cost: Some(t!("check.unindexed_fk.fix_cost.pattern")),
     });
     f.verify = vec![t!("check.unindexed_fk.verify.pattern")];

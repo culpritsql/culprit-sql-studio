@@ -1131,8 +1131,6 @@ summary: It holds a lock on the file.
 impact: open 1 h
 metric: Open for
 fix: Find out what the application does in that session and make it commit or roll back promptly; transactions should never wait on a person or a slow call. After checking it is safe, a DBA can end the session, which rolls its transaction back.
-sql: -- Ends the session and rolls back its open transaction
--- SQLite has no sessions to end: the application that holds the write lock has to finish its transaction.
 cost: Ending the session discards that transaction's uncommitted changes.
 verify: Re-scan: the oldest open transaction should be minutes old, not hours."#,
     ),

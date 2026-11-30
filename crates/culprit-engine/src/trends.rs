@@ -17,7 +17,7 @@ use culprit_core::{
 use serde::{Deserialize, Serialize};
 
 /// Scans older than this don't shape the trend.
-pub const HISTORY_DAYS: f64 = 30.0;
+pub use culprit_checks::history_diff::HISTORY_DAYS;
 /// The heaviest queries get a trend line; the rest would only grow the report.
 const TREND_QUERIES: usize = 40;
 /// And so do the statements that grew most since the oldest scan among the rest: what is heavy now, whose entry's

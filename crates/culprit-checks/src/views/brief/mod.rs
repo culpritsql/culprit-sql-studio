@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use culprit_core::{
     Category, Engine, Finding, Metric, NodeKind, Plan, PlanNode, QueryRef, QueryStat, Report, Snapshot, SubjectKind,
-    Unit, Workload, format,
+    Unit, Workload, format, t,
 };
 
 use crate::queries::IdleKind;
@@ -24,21 +24,24 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
     let _ = writeln!(out, "# {}\n", finding.title);
     let _ = writeln!(
         out,
-        "Database: **{}** ({}, database `{}`, {} environment). Finding `{}`: {}, {} impact, {} confidence. Scanned {}.\n",
-        s.connection,
-        s.server.product,
-        s.server.database,
-        format!("{:?}", s.environment).to_lowercase(),
-        finding.id,
-        finding.actionability.label(),
-        format!("{:?}", finding.severity).to_lowercase(),
-        format!("{:?}", finding.confidence).to_lowercase(),
-        s.taken_at
+        "{}\n",
+        t!(
+            "view.brief.header.database",
+            connection = &s.connection,
+            product = &s.server.product,
+            database = &s.server.database,
+            environment = format!("{:?}", s.environment).to_lowercase(),
+            id = &finding.id,
+            actionability = finding.actionability.label(),
+            severity = format!("{:?}", finding.severity).to_lowercase(),
+            confidence = format!("{:?}", finding.confidence).to_lowercase(),
+            taken_at = &s.taken_at
+        )
     );
-    let _ = writeln!(out, "## What's happening\n\n{}\n", finding.summary);
+    let _ = writeln!(out, "{}\n\n{}\n", t!("view.brief.section.whats_happening"), finding.summary);
 
     if !finding.metrics.is_empty() {
-        let _ = writeln!(out, "## Evidence\n");
+        let _ = writeln!(out, "{}\n", t!("view.brief.section.evidence"));
         for m in &finding.metrics {
             let _ = writeln!(out, "- {}: {}", m.label, metric_text(m));
         }
@@ -48,7 +51,7 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
     let queries: Vec<_> =
         finding.queries.iter().filter_map(|r| s.workload.as_ref()?.query(&r.id).map(|q| (r, q))).take(5).collect();
     if !queries.is_empty() {
-        let _ = writeln!(out, "## Queries involved\n");
+        let _ = writeln!(out, "{}\n", t!("view.brief.section.queries"));
         for (r, q) in queries {
             // What it costs as every list of statements says it (`Workload::cost_of`): over Culprit's scans where they
             // measured it, with the totals beside where those differ twofold; when it ran as well as how often, a
@@ -60,13 +63,14 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
                 .as_ref()
                 .map(|_| {
                     let basis = cost.over.clone().unwrap_or_else(|| workload.window_phrase());
-                    format!(" (share and average over {basis}; the observed calls have their own period)")
+                    t!("view.brief.query.period_note", basis = basis)
                 })
                 .unwrap_or_default();
             // One run or two far apart: what they took, never an average that hides it (`QueryStat::few_runs`).
-            let took = q
-                .few_runs_took()
-                .map_or_else(|| format!("{} average", format::duration(cost.mean_ms)), |t| format!("which took {t}"));
+            let took = q.few_runs_took().map_or_else(
+                || t!("view.brief.query.average", duration = format::duration(cost.mean_ms)),
+                |took| t!("view.brief.query.which_took", took = took),
+            );
             let _ = writeln!(
                 out,
                 "Query `{}`{} — {} of DB time, {}, {took}{period_note}{}{}:\n",
@@ -76,10 +80,10 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
                 cost.runs,
                 cost.totals.map(|t| format!(" ({t})")).unwrap_or_default(),
                 // A statement that stopped running: these are what it ran before, not what it runs now.
-                if finding.inactive { " (it no longer runs)" } else { "" }
+                if finding.inactive { t!("view.brief.query.no_longer_runs") } else { String::new() }
             );
             if let Some(site) = culprit_core::sql::extract_call_site(&q.text) {
-                let _ = writeln!(out, "Call site: `{site}`\n");
+                let _ = writeln!(out, "{}\n", t!("view.brief.query.call_site", site = site));
             }
             let _ = writeln!(out, "```sql\n{}\n```\n", q.text.trim());
             if let Some(plan) = &q.plan {
@@ -89,16 +93,16 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
     }
 
     if let Some(fix) = &finding.fix {
-        let _ = writeln!(out, "## Suggested fix\n\n{}\n", fix.summary);
+        let _ = writeln!(out, "{}\n\n{}\n", t!("view.brief.section.fix"), fix.summary);
         if let Some(sql) = &fix.sql {
             let _ = writeln!(out, "```sql\n{sql}\n```\n");
         }
         if let Some(cost) = &fix.cost {
-            let _ = writeln!(out, "Cost: {cost}\n");
+            let _ = writeln!(out, "{}\n", t!("view.brief.fix.cost", cost = cost));
         }
     }
     if !finding.verify.is_empty() {
-        let _ = writeln!(out, "## How to verify\n");
+        let _ = writeln!(out, "{}\n", t!("view.brief.section.verify"));
         // A finding names no connection (it is shared and exported); the brief is read where Culprit runs, so its
         // commands name this one.
         let command = crate::queries::WHAT_CHANGED_COMMAND;
@@ -109,13 +113,13 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
         let _ = writeln!(out);
     }
     if !finding.caveats.is_empty() {
-        let _ = writeln!(out, "## Caveats\n");
+        let _ = writeln!(out, "{}\n", t!("view.brief.section.caveats"));
         for c in &finding.caveats {
             let _ = writeln!(out, "- {}", c.replace('\n', "\n  "));
         }
         let _ = writeln!(out);
     }
-    let _ = writeln!(out, "## What to do in the codebase\n\n{}", codebase(report, finding));
+    let _ = writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase(report, finding));
     out
 }
 
@@ -136,9 +140,13 @@ fn plan_line(out: &mut String, finding: &Finding, r: &QueryRef, q: &QueryStat, p
         // does, which is its point ("USING AUTOMATIC COVERING INDEX").
         let _ = writeln!(
             out,
-            "Plan: the step to look at is `{}`{on}{}.\n",
-            node.op,
-            node.detail.as_deref().map(|d| format!(": `{}`", d.replace('`', ""))).unwrap_or_default()
+            "{}\n",
+            t!(
+                "view.brief.plan.unweighed",
+                op = &node.op,
+                on = &on,
+                detail = node.detail.as_deref().map(|d| format!(": `{}`", d.replace('`', ""))).unwrap_or_default()
+            )
         );
         return;
     }
@@ -148,27 +156,27 @@ fn plan_line(out: &mut String, finding: &Finding, r: &QueryRef, q: &QueryStat, p
     let exchange_costs_more =
         plan.nodes().iter().any(|n| n.kind == NodeKind::Parallelism && n.self_cost > node.self_cost);
     let what = match (share, plan.hottest()) {
-        (Some(_), Some(h)) if h.id == node.id && exchange_costs_more => {
-            "the most expensive step that works on the data"
-        }
-        (Some(_), Some(h)) if h.id == node.id => "the most expensive step",
-        _ => "the step this finding is about",
+        (Some(_), Some(h)) if h.id == node.id && exchange_costs_more => t!("view.brief.plan.most_expensive_data"),
+        (Some(_), Some(h)) if h.id == node.id => t!("view.brief.plan.most_expensive"),
+        _ => t!("view.brief.plan.about"),
     };
     let _ = write!(
         out,
-        "Plan: {what}{} is `{}`{on}{}.",
-        share.map(|s| format!(" ({} of estimated cost)", format::percent(s))).unwrap_or_default(),
-        node.op,
-        node.predicate.as_deref().map(|p| format!(" filtering `{}`", format::predicate(p))).unwrap_or_default()
+        "{}",
+        t!(
+            "view.brief.plan.weighed",
+            what = &what,
+            share = share.map(|s| t!("view.brief.plan.share", share = format::percent(s))).unwrap_or_default(),
+            op = &node.op,
+            on = &on,
+            predicate =
+                node.predicate.as_deref().map(|p| format!(" filtering `{}`", format::predicate(p))).unwrap_or_default()
+        )
     );
     if let Some(why) =
         finding_no_share_reason(plan, node, Some(q)).filter(|_| finding.facts.uncosted_plan_explained != Some(true))
     {
-        let why = if plan.uncosted_steps().is_empty() {
-            why.as_str()
-        } else {
-            "The database leaves some of this plan's work without a cost estimate, so no step is given a share."
-        };
+        let why = if plan.uncosted_steps().is_empty() { why } else { t!("view.brief.plan.uncosted") };
         let _ = write!(out, " {why}");
     }
     let _ = writeln!(out, "\n");

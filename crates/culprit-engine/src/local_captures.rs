@@ -1,20 +1,19 @@
 //! An optional local-original reader is independent of native providers and warehouse adapters.
+#[cfg(feature = "collector")]
+use culprit_core::LocalCaptureReadPlan;
+pub use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
 use culprit_core::{
     MemoryClerkReport, Result, RuntimePopulationMembership, limits::OperationHandle,
     page_server_read_report::PageServerReadReport, telemetry::CapturedOperationalRead,
 };
-use serde::{Deserialize, Serialize};
 use std::{future::Future, pin::Pin, time::Duration};
-use ts_rs::TS;
 
 #[cfg(feature = "collector")]
 mod outbox;
 #[cfg(feature = "collector")]
 pub use outbox::OutboxCaptureReader;
 mod operational;
-#[cfg(any(feature = "collector", feature = "evidence"))]
-mod reports;
-pub use operational::{LocalOperationalCapture, LocalSnapshotAnalysis, LocalSnapshotReport};
+pub use operational::{LocalOperationalCapture, LocalSnapshotAnalysis};
 mod blocking;
 pub use blocking::{LocalActivityRead, LocalBlockingAnalysis};
 mod replication;
@@ -29,165 +28,6 @@ mod source_overhead;
 pub use source_overhead::LocalSourceOverhead;
 mod session_census;
 pub use session_census::LocalSessionCensus;
-
-/// A closed analysis choice; selecting an analysis starts no native collection or source discovery.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum LocalCaptureAnalysisKind {
-    IncidentHistory,
-    SourceOverhead,
-    PageServerReads,
-    QueryWaitFragments,
-    RuntimeFragments,
-    MemoryClerks,
-    TempdbMetadataMemory,
-    HyperscaleLogComponents,
-    PerformanceCounters,
-    DatabaseProperties,
-    SuspectPages,
-    TableFullText,
-    TableTemporal,
-    IndexConfiguration,
-    IndexedViews,
-    InstanceResources,
-    ManagedInstanceResources,
-    Compilation,
-    ConfiguredLogRates,
-    ConnectionOutcomes,
-    Jobs,
-    Cdc,
-    ChangeFeed,
-    ColumnstoreRowgroups,
-    FullTextPopulations,
-    TableMemory,
-    GroupReplication,
-    Replication,
-    PoolSettings,
-    WaitCounters,
-    Galera,
-    BackupHistory,
-    RequestMemory,
-    TaskSpace,
-    CurrentRequestWork,
-    StatementWork,
-    MaintenanceProgress,
-    CompletedSpills,
-    Storage,
-    Blocking,
-    SessionCensus,
-}
-impl LocalCaptureAnalysisKind {
-    pub const ALL: &'static [Self] = &[
-        Self::IncidentHistory,
-        Self::SourceOverhead,
-        Self::PageServerReads,
-        Self::QueryWaitFragments,
-        Self::RuntimeFragments,
-        Self::MemoryClerks,
-        Self::TempdbMetadataMemory,
-        Self::HyperscaleLogComponents,
-        Self::PerformanceCounters,
-        Self::DatabaseProperties,
-        Self::SuspectPages,
-        Self::TableFullText,
-        Self::TableTemporal,
-        Self::IndexConfiguration,
-        Self::IndexedViews,
-        Self::InstanceResources,
-        Self::ManagedInstanceResources,
-        Self::Compilation,
-        Self::ConfiguredLogRates,
-        Self::ConnectionOutcomes,
-        Self::Jobs,
-        Self::Cdc,
-        Self::ChangeFeed,
-        Self::ColumnstoreRowgroups,
-        Self::FullTextPopulations,
-        Self::TableMemory,
-        Self::GroupReplication,
-        Self::Replication,
-        Self::PoolSettings,
-        Self::WaitCounters,
-        Self::Galera,
-        Self::BackupHistory,
-        Self::RequestMemory,
-        Self::TaskSpace,
-        Self::CurrentRequestWork,
-        Self::StatementWork,
-        Self::MaintenanceProgress,
-        Self::CompletedSpills,
-        Self::Storage,
-        Self::Blocking,
-        Self::SessionCensus,
-    ];
-
-    #[cfg(any(feature = "collector", feature = "evidence"))]
-    fn read_plan(self) -> LocalCaptureReadPlan {
-        use LocalCaptureReadPlan::{Activity, Blocking, Snapshot};
-        use culprit_core::telemetry::SnapshotDataset as Dataset;
-        match self {
-            Self::IncidentHistory => LocalCaptureReadPlan::IncidentHistory,
-            Self::SourceOverhead => LocalCaptureReadPlan::SourceOverhead,
-            Self::PageServerReads | Self::RuntimeFragments => LocalCaptureReadPlan::QueryRuntime,
-            Self::QueryWaitFragments => LocalCaptureReadPlan::QueryWaits,
-            Self::Replication => LocalCaptureReadPlan::Replication,
-            Self::PoolSettings => LocalCaptureReadPlan::PoolSettings,
-            Self::WaitCounters => LocalCaptureReadPlan::WaitCounters,
-            Self::ManagedInstanceResources => LocalCaptureReadPlan::ManagedInstanceResources,
-            Self::Blocking => Blocking,
-            Self::SessionCensus => Activity,
-            Self::MemoryClerks
-            | Self::TempdbMetadataMemory
-            | Self::DatabaseProperties
-            | Self::ConfiguredLogRates
-            | Self::ConnectionOutcomes
-            | Self::Storage => Snapshot(&[Dataset::Operational]),
-            Self::InstanceResources => Snapshot(&[Dataset::Operational, Dataset::NumaNodes, Dataset::ProcessCpu]),
-            Self::PerformanceCounters => Snapshot(&[Dataset::Operational, Dataset::DatabasePerformanceCounters]),
-            Self::HyperscaleLogComponents => Snapshot(&[Dataset::HyperscaleLogComponents]),
-            Self::SuspectPages => Snapshot(&[Dataset::SuspectPages]),
-            Self::IndexConfiguration => Snapshot(&[Dataset::Indexes, Dataset::Tables]),
-            Self::IndexedViews => Snapshot(&[Dataset::Indexes]),
-            Self::TableFullText | Self::TableTemporal => Snapshot(&[Dataset::Tables]),
-            Self::Compilation => Snapshot(&[Dataset::QueryCompilation]),
-            Self::Jobs => Snapshot(&[Dataset::Jobs]),
-            Self::Cdc => Snapshot(&[Dataset::Cdc]),
-            Self::ChangeFeed => Snapshot(&[Dataset::ChangeFeed]),
-            Self::ColumnstoreRowgroups => Snapshot(&[Dataset::ColumnstoreRowgroups]),
-            Self::FullTextPopulations => Snapshot(&[Dataset::FullTextPopulations]),
-            Self::TableMemory => Snapshot(&[Dataset::TableMemory]),
-            Self::GroupReplication => Snapshot(&[Dataset::GroupReplication]),
-            Self::Galera => Snapshot(&[Dataset::Galera]),
-            Self::BackupHistory => Snapshot(&[Dataset::BackupHistory]),
-            Self::RequestMemory => Snapshot(&[Dataset::CurrentRequestMemory]),
-            Self::TaskSpace => Snapshot(&[Dataset::TaskSpace]),
-            Self::CurrentRequestWork => Snapshot(&[Dataset::CurrentRequestWork]),
-            Self::StatementWork => Snapshot(&[Dataset::StatementCounters]),
-            Self::MaintenanceProgress => Snapshot(&[Dataset::MaintenanceProgress]),
-            Self::CompletedSpills => Snapshot(&[Dataset::CachedRuntime]),
-        }
-    }
-    #[cfg(any(feature = "collector", feature = "evidence"))]
-    pub(crate) fn accepts_snapshot_dataset(self, dataset: culprit_core::telemetry::SnapshotDataset) -> bool {
-        matches!(self.read_plan(),LocalCaptureReadPlan::Snapshot(datasets) if datasets.contains(&dataset))
-    }
-}
-
-#[cfg(any(feature = "collector", feature = "evidence"))]
-enum LocalCaptureReadPlan {
-    IncidentHistory,
-    SourceOverhead,
-    ManagedInstanceResources,
-    Replication,
-    PoolSettings,
-    WaitCounters,
-    Activity,
-    QueryRuntime,
-    QueryWaits,
-    Snapshot(&'static [culprit_core::telemetry::SnapshotDataset]),
-    Blocking,
-}
 
 /// The host delegates one saved connection; the reader independently checks the original journal association.
 /// The operation begins before lookup/queueing and is never replaced after work starts.
@@ -374,5 +214,5 @@ impl LocalRuntimeFragments {
     }
 }
 
-#[cfg(any(feature = "collector", feature = "evidence"))]
-pub(crate) use reports::explain as explain_operational_report;
+#[cfg(any(feature = "collector", all(test, feature = "evidence")))]
+pub(crate) use culprit_synthesis::operational_reports::explain as explain_operational_report;

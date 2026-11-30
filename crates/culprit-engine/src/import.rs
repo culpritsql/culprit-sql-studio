@@ -16,7 +16,7 @@ use crate::{connstr, discover, store};
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// How deep to look for DataGrip/DBeaver project folders.
 const MAX_DEPTH: usize = 4;
-/// Option keys an imported connection may carry: TLS behaviour only, never credentials.
+/// Option keys an imported connection may carry: TLS behaviour only, never credentials or local file paths.
 const CARRIED_OPTIONS: &[&str] =
     &["encrypt", "trustServerCertificate", "hostNameInCertificate", "applicationIntent", "sslmode", "ssl-mode"];
 

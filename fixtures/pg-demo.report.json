@@ -410,6 +410,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -491,6 +492,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [
           "customer_id"
@@ -500,6 +502,7 @@
         "log_write": null,
         "plan_change": null,
         "recommended_plan": null,
+        "refine_role": "filtered-scan",
         "workload_dependency": "current-statements"
       },
       "fix": {
@@ -579,6 +582,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -760,13 +764,15 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "chatty-query"
       },
       "fix": {
         "cost": null,
@@ -833,6 +839,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [
           "product_id"
@@ -842,6 +849,7 @@
         "log_write": null,
         "plan_change": null,
         "recommended_plan": null,
+        "refine_role": "filtered-scan",
         "workload_dependency": "current-statements"
       },
       "fix": {
@@ -919,6 +927,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -1095,6 +1104,7 @@
             "table": "order_items"
           }
         ],
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [
           "order_id"
@@ -1103,7 +1113,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "unindexed-foreign-key"
       },
       "fix": {
         "cost": "public.order_items had no writes in the 6 h 59 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.",
@@ -1320,6 +1331,17 @@
       "caveats": [],
       "check": "deadlocks",
       "confidence": "medium",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "signal_slot": "deadlocks"
+      },
       "fix": {
         "cost": null,
         "sql": null,
@@ -1470,6 +1492,18 @@
       "caveats": [],
       "check": "replica-lag",
       "confidence": "high",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "replica-lag",
+        "signal_slot": "replica-lag"
+      },
       "fix": {
         "cost": null,
         "sql": "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name='analytics_slot';",
@@ -1531,7 +1565,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
       },
       "fix": {
         "cost": null,
@@ -1620,7 +1655,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
       },
       "fix": {
         "cost": null,
@@ -1715,7 +1751,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.4"
+      "version": "0.6.5"
     },
     "baselines": [],
     "collection": null,
@@ -1842,7 +1878,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.3"
+      "version": "0.6.4"
     }
   },
   "refinement": [
@@ -2564,8 +2600,6 @@
         "last_read": "2026-10-11T07:02:20Z",
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "customers_pkey",
         "opclasses": null,
         "partition_of": null,
@@ -2597,8 +2631,6 @@
         "last_read": "2026-10-11T07:03:36Z",
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "products_pkey",
         "opclasses": null,
         "partition_of": null,
@@ -2630,8 +2662,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "products_sku_key",
         "opclasses": null,
         "partition_of": null,
@@ -2663,8 +2693,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "orders_pkey",
         "opclasses": null,
         "partition_of": null,
@@ -2696,8 +2724,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "order_items_pkey",
         "opclasses": null,
         "partition_of": null,
@@ -2729,8 +2755,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "events_pkey",
         "opclasses": null,
         "partition_of": null,
@@ -2762,8 +2786,6 @@
         "last_read": "2026-10-11T07:02:20Z",
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "events_customer_idx",
         "opclasses": null,
         "partition_of": null,
@@ -2795,8 +2817,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "products_sku_idx",
         "opclasses": null,
         "partition_of": null,
@@ -2828,8 +2848,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "orders_status_idx",
         "opclasses": null,
         "partition_of": null,
@@ -2862,8 +2880,6 @@
         "last_read": "2026-10-11T07:02:20Z",
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "orders_status_created_idx",
         "opclasses": null,
         "partition_of": null,
@@ -2895,8 +2911,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "customers_region_idx",
         "opclasses": null,
         "partition_of": null,
@@ -2928,8 +2942,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "wide_pkey",
         "opclasses": null,
         "partition_of": null,
@@ -2961,8 +2973,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "wide_touched",
         "opclasses": null,
         "partition_of": null,
@@ -3500,11 +3510,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": 0.0,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "orders",
         "overflow_bytes": null,
         "partition_of": null,
@@ -3542,11 +3547,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": 0.0,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "customers",
         "overflow_bytes": null,
         "partition_of": null,
@@ -3584,11 +3584,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": 0.0,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "order_items",
         "overflow_bytes": null,
         "partition_of": null,
@@ -3626,11 +3621,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": 2.0,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "products",
         "overflow_bytes": null,
         "partition_of": null,
@@ -3668,11 +3658,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": 0.0,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "events",
         "overflow_bytes": null,
         "partition_of": null,
@@ -3710,11 +3695,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": 105000.0,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "wide",
         "overflow_bytes": null,
         "partition_of": null,
@@ -9962,6 +9942,44 @@
         "tone": "low"
       }
     ],
+    "index_usage": [
+      {
+        "key": "public.products.products_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "4911431806993420100"
+      },
+      {
+        "key": "public.events.events_customer_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "2885972271926804069"
+      },
+      {
+        "key": "public.customers.customers_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3432126458605143571"
+      },
+      {
+        "key": "public.orders.orders_pkey",
+        "ops": [
+          "Index Only Scan",
+          "Index Scan"
+        ],
+        "query_id": "-967240904657798800"
+      },
+      {
+        "key": "public.products.products_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "8465053948014496855"
+      }
+    ],
     "no_workload": null,
     "opportunities": 13,
     "over_scans": [
@@ -10098,6 +10116,95 @@
       {
         "query": "4854991825702068830",
         "runs": "1 run, sometime between 07:20 and 08:05 UTC on Oct 11"
+      }
+    ],
+    "table_ddls": [
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"public\".\"orders\" (\n  \"id\" bigint NOT NULL,\n  \"customer_id\" integer NOT NULL,\n  \"status\" text NOT NULL,\n  \"total\" numeric(12,2) NOT NULL,\n  \"note\" text NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orders_customer_id_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\")\n);"
+          },
+          {
+            "sql": "CREATE INDEX orders_status_idx ON public.orders USING btree (status);"
+          },
+          {
+            "sql": "CREATE INDEX orders_status_created_idx ON public.orders USING btree (status, created_at);"
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "orders",
+        "text": "CREATE TABLE \"public\".\"orders\" (\n  \"id\" bigint NOT NULL,\n  \"customer_id\" integer NOT NULL,\n  \"status\" text NOT NULL,\n  \"total\" numeric(12,2) NOT NULL,\n  \"note\" text NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orders_customer_id_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\")\n);\n\nCREATE INDEX orders_status_idx ON public.orders USING btree (status);\n\nCREATE INDEX orders_status_created_idx ON public.orders USING btree (status, created_at);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" integer NOT NULL,\n  \"email\" text NOT NULL,\n  \"name\" text NOT NULL,\n  \"region\" text NOT NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\")\n);"
+          },
+          {
+            "sql": "CREATE INDEX customers_region_idx ON public.customers USING btree (region);"
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "customers",
+        "text": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" integer NOT NULL,\n  \"email\" text NOT NULL,\n  \"name\" text NOT NULL,\n  \"region\" text NOT NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE INDEX customers_region_idx ON public.customers USING btree (region);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"public\".\"order_items\" (\n  \"id\" bigint NOT NULL,\n  \"order_id\" bigint NOT NULL,\n  \"product_id\" integer NOT NULL,\n  \"quantity\" integer NOT NULL,\n  \"price\" numeric(10,2) NOT NULL,\n  CONSTRAINT \"order_items_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"order_items_product_id_fkey\" FOREIGN KEY (\"product_id\") REFERENCES \"public\".\"products\" (\"id\"),\n  CONSTRAINT \"order_items_order_id_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\")\n);"
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "order_items",
+        "text": "CREATE TABLE \"public\".\"order_items\" (\n  \"id\" bigint NOT NULL,\n  \"order_id\" bigint NOT NULL,\n  \"product_id\" integer NOT NULL,\n  \"quantity\" integer NOT NULL,\n  \"price\" numeric(10,2) NOT NULL,\n  CONSTRAINT \"order_items_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"order_items_product_id_fkey\" FOREIGN KEY (\"product_id\") REFERENCES \"public\".\"products\" (\"id\"),\n  CONSTRAINT \"order_items_order_id_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\")\n);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"public\".\"products\" (\n  \"id\" integer NOT NULL,\n  \"sku\" text NOT NULL,\n  \"name\" text NOT NULL,\n  \"price\" numeric(10,2) NOT NULL,\n  CONSTRAINT \"products_pkey\" PRIMARY KEY (\"id\")\n);"
+          },
+          {
+            "sql": "CREATE UNIQUE INDEX products_sku_key ON public.products USING btree (sku);"
+          },
+          {
+            "sql": "CREATE INDEX products_sku_idx ON public.products USING btree (sku);"
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "products",
+        "text": "CREATE TABLE \"public\".\"products\" (\n  \"id\" integer NOT NULL,\n  \"sku\" text NOT NULL,\n  \"name\" text NOT NULL,\n  \"price\" numeric(10,2) NOT NULL,\n  CONSTRAINT \"products_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE UNIQUE INDEX products_sku_key ON public.products USING btree (sku);\n\nCREATE INDEX products_sku_idx ON public.products USING btree (sku);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"public\".\"events\" (\n  \"id\" bigint NOT NULL,\n  \"customer_id\" integer NOT NULL,\n  \"kind\" text NOT NULL,\n  \"payload\" jsonb NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  CONSTRAINT \"events_pkey\" PRIMARY KEY (\"id\")\n);"
+          },
+          {
+            "sql": "CREATE INDEX events_customer_idx ON public.events USING btree (customer_id);"
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "events",
+        "text": "CREATE TABLE \"public\".\"events\" (\n  \"id\" bigint NOT NULL,\n  \"customer_id\" integer NOT NULL,\n  \"kind\" text NOT NULL,\n  \"payload\" jsonb NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  CONSTRAINT \"events_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE INDEX events_customer_idx ON public.events USING btree (customer_id);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"archive\".\"wide\" (\n  CONSTRAINT \"wide_pkey\" PRIMARY KEY (\"id\")\n);"
+          },
+          {
+            "sql": "CREATE INDEX wide_touched ON archive.wide USING btree (touched);"
+          }
+        ],
+        "original": false,
+        "schema": "archive",
+        "table": "wide",
+        "text": "CREATE TABLE \"archive\".\"wide\" (\n  CONSTRAINT \"wide_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE INDEX wide_touched ON archive.wide USING btree (touched);"
       }
     ],
     "takeaway": "The top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).",

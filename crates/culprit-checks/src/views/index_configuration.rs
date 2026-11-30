@@ -14,21 +14,21 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
     match dataset {
         SnapshotDataset::Indexes => {
             for index in &snapshot.indexes {
-                if let Some(configuration) = &index.mssql_configuration {
+                if let Some(configuration) = index.mssql.as_ref().and_then(|m| m.configuration.as_deref()) {
                     if !configuration.is_for_index(index) {
                         return Err(invalid());
                     }
-                    configurations.push((configuration.as_ref(), None));
+                    configurations.push((configuration, None));
                 }
             }
         }
         SnapshotDataset::Tables => {
             for table in &snapshot.tables {
-                if let Some(configuration) = &table.mssql_heap_configuration {
+                if let Some(configuration) = table.mssql.as_ref().and_then(|m| m.heap_configuration.as_deref()) {
                     if !configuration.is_for_table(table) {
                         return Err(invalid());
                     }
-                    configurations.push((configuration.as_ref(), None));
+                    configurations.push((configuration, None));
                 }
             }
         }
@@ -48,14 +48,16 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
 }
 
 pub fn explain_index(snapshot: &Snapshot, index: &culprit_core::IndexStat) -> Result<Option<IndexConfigurationReport>> {
-    let Some(configuration) = index.mssql_configuration.as_deref() else { return Ok(None) };
+    let Some(configuration) = index.mssql.as_ref().and_then(|m| m.configuration.as_deref()) else { return Ok(None) };
     if !configuration.is_for_index(index) {
         return Err(invalid());
     }
     selected(snapshot, SnapshotDataset::Indexes, configuration).map(Some)
 }
 pub fn explain_heap(snapshot: &Snapshot, table: &culprit_core::TableStat) -> Result<Option<IndexConfigurationReport>> {
-    let Some(configuration) = table.mssql_heap_configuration.as_deref() else { return Ok(None) };
+    let Some(configuration) = table.mssql.as_ref().and_then(|m| m.heap_configuration.as_deref()) else {
+        return Ok(None);
+    };
     if !configuration.is_for_table(table) {
         return Err(invalid());
     }

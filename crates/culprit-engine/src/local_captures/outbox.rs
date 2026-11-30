@@ -1,5 +1,4 @@
 //! Only an explicitly installed Outbox owner can supply fresh local originals to the optional host capability.
-use super::reports;
 use super::*;
 use crate::collected_resources::{page_server_reads::original_rows, references::analysis_reference};
 use culprit_checks::{
@@ -165,21 +164,15 @@ impl OutboxCaptureReader {
             }
             LocalCaptureReadPlan::ManagedInstanceResources => {
                 delivery
-                    .with_completed_managed_instance_resources(
-                        lookup,
-                        self.budget,
-                        request.operation,
-                        permit,
-                        move |capture| {
-                            let result = explain_managed_instance_resources(capture)
-                                .map(|value| LocalCapturedAnalysis::ManagedInstanceResources(Box::new(value)));
-                            #[cfg(test)]
-                            if let Some(boundary) = boundary {
-                                boundary()?;
-                            }
-                            result
-                        },
-                    )
+                    .with_completed_resource_samples(lookup, self.budget, request.operation, permit, move |capture| {
+                        let result = explain_managed_instance_resources(capture)
+                            .map(|value| LocalCapturedAnalysis::ManagedInstanceResources(Box::new(value)));
+                        #[cfg(test)]
+                        if let Some(boundary) = boundary {
+                            boundary()?;
+                        }
+                        result
+                    })
                     .await
             }
             LocalCaptureReadPlan::PoolSettings => {
@@ -453,7 +446,7 @@ fn explain_operational(capture: CompletedSnapshot, kind: LocalCaptureAnalysisKin
             Ok(LocalCapturedAnalysis::HyperscaleLogComponents(LocalHyperscaleLogComponents { original, report }))
         }
         _ => {
-            let report = reports::explain(kind, original.read())?;
+            let report = super::explain_operational_report(kind, original.read())?;
             Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report }))
         }
     }
@@ -479,13 +472,13 @@ fn invalid() -> culprit_core::Error {
 mod tests;
 
 fn explain_managed_instance_resources(
-    captured: culprit_collector::outbox::CompletedManagedInstanceResources,
+    captured: culprit_collector::outbox::CompletedResourceSamples,
 ) -> Result<super::LocalManagedInstanceResources> {
     let connection = captured.connection().to_owned();
     let collected_from = captured.collected_from().to_owned();
     let collected_until = captured.collected_until().to_owned();
     let bytes_read = captured.bytes_read();
-    let read = Box::new(captured.into_read()?);
+    let read = Box::new(captured.into_managed_instance_read()?);
     let report = Box::new(culprit_checks::managed_instance_resources::explain_captured(&read)?);
     Ok(super::LocalManagedInstanceResources { connection, read, report, collected_from, collected_until, bytes_read })
 }

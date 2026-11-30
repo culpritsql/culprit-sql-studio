@@ -56,7 +56,7 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
             let scan_table = &mut scan.tables[0];
             scan_table.schema = table.schema.clone();
             scan_table.name = table.name.clone();
-            scan_table.mssql_full_text = Some(table.full_text.clone());
+            scan_table.mssql_mut().full_text = Some(table.full_text.clone());
             let mut expected =
                 culprit_engine::explain_table_full_text(&scan, &scan.tables[0]).unwrap().unwrap().entries.remove(0);
             expected.observation_key = entry.observation_key.clone();

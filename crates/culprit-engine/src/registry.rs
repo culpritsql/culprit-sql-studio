@@ -89,7 +89,7 @@ fn clickhouse_registration() -> Result<ProviderRegistration> {
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
         culprit_clickhouse::telemetry_profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry_source_for_safety(request, profile)),
+        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_safety(request, profile)),
     )?;
     Ok(registration)
 }
@@ -104,7 +104,7 @@ fn mysql_registration() -> Result<ProviderRegistration> {
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
         culprit_mysql::telemetry_profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry_source_for_safety(request, profile)),
+        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_safety(request, profile)),
     )?;
     Ok(registration)
 }
@@ -125,7 +125,7 @@ fn postgres_registration() -> Result<ProviderRegistration> {
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
         culprit_postgres::telemetry_profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry_source_for_profile(request, profile)),
+        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )?;
     Ok(registration)
 }
@@ -135,7 +135,7 @@ fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistra
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
         culprit_mssql::telemetry_profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry_source_for_profile(request, profile)),
+        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )?;
     Ok(registration)
 }

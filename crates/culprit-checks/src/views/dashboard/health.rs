@@ -69,8 +69,17 @@ pub(super) fn health(report: &Report) -> Tile {
             t!("view.dashboard.health.serverless", engine = &engine)
         };
         let mut tile = Tile::new(TileKey::Health, TileStatus::Unavailable, headline);
-        tile.detail = Some(match s.notes.iter().find(|n| n.collector.contains("pressure")) {
-            Some(note) => note.message.to_string(),
+        let note = collector_note(
+            s,
+            &[
+                culprit_core::source_id::PERFORMANCE_COUNTERS,
+                culprit_core::source_id::GLOBAL_STATUS,
+                culprit_core::source_id::DATABASE_STATS,
+            ],
+        )
+        .or_else(|| s.notes.iter().find(|n| n.collector.contains("pressure")).map(|n| n.message.to_string()));
+        tile.detail = Some(match note {
+            Some(note) => note,
             None if !s.server.engine.has_server() => t!("view.dashboard.health.serverless_detail", engine = &engine),
             None => t!("view.dashboard.health.scan_again"),
         });
@@ -114,7 +123,10 @@ pub(super) fn health(report: &Report) -> Tile {
     let mut items: Vec<TileItem> = Vec::new();
     // An old open transaction holds back cleanup on every engine; it earns a row of its own.
     if let Some(tx) = p.oldest_transaction.as_ref() {
-        let assessed = report.findings.iter().find(|f| f.check == "held-cleanup" && f.is_actionable());
+        let assessed = report
+            .findings
+            .iter()
+            .find(|f| f.facts.signal_slot == Some(DashboardSignalSlot::HeldCleanup) && f.is_actionable());
         let tx_status = assessed.map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info);
         let mut item = TileItem::new(
             ItemKind::Signal,
@@ -168,17 +180,7 @@ fn operational(report: &Report, mut tile: Tile) -> Tile {
     let findings: Vec<_> = report
         .findings
         .iter()
-        .filter(|f| {
-            matches!(
-                f.check.as_str(),
-                "storage-capacity"
-                    | "sequence-capacity"
-                    | "multixact-age"
-                    | "operational-errors"
-                    | "cluster-health"
-                    | "sqlite-wal"
-            )
-        })
+        .filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::OperationalHealth))
         .collect();
     for f in findings.iter().take(3) {
         let status = if f.is_actionable() { severity_status(f.severity) } else { TileStatus::Info };

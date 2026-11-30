@@ -7,8 +7,8 @@ use culprit_collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisInput, SynthesisRequest},
 };
+use culprit_core::TelemetryProvider;
 use culprit_core::{
-    Provider,
     blocking::{OutputBlockingDependency, OutputBlockingEvidence, OutputBlockingStatus},
     limits::OperationGuard,
 };

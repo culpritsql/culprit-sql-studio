@@ -7,15 +7,13 @@ pub mod activity_monitor;
 pub mod agent;
 mod analysis;
 
-#[cfg(feature = "evidence")]
-mod archived_advice;
 pub mod catalog;
 pub mod changes;
 pub mod cloud;
 #[cfg(any(test, feature = "auth-azure", feature = "auth-aws"))]
 mod cloud_process;
 #[cfg(feature = "evidence")]
-mod collected_context;
+pub(crate) use culprit_synthesis::collected_context;
 #[cfg(feature = "evidence")]
 pub mod collected_evidence;
 #[cfg(feature = "evidence")]
@@ -131,6 +129,7 @@ pub struct Workspace {
     extra_checks: Vec<Arc<dyn Check>>,
     providers: Vec<(Engine, ProviderRegistration)>,
     provider_pool: std::sync::Mutex<std::collections::BTreeMap<String, connection::CachedProvider>>,
+    lint_cache: std::sync::Mutex<Option<(String, String, Arc<culprit_core::Snapshot>)>>,
     ssh: ssh::Manager,
     previews: tokio::sync::Semaphore,
     source_gate: Arc<culprit_read::admission::SourceGate>,
@@ -181,6 +180,7 @@ impl Workspace {
             extra_checks: Vec::new(),
             providers: Vec::new(),
             provider_pool: Default::default(),
+            lint_cache: Default::default(),
             ssh: ssh::Manager::default(),
             previews: tokio::sync::Semaphore::new(1),
             source_gate: Default::default(),
@@ -341,6 +341,32 @@ impl Workspace {
     /// Report directory for `name` (keyed by the saved connection's immutable ID when saved, or `name` for unsaved fixtures).
     pub fn connection_reports_dir(&self, name: &str) -> std::path::PathBuf {
         self.report_service().reports_dir(name)
+    }
+
+    /// Lint migration or DDL SQL offline against `name`'s latest saved snapshot, caching that snapshot per `Workspace`.
+    pub fn lint_sql_for_connection(&self, name: &str, sql: &str) -> Result<Vec<culprit_core::Finding>> {
+        let latest_id = reports::latest_summary(&self.connection_reports_dir(name), None)
+            .map(|summary| summary.id)
+            .unwrap_or_default();
+        let cached = self.lint_cache.lock().ok().and_then(|guard| {
+            guard
+                .as_ref()
+                .filter(|(cached_name, cached_id, _)| {
+                    !latest_id.is_empty() && cached_name == name && cached_id == &latest_id
+                })
+                .map(|(_, _, snapshot)| Arc::clone(snapshot))
+        });
+        if let Some(snapshot) = cached {
+            return Ok(lint_sql(&snapshot, sql));
+        }
+        let Some(snapshot) = self.latest_snapshot(name)? else {
+            return Ok(Vec::new());
+        };
+        let snap = Arc::new(snapshot);
+        if let Ok(mut guard) = self.lint_cache.lock() {
+            *guard = Some((name.to_string(), snap.id.clone(), Arc::clone(&snap)));
+        }
+        Ok(lint_sql(&snap, sql))
     }
 
     /// Immutable internal identifier for a saved connection.
@@ -762,6 +788,16 @@ impl Workspace {
         self.report_service().waits(name, window_minutes)
     }
 
+    /// Where the displayed scan's database time went (`report_id` when given, otherwise `latest_report` for `window_minutes`).
+    pub fn waits_for(
+        &self,
+        name: &str,
+        window_minutes: Option<u32>,
+        report_id: Option<&str>,
+    ) -> Result<Option<culprit_core::WaitsReport>> {
+        self.report_service().waits_for(name, window_minutes, report_id)
+    }
+
     /// What the server waits on right now: a sample `seconds` long (capped at 60). Reads statistics views only.
     pub async fn wait_sample(&self, name: &str, seconds: u32) -> Result<culprit_core::WaitSample> {
         self.execution_service().wait_sample(name, seconds).await
@@ -958,12 +994,6 @@ pub fn lint_sql(snapshot: &culprit_core::Snapshot, sql: &str) -> Vec<culprit_cor
 /// Apply all safe DDL auto-fixes recommended by [`lint_sql`] to `sql`, returning `(rewritten_sql, fixes_applied)`.
 pub fn apply_sql_fixes(snapshot: &culprit_core::Snapshot, sql: &str) -> (String, usize) {
     culprit_checks::apply_sql_fixes(snapshot, sql)
-}
-
-/// PostgreSQL and MySQL providers already run reads inside a read-only transaction. SQL Server has no read-only
-/// transactions, so a read runs inside one that is always rolled back.
-pub fn read_only_batch(engine: Engine, statement: &str) -> String {
-    execution::read_only_batch(engine, statement)
 }
 
 /// What `input` connects to, read as `engine` wherever the text leaves the engine open (see `connstr::parse_as`).

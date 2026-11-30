@@ -709,9 +709,11 @@ fn check_foreign_key_addition(
         let pg_in_tx = ctx.in_transaction && snapshot.server.engine == Engine::Postgres;
         f.fix = Some(Fix {
             summary: t!("view.sql_lint.unindexed_fk.fix", table = &child_qual, columns = &cols_label),
-            sql: (!pg_in_tx).then(|| {
-                crate::support::create_index_sql(snapshot, &child_table.schema, &child_table.name, child_cols, &[])
-            }),
+            sql: (!pg_in_tx)
+                .then(|| {
+                    crate::support::create_index_sql(snapshot, &child_table.schema, &child_table.name, child_cols, &[])
+                })
+                .flatten(),
             cost: None,
         });
         f.verify = vec![t!("view.sql_lint.unindexed_fk.verify")];

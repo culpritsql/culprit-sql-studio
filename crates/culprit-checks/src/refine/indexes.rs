@@ -61,10 +61,10 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         let action = match policy {
-            Policy::MissingScan if f.check == "filtered-scan" => findings
+            Policy::MissingScan if f.facts.refine_role == Some(culprit_core::FindingRole::FilteredScan) => findings
                 .iter()
                 .position(|g| {
-                    g.check == "missing-index"
+                    g.facts.refine_role == Some(culprit_core::FindingRole::MissingIndex)
                         && g.subject.name.eq_ignore_ascii_case(&f.subject.name)
                         && missing_index_serves_scan(&g.facts.index_keys, &f.facts.index_keys)
                 })
@@ -86,8 +86,10 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     .filter(|leads| !leads.is_empty())
                     .and_then(|leads| {
                         findings.iter().position(|g| {
-                            matches!(g.check.as_str(), "missing-index" | "filtered-scan")
-                                && same_table(s, &g.subject.name, &f.subject.name)
+                            matches!(
+                                g.facts.refine_role,
+                                Some(culprit_core::FindingRole::MissingIndex | culprit_core::FindingRole::FilteredScan)
+                            ) && same_table(s, &g.subject.name, &f.subject.name)
                                 && leads
                                     .iter()
                                     .all(|lead| g.facts.index_keys.first().is_some_and(|key| normal(key) == *lead))
@@ -124,7 +126,8 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                         && keys.iter().zip(&g.facts.index_keys).all(|(a, b)| a.eq_ignore_ascii_case(b))
                 };
                 let Some(into) = findings.iter().position(|g| {
-                    g.check == "unindexed-fk" && built.iter().any(|(_, table, keys)| serves(g, table, keys))
+                    g.facts.refine_role == Some(culprit_core::FindingRole::UnindexedForeignKey)
+                        && built.iter().any(|(_, table, keys)| serves(g, table, keys))
                 }) else {
                     continue;
                 };
@@ -150,7 +153,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                 };
                 Some(Action::Automatic { into, queries, remaining })
             }
-            Policy::Histogram if f.check == "missing-histogram" => {
+            Policy::Histogram if f.facts.refine_role == Some(culprit_core::FindingRole::MissingHistogram) => {
                 let wanted = &f.facts.histogram_columns;
                 if wanted.is_empty() {
                     continue;
@@ -159,8 +162,10 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     .iter()
                     .enumerate()
                     .filter(|(_, g)| {
-                        matches!(g.check.as_str(), "missing-index" | "filtered-scan")
-                            && g.subject.name.eq_ignore_ascii_case(&f.subject.name)
+                        matches!(
+                            g.facts.refine_role,
+                            Some(culprit_core::FindingRole::MissingIndex | culprit_core::FindingRole::FilteredScan)
+                        ) && g.subject.name.eq_ignore_ascii_case(&f.subject.name)
                             && lifecycle::recommends_unfiltered_index(s, g)
                     })
                     .collect();

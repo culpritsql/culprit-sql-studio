@@ -6,19 +6,26 @@ use culprit_core::IoAccounting;
 #[cfg(test)]
 mod io_tests;
 
-/// The worst finding of one check, for a tile that leads with it.
+/// The worst finding of one dashboard signal slot, for a tile that leads with it.
 /// Findings arrive ranked by impact; among equally severe ones the first is the most important. (`max_by_key` keeps
 /// the last of equal maximums, hence the reversal.)
-pub(super) fn worst_finding<'a>(report: &'a Report, check: &str) -> Option<&'a Finding> {
-    report.findings.iter().filter(|f| f.check == check && f.is_actionable()).rev().max_by_key(|f| f.severity)
+pub(super) fn worst_finding(report: &Report, slot: DashboardSignalSlot) -> Option<&Finding> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.facts.signal_slot == Some(slot) && f.is_actionable())
+        .rev()
+        .max_by_key(|f| f.severity)
 }
 
-/// A collector's note, when it explains why a tile has nothing to show.
+/// A source problem or collector's note, when it explains why a tile has nothing to show.
 pub(super) fn collector_note(s: &Snapshot, names: &[&str]) -> Option<String> {
-    s.notes
-        .iter()
-        .find(|n| names.iter().any(|name| culprit_core::same_source(name, &n.collector)))
-        .map(|n| n.message.to_string())
+    s.source_problem(names).or_else(|| {
+        s.notes
+            .iter()
+            .find(|n| names.iter().any(|name| culprit_core::same_source(name, &n.collector)))
+            .map(|n| n.message.to_string())
+    })
 }
 
 pub(super) fn file_name(s: &Snapshot, f: &FileIo) -> String {
@@ -178,7 +185,7 @@ pub(super) fn storage(report: &Report) -> Tile {
     let (read, log) = (coherent_latency(recorded, false), coherent_latency(recorded, true));
     let flush = log.is_some_and(|(_, operation)| operation == Waited::Flush);
     let op = if flush { "flush" } else { "write" };
-    let (status, takeaway) = match worst_finding(report, "slow-storage") {
+    let (status, takeaway) = match worst_finding(report, DashboardSignalSlot::SlowStorage) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => match (
             read.map(|(average, _)| format::storage_latency(average)),
@@ -285,7 +292,7 @@ pub(super) fn connections(report: &Report) -> Tile {
         );
         return t;
     }
-    let (status, takeaway) = match worst_finding(report, "connection-churn") {
+    let (status, takeaway) = match worst_finding(report, DashboardSignalSlot::ConnectionChurn) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => match rate {
             Some(r) if r.value >= 1.0 => {
@@ -369,7 +376,7 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
             culprit_core::i18n::t(empty_message, &[("family", family.into())]),
         );
     }
-    let (status, takeaway) = match worst_finding(report, "replica-lag") {
+    let (status, takeaway) = match worst_finding(report, DashboardSignalSlot::ReplicaLag) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => (
             TileStatus::Info,
@@ -399,7 +406,11 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
                 report
                     .findings
                     .iter()
-                    .filter(|f| f.check == "replica-lag" && f.is_actionable() && f.subject.name == r.name)
+                    .filter(|f| {
+                        f.facts.signal_slot == Some(DashboardSignalSlot::ReplicaLag)
+                            && f.is_actionable()
+                            && f.subject.name == r.name
+                    })
                     .map(|f| severity_status(f.severity))
                     .max()
                     .unwrap_or(TileStatus::Info),
@@ -467,7 +478,8 @@ pub(super) fn failures(report: &Report) -> Tile {
     }
     if !s.operations.log_failures.is_empty() {
         let total: f64 = s.operations.log_failures.iter().map(|f| f.count).sum();
-        let found: Vec<_> = report.findings.iter().filter(|f| f.check == "logged-errors").collect();
+        let found: Vec<_> =
+            report.findings.iter().filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::LoggedErrors)).collect();
         let worst = found.iter().filter(|f| f.is_actionable()).max_by_key(|f| f.severity);
         let mut tile = Tile::new(
             TileKey::Failures,
@@ -529,7 +541,7 @@ pub(super) fn failures(report: &Report) -> Tile {
     failing.sort_by(|a, b| b.1.total_cmp(&a.1));
     let total: f64 = failing.iter().map(|f| f.1).sum();
     let window = window_phrase(w);
-    let (status, takeaway) = match worst_finding(report, "failing-query") {
+    let (status, takeaway) = match worst_finding(report, DashboardSignalSlot::FailingQuery) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None if failing.is_empty() => (TileStatus::Good, t!("view.dashboard.failures.none", window = &window)),
         None => {
@@ -572,8 +584,9 @@ pub(super) fn failures(report: &Report) -> Tile {
                 t!("view.dashboard.failures.of_runs", share = format::percent(*rate))
             });
             item.share = Some(*rate);
-            let finding =
-                report.findings.iter().find(|f| f.check == "failing-query" && f.queries.iter().any(|r| r.id == q.id));
+            let finding = report.findings.iter().find(|f| {
+                f.facts.signal_slot == Some(DashboardSignalSlot::FailingQuery) && f.queries.iter().any(|r| r.id == q.id)
+            });
             item.finding_id = finding.map(|f| f.id.clone());
             item.status = Some(
                 finding.filter(|f| f.is_actionable()).map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info),

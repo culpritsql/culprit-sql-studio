@@ -96,6 +96,8 @@ pub fn summarize(snapshot: &Snapshot, findings: &[Finding]) -> Summary {
         index_notes: crate::indexes::notes::index_notes(snapshot, findings),
         index_counting: crate::indexes::notes::index_counting(snapshot),
         foreign_key_indexes: crate::indexes::notes::foreign_key_indexes(snapshot),
+        table_ddls: culprit_core::snapshot_table_ddls(snapshot),
+        index_usage: culprit_core::snapshot_index_usage(snapshot),
         no_workload_capability: snapshot.missing_workload().map(|missing| missing.capability),
         takeaway,
         headline_message: Some(headline_message),
@@ -270,5 +272,27 @@ mod window_tests {
             "Nothing stands out in the tables, indexes and settings; this scan has no query history."
         );
         assert_eq!(summarize(&none, std::slice::from_ref(&active)).headline, "1 opportunity.");
+    }
+
+    #[test]
+    fn index_usage_resolves_unqualified_plan_objects_against_catalog_indexes_unambiguously() {
+        let mut s: culprit_core::Snapshot =
+            serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+        let target_idx = s.indexes.iter().find(|i| !i.is_primary_key).unwrap().clone();
+        let q = &mut s.workload.as_mut().unwrap().queries[0];
+        let mut plan = q.plan.clone().unwrap();
+        plan.root.op = "Index Scan".into();
+        // PostgreSQL EXPLAIN often emits unqualified `Relation Name`: `"orders"` with `"Index Name"`.
+        plan.root.object = Some(target_idx.table.clone());
+        plan.root.index = Some(target_idx.name.clone());
+        plan.root.children.clear();
+        q.plan = Some(plan);
+        let q_id = q.id.clone();
+
+        let summary = summarize(&s, &[]);
+        let expected_key = culprit_core::canonical_index_key(&target_idx.schema, &target_idx.table, &target_idx.name);
+        let matched = summary.index_usage.iter().find(|u| u.key == expected_key && u.query_id == q_id);
+        assert!(matched.is_some(), "unqualified plan object must resolve to schema.table.index: {expected_key}");
+        assert_eq!(matched.unwrap().ops, vec!["Index Scan".to_string()]);
     }
 }

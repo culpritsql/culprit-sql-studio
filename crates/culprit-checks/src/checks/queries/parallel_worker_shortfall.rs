@@ -18,6 +18,7 @@ pub struct Shortfall<'a> {
     query: &'a QueryStat,
     requested: u64,
     launched: u64,
+    stopped: bool,
 }
 
 fn shortfalls(snapshot: &Snapshot) -> Vec<Shortfall<'_>> {
@@ -29,6 +30,7 @@ fn shortfalls(snapshot: &Snapshot) -> Vec<Shortfall<'_>> {
                 requested,
                 launched,
                 comparison: super::work_comparison::WorkComparison::workers(query),
+                stopped: crate::all_stopped(snapshot, &[query]),
             })
         })
         .collect()
@@ -49,11 +51,8 @@ fn render(snapshot: &Snapshot, case: Shortfall<'_>) -> Finding {
         result.summary.push_str(&comparison.describe(&t!("check.work_comparison.workers")));
     }
     result.severity = Severity::Low;
-    result.actionability = if crate::all_stopped(snapshot, &[query]) {
-        culprit_core::Actionability::History
-    } else {
-        culprit_core::Actionability::Information
-    };
+    result.actionability =
+        if case.stopped { culprit_core::Actionability::History } else { culprit_core::Actionability::Information };
     result.impact.score = base_score(result.severity);
     result.queries.push(QueryRef { id: query.id.clone(), plan_node: None, note: None });
     if let Some(basis) = crate::support::totals_basis(snapshot, query) {

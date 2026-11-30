@@ -317,18 +317,17 @@ fn held_cleanup_finding(snapshot: &Snapshot, h: HeldCleanup<'_>) -> Finding {
             sql: h.retention.is_none().then(|| format!("ROLLBACK PREPARED '{}';", t.session.replace('\'', "''"))),
             cost: Some(t!("check.held_cleanup.fix_cost.prepared")),
         },
-        CleanupHolder::Session => {
-            let end = snapshot.server.engine.dialect().end_session(&t.session);
-            Fix {
-                summary: t!("check.held_cleanup.fix.session"),
-                // Native retention observations name a generation, not a safe PID-only termination target.
-                sql: h
-                    .retention
-                    .is_none()
-                    .then(|| format!("-- Ends the session and rolls back its open transaction\n{end}")),
-                cost: Some(t!("check.held_cleanup.fix_cost.session")),
-            }
-        }
+        CleanupHolder::Session => Fix {
+            summary: t!("check.held_cleanup.fix.session"),
+            // Native retention observations name a generation, not a safe PID-only termination target.
+            sql: h
+                .retention
+                .is_none()
+                .then(|| snapshot.server.engine.dialect().end_session(&t.session))
+                .flatten()
+                .map(|end| format!("-- Ends the session and rolls back its open transaction\n{end}")),
+            cost: Some(t!("check.held_cleanup.fix_cost.session")),
+        },
     });
     f.verify = vec![if slot { t!("check.held_cleanup.verify.slot") } else { t!("check.held_cleanup.verify.open") }];
     f

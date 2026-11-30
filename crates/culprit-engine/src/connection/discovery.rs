@@ -1,5 +1,77 @@
-//! Convert discovered Azure and RDS resources into locally saved connection profiles.
+//! Convert discovered Azure and RDS resources into locally saved connection profiles and static collector targets.
 use super::*;
+
+pub(crate) struct ResolvedCloudTarget {
+    pub auth: AuthKind,
+    pub port: Option<u16>,
+    pub user: Option<String>,
+    pub options: std::collections::BTreeMap<String, String>,
+}
+
+/// Resolve authentication, default port, and verified TLS options for a cloud-discovered database without wildcards.
+pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedCloudTarget> {
+    let mut options = std::collections::BTreeMap::new();
+    let default_port = d.engine.spec().default_port();
+    let (auth, user) = match d.cloud {
+        discover::Cloud::Azure => match d.engine {
+            Engine::Mssql => {
+                options.insert("encrypt".into(), "true".into());
+                (AuthKind::Entra, None)
+            }
+            Engine::Postgres => {
+                options.insert("sslmode".into(), "verify-full".into());
+                let auth = if d.auth == AuthKind::Entra && entra_host_allowed(d.engine, &d.host) {
+                    AuthKind::Entra
+                } else {
+                    AuthKind::Password
+                };
+                let user = if auth == AuthKind::Entra { None } else { d.user.clone() };
+                (auth, user)
+            }
+            Engine::Mysql => {
+                options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+                let auth = if d.auth == AuthKind::Entra && entra_host_allowed(d.engine, &d.host) {
+                    AuthKind::Entra
+                } else {
+                    AuthKind::Password
+                };
+                let user = if auth == AuthKind::Entra { None } else { d.user.clone() };
+                (auth, user)
+            }
+            Engine::Yugabyte => return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure"))),
+            Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
+            Engine::Sqlite => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
+        },
+        discover::Cloud::Aws => {
+            if let Some(region) = d.region.as_deref().filter(|r| aws::valid_region(r)) {
+                options.insert("region".into(), region.to_string());
+            }
+            let iam_allowed = d.auth == AuthKind::AwsIam
+                && matches!(d.engine, Engine::Postgres | Engine::Mysql)
+                && culprit_core::aws_iam_host_allowed(&d.host);
+            let auth = if iam_allowed { AuthKind::AwsIam } else { AuthKind::Password };
+            match d.engine {
+                Engine::Postgres => {
+                    options.insert("sslmode".into(), "verify-full".into());
+                    options.insert("sslrootcert".into(), aws::RDS_CA.into());
+                }
+                Engine::Mysql => {
+                    options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+                    options.insert("ssl-ca".into(), aws::RDS_CA.into());
+                }
+                Engine::Mssql => {
+                    options.insert("encrypt".into(), "true".into());
+                    options.insert("trustServerCertificateCA".into(), aws::RDS_CA.into());
+                }
+                Engine::Yugabyte => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
+                Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
+                Engine::Sqlite => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
+            }
+            (auth, d.user.clone())
+        }
+    };
+    Ok(ResolvedCloudTarget { auth, port: d.port.or(default_port), user, options })
+}
 
 impl Connections<'_> {
     /// Azure SQL and Azure Database for PostgreSQL / MySQL flexible-server databases the signed-in Azure CLI account can see,
@@ -47,102 +119,20 @@ impl Connections<'_> {
     /// the admin login with its password set later. AWS: IAM when the instance allows it, otherwise password auth with the
     /// password set later (`set_password`). Nothing secret is stored here.
     pub(crate) fn add_discovered(&self, d: &DiscoveredDatabase) -> Result<ConnectionInfo> {
-        match d.cloud {
-            discover::Cloud::Azure if d.engine != Engine::Mssql => self.add_flexible(d),
-            discover::Cloud::Azure => self.add_connection(NewConnection {
-                name: d.alias.clone(),
-                input: format!(
-                    "Server=tcp:{},1433;Database={};Authentication=Active Directory Default;Encrypt=True",
-                    d.host, d.database
-                ),
-                environment: d.environment,
-                engine: Some(d.engine),
-                auth: Some(AuthKind::Entra),
-                ..Default::default()
-            }),
-            discover::Cloud::Aws => self.add_rds(d),
-        }
-    }
-
-    fn add_flexible(&self, d: &DiscoveredDatabase) -> Result<ConnectionInfo> {
+        let resolved = resolve_cloud_target(d)?;
         store::validate_name(&d.alias)?;
-        let auth = if d.auth == AuthKind::Entra && entra_host_allowed(d.engine, &d.host) {
-            AuthKind::Entra
-        } else {
-            AuthKind::Password
-        };
-        let mut options = std::collections::BTreeMap::new();
-        match d.engine {
-            Engine::Yugabyte => {
-                return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure")));
-            }
-            Engine::Mysql => options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into()),
-            _ => options.insert("sslmode".into(), "verify-full".into()),
-        };
         let stored = StoredConnection {
             id: store::new_connection_id(),
             engine: d.engine,
             environment: d.environment,
             host: d.host.clone(),
-            port: d.port,
+            port: resolved.port,
             database: Some(d.database.clone()).filter(|db| !db.is_empty()),
-            user: if auth == AuthKind::Entra { None } else { d.user.clone() },
-            auth,
+            user: resolved.user,
+            auth: resolved.auth,
             password_env: None,
-            password_saved: (auth == AuthKind::Password).then_some(false),
-            options,
-            ssh: None,
-            agent: None,
-            query_log: None,
-            no_query_log: false,
-        };
-        self.store.insert_or_replace(&d.alias, stored, false)?;
-        self.retire_legacy_alias_reports(&d.alias)?;
-        self.connection(&d.alias)
-    }
-
-    fn add_rds(&self, d: &DiscoveredDatabase) -> Result<ConnectionInfo> {
-        if d.engine == Engine::Yugabyte {
-            return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds")));
-        }
-        store::validate_name(&d.alias)?;
-        let auth =
-            if d.auth == AuthKind::AwsIam && d.engine != Engine::Mssql { AuthKind::AwsIam } else { AuthKind::Password };
-        let mut options = std::collections::BTreeMap::new();
-        if let Some(region) = d.region.as_deref().filter(|r| aws::valid_region(r)) {
-            options.insert("region".to_string(), region.to_string());
-        }
-        match d.engine {
-            Engine::Postgres => {
-                options.insert("sslmode".into(), "verify-full".into());
-                options.insert("sslrootcert".into(), aws::RDS_CA.into());
-            }
-            Engine::Mysql => {
-                options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
-                options.insert("ssl-ca".into(), aws::RDS_CA.into());
-            }
-            Engine::Mssql => {
-                options.insert("encrypt".into(), "true".into());
-                options.insert("trustServerCertificateCA".into(), aws::RDS_CA.into());
-            }
-            Engine::Sqlite => {}
-            Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-            Engine::Yugabyte => {
-                return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds")));
-            }
-        }
-        let stored = StoredConnection {
-            id: store::new_connection_id(),
-            engine: d.engine,
-            environment: d.environment,
-            host: d.host.clone(),
-            port: d.port,
-            database: Some(d.database.clone()).filter(|db| !db.is_empty()),
-            user: d.user.clone(),
-            auth,
-            password_env: None,
-            password_saved: (auth == AuthKind::Password).then_some(false),
-            options,
+            password_saved: (resolved.auth == AuthKind::Password).then_some(false),
+            options: resolved.options,
             ssh: None,
             agent: None,
             query_log: None,

@@ -112,9 +112,9 @@ impl SourceFactory for AuthenticatedSource<'_> {
             let bound = connections.bound_profile(self.name, request, profile)?;
             registration.profile_source(provider.as_ref(), request, &bound)
         } else if let Some(profile) = builtin {
-            provider.telemetry_source_for_safety(request, &profile)
+            provider.telemetry()?.telemetry_source_for_safety(request, &profile)
         } else {
-            provider.telemetry_source(request)
+            provider.telemetry()?.telemetry_source(request)
         }
     }
 }
@@ -127,7 +127,11 @@ impl Workspace {
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         request.budget.validate()?;
         let observed = self.connection_service().observed_provider(name).await?;
-        let result = observed.provider().telemetry_resources(request).await.and_then(|resources| {
+        let result = match observed.provider().telemetry() {
+            Ok(telemetry) => telemetry.telemetry_resources(request).await,
+            Err(error) => Err(error),
+        }
+        .and_then(|resources| {
             request.validate_result(&resources)?;
             if resources.iter().any(|resource| resource.identity.engine != observed.provider().engine()) {
                 return Err(culprit_core::telemetry::CollectionStop::InvalidPage.error());
@@ -164,17 +168,19 @@ impl Workspace {
             Some(admitted) => connections.observed_provider_admitted(name, admitted).await?,
             None => connections.observed_provider(name).await?,
         };
-        let result = match admitted {
-            Some(admitted) => match admitted.window.check_start() {
-                Err(error) => Err(error),
-                Ok(()) => tokio::time::timeout_at(
-                    admitted.window.settle_before(),
-                    observed.provider().telemetry_intervals(request),
-                )
-                .await
-                .unwrap_or_else(|_| Err(culprit_core::limits::timeout_error())),
+        let result = match observed.provider().telemetry() {
+            Err(error) => Err(error),
+            Ok(telemetry) => match admitted {
+                Some(admitted) => match admitted.window.check_start() {
+                    Err(error) => Err(error),
+                    Ok(()) => {
+                        tokio::time::timeout_at(admitted.window.settle_before(), telemetry.telemetry_intervals(request))
+                            .await
+                            .unwrap_or_else(|_| Err(culprit_core::limits::timeout_error()))
+                    }
+                },
+                None => telemetry.telemetry_intervals(request).await,
             },
-            None => observed.provider().telemetry_intervals(request).await,
         }
         .and_then(|page| {
             if page.matches_request(request) {

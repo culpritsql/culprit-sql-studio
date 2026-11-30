@@ -1,0 +1,27 @@
+[package]
+name = "culprit-synthesis"
+description = "Pure retained-evidence, catalog, and incident synthesis without database drivers, collectors, or credentials"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lib]
+doctest = false
+
+[features]
+test-support = ["culprit-evidence/test-support"]
+
+[dependencies]
+culprit-core.workspace = true
+culprit-plans.workspace = true
+culprit-checks.workspace = true
+culprit-evidence.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+culprit-evidence = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["macros", "rt"] }

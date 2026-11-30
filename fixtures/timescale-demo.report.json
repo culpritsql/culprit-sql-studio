@@ -349,7 +349,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
       },
       "fix": {
         "cost": null,
@@ -477,7 +478,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.4"
+      "version": "0.6.5"
     },
     "baselines": [],
     "collection": null,
@@ -604,7 +605,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.3"
+      "version": "0.6.4"
     }
   },
   "refinement": [
@@ -748,8 +749,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "sensor_readings_pkey",
         "opclasses": null,
         "partition_of": null,
@@ -781,8 +780,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "sensor_readings_observed_at_idx",
         "opclasses": null,
         "partition_of": null,
@@ -814,8 +811,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "devices_pkey",
         "opclasses": null,
         "partition_of": null,
@@ -1544,11 +1539,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "sensor_readings",
         "overflow_bytes": null,
         "partition_of": null,
@@ -1694,11 +1684,6 @@
         "last_vacuum": null,
         "lob_bytes": 8192.0,
         "modifications_since_analyze": 0.0,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "devices",
         "overflow_bytes": null,
         "partition_of": null,
@@ -6658,10 +6643,236 @@
     },
     "index_counting": "in the 34 minutes since the server last restarted",
     "index_notes": [],
+    "index_usage": [
+      {
+        "key": "_timescaledb_internal._hyper_1_1_chunk_compressed._hyper_1_1_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_2_chunk_compressed._hyper_1_2_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_3_chunk_compressed._hyper_1_3_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_4_chunk_compressed._hyper_1_4_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_5_chunk_compressed._hyper_1_5_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_6_chunk_compressed._hyper_1_6_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_7_chunk_compressed._hyper_1_7_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_8_chunk._hyper_1_8_chunk_sensor_readings_observed_at_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_9_chunk._hyper_1_9_chunk_sensor_readings_observed_at_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_10_chunk._hyper_1_10_chunk_sensor_readings_observed_at_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_11_chunk._hyper_1_11_chunk_sensor_readings_observed_at_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_12_chunk._hyper_1_12_chunk_sensor_readings_observed_at_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_13_chunk._hyper_1_13_chunk_sensor_readings_observed_at_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_14_chunk._hyper_1_14_chunk_sensor_readings_observed_at_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-6927356924371546951"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_14_chunk.14_sensor_readings_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_13_chunk.13_sensor_readings_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_12_chunk.12_sensor_readings_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_11_chunk.11_sensor_readings_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_10_chunk.10_sensor_readings_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_9_chunk.9_sensor_readings_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_8_chunk.8_sensor_readings_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_7_chunk_compressed._hyper_1_7_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_6_chunk_compressed._hyper_1_6_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_5_chunk_compressed._hyper_1_5_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_4_chunk_compressed._hyper_1_4_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_3_chunk_compressed._hyper_1_3_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_2_chunk_compressed._hyper_1_2_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      },
+      {
+        "key": "_timescaledb_internal._hyper_1_1_chunk_compressed._hyper_1_1_chunk_compressed_device_id__ts_meta_v2_first_obs_idx",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "3152047327284928468"
+      }
+    ],
     "no_workload": null,
     "opportunities": 2,
     "over_scans": [],
     "runs_said": [],
+    "table_ddls": [
+      {
+        "items": [
+          {
+            "note": {
+              "arguments": {},
+              "key": "ui.schema_model.timescale",
+              "kind": "catalog"
+            }
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "sensor_readings",
+        "text": "-- TimescaleDB manages this table's partitioning, chunks, compression and policies.\n-- The collected column/index metadata is not a complete recreation script.\n-- Export its schema with the TimescaleDB tools before recreating it."
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"public\".\"devices\" (\n  \"id\" integer NOT NULL,\n  \"name\" text NOT NULL,\n  CONSTRAINT \"devices_pkey\" PRIMARY KEY (\"id\")\n);"
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "devices",
+        "text": "CREATE TABLE \"public\".\"devices\" (\n  \"id\" integer NOT NULL,\n  \"name\" text NOT NULL,\n  CONSTRAINT \"devices_pkey\" PRIMARY KEY (\"id\")\n);"
+      }
+    ],
     "takeaway": "The top ones touch 767 ms of database time over the 1 minute since statistics were reset (99%).",
     "takeaway_message": {
       "kind": "sequence",

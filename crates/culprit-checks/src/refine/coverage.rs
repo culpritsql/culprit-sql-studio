@@ -1,6 +1,9 @@
 //! A finding is covered only by an identified cause. Select relationships without mutating findings or reading prose.
 use super::*;
-use culprit_core::{NodeKind, PlanKind, PlanWarning, QueryRef, RefinementDecision, RefinementOutcome};
+use culprit_core::{
+    ElapsedTimeExplanation, FindingRole, NodeKind, PlanKind, PlanWarning, QueryRef, RefinementDecision,
+    RefinementOutcome,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Policy {
@@ -127,7 +130,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         let by: Vec<_> = match policy {
-            Policy::Rewrite if f.check == "filtered-scan" => findings
+            Policy::Rewrite if f.facts.refine_role == Some(FindingRole::FilteredScan) => findings
                 .iter()
                 .enumerate()
                 .filter(|(_, g)| {
@@ -138,7 +141,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                 .map(|(at, _)| at)
                 .collect(),
             Policy::SpillSort if f.facts.cause == Some(FindingCause::Sort) => spill_covering_sort(s, f, findings),
-            Policy::ForeignKey if f.check == "unindexed-fk" => {
+            Policy::ForeignKey if f.facts.refine_role == Some(FindingRole::UnindexedForeignKey) => {
                 let cols = &f.facts.index_keys;
                 if cols.is_empty() {
                     continue;
@@ -147,7 +150,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     .iter()
                     .enumerate()
                     .filter(|(_, g)| {
-                        if !matches!(g.check.as_str(), "missing-index" | "filtered-scan")
+                        if !matches!(g.facts.refine_role, Some(FindingRole::MissingIndex | FindingRole::FilteredScan))
                             || !g.subject.name.eq_ignore_ascii_case(&f.subject.name)
                         {
                             return false;
@@ -161,13 +164,13 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     .map(|(at, _)| at)
                     .collect()
             }
-            Policy::Regression if f.check == "plan-regression" => findings
+            Policy::Regression if f.facts.refine_role == Some(FindingRole::PlanRegression) => findings
                 .iter()
                 .enumerate()
-                .filter(|(_, g)| g.check == "regression" && shares_query(f, g))
+                .filter(|(_, g)| g.facts.refine_role == Some(FindingRole::Regression) && shares_query(f, g))
                 .map(|(at, _)| at)
                 .collect(),
-            Policy::Heavy if f.check == "heavy-query" => {
+            Policy::Heavy if f.facts.refine_role == Some(FindingRole::HeavyQuery) => {
                 let Some(own) = f.impact.db_time_share else {
                     continue;
                 };
@@ -192,17 +195,18 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
 fn heavy_causes(s: &Snapshot, findings: &[Finding]) -> BTreeMap<String, Vec<(usize, Severity, f64)>> {
     let own_share = |id: &str| s.workload.as_ref().and_then(|w| w.query(id).map(|q| w.statement_share(q)));
     let mut causes: BTreeMap<String, Vec<(usize, Severity, f64)>> = BTreeMap::new();
-    for (at, f) in findings.iter().enumerate().filter(|(_, f)| {
-        !matches!(
-            f.check.as_str(),
-            "heavy-query" | "unused-index" | "duplicate-index" | "memory-grant" | "network-wait" | "unstable-query"
-        ) && !does_not_explain_elapsed_time(s, f)
-    }) {
+    for (at, f) in findings.iter().enumerate() {
+        let Some(explanation) = f.facts.explains_elapsed_time else { continue };
+        if does_not_explain_elapsed_time(s, f) {
+            continue;
+        }
         let Some(share) = f.impact.db_time_share else {
             continue;
         };
-        let weight =
-            if matches!(f.check.as_str(), "plan-warnings" | "plan-insights") { f.severity } else { Severity::High };
+        let weight = match explanation {
+            ElapsedTimeExplanation::Direct => Severity::High,
+            ElapsedTimeExplanation::AtOwnSeverity => f.severity,
+        };
         let parts: Vec<_> = match f.queries.as_slice() {
             [one] => vec![(one.id.clone(), share)],
             refs => {

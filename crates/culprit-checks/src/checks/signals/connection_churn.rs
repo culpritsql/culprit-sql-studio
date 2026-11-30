@@ -81,7 +81,8 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
     }
     // A count of the whole server's connections is shared: said, with what it counts, but not graded on this
     // database (CLAUDE.md: mark shared counters and don't grade them). PostgreSQL's is this database's own.
-    let shared = engine != Engine::Postgres;
+    let shared = engine.spec().signal_scope(&snapshot.server, culprit_core::signal_id::NEW_CONNECTIONS)
+        != culprit_core::MeasurementScope::Database;
     let severity = if !shared && rate >= limit * 5.0 && session_length.is_some_and(|s| s <= 1.0) {
         Severity::Medium
     } else {
@@ -115,7 +116,7 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
     let rate = format::count(churn.rate);
     // PostgreSQL counts sessions to this database; SQL Server's logins and MySQL's connections count the whole server,
     // every database and application on it.
-    f.title = if engine == Engine::Postgres {
+    f.title = if !churn.shared {
         t!("check.connection_churn.title.database", n = churn.rate, rate = &rate)
     } else {
         t!("check.connection_churn.title.server", n = churn.rate, rate = &rate)

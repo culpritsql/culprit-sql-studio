@@ -35,7 +35,11 @@ pub(super) fn deadlocks(report: &Report) -> Tile {
         tile.detail = d.note.clone();
         return tile;
     }
-    let finding_id = report.findings.iter().find(|f| f.check == "deadlocks").map(|f| f.id.clone());
+    let finding_id = report
+        .findings
+        .iter()
+        .find(|f| f.facts.signal_slot == Some(DashboardSignalSlot::Deadlocks))
+        .map(|f| f.id.clone());
     // The original source, rather than graph labels, establishes database membership.
     let here: Vec<&culprit_core::Deadlock> = d.deadlocks.iter().collect();
     // Only a dated deadlock is "in the last day": InnoDB keeps its latest one however old it is.
@@ -96,7 +100,7 @@ pub(super) fn deadlocks(report: &Report) -> Tile {
         let status = report
             .findings
             .iter()
-            .filter(|f| f.check == "deadlocks" && f.is_actionable())
+            .filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::Deadlocks) && f.is_actionable())
             .map(|f| severity_status(f.severity))
             .max()
             .unwrap_or(TileStatus::Info);
@@ -133,7 +137,7 @@ pub(super) fn deadlocks(report: &Report) -> Tile {
                 report
                     .findings
                     .iter()
-                    .filter(|f| f.check == "deadlocks" && f.is_actionable())
+                    .filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::Deadlocks) && f.is_actionable())
                     .map(|f| severity_status(f.severity))
                     .max()
                     .unwrap_or(TileStatus::Info),

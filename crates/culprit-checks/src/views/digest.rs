@@ -227,7 +227,7 @@ fn index_advice(report: &Report, active: &[&Finding], top: usize) -> DigestIndex
     for r in recommendations {
         let Some(ix) = &r.index else { continue };
         let table = format!("{}.{}", ix.schema, ix.table);
-        let score = r.score.map(|s| format!(", scoring it {s:.0} out of 100")).unwrap_or_default();
+        let score = r.score.map(|s| t!("view.digest.azure_score", score = format!("{s:.0}"))).unwrap_or_default();
         if r.kind.eq_ignore_ascii_case("CreateIndex") {
             let Some(f) = kept(&format!("tuning-advice:create-index:{table}({})", ix.columns.join(","))) else {
                 continue;
@@ -237,7 +237,7 @@ fn index_advice(report: &Report, active: &[&Finding], top: usize) -> DigestIndex
                 keys: ix.columns.clone(),
                 include: ix.include.clone(),
                 source: "azure".into(),
-                reason: format!("Azure SQL Database's automatic tuning recommends it{score}."),
+                reason: t!("view.digest.azure_create", score = &score),
                 db_time_share: None,
                 sql: f.fix.as_ref().and_then(|fix| fix.sql.clone()),
                 finding: Some(f.id.clone()),
@@ -257,7 +257,7 @@ fn index_advice(report: &Report, active: &[&Finding], top: usize) -> DigestIndex
                 keys: existing.map(|i| i.key_names().into_iter().map(String::from).collect()).unwrap_or_default(),
                 other: None,
                 size_bytes: existing.and_then(|i| i.size_bytes),
-                reason: format!("Azure SQL Database's automatic tuning recommends dropping it{score}."),
+                reason: t!("view.digest.azure_drop", score = &score),
                 sql: f.fix.as_ref().and_then(|x| x.sql.clone()),
                 finding: Some(f.id.clone()),
             });
@@ -286,11 +286,14 @@ fn pattern_name(p: DeadlockPattern) -> &'static str {
 fn deadlocks(report: &Report, previous_at: Option<&str>, top: usize) -> DigestDeadlocks {
     let s = &report.snapshot;
     let Some(d) = &s.deadlocks else {
-        let why = s.notes.iter().find(|n| n.collector == "deadlocks").map(|n| n.message.to_string());
+        let why = s.source_problem(&[culprit_core::source_id::DEADLOCKS]).or_else(|| {
+            s.notes
+                .iter()
+                .find(|n| culprit_core::same_source(culprit_core::source_id::DEADLOCKS, &n.collector))
+                .map(|n| n.message.to_string())
+        });
         return DigestDeadlocks {
-            note: Some(why.unwrap_or_else(|| {
-                "This scan has no deadlocks to read: the engine doesn't expose them to Culprit.".into()
-            })),
+            note: Some(why.unwrap_or_else(|| t!("view.digest.deadlocks.none_exposed"))),
             ..DigestDeadlocks::default()
         };
     };
@@ -442,24 +445,24 @@ fn day_over_day(w: &Workload) -> Option<DigestDay> {
 fn day_sentence(d: &DigestDay) -> String {
     let last = format::duration(d.last_ms);
     let Some(before) = d.before_ms else {
-        return format!("Database time: {last} in the last 24 hours.");
+        return t!("view.digest.day.last_only", last = &last);
     };
     let then = format::duration(before);
     // Under a second either side, a ratio is noise.
     if before <= 0.0 || d.last_ms + before < 1_000.0 {
-        return format!("Database time: {last} in the last 24 hours, {then} in the 24 hours before.");
+        return t!("view.digest.day.both_small", last = &last, before = &then);
     }
     let ratio = d.last_ms / before;
     let change = if ratio >= 2.0 {
-        format!("up {ratio:.1}× from")
+        t!("view.digest.day.up_times", ratio = format!("{ratio:.1}"))
     } else if ratio >= 1.1 {
-        format!("up {} from", format::percent(ratio - 1.0))
+        t!("view.digest.day.up_percent", percent = format::percent(ratio - 1.0))
     } else if ratio <= 0.9 {
-        format!("down {} from", format::percent(1.0 - ratio))
+        t!("view.digest.day.down", percent = format::percent(1.0 - ratio))
     } else {
-        "about the same as".to_string()
+        t!("view.digest.day.about_same")
     };
-    format!("Database time: {last} in the last 24 hours, {change} the 24 hours before ({then}).")
+    t!("view.digest.day.change", last = &last, change = &change, before = &then)
 }
 
 /// As connections spell it (`--env staging`).

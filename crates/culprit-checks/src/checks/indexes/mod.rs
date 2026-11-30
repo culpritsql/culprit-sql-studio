@@ -97,7 +97,7 @@ pub(crate) fn new_index_fix(
             None => native,
         });
     }
-    Fix { summary, sql: Some(create_index_sql(snapshot, schema, table, keys, include)), cost }
+    Fix { summary, sql: create_index_sql(snapshot, schema, table, keys, include), cost }
 }
 
 /// What an index to add costs the table's writes, for a fix whose SQL creates it ("this index"). A fix that only says

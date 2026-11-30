@@ -10,11 +10,67 @@ pub use handles::*;
 pub use predicates::*;
 
 use culprit_core::{
-    Capability, Category, Confidence, Engine, Finding, Impact, QueryRef, QueryStat, Severity, Snapshot, Subject,
-    SubjectKind, format, key, t,
+    Capability, Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Engine, Finding, FindingFacts,
+    FindingRole, Impact, QueryRef, QueryStat, Severity, Snapshot, Subject, SubjectKind, format, key, t,
 };
 
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
+    let refine_role = match check {
+        "heavy-query" => Some(FindingRole::HeavyQuery),
+        "chatty-query" => Some(FindingRole::ChattyQuery),
+        "unstable-query" => Some(FindingRole::UnstableQuery),
+        "parameter-sensitive" => Some(FindingRole::ParameterSensitive),
+        "lock-time" => Some(FindingRole::LockTime),
+        "filtered-scan" => Some(FindingRole::FilteredScan),
+        "missing-index" => Some(FindingRole::MissingIndex),
+        "unindexed-fk" => Some(FindingRole::UnindexedForeignKey),
+        "plan-regression" => Some(FindingRole::PlanRegression),
+        "regression" => Some(FindingRole::Regression),
+        "missing-histogram" => Some(FindingRole::MissingHistogram),
+        "stale-stats" => Some(FindingRole::StaleStats),
+        "tuning-advice" => Some(FindingRole::TuningAdvice),
+        "plan-insights" => Some(FindingRole::PlanInsights),
+        "compile-pressure" => Some(FindingRole::CompilePressure),
+        "held-cleanup" => Some(FindingRole::HeldCleanup),
+        "replica-lag" => Some(FindingRole::ReplicaLag),
+        "table-bloat" => Some(FindingRole::TableBloat),
+        "log-volume" => Some(FindingRole::LogVolume),
+        "tier-limit" => Some(FindingRole::TierLimit),
+        _ => None,
+    };
+    let signal_slot = match check {
+        "deadlocks" => Some(DashboardSignalSlot::Deadlocks),
+        "slow-storage" => Some(DashboardSignalSlot::SlowStorage),
+        "held-cleanup" => Some(DashboardSignalSlot::HeldCleanup),
+        "connection-churn" => Some(DashboardSignalSlot::ConnectionChurn),
+        "replica-lag" => Some(DashboardSignalSlot::ReplicaLag),
+        "logged-errors" => Some(DashboardSignalSlot::LoggedErrors),
+        "failing-query" => Some(DashboardSignalSlot::FailingQuery),
+        "clickhouse-health" => Some(DashboardSignalSlot::ClickHouseHealth),
+        "storage-capacity" | "sequence-capacity" | "multixact-age" | "operational-errors" | "cluster-health"
+        | "sqlite-wal" => Some(DashboardSignalSlot::OperationalHealth),
+        _ => None,
+    };
+    let explains_elapsed_time = match check {
+        "plan-insights" | "plan-warnings" => Some(ElapsedTimeExplanation::AtOwnSeverity),
+        "scan-heavy"
+        | "filtered-scan"
+        | "missing-index"
+        | "unindexed-fk"
+        | "tuning-advice"
+        | "parameter-sensitive"
+        | "plan-regression"
+        | "regression"
+        | "big-result"
+        | "failing-query"
+        | "jit-overhead"
+        | "log-volume"
+        | "planning-time"
+        | "chatty-query"
+        | "large-rows"
+        | "query-family" => Some(ElapsedTimeExplanation::Direct),
+        _ => None,
+    };
     Finding {
         id: format!("{check}:{key}"),
         check: check.to_string(),
@@ -34,7 +90,7 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         caveats: Vec::new(),
         last_seen: None,
         inactive: false,
-        facts: Default::default(),
+        facts: FindingFacts { refine_role, signal_slot, explains_elapsed_time, ..Default::default() },
     }
 }
 
@@ -304,12 +360,18 @@ pub fn create_filtered_index_sql(
     keys: &[String],
     include: &[String],
     filter: &str,
-) -> String {
+) -> Option<String> {
     index_sql(snapshot, schema, table, keys, include, Some(filter))
 }
 
 /// A new index on `schema.table` in the engine's dialect, online where the server's edition can build it so.
-pub fn create_index_sql(snapshot: &Snapshot, schema: &str, table: &str, keys: &[String], include: &[String]) -> String {
+pub fn create_index_sql(
+    snapshot: &Snapshot,
+    schema: &str,
+    table: &str,
+    keys: &[String],
+    include: &[String],
+) -> Option<String> {
     index_sql(snapshot, schema, table, keys, include, None)
 }
 
@@ -320,7 +382,7 @@ fn index_sql(
     keys: &[String],
     include: &[String],
     filter: Option<&str>,
-) -> String {
+) -> Option<String> {
     let engine = snapshot.server.engine;
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
     let dialect = engine.spec().table_dialect(kind);

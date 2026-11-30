@@ -9,9 +9,10 @@ use culprit_collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
+use culprit_core::TelemetryProvider;
 use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage,
-    MeasurementScope, Provider, limits::OperationGuard,
+    MeasurementScope, limits::OperationGuard,
 };
 use culprit_postgres::{
     PostgresProvider,

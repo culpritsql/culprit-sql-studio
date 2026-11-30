@@ -35,6 +35,14 @@ async fn live_native_workspace_session_progress_and_cancel() {
         ..Default::default()
     };
     spec.options.insert("sslmode".into(), "disable".into());
+    let wrong =
+        culprit_postgres::PostgresProvider::new(&ConnectionSpec { engine: Some(Engine::Postgres), ..spec.clone() })
+            .unwrap()
+            .probe()
+            .await
+            .unwrap_err();
+    assert_eq!(wrong.code, ErrorCode::InvalidInput);
+    assert!(wrong.hint.as_deref().unwrap().contains("--engine yugabyte"));
     let connector = Connector::new(&spec).unwrap();
     let client = connector.connect(INTERACTIVE).await.unwrap();
     client.batch_execute(&tagged("SET application_name='culprit_native_workspace_test'")).await.unwrap();
@@ -116,8 +124,13 @@ impl Provider for ParserProvider {
         self.calls.lock().unwrap().push((format!("explain: {sql}"), 0));
         Err(Error::invalid("a refused measurement must never reach this method"))
     }
-    async fn statement_types(&self, _: &str) -> Result<Option<Vec<String>>> {
-        Ok(Some(self.types.clone()))
+    async fn statement_types(&self, _: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+        Ok(Some(
+            self.types
+                .iter()
+                .map(|label| culprit_core::ServerStatement::for_engine(Engine::Mssql, label.clone()))
+                .collect(),
+        ))
     }
     fn session_actions(&self) -> Vec<culprit_core::SessionAction> {
         vec![culprit_core::SessionAction::Terminate]
@@ -248,16 +261,14 @@ async fn server_parser_refusal_never_reaches_a_read_or_measured_execution() {
 }
 
 #[tokio::test]
-async fn a_confirmed_server_read_on_production_keeps_the_rollback_boundary_and_limit() {
+async fn a_confirmed_server_read_on_production_passes_single_statement_and_limit_to_provider() {
     let (ws, provider, dir) = workspace("read-transaction", &["SELECT"], false);
     add(&ws, "shop", None);
     ws.run("shop", "SELECT id FROM orders", 17, false).await.unwrap();
     let calls = provider.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1, 17);
-    assert!(calls[0].0.contains("BEGIN TRANSACTION"));
-    assert!(calls[0].0.contains("SELECT id FROM orders"));
-    assert!(calls[0].0.contains("ROLLBACK TRANSACTION"));
+    assert_eq!(calls[0].0, "SELECT id FROM orders");
     drop(calls);
     std::fs::remove_dir_all(dir).unwrap();
 }

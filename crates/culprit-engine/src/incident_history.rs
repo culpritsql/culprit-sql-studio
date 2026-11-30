@@ -109,46 +109,7 @@ fn revision(row: &ExportedRecord) -> Result<&DiagnosticRevision> {
 
 /// This checks canonical source/row binding; the caller must already own authenticated original bytes.
 #[cfg(any(feature = "collector", feature = "evidence"))]
-pub(crate) fn from_original(
-    source: &CollectionDescription,
-    original: &DiagnosticCaptureRef,
-    rows: &[(&ExportedRecord, u32)],
-    read_complete: bool,
-) -> Result<IncidentHistoryReport> {
-    let SourceObservation::Diagnostics(header) = &source.observation else { return Err(invalid()) };
-    if !header.is_valid()
-        || !original.is_valid()
-        || source.source != DIAGNOSTICS_SOURCE
-        || source.captured_range()?.scope_id != original.source_scope_id
-        || rows.len() > header.records as usize
-        || read_complete && rows.len() != header.records as usize
-    {
-        return Err(invalid());
-    }
-    let mut positions = std::collections::BTreeSet::new();
-    let mut entries = Vec::new();
-    let mut references = Vec::new();
-    for (row, ordinal) in rows {
-        let revision = revision(row)?;
-        if row.capture != original.capture
-            || !positions.insert(*ordinal)
-            || *ordinal >= header.records
-            || !header.accepts_scope(&revision.episode.scope)
-            || revision.controller_version != header.controller_version
-            || ExportedRecord::new(source, &original.capture, row.record.clone())? != **row
-        {
-            return Err(invalid());
-        }
-        references.push(DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, row, *ordinal)?);
-        entries.push(revision);
-    }
-    let selected = entries
-        .iter()
-        .zip(&references)
-        .map(|(revision, original)| HistoryRevision { revision, original: Some(original) })
-        .collect::<Vec<_>>();
-    explain(&selected, IncidentHistoryProvenance::AuthenticatedCapture, read_complete)
-}
+pub(crate) use culprit_synthesis::incident_history::from_original;
 fn check(operation: &OperationHandle) -> Result<()> {
     if operation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());

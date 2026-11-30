@@ -303,13 +303,15 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "signal_slot": "failing-query"
       },
       "fix": {
         "cost": null,
@@ -397,7 +399,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
       },
       "fix": {
         "cost": null,
@@ -483,7 +486,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
       },
       "fix": {
         "cost": null,
@@ -569,7 +573,8 @@
         },
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "lock-time"
       },
       "fix": {
         "cost": null,
@@ -649,7 +654,8 @@
         },
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "lock-time"
       },
       "fix": {
         "cost": null,
@@ -719,13 +725,15 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "chatty-query"
       },
       "fix": {
         "cost": null,
@@ -799,6 +807,7 @@
         "log_write": null,
         "plan_change": null,
         "recommended_plan": null,
+        "refine_role": "heavy-query",
         "uncosted_plan_explained": true
       },
       "fix": {
@@ -881,6 +890,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -1195,6 +1205,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -1368,7 +1379,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.4"
+      "version": "0.6.5"
     },
     "baselines": [],
     "collection": null,
@@ -1495,7 +1506,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.3"
+      "version": "0.6.4"
     }
   },
   "refinement": [
@@ -2036,8 +2047,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "PRIMARY",
         "opclasses": null,
         "partition_of": null,
@@ -2069,8 +2078,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "ix_customers_region",
         "opclasses": null,
         "partition_of": null,
@@ -2102,8 +2109,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "PRIMARY",
         "opclasses": null,
         "partition_of": null,
@@ -2135,8 +2140,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "fk_items_order",
         "opclasses": null,
         "partition_of": null,
@@ -2168,8 +2171,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "fk_items_product",
         "opclasses": null,
         "partition_of": null,
@@ -2201,8 +2202,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "PRIMARY",
         "opclasses": null,
         "partition_of": null,
@@ -2234,8 +2233,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "fk_orders_customer",
         "opclasses": null,
         "partition_of": null,
@@ -2267,8 +2264,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "ix_orders_status",
         "opclasses": null,
         "partition_of": null,
@@ -2301,8 +2296,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "ix_orders_status_created",
         "opclasses": null,
         "partition_of": null,
@@ -2334,8 +2327,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "PRIMARY",
         "opclasses": null,
         "partition_of": null,
@@ -2367,8 +2358,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "ix_products_sku",
         "opclasses": null,
         "partition_of": null,
@@ -2400,8 +2389,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "uq_products_sku",
         "opclasses": null,
         "partition_of": null,
@@ -3293,11 +3280,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "customers",
         "overflow_bytes": null,
         "partition_of": null,
@@ -3327,11 +3309,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "products",
         "overflow_bytes": null,
         "partition_of": null,
@@ -3361,11 +3338,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "orders",
         "overflow_bytes": null,
         "partition_of": null,
@@ -3395,11 +3367,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "order_items",
         "overflow_bytes": null,
         "partition_of": null,
@@ -8290,10 +8257,131 @@
         "tone": "low"
       }
     ],
+    "index_usage": [
+      {
+        "key": "shop.orders.primary",
+        "ops": [
+          "Constant row"
+        ],
+        "query_id": "4167fe7f2c20deb7"
+      },
+      {
+        "key": "shop.orders.ix_orders_status_created",
+        "ops": [
+          "Index range scan"
+        ],
+        "query_id": "c7b5ac9bb4bcecfe"
+      },
+      {
+        "key": "shop.products.primary",
+        "ops": [
+          "Constant row"
+        ],
+        "query_id": "9b30e6ad79d940fe"
+      },
+      {
+        "key": "shop.orders.fk_orders_customer",
+        "ops": [
+          "Index lookup"
+        ],
+        "query_id": "17f97e6ec7a22e0a"
+      },
+      {
+        "key": "shop.order_items.fk_items_order",
+        "ops": [
+          "Index lookup"
+        ],
+        "query_id": "b4c0f3861e32013e"
+      },
+      {
+        "key": "shop.products.primary",
+        "ops": [
+          "Unique index lookup"
+        ],
+        "query_id": "b4c0f3861e32013e"
+      },
+      {
+        "key": "shop.order_items.primary",
+        "ops": [
+          "Index range scan"
+        ],
+        "query_id": "7f47c8550af0c644"
+      }
+    ],
     "no_workload": null,
     "opportunities": 13,
     "over_scans": [],
     "runs_said": [],
+    "table_ddls": [
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE `shop`.`customers` (\n  `id` int AUTO_INCREMENT NOT NULL,\n  `email` varchar(120) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `region` varchar(16) NOT NULL,\n  `created_at` datetime NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);"
+          },
+          {
+            "sql": "CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "customers",
+        "text": "CREATE TABLE `shop`.`customers` (\n  `id` int AUTO_INCREMENT NOT NULL,\n  `email` varchar(120) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `region` varchar(16) NOT NULL,\n  `created_at` datetime NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);\n\nCREATE INDEX `ix_customers_region` ON `shop`.`customers` (region);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE `shop`.`products` (\n  `id` int AUTO_INCREMENT NOT NULL,\n  `sku` varchar(32) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `category` varchar(32) NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);"
+          },
+          {
+            "sql": "CREATE INDEX `ix_products_sku` ON `shop`.`products` (sku);"
+          },
+          {
+            "sql": "CREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "products",
+        "text": "CREATE TABLE `shop`.`products` (\n  `id` int AUTO_INCREMENT NOT NULL,\n  `sku` varchar(32) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `category` varchar(32) NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);\n\nCREATE INDEX `ix_products_sku` ON `shop`.`products` (sku);\n\nCREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE `shop`.`orders` (\n  `id` int AUTO_INCREMENT NOT NULL,\n  `customer_id` int NOT NULL,\n  `status` varchar(16) NOT NULL,\n  `channel` varchar(16) NOT NULL,\n  `promo_code` varchar(16) NULL,\n  `total` decimal(12,2) NOT NULL,\n  `created_at` datetime NOT NULL,\n  `shipped_at` datetime NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `shop`.`customers` (`id`)\n);"
+          },
+          {
+            "sql": "CREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id);"
+          },
+          {
+            "sql": "CREATE INDEX `ix_orders_status` ON `shop`.`orders` (status);"
+          },
+          {
+            "sql": "CREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "orders",
+        "text": "CREATE TABLE `shop`.`orders` (\n  `id` int AUTO_INCREMENT NOT NULL,\n  `customer_id` int NOT NULL,\n  `status` varchar(16) NOT NULL,\n  `channel` varchar(16) NOT NULL,\n  `promo_code` varchar(16) NULL,\n  `total` decimal(12,2) NOT NULL,\n  `created_at` datetime NOT NULL,\n  `shipped_at` datetime NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `shop`.`customers` (`id`)\n);\n\nCREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id);\n\nCREATE INDEX `ix_orders_status` ON `shop`.`orders` (status);\n\nCREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at);"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE `shop`.`order_items` (\n  `id` int AUTO_INCREMENT NOT NULL,\n  `order_id` int NOT NULL,\n  `product_id` int NOT NULL,\n  `quantity` int NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_items_order` FOREIGN KEY (`order_id`) REFERENCES `shop`.`orders` (`id`),\n  CONSTRAINT `fk_items_product` FOREIGN KEY (`product_id`) REFERENCES `shop`.`products` (`id`)\n);"
+          },
+          {
+            "sql": "CREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id);"
+          },
+          {
+            "sql": "CREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "order_items",
+        "text": "CREATE TABLE `shop`.`order_items` (\n  `id` int AUTO_INCREMENT NOT NULL,\n  `order_id` int NOT NULL,\n  `product_id` int NOT NULL,\n  `quantity` int NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_items_order` FOREIGN KEY (`order_id`) REFERENCES `shop`.`orders` (`id`),\n  CONSTRAINT `fk_items_product` FOREIGN KEY (`product_id`) REFERENCES `shop`.`products` (`id`)\n);\n\nCREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id);\n\nCREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id);"
+      }
+    ],
     "takeaway": "The top ones touch 4 min of database time over the 2 minutes since statistics were reset (84%).",
     "takeaway_message": {
       "kind": "sequence",

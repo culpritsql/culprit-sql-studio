@@ -34,12 +34,12 @@ pub use views::{
     backup_history, cache_entry_memory, cdc, change_feed, cleanup, columnstore_rowgroups, compilation,
     compiler_admission, completed_spills, configured_log_rates, connection_outcomes, counter_ratios,
     current_execution_profile, current_request_work, dashboard, database_properties, drift, focused_blocking,
-    full_text_populations, hyperscale_log_components, instance_resources, jobs, maintenance, maintenance_blocking,
-    maintenance_progress, memory_clerks, memory_failures, native_failures, page_server_reads, page_waits,
-    performance_counters, query_runtime_fragments, query_store_definitions, query_wait_fragments, replication,
-    request_memory, runtime_distributions, session_census, session_memory, source_overhead, statement_grants,
-    statement_work, storage, suspect_pages, table_catalog, table_full_text, table_memory, table_temporal, task_space,
-    tempdb_metadata_memory, temporary_work, wait_counters, waits, worker_starvation,
+    full_text_populations, history_diff, hyperscale_log_components, instance_resources, jobs, maintenance,
+    maintenance_blocking, maintenance_progress, memory_clerks, memory_failures, native_failures, page_server_reads,
+    page_waits, performance_counters, query_runtime_fragments, query_store_definitions, query_wait_fragments,
+    replication, request_memory, runtime_distributions, session_census, session_memory, source_overhead,
+    statement_grants, statement_work, storage, suspect_pages, table_catalog, table_full_text, table_memory,
+    table_temporal, task_space, tempdb_metadata_memory, temporary_work, wait_counters, waits, worker_starvation,
 };
 
 use std::sync::Arc;
@@ -70,6 +70,10 @@ struct Registered(&'static dyn Check);
 impl Check for Registered {
     fn info(&self) -> CheckInfo {
         self.0.info()
+    }
+
+    fn version(&self) -> Option<&str> {
+        self.0.version()
     }
 
     fn run(&self, snapshot: &Snapshot) -> Vec<culprit_core::Finding> {

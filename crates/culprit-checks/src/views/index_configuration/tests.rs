@@ -70,8 +70,8 @@ fn current() -> Snapshot {
     index.schema = "dbo".into();
     index.table = "Orders".into();
     index.name = "ix_orders".into();
-    index.mssql_configuration = Some(Box::new(configuration()));
-    index.mssql_columnstore = None;
+    index.mssql =
+        Some(culprit_core::MssqlIndexExt { configuration: Some(Box::new(configuration())), columnstore: None });
     let mut heap = configuration();
     heap.index_id = 0;
     heap.type_code = 0;
@@ -85,7 +85,7 @@ fn current() -> Snapshot {
     table.schema = "dbo".into();
     table.name = "Orders".into();
     table.is_heap = Some(true);
-    table.mssql_heap_configuration = Some(Box::new(heap));
+    table.mssql_mut().heap_configuration = Some(Box::new(heap));
     snapshot.sources.retain(|source| ![source_id::TABLES, source_id::INDEXES].contains(&source.source.as_str()));
     for source in [source_id::TABLES, source_id::INDEXES] {
         snapshot.sources.push(SourceOutcome { source: source.into(), state: SourceState::Collected, reason: None });
@@ -107,8 +107,8 @@ fn current_families_keep_independent_scope_and_no_configuration_finding() {
     assert!(explain_snapshot(&changed, SnapshotDataset::Tables).is_err());
     assert!(explain_snapshot(&changed, SnapshotDataset::Indexes).unwrap().is_some());
     let mut without = input.clone();
-    without.indexes[0].mssql_configuration = None;
-    without.tables[0].mssql_heap_configuration = None;
+    without.indexes[0].mssql = None;
+    without.tables[0].mssql = None;
     assert_eq!(
         serde_json::to_value(crate::analyze(input).findings).unwrap(),
         serde_json::to_value(crate::analyze(without).findings).unwrap()

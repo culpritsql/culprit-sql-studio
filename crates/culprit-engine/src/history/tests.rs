@@ -1,5 +1,5 @@
-use super::diff::setting_text;
 use super::provenance::latest_creation;
+use super::setting_text;
 use super::*;
 use culprit_core::{Capability, Engine, EventAction, EventKind, EventSource, Report, Snapshot};
 

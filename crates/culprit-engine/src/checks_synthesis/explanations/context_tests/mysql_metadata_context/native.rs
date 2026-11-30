@@ -7,7 +7,8 @@ use culprit_collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisInput, SynthesisRequest},
 };
-use culprit_core::{Provider, blocking::*, limits::OperationGuard};
+use culprit_core::TelemetryProvider;
+use culprit_core::{blocking::*, limits::OperationGuard};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_mysql::{
     MysqlProvider,

@@ -28,13 +28,7 @@ struct State {
 }
 struct FixtureProvider(Arc<State>);
 #[async_trait]
-impl Provider for FixtureProvider {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
-    }
-    fn source_shutdown(&self) -> SourceShutdown {
-        if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
-    }
+impl culprit_core::TelemetryProvider for FixtureProvider {
     async fn telemetry_intervals(
         &self,
         _: &culprit_core::telemetry::IntervalDiscoveryRequest,
@@ -61,6 +55,18 @@ impl Provider for FixtureProvider {
             }],
             next_cursor: None,
         })
+    }
+}
+#[async_trait]
+impl Provider for FixtureProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+    fn engine(&self) -> Engine {
+        Engine::Postgres
+    }
+    fn source_shutdown(&self) -> SourceShutdown {
+        if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
     async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
         self.0.entered.notify_one();

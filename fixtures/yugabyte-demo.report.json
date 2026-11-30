@@ -191,7 +191,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
       },
       "fix": {
         "cost": null,
@@ -284,6 +285,7 @@
             "table": "orders"
           }
         ],
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [
           "customer_id"
@@ -292,7 +294,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "unindexed-foreign-key"
       },
       "fix": {
         "cost": null,
@@ -369,7 +372,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
       },
       "fix": {
         "cost": null,
@@ -449,7 +453,8 @@
         "lock_wait": null,
         "log_write": null,
         "plan_change": null,
-        "recommended_plan": null
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
       },
       "fix": {
         "cost": null,
@@ -514,6 +519,7 @@
       "confidence": "high",
       "facts": {
         "bloat": null,
+        "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [
           "customer_id"
@@ -523,6 +529,7 @@
         "log_write": null,
         "plan_change": null,
         "recommended_plan": null,
+        "refine_role": "filtered-scan",
         "workload_dependency": "current-statements"
       },
       "fix": {
@@ -653,7 +660,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.4"
+      "version": "0.6.5"
     },
     "baselines": [],
     "collection": null,
@@ -780,7 +787,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.3"
+      "version": "0.6.4"
     }
   },
   "refinement": [
@@ -1076,8 +1083,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "customers_pkey",
         "opclasses": [
           ""
@@ -1117,8 +1122,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "orders_created_idx",
         "opclasses": [
           ""
@@ -1158,8 +1161,6 @@
         "last_read": null,
         "lookups": null,
         "maintained": true,
-        "mssql_columnstore": null,
-        "mssql_configuration": null,
         "name": "orders_pkey",
         "opclasses": [
           ""
@@ -5367,11 +5368,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "customers",
         "overflow_bytes": null,
         "partition_of": null,
@@ -5416,11 +5412,6 @@
         "last_vacuum": null,
         "lob_bytes": null,
         "modifications_since_analyze": null,
-        "mssql_full_text": null,
-        "mssql_heap_configuration": null,
-        "mssql_storage_configuration": null,
-        "mssql_temporal_configuration": null,
-        "mssql_tracked_by_cdc": null,
         "name": "orders",
         "overflow_bytes": null,
         "partition_of": null,
@@ -8176,10 +8167,60 @@
     },
     "index_counting": "",
     "index_notes": [],
+    "index_usage": [
+      {
+        "key": "public.customers.customers_pkey",
+        "ops": [
+          "Index Scan"
+        ],
+        "query_id": "-1395695495724611761"
+      }
+    ],
     "no_workload": null,
     "opportunities": 4,
     "over_scans": [],
     "runs_said": [],
+    "table_ddls": [
+      {
+        "items": [
+          {
+            "note": {
+              "arguments": {},
+              "key": "ui.schema_model.logical_ysql",
+              "kind": "catalog"
+            }
+          },
+          {
+            "sql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" integer NOT NULL,\n  \"region\" text NOT NULL,\n  \"name\" text NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\" HASH)\n) WITH (colocation = false);"
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "customers",
+        "text": "-- Logical YSQL schema with captured sharding. Review tablespaces, placement, tablegroups and range split points against a native schema export.\n\nCREATE TABLE \"public\".\"customers\" (\n  \"id\" integer NOT NULL,\n  \"region\" text NOT NULL,\n  \"name\" text NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\" HASH)\n) WITH (colocation = false);"
+      },
+      {
+        "items": [
+          {
+            "note": {
+              "arguments": {},
+              "key": "ui.schema_model.logical_ysql",
+              "kind": "catalog"
+            }
+          },
+          {
+            "sql": "CREATE TABLE \"public\".\"orders\" (\n  \"id\" bigint NOT NULL,\n  \"customer_id\" integer NOT NULL,\n  \"status\" text NOT NULL,\n  \"total\" numeric(12,2) NOT NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  \"notes\" text NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\" HASH),\n  CONSTRAINT \"orders_customer_id_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\")\n) WITH (colocation = false);"
+          },
+          {
+            "sql": "CREATE INDEX orders_created_idx ON public.orders USING lsm (created_at HASH);"
+          }
+        ],
+        "original": false,
+        "schema": "public",
+        "table": "orders",
+        "text": "-- Logical YSQL schema with captured sharding. Review tablespaces, placement, tablegroups and range split points against a native schema export.\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" bigint NOT NULL,\n  \"customer_id\" integer NOT NULL,\n  \"status\" text NOT NULL,\n  \"total\" numeric(12,2) NOT NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  \"notes\" text NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\" HASH),\n  CONSTRAINT \"orders_customer_id_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\")\n) WITH (colocation = false);\n\nCREATE INDEX orders_created_idx ON public.orders USING lsm (created_at HASH);"
+      }
+    ],
     "takeaway": "The top ones touch 474 ms of database time over the 1 minute since statistics were reset (88%).",
     "takeaway_message": {
       "kind": "sequence",

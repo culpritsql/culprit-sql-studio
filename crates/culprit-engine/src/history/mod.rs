@@ -3,7 +3,6 @@
 //! `<snapshot id>.events.json`, together with the changes the database dated itself. Reading a timeline is then a
 //! matter of reading small files; a report whose file couldn't be written is compared the first time it is read.
 
-mod diff;
 mod provenance;
 #[cfg(test)]
 mod tests;
@@ -17,26 +16,18 @@ use culprit_core::{ChangeEvent, EventKind, Snapshot};
 
 use crate::{private_fs, reports};
 
-pub use self::diff::diff;
 pub(crate) use self::provenance::date_new_indexes_traced;
 pub use self::provenance::{date_new_indexes, growth_baseline, set_aside_replica_usage};
+#[cfg(test)]
+pub(super) use culprit_checks::history_diff::setting_text;
+pub use culprit_checks::history_diff::{SAME_TIME, USAGE, diff, same_database};
 
 pub const EVENTS_SUFFIX: &str = ".events.json";
 /// Reports compared on first read per call; the rest wait for the next read.
 pub(super) const MAX_BACKFILL: usize = 30;
-/// Clocks drift by a second or two between readings of the same start time.
-pub(super) const SAME_TIME: f64 = 120.0;
-/// Subject of the events that say usage counters started over.
-pub(super) const USAGE: &str = "index usage";
 
 pub(super) fn is_usage_reset(e: &ChangeEvent) -> bool {
     e.kind == EventKind::StatsReset && e.object.as_deref() == Some(USAGE)
-}
-
-/// Whether two scans are of the same database, so their counters and sizes can be compared: the same engine and
-/// database (a saved connection can be pointed at another).
-pub fn same_database(p: &Snapshot, c: &Snapshot) -> bool {
-    p.same_database(c)
 }
 
 fn path(dir: &Path, id: &str) -> PathBuf {
