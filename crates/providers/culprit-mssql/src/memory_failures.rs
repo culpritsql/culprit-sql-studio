@@ -84,7 +84,7 @@ async fn staged<R: NativeRead>(reader: &mut R, edition: i64) -> Result<Option<Me
             MeasurementScope::Server
         },
         resource,
-        observations,
+        observations: observations.into_iter().map(MemoryFailureRecord::MssqlOutOfMemory).collect(),
     };
     if !snapshot.is_valid() {
         return Err(invalid_data());

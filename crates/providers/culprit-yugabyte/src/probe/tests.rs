@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{ErrorCode, telemetry::CollectionStop};
-use culprit_postgres::wire::{QueryRead, Row};
+use culprit_pgwire::{QueryRead, Row};
 use std::collections::VecDeque;
 struct Reader {
     replies: VecDeque<Result<Vec<Row>>>,

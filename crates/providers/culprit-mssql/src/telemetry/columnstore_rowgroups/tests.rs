@@ -215,7 +215,7 @@ async fn caller_budget_and_native_cancel_fences_stop_before_additional_source_wo
         let (mut source, closed) = source(data, &request(), Some(1));
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 6);
-        source.close().await;
+        let _ = source.close().await;
         assert_eq!(closed.load(Ordering::SeqCst), 1);
     }
     let mut requested = request();
@@ -223,20 +223,20 @@ async fn caller_budget_and_native_cancel_fences_stop_before_additional_source_wo
     let (mut source, _) = source(replies(), &requested, Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 5);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn unknown_original_connection_and_small_encoded_budget_do_not_look_empty() {
     let (mut missing, _) = source(replies(), &request(), None);
     assert!(missing.describe().await.is_err());
     assert_eq!(missing.query_count(), 3);
-    missing.close().await;
+    let _ = missing.close().await;
     let mut requested = request();
     requested.budget.page_bytes = 1024;
     requested.budget.total_bytes = 1024;
     let (mut limited, _) = source(replies(), &requested, Some(1));
     assert_eq!(CollectionStop::from_error(&limited.describe().await.unwrap_err()), CollectionStop::ByteLimit);
-    limited.close().await;
+    let _ = limited.close().await;
 }
 
 #[tokio::test]

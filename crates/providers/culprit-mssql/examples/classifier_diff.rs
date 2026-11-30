@@ -132,9 +132,6 @@ const GLUE: &[&str] = &[
     "\nGO\n",
 ];
 
-/// The statement types SQL Server's showplan reports for a read (mirrors the engine's allow-list).
-const READ_TYPES: [&str; 4] = ["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"];
-
 struct Rng(u64);
 
 impl Rng {
@@ -180,7 +177,7 @@ async fn main() {
     for read in READS {
         assert!(sql::reads_only(read, Engine::Mssql), "classifier refuses a plain read: {read}");
         let types = provider.statement_types(read).await.expect("server reads a plain read").unwrap_or_default();
-        assert!(types.len() == 1 && READ_TYPES.contains(&types[0].as_str()), "{read}: {types:?}");
+        assert!(types.len() == 1 && types[0].reads_only, "{read}: {types:?}");
     }
 
     let mut rng = Rng(seed.max(1));
@@ -192,7 +189,7 @@ async fn main() {
         }
         accepted += 1;
         match provider.statement_types(&text).await {
-            Ok(Some(types)) if types.len() == 1 && READ_TYPES.contains(&types[0].as_str()) => agreed += 1,
+            Ok(Some(types)) if types.len() == 1 && types[0].reads_only => agreed += 1,
             Ok(Some(types)) => gaps.push((text, types)),
             Ok(None) => panic!("the login needs SHOWPLAN permission for this test"),
             // The server can't compile it at all, so nothing in it could run.

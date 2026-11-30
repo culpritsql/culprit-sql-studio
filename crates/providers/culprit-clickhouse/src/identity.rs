@@ -19,11 +19,13 @@ pub(crate) struct Identity {
 
 impl Identity {
     pub async fn read(client: &Client) -> Result<Self> {
-        let mut rows = client.rows(queries::IDENTITY, vec![]).await?;
+        let mut rows: Vec<Self> = client.rows(queries::IDENTITY, vec![]).await?;
         if rows.len() != 1 {
             return Err(invalid_response());
         }
-        rows.pop().ok_or_else(invalid_response)
+        let owner = rows.pop().ok_or_else(invalid_response)?;
+        client.remember_version(&owner.version);
+        Ok(owner)
     }
     pub fn supported_profile(&self) -> bool {
         self.version.split('.').next().is_some_and(|v| v.parse::<u32>().is_ok())

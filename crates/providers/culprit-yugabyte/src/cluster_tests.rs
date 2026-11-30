@@ -1,8 +1,9 @@
 //! Opt-in verification against dev/yugabyte/cluster.compose.yml, never an application database.
 use super::*;
+use culprit_core::TelemetryProvider;
 use culprit_core::{CounterScope, Coverage, SourceState};
-use culprit_postgres::wire::{BorrowedRead, COLLECTOR};
-use culprit_postgres::wire::{INTERACTIVE, query_one, tagged};
+use culprit_pgwire::{BorrowedRead, COLLECTOR};
+use culprit_pgwire::{INTERACTIVE, query_one, tagged};
 use std::collections::BTreeSet;
 
 static CLUSTER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -114,7 +115,7 @@ fn spec(endpoint: Endpoint, user: &str) -> ConnectionSpec {
     spec
 }
 
-async fn reader() -> culprit_postgres::wire::ObservedSession {
+async fn reader() -> culprit_pgwire::ObservedSession {
     Connector::new(&spec(Endpoint::First, "culprit_cluster_monitor"))
         .unwrap()
         .connect_observed(COLLECTOR)
@@ -122,7 +123,7 @@ async fn reader() -> culprit_postgres::wire::ObservedSession {
         .unwrap()
 }
 
-async fn workload(session: &culprit_postgres::wire::ObservedSession) -> culprit_core::Workload {
+async fn workload(session: &culprit_pgwire::ObservedSession) -> culprit_core::Workload {
     let p = probe::read(&session.client).await.unwrap();
     assert!(p.cluster && p.global);
     let mut coverage = Coverage::default();

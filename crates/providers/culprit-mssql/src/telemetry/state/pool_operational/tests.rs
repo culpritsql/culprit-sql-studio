@@ -261,7 +261,7 @@ async fn twenty_and_twenty_one_cannot_pay_for_set_and_every_final_scope_check_an
         assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
         assert_eq!(source.query_count(), total - 1);
         assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-        source.close().await;
+        let _ = source.close().await;
     }
     let requested = CollectionBudget {
         max_queries: 4,
@@ -303,7 +303,7 @@ async fn changed_anchor_role_process_epoch_roster_and_reused_database_ids_refuse
         let mut source = scripted_source(data, 22);
         assert!(source.describe().await.is_err(), "{index}");
         assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -311,7 +311,7 @@ async fn transport_change_or_missing_epoch_never_borrows_an_anchor_or_stable_com
     let mut source = scripted_source(replies(), 22);
     source.io = source.io.change_generation_at(11);
     assert!(source.describe().await.is_err());
-    source.close().await;
+    let _ = source.close().await;
     let mut data = vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])])];
     for at in [BEFORE, UNTIL, FINAL] {
         data.push(Ok(vec![member(at)]));
@@ -343,7 +343,7 @@ async fn transport_change_or_missing_epoch_never_borrows_an_anchor_or_stable_com
     assert!(!source.io.calls.iter().any(
         |call| call.sql.contains("sys.dm_os_memory_clerks") || call.sql.contains("sys.dm_os_performance_counters")
     ));
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn effective_permission_unknown_or_denied_does_not_open_any_pool_family_or_claim_empty_success() {
@@ -361,7 +361,7 @@ async fn effective_permission_unknown_or_denied_does_not_open_any_pool_family_or
         assert!(drain(&mut source).await.is_empty());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 4);
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -370,14 +370,14 @@ async fn foreign_file_or_counter_epoch_is_not_relabelled_as_pool_and_empty_famil
     data[12] = Ok(vec![replace(&file(), &[("database_id", Val::Int(999))])]);
     let mut source = scripted_source(data, 22);
     assert!(source.describe().await.is_err());
-    source.close().await;
+    let _ = source.close().await;
     let mut data = replies();
     let mut values = counters();
     values[0] = replace(&values[0], &[("process_id", Val::Int(999))]);
     data[10] = Ok(values);
     let mut source = scripted_source(data, 22);
     assert!(source.describe().await.is_err());
-    source.close().await;
+    let _ = source.close().await;
     let mut data = replies();
     data[5] = Ok(vec![]);
     let mut source = scripted_source(data, 22);
@@ -390,7 +390,7 @@ async fn foreign_file_or_counter_epoch_is_not_relabelled_as_pool_and_empty_famil
     assert_eq!(header.coverage_state().unwrap(), SourceState::Partial);
     drain(&mut source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn cancellation_and_deadline_stop_the_same_owner_without_later_dispatch_or_a_successful_body() {
@@ -413,7 +413,7 @@ async fn cancellation_and_deadline_stop_the_same_owner_without_later_dispatch_or
     assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.describe()).await.is_err());
     assert_eq!(source.query_count(), 11);
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-    source.close().await;
+    let _ = source.close().await;
 }
 
 #[tokio::test]
@@ -432,7 +432,7 @@ async fn pool_pressure_not_an_idle_anchor_controls_every_new_family_and_missing_
         assert_eq!(source.query_count(), 5);
         assert!(source.io.calls[4].sql.contains("sys.dm_elastic_pool_resource_stats"));
         assert!(!source.io.calls.iter().any(|call| call.sql.contains("sys.dm_os_memory_clerks")));
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -460,13 +460,13 @@ async fn a_known_readonly_operational_anchor_keeps_its_role_and_unknown_or_chang
     assert_eq!(NativeReadContext::from_snapshot(&original).unwrap().database_writable, Some(false));
     drain(&mut source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
     let mut data = replies();
     data[1] = Ok(vec![replace(&member(BEFORE), &[("updateability", Val::Null)])]);
     let mut source = scripted_source(data, 22);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 2);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn a_native_error_that_retires_the_reader_stops_before_replacement_setup_or_another_family() {
@@ -481,7 +481,7 @@ async fn a_native_error_that_retires_the_reader_stops_before_replacement_setup_o
     assert_eq!(source.query_count(), 6);
     assert!(!source.io.calls.iter().any(|call| call.sql.contains("sys.dm_os_schedulers")));
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-    source.close().await;
+    let _ = source.close().await;
 }
 
 #[tokio::test]
@@ -508,7 +508,7 @@ async fn azure_null_process_id_qualifies_pool_epoch_and_matches_null_counter_wit
     );
     assert!(!drain(&mut source).await.is_empty());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::TelemetryProvider;
 use culprit_core::{ConnectionSpec, Engine, Provider};
 
 pub(in crate::telemetry) mod capture;
@@ -537,7 +538,7 @@ async fn latest_deadlock_buffer_keeps_stable_native_evidence_without_claiming_fu
         },
         budget: Default::default(),
     };
-    clock.close().await;
+    assert_eq!(clock.close().await, SourceShutdown::Quiescent);
     let mut positions = vec![];
     for _ in 0..2 {
         let mut source = provider.telemetry_source(&request).unwrap();

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::TelemetryProvider;
 use std::time::Duration;
 
 #[tokio::test]

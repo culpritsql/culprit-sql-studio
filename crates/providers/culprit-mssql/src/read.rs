@@ -185,7 +185,7 @@ pub(crate) struct ReadSession {
     acquiring: bool,
     cancellation_confirmed: bool,
     metrics: crate::read_metrics::Metrics,
-    streaming: Option<StreamingRead>,
+    streaming: Option<culprit_read::StreamingCursor<Rec>>,
     connection_generation: u64,
     connection_work: Option<culprit_core::telemetry::ReadConnectionRecorder>,
     first_query_attempt: Option<culprit_core::telemetry::ReadConnectionAttemptRecorder>,
@@ -194,10 +194,6 @@ pub(crate) struct ReadSession {
     session_setup: Option<qualification::SetupWork>,
     profile: Option<culprit_read::SourceProfileGuard>,
     observation: Option<culprit_core::ProviderReaderObservation>,
-}
-struct StreamingRead {
-    _owner: tokio::sync::oneshot::Sender<()>,
-    receiver: tokio::sync::mpsc::Receiver<ReadBatch>,
 }
 
 impl ReadSession {
@@ -345,27 +341,15 @@ impl ReadSession {
         let owner = self
             .start(sql, parameters, row_limit, self.budget.total_bytes as usize, output, QueryDispatch::Monitoring)
             .await?;
-        self.streaming = Some(StreamingRead { _owner: owner, receiver });
+        self.streaming = Some(culprit_read::StreamingCursor::new(owner, receiver, Some(self.connection_generation)));
         Ok(())
     }
     pub(crate) async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
-        let batch =
-            self.streaming.as_mut().ok_or(ReadError::Stopped(CollectionStop::InvalidPage))?.receiver.recv().await;
-        match batch {
-            Some(batch) if !batch.complete => Ok(batch),
-            Some(batch) => {
-                let result = self.finish_active().await;
-                self.streaming.take();
-                result?;
-                Ok(batch)
-            }
-            None => {
-                let result = self.finish_active().await;
-                self.streaming.take();
-                result?;
-                Err(ReadError::Stopped(CollectionStop::InvalidPage))
-            }
-        }
+        culprit_read::next_stream_batch!(
+            self.streaming,
+            self.finish_active().await.map(|_| ()),
+            ReadError::Stopped(CollectionStop::InvalidPage)
+        )
     }
     async fn start(
         &mut self,

@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use std::{
     net::{IpAddr, Ipv6Addr},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -48,6 +48,7 @@ struct Endpoint {
     database: String,
     agent: ureq::Agent,
     outstanding: AtomicBool,
+    server_version: OnceLock<String>,
     context: ProviderReadContext,
 }
 
@@ -82,13 +83,18 @@ impl Client {
             return Err(invalid());
         }
         let port = Engine::Clickhouse.network_port(spec.port)?;
-        let agent = ureq::Agent::config_builder()
+        let mut builder = ureq::Agent::config_builder()
             .max_redirects(0)
             .proxy(None)
             .http_status_as_error(false)
-            .timeout_global(Some(limits::OBSERVE_TIMEOUT + Duration::from_secs(2)))
-            .build()
-            .into();
+            .timeout_global(Some(limits::OBSERVE_TIMEOUT + Duration::from_secs(2)));
+        if let Some(ca_path) = security.settings.ca_certificate.as_deref() {
+            let certs = load_ca_certificates(&culprit_core::expand_home(ca_path))?;
+            builder = builder.tls_config(
+                ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::Specific(Arc::new(certs))).build(),
+            );
+        }
+        let agent = builder.build().into();
         let endpoint_labels = spec.options.get("culprit_endpoints").cloned().unwrap_or_default();
         if !endpoint_labels.is_empty()
             && (endpoint_labels.split(',').count() > 32
@@ -106,6 +112,7 @@ impl Client {
                 database: spec.database.clone().unwrap_or_else(|| "default".into()),
                 agent,
                 outstanding: AtomicBool::new(false),
+                server_version: OnceLock::new(),
                 context,
             }),
             timeout: STATEMENT_TIMEOUT,
@@ -113,6 +120,20 @@ impl Client {
             session: None,
             admission: None,
         })
+    }
+
+    pub(crate) fn with_timeout(&self, timeout: Duration) -> Self {
+        Self { timeout: self.timeout.min(timeout), ..self.clone() }
+    }
+
+    pub(crate) fn remember_version(&self, version: &str) {
+        if !version.is_empty() {
+            let _ = self.endpoint.server_version.set(version.into());
+        }
+    }
+
+    pub(crate) fn cached_version(&self) -> Option<&str> {
+        self.endpoint.server_version.get().map(String::as_str)
     }
 
     pub(crate) fn endpoint_labels(&self) -> (&'static str, String) {
@@ -222,6 +243,45 @@ pub(crate) fn invalid_response() -> Error {
     Error::new(ErrorCode::QueryFailed, message!("provider.clickhouse.response"))
 }
 
+fn load_ca_certificates(path: &std::path::Path) -> Result<Vec<ureq::tls::Certificate<'static>>> {
+    let pem = std::fs::read_to_string(path).map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?;
+    let mut certs = Vec::new();
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let mut rest = pem.as_str();
+    while let Some(start) = rest.find(BEGIN) {
+        let block_start = &rest[start..];
+        let Some(end_idx) = block_start.find(END) else {
+            return Err(Error::invalid(message!("provider.clickhouse.endpoint")));
+        };
+        let block = &block_start[..end_idx + END.len()];
+        let cert = ureq::tls::Certificate::from_pem(block.as_bytes())
+            .map_err(|_| Error::invalid(message!("provider.clickhouse.endpoint")))?
+            .to_owned();
+        certs.push(cert);
+        rest = &block_start[end_idx + END.len()..];
+    }
+    if certs.is_empty() {
+        return Err(Error::invalid(message!("provider.clickhouse.endpoint")));
+    }
+    Ok(certs)
+}
+
+pub(crate) fn escaped(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\0' => out.push_str("\\0"),
+            ch => out.push(ch),
+        }
+    }
+    out
+}
+
 impl Client {
     fn request(&self, sql: &str, params: Parameters, id: &str, output: QueryOutput) -> (bool, Result<Vec<u8>>) {
         let mut request = self
@@ -234,6 +294,7 @@ impl Client {
             .query("query_id", id)
             .query("wait_end_of_query", "1")
             .query("max_execution_time", self.timeout.as_secs_f64().to_string())
+            .query("timeout_overflow_mode", "throw")
             .query("max_threads", "1")
             .query("max_rows_to_read", MAX_ROWS_READ)
             .query("max_bytes_to_read", MAX_BYTES_READ)
@@ -241,6 +302,7 @@ impl Client {
             .query("max_result_bytes", "7340032")
             .query("result_overflow_mode", "throw")
             .query("read_overflow_mode", "throw")
+            .query("cancel_http_readonly_queries_on_client_close", "1")
             .query("output_format_json_quote_64bit_integers", "0")
             .query("readonly", "1");
         if let Some(session) = &self.session {
@@ -257,7 +319,7 @@ impl Client {
             QueryOutput::Native => request.query("param_culprit_id_pattern", OWN_QUERY_ID_PATTERN),
         };
         for (key, value) in params {
-            request = request.query(format!("param_{key}"), value);
+            request = request.query(format!("param_{key}"), escaped(&value));
         }
         let mut reply = match request.send(sql) {
             Ok(reply) => reply,

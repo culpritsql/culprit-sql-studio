@@ -59,7 +59,7 @@ async fn final_original_owner_verification_honors_prepare_execute_setup_budget_a
     source.read_page(TelemetryStream::OperationalSamples, Some("1")).await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 24);
-    source.close().await;
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut reader = super::tests::reader();
     let mut rows = replies(vec![event("one")]);
     let mut changed = context("2026-11-20T12:00:03Z");

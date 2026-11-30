@@ -1,6 +1,6 @@
 use crate::{YugabyteProvider, catalog, probe, sources, workload};
 use culprit_core::{Capability, Coverage, SNAPSHOT_FORMAT, Snapshot, SnapshotOptions, StatisticsInfo};
-use culprit_postgres::wire::{COLLECTOR, NativeRead, ReadSession};
+use culprit_pgwire::{COLLECTOR, ReadSession};
 use std::time::Instant;
 
 pub(crate) async fn snapshot(
@@ -10,8 +10,7 @@ pub(crate) async fn snapshot(
 ) -> culprit_core::Result<Snapshot> {
     let mut session = crate::read::application(provider.connector.clone(), std::time::Duration::ZERO);
     let result = observe(provider, name, options, &mut session).await;
-    session.close().await;
-    result
+    session.finish(result).await
 }
 async fn observe(
     provider: &YugabyteProvider,
@@ -122,13 +121,14 @@ async fn observe(
 
 pub(crate) async fn capture_plans(
     provider: &YugabyteProvider,
-    session: &mut impl culprit_postgres::wire::NoticeRead,
+    session: &mut impl culprit_pgwire::NoticeRead,
     probe: &probe::Probe,
     workload: &mut culprit_core::Workload,
     requested: u32,
     coverage: &mut Coverage,
 ) {
-    use culprit_postgres::wire::{elevated_read, own_ysql_text_from};
+    use crate::trust::own_ysql_text_from;
+    use culprit_pgwire::elevated_read;
     use tokio::time::{Instant, timeout_at};
     if workload.queries.is_empty() {
         return;
@@ -172,15 +172,14 @@ pub(crate) async fn capture_plans(
             break;
         }
         let capture = async {
-            let text = if elevated.ok_or_else(culprit_postgres::wire::foreign_statement)? {
+            let text = if elevated.ok_or_else(culprit_pgwire::foreign_statement)? {
                 own_ysql_text_from(session, &q.id, probe.cluster)
                     .await?
-                    .ok_or_else(culprit_postgres::wire::foreign_statement)?
+                    .ok_or_else(culprit_pgwire::foreign_statement)?
             } else {
                 q.text.clone()
             };
             provider
-                .execution
                 .explain_ysql(&text, culprit_core::ExplainMode::Estimated)
                 .await
                 .and_then(culprit_plans::yugabyte::native)

@@ -89,7 +89,7 @@ async fn native_null_allocations_remain_unknown_and_known_zero_remains_a_distinc
         assert_eq!(coverage.state, SourceState::Collected);
         assert_eq!(coverage.records, 1);
         assert!(coverage.complete_scope);
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -116,7 +116,7 @@ async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_ro
         |row| matches!(row, TelemetryRecord::Operational(row) if row.source == culprit_core::source_id::TEMP_CAPACITY)
     ));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
     for rows in [vec![], vec![replace(&tempdb_row(), &[("used", Val::Float(1.0))])]] {
         let mut data = replies();
         data[14] = Ok(rows);
@@ -132,7 +132,7 @@ async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_ro
         assert_eq!(header.coverage_state().unwrap(), SourceState::Partial);
         drain(&mut source).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        source.close().await;
+        let _ = source.close().await;
     }
     for row in [
         replace(&tempdb_row(), &[("database_name", Val::Text("fixture-db".into()))]),
@@ -143,7 +143,7 @@ async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_ro
         let mut source = scripted_source(data, 22);
         assert!(source.describe().await.is_err());
         assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -154,7 +154,7 @@ async fn tempdb_pressure_cancellation_and_reader_retirement_stop_before_final_ow
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 14);
     assert!(!source.io.calls.iter().any(|call| call.sql.contains("tempdb.sys.dm_db_file_space_usage")));
-    source.close().await;
+    let _ = source.close().await;
     for stop in [
         CollectionStop::Cancelled,
         CollectionStop::TimedOut,
@@ -168,7 +168,7 @@ async fn tempdb_pressure_cancellation_and_reader_retirement_stop_before_final_ow
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(source.query_count(), 15);
         assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-        source.close().await;
+        let _ = source.close().await;
     }
     let mut data = replies();
     data[14] = Err(culprit_core::Error::new(
@@ -182,5 +182,5 @@ async fn tempdb_pressure_cancellation_and_reader_retirement_stop_before_final_ow
     assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
     assert_eq!(source.query_count(), 15);
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-    source.close().await;
+    let _ = source.close().await;
 }

@@ -643,7 +643,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     SnapshotDataset::DatabasePerformanceCounters => "database-performance-counter-state",
                     SnapshotDataset::SuspectPages => "suspect-page-history-state",
                     SnapshotDataset::WaitCounters => "wait-counter-state",
-                    SnapshotDataset::Replication => "replication-state",
+                    SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
                     SnapshotDataset::Settings => "settings-state",
                     SnapshotDataset::PlanCacheSummary => "plan-cache-state",
                     SnapshotDataset::MissingIndexes => "missing-index-state",

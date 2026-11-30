@@ -6,6 +6,7 @@ use crate::{
     read::{NativeRead, QueryRead, ReadSession},
     rows::quote_ident,
 };
+use culprit_core::TelemetryProvider;
 use culprit_core::{ConnectionSpec, Engine, Provider, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};

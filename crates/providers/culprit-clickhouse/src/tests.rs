@@ -1,7 +1,9 @@
 use super::*;
+use culprit_core::TelemetryProvider;
 #[test]
 fn collector_declares_valid_database_recipes() {
     assert!(recipe_catalog_is_valid(&telemetry_recipes()));
+    assert_eq!(crate::client::escaped("a\\b\nc\rd\t\0"), "a\\\\b\\nc\\rd\\t\\0");
 }
 
 #[tokio::test]

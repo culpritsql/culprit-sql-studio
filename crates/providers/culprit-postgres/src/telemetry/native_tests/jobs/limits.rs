@@ -1,4 +1,5 @@
 use super::support::*;
+use culprit_core::TelemetryProvider;
 use culprit_core::{Provider, SourceState, telemetry::*};
 
 #[tokio::test]

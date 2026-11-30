@@ -375,7 +375,7 @@ async fn streaming_keeps_original_phase_open_until_terminal_batch_and_final_boun
     assert_eq!(reader.read_metrics().unwrap().active_tasks, 1);
     assert!(reader.next_batch().await.unwrap().complete);
     reader.finish_measurement().await.unwrap();
-    reader.close().await;
+    let _ = reader.close().await;
     assert!(
         body(&reader.read_metrics().unwrap())
             .qualification_work
@@ -390,7 +390,7 @@ async fn close_during_partial_stream_never_dispatches_an_observer_repair() {
         scripted_reader(vec![], vec![ReadBatch { rows: vec![], complete: false }], CollectionBudget::default());
     reader.begin_stream("SELECT /* culprit */ native_stream", vec![], 1).await.unwrap();
     let observed = reader.observer.queries();
-    reader.close().await;
+    let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
     let metrics = reader.read_metrics().unwrap();
     assert_eq!(body(&metrics).issue, Some(NativeReadWorkIssue::MissingFinalObservation));
@@ -418,7 +418,7 @@ async fn failed_source_and_failed_observer_forbid_final_queries_and_preserve_ori
         }
         let calls = reader.observer.queries();
         assert!(reader.finish_measurement().await.is_err());
-        reader.close().await;
+        let _ = reader.close().await;
         assert_eq!(reader.observer.queries(), calls);
         assert_eq!(reader.observer.closed.load(Ordering::Relaxed), 1);
     }
@@ -433,7 +433,7 @@ async fn aggregate_budget_and_deadline_cannot_be_renewed_by_source_transition() 
     assert_eq!(reader.queries(), 0);
     assert_eq!(reader.admission.state.lock().unwrap().queries, 4);
     let observed = reader.observer.queries();
-    reader.close().await;
+    let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
     let mut reader = protocol_reader();
     reader.query("SELECT /* culprit */ 42 AS result", vec![], 1).await.unwrap();
@@ -442,7 +442,7 @@ async fn aggregate_budget_and_deadline_cannot_be_renewed_by_source_transition() 
     assert!(reader.finish_measurement().await.is_err());
     assert_eq!(reader.admission.deadline, deadline);
     let observed = reader.observer.queries();
-    reader.close().await;
+    let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
 }
 #[tokio::test]
@@ -456,7 +456,7 @@ async fn interrupted_preparation_retains_its_accounting_and_closes_both_original
     );
     let before = reader.observer.queries();
     assert!(reader.query("SELECT /* culprit */ replacement", vec![], 1).await.is_err());
-    reader.close().await;
+    let _ = reader.close().await;
     assert_eq!(reader.queries(), 0);
     assert_eq!(reader.observer.queries(), before);
     assert_eq!(body(&reader.read_metrics().unwrap()).qualification_work.as_ref().unwrap().preparation.queries, 1);
@@ -469,7 +469,7 @@ async fn missing_repeated_or_interrupted_finish_cannot_be_repaired_by_cleanup() 
     reader.finish_measurement().await.unwrap();
     let observed = reader.observer.queries();
     assert!(reader.finish_measurement().await.is_err());
-    reader.close().await;
+    let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
     assert_eq!(body(&reader.read_metrics().unwrap()).issue, Some(NativeReadWorkIssue::InvalidObservation));
     let mut reader = protocol_reader();
@@ -477,7 +477,7 @@ async fn missing_repeated_or_interrupted_finish_cannot_be_repaired_by_cleanup() 
     reader.observer.io = FakeRead::new(vec![]).pause_on_query(1);
     assert!(tokio::time::timeout(Duration::from_millis(5), reader.finish_measurement()).await.is_err());
     let observed = reader.observer.queries();
-    reader.close().await;
+    let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
     assert_eq!(body(&reader.read_metrics().unwrap()).issue, Some(NativeReadWorkIssue::MissingFinalObservation));
 }
@@ -517,7 +517,7 @@ async fn actual_azure_primary_and_native_namespace_remain_required_before_any_ob
         assert!(reader.query("SELECT /* culprit */ source", vec![], 1).await.is_err(), "{field}");
         assert_eq!(reader.queries(), 0);
         assert_eq!(reader.observer.queries(), 0);
-        reader.close().await;
+        let _ = reader.close().await;
         assert_eq!(reader.observer.queries(), 0);
     }
 }
@@ -540,7 +540,7 @@ async fn changed_observer_native_scope_or_transport_forbids_the_final_counter_sa
         reader.observer.io = FakeRead::new(vec![Ok(vec![platform()]), Ok(vec![after])]);
         assert!(reader.finish_measurement().await.is_err(), "{field}");
         assert_eq!(reader.observer.queries(), 5, "no final sample after contradictory native scope");
-        reader.close().await;
+        let _ = reader.close().await;
         assert_eq!(reader.observer.queries(), 5);
         assert_ne!(body(&reader.read_metrics().unwrap()).issue, None);
     }

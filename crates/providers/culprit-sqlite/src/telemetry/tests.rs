@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{ConnectionSpec, Provider};
+use culprit_core::ConnectionSpec;
+use culprit_core::TelemetryProvider;
 use rusqlite::Connection;
 
 #[test]

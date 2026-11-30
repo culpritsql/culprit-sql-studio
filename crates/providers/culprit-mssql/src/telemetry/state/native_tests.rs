@@ -1,4 +1,5 @@
 //! Real shared-state capture uses the owned loopback fixture, never a production endpoint.
+use culprit_core::TelemetryProvider;
 mod files;
 mod numa_nodes;
 mod process_cpu;

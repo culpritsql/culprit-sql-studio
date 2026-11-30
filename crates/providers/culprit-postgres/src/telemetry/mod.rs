@@ -51,17 +51,18 @@ impl Recipe {
         }
     }
     fn name(self) -> &'static str {
+        use culprit_core::telemetry::*;
         match self {
-            Self::Statements => "postgres-statement-counters",
-            Self::Definitions => "postgres-statement-definitions",
-            Self::Operational => "postgres-operational-state",
-            Self::InstanceOperational => "postgres-instance-state",
-            Self::Settings => "postgres-settings",
-            Self::Tables => "postgres-tables",
-            Self::Indexes => "postgres-indexes",
-            Self::Replication => "postgres-replication",
-            Self::Sequences => "postgres-sequences",
-            Self::Cleanup => "postgres-cleanup",
+            Self::Statements => POSTGRES_STATEMENT_COUNTERS_SOURCE,
+            Self::Definitions => POSTGRES_STATEMENT_DEFINITIONS_SOURCE,
+            Self::Operational => POSTGRES_OPERATIONAL_STATE_SOURCE,
+            Self::InstanceOperational => POSTGRES_INSTANCE_STATE_SOURCE,
+            Self::Settings => POSTGRES_SETTINGS_SOURCE,
+            Self::Tables => POSTGRES_TABLES_SOURCE,
+            Self::Indexes => POSTGRES_INDEXES_SOURCE,
+            Self::Replication => POSTGRES_REPLICATION_SOURCE,
+            Self::Sequences => POSTGRES_SEQUENCES_SOURCE,
+            Self::Cleanup => POSTGRES_CLEANUP_SOURCE,
             Self::Catalog(kind) => kind.object_type(),
         }
     }

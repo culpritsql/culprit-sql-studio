@@ -1,127 +1,10 @@
-//! Shared PostgreSQL wire transport and SQL execution for YSQL-compatible engines. This boundary exposes no
-//! PostgreSQL snapshot, storage collector or connection probe: each engine owns its measurements and native plans.
-
-use culprit_core::{ConnectionSpec, Engine, ExplainMode, Plan, Provider, Result, ResultSet};
-
-pub use crate::connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, ObservedSession, SessionLimits, map_error};
-pub use crate::read::{
-    NativeRead, NativeReadFailure, NativeResult, QueryRead, ReadSession, query as read_query,
-    query_bounded as read_query_bounded, query_one as read_query_one,
-};
-/// Distributed native observations must carry warning counts alongside bounded wire reads.
-#[async_trait::async_trait]
-pub trait NoticeRead: QueryRead {
-    fn notices(&self) -> u64;
-}
-/// Interactive projection over the same bounded SQL interface. It makes no owned-shutdown claim.
-pub struct BorrowedRead<'a>(&'a ObservedSession);
-impl<'a> BorrowedRead<'a> {
-    pub fn new(session: &'a ObservedSession) -> Self {
-        Self(session)
-    }
-}
-#[async_trait::async_trait]
-impl QueryRead for BorrowedRead<'_> {
-    async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<crate::rows::Row>> {
-        crate::rows::checked_query(&self.0.client, sql, limit).await
-    }
-}
-impl NoticeRead for BorrowedRead<'_> {
-    fn notices(&self) -> u64 {
-        self.0.notices()
-    }
-}
-impl NoticeRead for ReadSession {
-    fn notices(&self) -> u64 {
-        ReadSession::notices(self)
-    }
-}
-
-/// SQL catalog structure shared by PostgreSQL-compatible wire engines. No physical sizes, heap counters, probes,
-/// global-view selection or counter resets are inferred here; those belong to each provider.
-pub mod catalog {
-    pub use crate::native::catalog::{
-        CatalogReading, Kind, USER_SCHEMA, column, constraint, decode, foreign_key, query, statistics_visible,
-    };
-}
-/// SQL activity row layout and generation-checked enrichment only. Blocking semantics remain native-provider code.
-pub mod activity {
-    pub use crate::native::activity::{
-        ActivityFrame, ActivityRecord, BaselineFrame, decode_row, enrich_for, generation_timestamp,
-        observe_baseline_rows, observe_rows, query_layout, target_query,
-    };
-}
-/// Native SQL configuration layout, with an explicit allowlist and source scope supplied by its provider.
-pub mod settings {
-    pub use crate::native::settings::{decode_native, query};
-}
-
-pub use crate::rows::{Row, iso, query, query_bounded, query_one, quote_ident, tagged};
-pub use crate::trust::{
-    elevated as elevated_login, elevated_read, not_its_own as foreign_statement, own_ysql_text, own_ysql_text_from,
-};
-
-/// SQL execution with the same authentication, TLS, planner trust restrictions, read-only transactions, rollback,
-/// deadlines and streaming result budgets as the PostgreSQL provider. The caller interprets the native plan.
-pub struct SqlExecutor {
-    inner: crate::PostgresProvider,
-}
-
-impl SqlExecutor {
-    pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Ok(Self::with_connector(spec, Connector::new(spec)?))
-    }
-    /// Use one native admission fence for telemetry and interactive execution on this provider instance.
-    pub fn with_connector(spec: &ConnectionSpec, connector: Connector) -> Self {
-        let mut wire = spec.clone();
-        wire.engine = Some(Engine::Postgres);
-        Self { inner: crate::PostgresProvider { freshness: Default::default(), connector, spec: wire } }
-    }
-
-    /// YSQL's distributed storage has no PostgreSQL heap pages. Do not enrich it with the heap-based catalog reader;
-    /// measured plans request DIST rather than meaningless PostgreSQL buffer counters.
-    pub async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        self.inner.explain_wire(sql, mode, false, true).await
-    }
-
-    /// Session-local virtual indexes, using the YSQL HypoPG implementation and no PostgreSQL heap enrichment.
-    pub async fn hypothetical_ysql(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        self.inner.hypothetical_wire(sql, indexes, false).await
-    }
-
-    /// YSQL's independently retained scalar query-ID policy, not PostgreSQL entry/reset identity.
-    pub async fn ysql_recorded_text(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<String> {
-        let scope = crate::read::ApplicationReadScope::until(
-            tokio::time::Instant::now() + culprit_core::limits::OBSERVE_TIMEOUT,
-        );
-        let mut reader = crate::read::ReadSession::application(self.inner.connector.clone(), INTERACTIVE, scope);
-        let result = async {
-            if !crate::trust::elevated_read(&mut reader).await? {
-                return Ok(statement.sql().into());
-            }
-            let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
-            crate::trust::own_ysql_text_from(&mut reader, id, false).await?.ok_or_else(crate::trust::not_its_own)
-        }
-        .await;
-        reader.finish(result).await
-    }
-
-    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.inner.run(sql, limit).await
-    }
-
-    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.inner.preview(sql, limit).await
-    }
-
-    pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.inner.execute(sql, limit).await
-    }
-}
+//! Compatibility re-export of `culprit-pgwire` plus PostgreSQL live-fixture preview & HypoPG tests.
+pub use culprit_pgwire::*;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::{ConnectionSpec, Engine, ExplainMode, Provider};
 
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL database and CULPRIT_PREVIEW_PG_PORT / DATABASE / PASSWORD"]
@@ -167,19 +50,27 @@ mod tests {
         let schema = format!("culprit_hypothetical_{pid}");
         let role = format!("culprit_hypothetical_role_{pid}");
         admin.batch_execute(&tagged(&format!("CREATE SCHEMA {schema}; CREATE ROLE {role}; CREATE TABLE {schema}.items(id int PRIMARY KEY, value int); INSERT INTO {schema}.items SELECT n,n FROM generate_series(1,5000) n; ANALYZE {schema}.items"))).await.unwrap();
-        let observed=async {
-            let sql=format!("SELECT * FROM {schema}.items WHERE value=42");
-            let index=format!("CREATE INDEX culprit_virtual ON {schema}.items(value)");
-            let plan=provider.explain_hypothetical(&sql,std::slice::from_ref(&index)).await?;
-            let parameterized=provider.explain_hypothetical(&format!("SELECT * FROM {schema}.items WHERE value=$1"),std::slice::from_ref(&index)).await?;
+        let observed = async {
+            let sql = format!("SELECT * FROM {schema}.items WHERE value=42");
+            let index = format!("CREATE INDEX culprit_virtual ON {schema}.items(value)");
+            let plan = provider.explain_hypothetical(&sql, std::slice::from_ref(&index)).await?;
+            let parameterized = provider
+                .explain_hypothetical(&format!("SELECT * FROM {schema}.items WHERE value=$1"), std::slice::from_ref(&index))
+                .await?;
             admin.batch_execute(&tagged(&format!("GRANT USAGE,CREATE ON SCHEMA {schema} TO {role}; CREATE FUNCTION {schema}.other_role_code(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT $1'; ALTER FUNCTION {schema}.other_role_code(int) OWNER TO {role}"))).await.map_err(map_error)?;
-            let refused=provider.explain_hypothetical(&sql,std::slice::from_ref(&index)).await;
+            let refused = provider.explain_hypothetical(&sql, std::slice::from_ref(&index)).await;
             admin.batch_execute(&tagged(&format!("DROP FUNCTION {schema}.other_role_code(int)"))).await.map_err(map_error)?;
-            let failed=provider.explain_hypothetical(&format!("SELECT missing_column FROM {schema}.items"),std::slice::from_ref(&index)).await;
-            let plain=provider.explain(&sql,ExplainMode::Estimated).await?;
-            let real=query_one(&admin,&format!("SELECT count(*)::text AS n FROM pg_index WHERE indrelid='{schema}.items'::regclass")).await?.unwrap().string("n");
-            Ok::<_,culprit_core::Error>((plan,parameterized,refused,failed,plain,real))
-        }.await;
+            let failed = provider
+                .explain_hypothetical(&format!("SELECT missing_column FROM {schema}.items"), std::slice::from_ref(&index))
+                .await;
+            let plain = provider.explain(&sql, ExplainMode::Estimated).await?;
+            let real = query_one(&admin, &format!("SELECT count(*)::text AS n FROM pg_index WHERE indrelid='{schema}.items'::regclass"))
+                .await?
+                .unwrap()
+                .string("n");
+            Ok::<_, culprit_core::Error>((plan, parameterized, refused, failed, plain, real))
+        }
+        .await;
         admin.batch_execute(&tagged(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"))).await.unwrap();
         let (plan, parameterized, refused, failed, plain, real) = observed.unwrap();
         assert_eq!(plan.engine, Engine::Postgres);
@@ -192,90 +83,5 @@ mod tests {
         assert!(failed.is_err());
         assert!(!plain.props.contains_key("VirtualIndexes"));
         assert_eq!(real, "1", "only the original primary key may exist");
-    }
-
-    /// Opt-in against dev/yugabyte's disposable loopback database. No PostgreSQL probe or heap collector is called.
-    #[tokio::test]
-    #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
-    async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boundaries() {
-        let port = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
-        let mut spec = ConnectionSpec {
-            host: "127.0.0.1".into(),
-            port: Some(port),
-            database: Some("culprit_yugabyte".into()),
-            user: Some("yugabyte".into()),
-            environment: culprit_core::Environment::Local,
-            ..Default::default()
-        };
-        spec.options.insert("sslmode".into(), "disable".into());
-        let session = Connector::new(&spec).unwrap().connect_observed(INTERACTIVE).await.unwrap();
-        let before = session.notices();
-        session
-            .client
-            .batch_execute(&tagged("DO $$ BEGIN RAISE WARNING 'Culprit partial-source test'; END $$"))
-            .await
-            .unwrap();
-        assert_eq!(session.notices() - before, 1, "server warnings must not disappear behind a successful response");
-
-        let executor = SqlExecutor::new(&spec).unwrap();
-        // ORDER BY gives this test its own fingerprint. Comments and literal values do not distinguish it from
-        // the seeded lookup, whose statistics retain the first recorded text rather than this test's marker.
-        session
-            .client
-            .simple_query("SELECT name FROM public.customers WHERE id = 42 ORDER BY name /* ysql_native_test */")
-            .await
-            .unwrap();
-        let recorded = query_one(
-            &session.client,
-            "SELECT queryid::text AS id FROM pg_stat_statements WHERE query LIKE '%ysql_native_test%'
-             AND userid = (SELECT oid FROM pg_roles WHERE rolname = current_user) LIMIT 1",
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        // This is YSQL's generation-independent scalar statistics policy, not a fabricated PostgreSQL entry
-        // lifetime. The production YSQL provider uses this same native ownership helper.
-        let id = recorded.text("id").unwrap();
-        let statement = culprit_core::RecordedStatement::new(
-            "SELECT name FROM public.customers WHERE id = $1 ORDER BY name",
-            &id,
-            None,
-        );
-        let own = executor.ysql_recorded_text(statement).await.unwrap();
-        assert!(own.contains("ysql_native_test"));
-        assert_eq!(
-            executor.explain_ysql(&own, ExplainMode::Estimated).await.unwrap().kind,
-            culprit_core::PlanKind::Generic
-        );
-        let rows = executor.run("SELECT n FROM generate_series(1, 20) n", 3).await.unwrap();
-        assert_eq!(rows.rows.len(), 3);
-        assert!(rows.truncated);
-        assert!(
-            executor.execute("SELECT 100 / (20 - n) FROM generate_series(1, 20) n", 3).await.is_err(),
-            "a late error after the display budget is still an error"
-        );
-        let old = executor.run("SELECT total FROM public.orders WHERE id = 42", 1).await.unwrap();
-        let measured = executor
-            .explain_ysql("UPDATE public.orders SET total = total + 1 WHERE id = 42", ExplainMode::Analyze)
-            .await
-            .unwrap();
-        assert_eq!(measured.kind, culprit_core::PlanKind::Actual);
-        assert_eq!(
-            executor.run("SELECT total FROM public.orders WHERE id = 42", 1).await.unwrap().rows,
-            old.rows,
-            "measured writes must roll back"
-        );
-        let plan = executor
-            .explain_ysql("SELECT * FROM public.orders WHERE customer_id = 42 LIMIT 10", ExplainMode::Analyze)
-            .await
-            .unwrap();
-        assert!(
-            plan.raw.as_deref().unwrap().contains("Storage Table Rows Scanned"),
-            "measured YSQL plans need DocDB DIST metrics"
-        );
-        assert!(
-            plan.nodes().iter().all(|n| n.table_rows.is_none()),
-            "YSQL must not receive heap-based row-count enrichment"
-        );
     }
 }

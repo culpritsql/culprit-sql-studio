@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::operations::IndexUsageScope;
-use culprit_postgres::wire::{QueryRead, Row};
+use culprit_pgwire::{QueryRead, Row};
 use std::collections::VecDeque;
 
 const FIRST: &str = "11111111111111111111111111111111";

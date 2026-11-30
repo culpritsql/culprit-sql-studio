@@ -6,6 +6,7 @@ use culprit_collector::{
     outbox::Outbox,
 };
 use culprit_core::Provider;
+use culprit_core::TelemetryProvider;
 use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
 use std::{
     sync::{

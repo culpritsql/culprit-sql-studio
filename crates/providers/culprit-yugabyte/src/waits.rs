@@ -1,7 +1,7 @@
 use crate::read::query;
 use crate::{global, probe};
 use culprit_core::{Engine, Result, WaitSample, WaitStat, t};
-use culprit_postgres::wire::{Connector, NativeRead, ReadSession};
+use culprit_pgwire::{Connector, ReadSession};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::{Instant, sleep_until};
 
@@ -30,8 +30,7 @@ pub(crate) fn category(kind: &str, event: &str) -> &'static str {
 pub(crate) async fn sample(connector: &Connector, requested: u32) -> Result<WaitSample> {
     let mut session = crate::read::application(connector.clone(), Duration::from_secs(requested.clamp(1, 60).into()));
     let result = observe(&mut session, requested).await;
-    session.close().await;
-    result
+    session.finish(result).await
 }
 async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample> {
     let p = probe::read_from(session).await?;

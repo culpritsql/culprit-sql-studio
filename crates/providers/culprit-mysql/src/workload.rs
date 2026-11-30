@@ -409,8 +409,12 @@ async fn attach_plans(
     let mut conn = crate::read::ReadSession::application(connector.clone(), Scope::Database);
     // Initializes/version-checks inside the native owner before selecting flavor-specific setup.
     if let Err(error) = query_one(&mut conn, "SELECT VERSION() AS version").await {
-        outcome.error = Some(error.message);
-        conn.close().await;
+        let shutdown = conn.close().await;
+        outcome.error = Some(if shutdown == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+            culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error().message
+        } else {
+            error.message
+        });
         return outcome;
     }
     if connector.flavor() == Flavor::Mysql {
@@ -457,7 +461,13 @@ async fn attach_plans(
             _ => outcome.failed += 1,
         }
     }
-    conn.close().await;
+    if conn.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+        for digest in queries.iter_mut().take(limit) {
+            digest.stat.plan = None;
+        }
+        outcome.planned = 0;
+        outcome.error = Some(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error().message);
+    }
     outcome
 }
 

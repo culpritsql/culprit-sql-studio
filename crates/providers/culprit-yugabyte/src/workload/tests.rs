@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{Engine, StatementTemporaryWork};
-use culprit_postgres::wire::QueryRead;
+use culprit_pgwire::QueryRead;
 use std::collections::VecDeque;
 
 const NODE: &str = "0123456789abcdef0123456789abcdef";

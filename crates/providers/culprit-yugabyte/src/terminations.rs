@@ -3,9 +3,9 @@ use crate::{global, probe::Probe, sources};
 use culprit_core::{
     CounterScope, Coverage, Error, QueryTermination, Result, SnapshotOptions, TerminationHistory, TerminationReason,
 };
-use culprit_postgres::wire::NoticeRead;
+use culprit_pgwire::NoticeRead;
 #[cfg(test)]
-use culprit_postgres::wire::{BorrowedRead, ObservedSession};
+use culprit_pgwire::{BorrowedRead, ObservedSession};
 use std::collections::BTreeSet;
 
 const MAX_RECORDS: usize = 1000;

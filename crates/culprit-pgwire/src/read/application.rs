@@ -2,10 +2,10 @@
 use super::*;
 use std::sync::{Arc, Mutex};
 
-pub(crate) const APPLICATION_QUERY_LIMIT: u32 = 512;
-pub(super) const APPLICATION_DURATION: Duration = Duration::from_secs(60);
+pub const APPLICATION_QUERY_LIMIT: u32 = 512;
+pub const APPLICATION_DURATION: Duration = Duration::from_secs(60);
 #[derive(Clone)]
-pub(crate) struct ApplicationReadScope {
+pub struct ApplicationReadScope {
     pub(super) deadline: Instant,
     state: Arc<Mutex<Consumption>>,
 }
@@ -15,10 +15,10 @@ struct Consumption {
     stopped: Option<CollectionStop>,
 }
 impl ApplicationReadScope {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::until(Instant::now() + APPLICATION_DURATION)
     }
-    pub(crate) fn until(deadline: Instant) -> Self {
+    pub fn until(deadline: Instant) -> Self {
         Self { deadline: deadline.min(Instant::now() + APPLICATION_DURATION), state: Arc::default() }
     }
     fn available(&self, state: &mut Consumption) -> Result<()> {
@@ -47,7 +47,7 @@ impl ApplicationReadScope {
         state.queries += 1;
         Ok(())
     }
-    pub(crate) fn finish(&self) -> Result<()> {
+    pub fn finish(&self) -> Result<()> {
         let state = self.state.lock().map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
         if let Some(stop) = state.stopped {
             return Err(stop.error());
@@ -56,6 +56,12 @@ impl ApplicationReadScope {
             return Err(CollectionStop::TimedOut.error());
         }
         Ok(())
+    }
+}
+
+impl Default for ApplicationReadScope {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

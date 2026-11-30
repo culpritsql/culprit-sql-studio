@@ -5,6 +5,7 @@ use crate::{
     test_support::{config, save_cost_receipt},
 };
 use culprit_collector::capture::{self, SourceFactory};
+use culprit_core::TelemetryProvider;
 use culprit_core::{
     Environment, Provider, SnapshotOptions,
     telemetry::{CollectionStatus, MssqlExtendedEventKind, SharedResourceIdentity},

@@ -102,7 +102,7 @@ async fn absent_or_conflicting_direct_binding_remains_visibility_evidence_withou
         let mut reader = FakeRead::new(vec![Ok(vec![]), Ok(vec![metadata::tests::missing_row()]), Ok(vec![binding])]);
         let observed = observe(&mut reader, object, &original).await;
 
-        reader.close().await;
+        let _ = reader.close().await;
         assert_original_absence(&observed);
         let binding = observed.absence.unwrap().direct_binding_after_exact_absence.unwrap();
         assert!(matches!(binding.matching_plan_sql_binding_visible, Ok(false)));
@@ -149,7 +149,7 @@ async fn native_module_errors_or_stops_do_not_admit_the_conditional_exact_query(
     ] {
         let mut reader = FakeRead::new(vec![Err(failure)]);
         let observed = observe(&mut reader, object, &original).await;
-        reader.close().await;
+        let _ = reader.close().await;
         assert!(observed.comparison.is_err());
         assert!(observed.absence.is_none());
         assert_eq!(reader.queries(), 1);
@@ -167,7 +167,7 @@ async fn ambiguous_or_partial_module_headers_are_errors_not_completed_empty_popu
     ] {
         let mut reader = FakeRead::new(vec![Ok(rows)]);
         let observed = observe(&mut reader, object, &original).await;
-        reader.close().await;
+        let _ = reader.close().await;
         assert!(observed.comparison.is_err());
         assert!(observed.absence.is_none());
         assert_eq!(reader.queries(), 1);
@@ -181,7 +181,7 @@ async fn missing_or_false_exact_database_witness_is_unknown_not_known_cache_abse
         let exact = replace(&metadata::tests::missing_row(), &[("culprit_bind_database", value)]);
         let mut reader = FakeRead::new(vec![Ok(vec![]), Ok(vec![exact])]);
         let observed = observe(&mut reader, object, &original).await;
-        reader.close().await;
+        let _ = reader.close().await;
         assert_original_absence(&observed);
         assert!(observed.absence.unwrap().exact_original.is_err());
         assert_eq!(reader.queries(), 2);

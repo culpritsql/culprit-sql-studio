@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::Val,
 };
+use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::*;
 mod boxed;
 mod page_server;

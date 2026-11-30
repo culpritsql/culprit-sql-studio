@@ -1,5 +1,5 @@
 use super::*;
-use culprit_postgres::wire::Row;
+use culprit_pgwire::Row;
 use serde_json::json;
 use std::collections::VecDeque;
 

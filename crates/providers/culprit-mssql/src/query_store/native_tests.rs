@@ -444,7 +444,7 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
         CollectionStop::from_error(&error),
         CollectionStop::TimedOut | CollectionStop::CancellationUnconfirmed
     ));
-    reader.close().await;
+    let _ = reader.close().await;
     let metrics = reader.read_metrics().unwrap();
     assert!(metrics.is_valid());
     assert_eq!(metrics.active_tasks, 0);

@@ -1,5 +1,6 @@
 //! Explicit nonce-owned application actors for native automatic-admission acceptance only.
 //! No ordinary provider/desktop/MCP build enables this feature.
+use culprit_core::TelemetryProvider;
 mod actor;
 mod metadata_context;
 use crate::connect::Connector;

@@ -16,7 +16,7 @@ use crate::{
     rows::Rec,
 };
 use culprit_core::{Engine, Result, telemetry::*};
-use culprit_read::{ReadBatch, RowOutput};
+use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch};
 use mysql_async::{Conn, Value, prelude::Queryable};
 use std::{
     sync::{
@@ -51,11 +51,7 @@ pub(crate) trait OwnedRead: QueryRead {
 
 /// Provisional evidence is usable only after its native owner confirms that no work remains.
 pub(crate) async fn confirmed_result<R: OwnedRead, T>(reader: &mut R, result: Result<T>) -> Result<T> {
-    if reader.close().await == SourceShutdown::Unconfirmed {
-        Err(CollectionStop::CancellationUnconfirmed.error())
-    } else {
-        result
-    }
+    confirm_shutdown(reader.close().await, result)
 }
 
 /// Borrowed reads share layouts/decoders without claiming ownership of an interactive caller's connection.
@@ -108,18 +104,12 @@ pub(super) struct Reply<T = Vec<Rec>> {
     result: Result<T>,
     shutdown: SourceShutdown,
 }
-struct Streaming {
-    /// Present only when this exact idle client was already owned before the native task took it.
-    generation: Option<u64>,
-    _owner: oneshot::Sender<()>,
-    receiver: mpsc::Receiver<ReadBatch<Rec>>,
-}
 pub(crate) struct ReadSession {
     connector: Arc<Connector>,
     scope: Scope,
     peer: Option<Peer>,
     active: Option<JoinHandle<Reply>>,
-    streaming: Option<Streaming>,
+    streaming: Option<StreamingCursor<Rec>>,
     accounting: Accounting,
     observation: Option<culprit_core::ProviderReaderObservation>,
     closed: bool,
@@ -173,7 +163,7 @@ impl ReadSession {
         if self.closed || self.active.is_none() || self.peer.is_some() || self.connector.fence.is_uncertain() {
             return None;
         }
-        stream.generation.filter(|generation| Some(*generation) == self.accounting.connection_generation())
+        stream.generation().filter(|generation| Some(*generation) == self.accounting.connection_generation())
     }
     pub(crate) async fn begin_stream(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<()> {
         let generation = self.connection_generation();
@@ -187,24 +177,11 @@ impl ReadSession {
             prepared: false,
         };
         let owner = self.start(request, output).await?;
-        self.streaming = Some(Streaming { generation, _owner: owner, receiver });
+        self.streaming = Some(StreamingCursor::new(owner, receiver, generation));
         Ok(())
     }
     pub(crate) async fn next_batch(&mut self) -> Result<ReadBatch<Rec>> {
-        let batch = self.streaming.as_mut().ok_or_else(|| CollectionStop::InvalidPage.error())?.receiver.recv().await;
-        match batch {
-            Some(batch) if !batch.complete => Ok(batch),
-            Some(batch) => {
-                self.finish_active().await?;
-                self.streaming.take();
-                Ok(batch)
-            }
-            None => {
-                self.finish_active().await?;
-                self.streaming.take();
-                Err(CollectionStop::InvalidPage.error())
-            }
-        }
+        next_stream_batch!(self.streaming, self.finish_active().await.map(|_| ()), CollectionStop::InvalidPage.error())
     }
     async fn finish_active(&mut self) -> Result<Vec<Rec>> {
         let reply = self.active.as_mut().ok_or_else(|| CollectionStop::InvalidPage.error())?.await;
@@ -241,6 +218,15 @@ impl ReadSession {
             observer.finish(shutdown);
         }
         shutdown
+    }
+    pub(crate) async fn finish<T: Send>(self, result: Result<T>) -> Result<T> {
+        SettledSession::finish(self, result).await
+    }
+}
+#[async_trait::async_trait]
+impl SettledSession for ReadSession {
+    async fn settle_session(&mut self) -> SourceShutdown {
+        ReadSession::close(self).await
     }
 }
 #[async_trait::async_trait]

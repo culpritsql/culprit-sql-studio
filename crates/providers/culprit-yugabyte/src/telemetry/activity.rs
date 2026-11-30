@@ -1,7 +1,7 @@
 //! A node-qualified YSQL metadata baseline. DocDB lock RPCs and SQL text are separate investigations.
 use super::*;
 use culprit_core::MeasurementScope;
-use culprit_postgres::wire::{NativeRead, activity as sql_activity};
+use culprit_pgwire::{NativeRead, activity as sql_activity};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_QUERIES: u32 = 8; // Three metadata reads at either bound, one local frame and owned setup.
@@ -39,7 +39,7 @@ pub(super) fn source(connector: Connector, request: &CollectionRequest) -> Resul
     )?))
 }
 #[async_trait::async_trait]
-impl<R: NativeRead + culprit_postgres::wire::NoticeRead> ObservationReader for ActivityReader<R> {
+impl<R: NativeRead + culprit_pgwire::NoticeRead> ObservationReader for ActivityReader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         let capture = capture(&mut self.io, &self.host, self.port, request).await?;
         self.verified = Some(capture.description.clone());
@@ -59,7 +59,7 @@ impl<R: NativeRead + culprit_postgres::wire::NoticeRead> ObservationReader for A
     }
 }
 
-async fn capture<R: culprit_postgres::wire::NoticeRead>(
+async fn capture<R: culprit_pgwire::NoticeRead>(
     reader: &mut R,
     host: &str,
     port: u16,

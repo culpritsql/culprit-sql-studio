@@ -2,7 +2,7 @@
 use super::index;
 use crate::native::{self, metadata};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_postgres::wire::{NoticeRead, activity};
+use culprit_pgwire::{NoticeRead, activity};
 
 pub(super) async fn capture(
     reader: &mut impl NoticeRead,

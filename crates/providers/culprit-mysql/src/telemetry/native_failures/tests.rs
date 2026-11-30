@@ -114,7 +114,7 @@ async fn a_known_limit_is_partial_and_changed_native_context_cannot_complete_the
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);
-    source.close().await;
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut reader = reader(1);
     reader.io.replies.pop_back();

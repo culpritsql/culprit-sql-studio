@@ -1,6 +1,11 @@
 //! Read safety on the existing owned loopback PostgreSQL fixture, never on a user-supplied database.
 use super::*;
-use culprit_core::ConnectionSpec;
+use crate::connect::Connector;
+use culprit_core::{
+    ConnectionSpec, Engine,
+    telemetry::{CollectionBudget, CollectionStop, SourceShutdown},
+};
+use std::time::Duration;
 
 fn spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").expect("owned provider fixture database");
@@ -193,10 +198,12 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
     let (mut reader, result) = read.await.unwrap();
     assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+    let default_spec = culprit_core::ConnectionSpec::default();
     let provider = crate::PostgresProvider {
         freshness: Default::default(),
+        executor: crate::SqlExecutor::with_connector(&default_spec, connection.clone()),
         connector: connection.clone(),
-        spec: culprit_core::ConnectionSpec::default(),
+        spec: default_spec,
     };
     assert_eq!(culprit_core::Provider::source_shutdown(&provider), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());

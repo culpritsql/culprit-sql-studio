@@ -89,9 +89,22 @@ pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str) -> Result<Plan
 const WRAPPER_START: &str = "SET XACT_ABORT ON; BEGIN TRANSACTION;";
 const WRAPPER_END: &str = "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;";
 
-/// The statement inside a transaction that is always rolled back, so measuring a write changes nothing.
+/// The statement inside a transaction that is always rolled back, so a read or measured run changes nothing.
 pub(crate) fn measured_batch(sql: &str) -> String {
+    let trimmed = sql.trim();
+    if trimmed.starts_with(WRAPPER_START) && trimmed.ends_with(WRAPPER_END) {
+        return sql.to_string();
+    }
     format!("{WRAPPER_START}\n{sql}\n;{WRAPPER_END}")
+}
+
+/// Run a read inside a transaction that is always rolled back, including explicit cleanup if the batch errors.
+pub(crate) async fn run_read_only(client: &mut MsClient, sql: &str, limit: usize) -> Result<ResultSet> {
+    let result = run(client, &measured_batch(sql), limit).await;
+    if result.is_err() {
+        let _ = execute(client, WRAPPER_END).await;
+    }
+    result
 }
 
 /// Plan documents STATISTICS XML returns for Culprit's own transaction handling rather than the user's statement.
@@ -316,6 +329,7 @@ mod tests {
         assert!(batch.starts_with("SET XACT_ABORT ON; BEGIN TRANSACTION;"));
         assert!(batch.contains("\nUPDATE shop.orders SET note = '' WHERE id = 1\n"));
         assert!(batch.ends_with("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;"));
+        assert_eq!(measured_batch(&batch), batch, "wrapping is idempotent");
     }
 
     #[test]

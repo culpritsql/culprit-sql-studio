@@ -52,13 +52,7 @@ impl ClickHouseProvider {
     }
 }
 #[async_trait]
-impl Provider for ClickHouseProvider {
-    fn engine(&self) -> Engine {
-        Engine::Clickhouse
-    }
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
+impl culprit_core::TelemetryProvider for ClickHouseProvider {
     fn telemetry_source_for_safety(
         &self,
         request: &CollectionRequest,
@@ -70,9 +64,6 @@ impl Provider for ClickHouseProvider {
             return Err(CollectionStop::SourceChanged.error());
         }
         telemetry::source(self, request, Some(profile))
-    }
-    fn source_shutdown(&self) -> SourceShutdown {
-        self.client.shutdown()
     }
     fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         telemetry::source(self, request, None)
@@ -94,6 +85,22 @@ impl Provider for ClickHouseProvider {
         }];
         request.validate_result(&resources)?;
         Ok(resources)
+    }
+}
+
+#[async_trait]
+impl Provider for ClickHouseProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+    fn engine(&self) -> Engine {
+        Engine::Clickhouse
+    }
+    fn collector_version(&self) -> culprit_core::ComponentVersion {
+        component_version()
+    }
+    fn source_shutdown(&self) -> SourceShutdown {
+        self.client.shutdown()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(identity::Identity::read(&self.client).await?.server())
@@ -130,6 +137,9 @@ impl Provider for ClickHouseProvider {
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         execution::run(&self.client, sql, limit).await
+    }
+    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        execution::run(&self.client.with_timeout(culprit_core::limits::PREVIEW_TIMEOUT), sql, limit).await
     }
 }
 

@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{ConnectionSpec, Provider};
+use culprit_core::ConnectionSpec;
+use culprit_core::TelemetryProvider;
 
 fn unopened_path(label: &str) -> PathBuf {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

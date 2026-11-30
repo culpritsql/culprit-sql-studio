@@ -173,7 +173,7 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
 }
 
 #[async_trait]
-impl Provider for MssqlProvider {
+impl culprit_core::TelemetryProvider for MssqlProvider {
     async fn telemetry_resources(
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
@@ -211,6 +211,14 @@ impl Provider for MssqlProvider {
     ) -> Result<culprit_core::telemetry::IntervalDiscoveryPage> {
         telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request).await
     }
+}
+
+#[async_trait]
+impl Provider for MssqlProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+
     fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
         self.pool.source_shutdown()
     }
@@ -362,12 +370,13 @@ impl Provider for MssqlProvider {
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let mut client = self.user_session().await?;
-        statement::run(&mut client, sql, limit).await.map_err(statement::parameter_error)
+        statement::run_read_only(&mut client, sql, limit).await.map_err(statement::parameter_error)
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let mut client = self.user_session().await?;
         let sql = sql.to_string();
+        let pool = self.pool.clone();
         let transport = self.pool.transport_owner();
         // The task retains the client so dropping its caller still sends Attention and closes the session.
         let (owner, canceled) = tokio::sync::oneshot::channel::<()>();
@@ -377,25 +386,38 @@ impl Provider for MssqlProvider {
             let result = tokio::select! {
                 biased;
                 _ = canceled => None,
-                result = tokio::time::timeout(culprit_core::limits::PREVIEW_TIMEOUT, statement::run(&mut client, &sql, limit)) => Some(result),
+                result = tokio::time::timeout(culprit_core::limits::PREVIEW_TIMEOUT, statement::run_read_only(&mut client, &sql, limit)) => Some(result),
             };
             match result {
                 Some(Ok(result)) => result.map_err(statement::parameter_error),
                 _ => {
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), client.cancel_query()).await;
+                    if !matches!(
+                        tokio::time::timeout(std::time::Duration::from_secs(1), client.cancel_query()).await,
+                        Ok(Ok(()))
+                    ) {
+                        pool.mark_uncertain();
+                    }
                     Err(culprit_core::limits::timeout_error())
                 }
             }
         });
-        let result = task.await.map_err(|_| preview_stopped())?;
+        let result = task.await.map_err(|_| {
+            self.pool.mark_uncertain();
+            preview_stopped()
+        })?;
         drop(owner);
         result
     }
 
-    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<String>>> {
+    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
         let mut client = self.user_session().await?;
         match statement::statement_types(&mut client, sql).await {
-            Ok(types) => Ok(Some(types)),
+            Ok(types) => Ok(Some(
+                types
+                    .into_iter()
+                    .map(|label| culprit_core::ServerStatement::for_engine(Engine::Mssql, label))
+                    .collect(),
+            )),
             // A login without SHOWPLAN permission can't ask; Culprit's own classifier has already passed the text.
             Err(e) if e.message.to_ascii_lowercase().contains("showplan permission") => Ok(None),
             Err(e) => Err(statement::parameter_error(e)),

@@ -19,17 +19,19 @@ mod telemetry;
 mod terminations;
 #[cfg(test)]
 mod tests;
+mod trust;
 mod waits;
+#[cfg(test)]
+mod wire_tests;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::limits::{OBSERVE_TIMEOUT, QUERY_TIMEOUT};
+use culprit_core::limits::{OBSERVE_TIMEOUT, PREVIEW_TIMEOUT, QUERY_TIMEOUT};
 use culprit_core::{
     AuthKind, ConnectionSpec, Engine, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
     Snapshot, SnapshotOptions, t,
 };
-use culprit_postgres::wire::NativeRead;
-use culprit_postgres::wire::{Connector, SqlExecutor};
+use culprit_pgwire::{Connector, INTERACTIVE, SqlExecutor, query_one};
 
 /// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
 pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
@@ -65,6 +67,7 @@ impl YugabyteProvider {
             return Err(Error::invalid(t!("provider.yugabyte.error.auth")));
         }
         let mut spec = spec.clone();
+        spec.engine = Some(Engine::Yugabyte);
         spec.port = Some(culprit_core::Engine::Yugabyte.network_port(spec.port)?);
         if spec.user.is_none() {
             spec.user = Some("yugabyte".into());
@@ -75,10 +78,60 @@ impl YugabyteProvider {
         let connector = Connector::new(&spec)?;
         Ok(Self { execution: SqlExecutor::with_connector(&spec, connector.clone()), connector, spec })
     }
+
+    pub(crate) async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        let (plan, _) = self.execution.explain_with_option(sql, mode, "DIST").await?;
+        Ok(plan)
+    }
+
+    pub(crate) async fn hypothetical_ysql(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
+        let client = self.connector.connect(INTERACTIVE).await?;
+        if query_one(
+            &client,
+            "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()",
+        )
+        .await?
+        .is_none_or(|row| row.text("backend_type").as_deref() != Some("client backend"))
+        {
+            return Err(Error::new(
+                culprit_core::ErrorCode::Unsupported,
+                t!("provider.yugabyte.error.pooled_virtual_indexes"),
+            )
+            .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
+        }
+        self.execution.hypothetical_on_client(&client, sql, indexes).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn recorded_local_text(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<String> {
+        let mut reader = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
+        let result = async {
+            if !culprit_pgwire::elevated_read(&mut reader).await? {
+                return Ok(statement.sql().into());
+            }
+            let id = statement.source_id().ok_or_else(culprit_pgwire::foreign_statement)?;
+            trust::own_ysql_text_from(&mut reader, id, false).await?.ok_or_else(culprit_pgwire::foreign_statement)
+        }
+        .await;
+        reader.finish(result).await
+    }
+}
+
+#[async_trait]
+impl culprit_core::TelemetryProvider for YugabyteProvider {
+    fn telemetry_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        telemetry::source(self.connector.clone(), request)
+    }
 }
 
 #[async_trait]
 impl Provider for YugabyteProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
     fn engine(&self) -> Engine {
         Engine::Yugabyte
     }
@@ -88,20 +141,10 @@ impl Provider for YugabyteProvider {
     fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
         self.connector.source_shutdown()
     }
-    fn telemetry_source(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.connector.clone(), request)
-    }
     async fn probe(&self) -> Result<ServerInfo> {
-        deadline(OBSERVE_TIMEOUT, async {
-            let mut io = read::application(self.connector.clone(), std::time::Duration::ZERO);
-            let result = probe::read_from(&mut io).await.map(|probe| probe.server());
-            io.close().await;
-            result
-        })
-        .await
+        let mut io = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
+        let result = probe::read_from(&mut io).await.map(|probe| probe.server());
+        io.finish(result).await
     }
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
         options.require_default_workload_population()?;
@@ -122,57 +165,48 @@ impl Provider for YugabyteProvider {
                 ExplainMode::Estimated => OBSERVE_TIMEOUT,
                 ExplainMode::Analyze => QUERY_TIMEOUT,
             },
-            async { culprit_plans::yugabyte::native(self.execution.explain_ysql(sql, mode).await?) },
+            async { culprit_plans::yugabyte::native(self.explain_ysql(sql, mode).await?) },
         )
         .await
     }
     async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
         deadline(OBSERVE_TIMEOUT, async {
-            culprit_plans::yugabyte::native(self.execution.hypothetical_ysql(sql, indexes).await?)
+            culprit_plans::yugabyte::native(self.hypothetical_ysql(sql, indexes).await?)
         })
         .await
     }
     async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
-        deadline(OBSERVE_TIMEOUT, async {
-            let mut session = read::application(self.connector.clone(), std::time::Duration::ZERO);
-            let result: Result<String> = async {
-                let probe = probe::read_from(&mut session).await?;
-                let text = if culprit_postgres::wire::elevated_read(&mut session).await? {
-                    let id = statement.source_id().ok_or_else(culprit_postgres::wire::foreign_statement)?;
-                    if probe.cluster {
-                        global::nodes_from(&mut session).await?;
-                    }
-                    culprit_postgres::wire::own_ysql_text_from(&mut session, id, probe.cluster)
-                        .await?
-                        .ok_or_else(culprit_postgres::wire::foreign_statement)?
-                } else {
-                    statement.sql().into()
-                };
-                Ok(text)
-            }
-            .await;
-            session.close().await;
-            let text = result?;
-            self.explain(&text, ExplainMode::Estimated).await
-        })
-        .await
+        let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
+        let result: Result<String> = async {
+            let probe = probe::read_from(&mut session).await?;
+            let text = if culprit_pgwire::elevated_read(&mut session).await? {
+                let id = statement.source_id().ok_or_else(culprit_pgwire::foreign_statement)?;
+                if probe.cluster {
+                    global::nodes_from(&mut session).await?;
+                }
+                trust::own_ysql_text_from(&mut session, id, probe.cluster)
+                    .await?
+                    .ok_or_else(culprit_pgwire::foreign_statement)?
+            } else {
+                statement.sql().into()
+            };
+            Ok(text)
+        }
+        .await;
+        let text = session.finish(result).await?;
+        self.explain(&text, ExplainMode::Estimated).await
     }
     async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
-        // Validate untrusted ids before opening a session; signed 64-bit ids are native QPM hashes.
         if query_id.parse::<i64>().is_err() || plan_id.parse::<i64>().is_err() {
             return Err(Error::invalid(t!("provider.yugabyte.error.plan_ids")));
         }
-        deadline(OBSERVE_TIMEOUT, async {
-            let mut session = read::application(self.connector.clone(), std::time::Duration::ZERO);
-            let result = async {
-                let probe = probe::read_from(&mut session).await?;
-                history::stored(&mut session, &probe, query_id, plan_id).await
-            }
-            .await;
-            session.close().await;
-            result
-        })
-        .await
+        let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
+        let result = async {
+            let probe = probe::read_from(&mut session).await?;
+            history::stored(&mut session, &probe, query_id, plan_id).await
+        }
+        .await;
+        session.finish(result).await
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         deadline(QUERY_TIMEOUT, async {
@@ -187,7 +221,7 @@ impl Provider for YugabyteProvider {
         if !culprit_core::sql::reads_only(sql, Engine::Yugabyte) {
             return Err(Error::invalid(t!("provider.yugabyte.error.preview_not_read_only")));
         }
-        deadline(OBSERVE_TIMEOUT, self.execution.preview(sql, limit)).await
+        deadline(PREVIEW_TIMEOUT, self.execution.preview(sql, limit)).await
     }
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         deadline(QUERY_TIMEOUT, async { self.execution.execute(sql, limit).await }).await
@@ -196,10 +230,7 @@ impl Provider for YugabyteProvider {
         deadline(OBSERVE_TIMEOUT, async { sessions::live(&self.connector, self.spec.environment).await }).await
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
-        deadline(std::time::Duration::from_secs(seconds.clamp(1, 60).into()) + OBSERVE_TIMEOUT, async {
-            waits::sample(&self.connector, seconds).await
-        })
-        .await
+        waits::sample(&self.connector, seconds).await
     }
     async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         deadline(OBSERVE_TIMEOUT, async {

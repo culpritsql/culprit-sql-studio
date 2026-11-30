@@ -1,6 +1,7 @@
 //! Controlled streaming reuses the existing scripted native reader; it supplies no native cost approval.
 use super::*;
 use crate::{progress::test_support, read::QueryRead};
+use culprit_core::TelemetryProvider;
 use culprit_evidence::analytical::test_support::baseline_profile_expectation;
 use std::{
     collections::VecDeque,

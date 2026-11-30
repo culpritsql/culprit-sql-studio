@@ -310,7 +310,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
                 .filter(|_| self.binds_instance_owner())
                 .map_or(SourcePartition::Target, |owner| owner.partition.clone()),
             target: meta.connection.database.clone().into(),
-            source: format!("mysql-{}", self.declared[0].source()),
+            source: culprit_core::telemetry::mysql_telemetry_source(self.declared[0].source()),
             continuity: SourceContinuity::Unverified,
             observation: {
                 let snapshot = PagedSnapshotDescription {

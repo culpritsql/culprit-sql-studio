@@ -3,7 +3,8 @@ use crate::{
     native::{error_log::context::tests as instances, group_replication::tests as rows},
     read::test_support::Read,
 };
-use culprit_core::{ConnectionSpec, Engine, Provider, SourceState};
+use culprit_core::TelemetryProvider;
+use culprit_core::{ConnectionSpec, Engine, SourceState};
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: instances::resource() },

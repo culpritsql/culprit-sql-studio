@@ -1,0 +1,25 @@
+[package]
+name = "culprit-pgwire"
+description = "Shared PostgreSQL wire transport, planner trust, and bounded SQL execution"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+culprit-plans.workspace = true
+culprit-core.workspace = true
+culprit-read.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tokio-postgres-rustls.workspace = true
+webpki-roots.workspace = true

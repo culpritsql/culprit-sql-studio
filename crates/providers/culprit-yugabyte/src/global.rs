@@ -4,7 +4,7 @@ use crate::probe::node_id;
 use crate::read::{QueryRead, query_one};
 use culprit_core::{Engine, Result};
 #[cfg(test)]
-use culprit_postgres::wire::ObservedSession;
+use culprit_pgwire::ObservedSession;
 use std::collections::BTreeSet;
 
 pub(crate) async fn configured(client: &mut impl QueryRead, base: &str) -> Result<Option<String>> {
@@ -26,10 +26,10 @@ pub(crate) async fn configured(client: &mut impl QueryRead, base: &str) -> Resul
 
 #[cfg(test)]
 pub(crate) async fn nodes(session: &ObservedSession) -> Result<BTreeSet<String>> {
-    nodes_from(&mut culprit_postgres::wire::BorrowedRead::new(session)).await
+    nodes_from(&mut culprit_pgwire::BorrowedRead::new(session)).await
 }
 pub(crate) const MAX_FANOUT_NODES: usize = 16;
-pub(crate) async fn nodes_from(reader: &mut impl culprit_postgres::wire::NoticeRead) -> Result<BTreeSet<String>> {
+pub(crate) async fn nodes_from(reader: &mut impl culprit_pgwire::NoticeRead) -> Result<BTreeSet<String>> {
     let before = reader.notices();
     let rows = reader
         .query(

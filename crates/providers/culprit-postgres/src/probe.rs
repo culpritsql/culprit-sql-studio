@@ -471,5 +471,9 @@ mod tests {
                 Some("GRANT pg_monitor TO \"Monitor\";".into())
             )
         );
+        let yugabyte = ensure_postgres("PostgreSQL 15.2-YB-2.20.1.0-b0 on x86_64-pc-linux-gnu").unwrap_err();
+        assert_eq!(yugabyte.code, culprit_core::ErrorCode::InvalidInput);
+        assert!(yugabyte.hint.as_deref().unwrap().contains("--engine yugabyte"));
+        assert!(ensure_postgres("PostgreSQL 16.4 on aarch64-unknown-linux-gnu").is_ok());
     }
 }

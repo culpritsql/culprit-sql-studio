@@ -33,7 +33,7 @@ impl SnapshotReader for OperationalReader {
         let description = CollectionDescription {
             partition: culprit_core::telemetry::SourcePartition::Target,
             target: meta.database.clone().into(),
-            source: format!("ysql-operational-{}", meta.node),
+            source: culprit_core::telemetry::ysql_operational_source(&meta.node),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Operational,

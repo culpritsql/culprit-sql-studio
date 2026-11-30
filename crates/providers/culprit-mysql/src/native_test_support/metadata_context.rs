@@ -1,5 +1,6 @@
 //! Optional third application actor shares the existing nonce owner, oracle/timeout and awaited cleanup.
 use super::*;
+use culprit_core::TelemetryProvider;
 impl BlockingFixture {
     pub fn metadata_table(&self) -> &str {
         &self.table
@@ -56,7 +57,6 @@ impl BlockingFixture {
     }
     /// The same production source owner proves a caller36 stop, with original close/debt accounting.
     pub async fn strict_metadata_caller_refusal(&self, request: &CollectionRequest) -> Result<ReadWorkMetrics> {
-        use culprit_core::Provider;
         self.active()?;
         let mut request = request.clone();
         request.budget.max_queries = 36;

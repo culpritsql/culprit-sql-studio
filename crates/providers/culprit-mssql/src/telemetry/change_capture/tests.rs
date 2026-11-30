@@ -192,7 +192,7 @@ async fn one_denied_dmv_preserves_original_other_facts_but_fences_prevent_follow
         let (mut source, trace) = source_with_replies(rows, &request(), Some(1));
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 6);
-        source.close().await;
+        let _ = source.close().await;
         assert_eq!(trace.calls.lock().unwrap().len(), 6);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
     }

@@ -109,7 +109,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
         let description = CollectionDescription {
             target: context.target,
             partition: context.partition,
-            source: "replication-state".into(),
+            source: culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation,
         };

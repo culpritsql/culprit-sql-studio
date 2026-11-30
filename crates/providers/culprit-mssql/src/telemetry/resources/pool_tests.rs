@@ -4,6 +4,7 @@ use crate::resources::{
     test_support::{FakeRead, inventory_row, replace},
 };
 use crate::value::{Rec, Val};
+use culprit_core::TelemetryProvider;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -28,7 +29,6 @@ fn edition() -> crate::read::ReadResult<Vec<Rec>> {
 
 #[tokio::test]
 async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_connection() {
-    use culprit_core::Provider;
     let provider = crate::MssqlProvider::new(&culprit_core::ConnectionSpec {
         engine: Some(culprit_core::Engine::Mssql),
         host: "never-connect.fixture.invalid".into(),
@@ -130,7 +130,7 @@ async fn a_wrong_pool_or_namespace_stops_before_history_is_read() {
         assert_eq!(source.query_count(), 2);
         assert!(source.read_page(TelemetryStream::ResourceSamples, None).await.is_err());
         assert_eq!(source.query_count(), 2);
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 

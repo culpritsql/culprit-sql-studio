@@ -164,7 +164,7 @@ async fn read(
         let values=match mode {
             ReadMode::Scan=>{
                 let tables=application(&mut reader,true).await?;assert!(tables.complete_scope);
-                tables.tables.into_iter().filter(|table|fixture.owns(&table.schema,&table.name)).map(|table|(table.name,table.mssql_temporal_configuration.expect("actual same-query scan projection"))).collect::<Vec<_>>()
+                tables.tables.into_iter().filter(|table|fixture.owns(&table.schema,&table.name)).map(|table|(table.name,table.mssql.and_then(|m|m.temporal_configuration).expect("actual same-query scan projection"))).collect::<Vec<_>>()
             },
             ReadMode::Stream=>{
                 let mut values=Vec::new();

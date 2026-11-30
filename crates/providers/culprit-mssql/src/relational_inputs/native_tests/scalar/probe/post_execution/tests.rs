@@ -81,7 +81,7 @@ async fn failed_or_unwitnessed_exact_reads_never_start_the_current_module_lookup
     ] {
         let mut reader = FakeRead::new(vec![response]);
         let checked = read(&mut reader, object, &original).await;
-        reader.close().await;
+        let _ = reader.close().await;
         assert!(checked.metadata.is_err());
         assert!(checked.transition.is_none());
         assert_eq!(reader.queries(), 1);

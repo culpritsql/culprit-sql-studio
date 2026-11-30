@@ -1,7 +1,7 @@
 use super::*;
 use crate::progress::test_support::{self as fixture, AT, BACKEND, REQUEST, Reader as NativeReader};
 use crate::rows::Row;
-use culprit_core::Provider;
+use culprit_core::TelemetryProvider;
 use std::collections::VecDeque;
 
 mod maintenance;

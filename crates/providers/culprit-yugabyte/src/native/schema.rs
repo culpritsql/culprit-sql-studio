@@ -2,7 +2,7 @@
 use super::metadata::Metadata;
 use super::*;
 use culprit_core::{Engine, MeasurementScope};
-use culprit_postgres::wire::catalog;
+use culprit_pgwire::catalog;
 use std::collections::BTreeMap;
 
 pub(crate) const SETTINGS: &[&str] = &[
@@ -59,7 +59,7 @@ impl Kind {
     }
     pub(crate) fn query(self, meta: &Metadata, limit: usize) -> String {
         match self {
-            Self::Settings=>culprit_postgres::wire::settings::query(SETTINGS,limit),
+            Self::Settings=>culprit_pgwire::settings::query(SETTINGS,limit),
             Self::Catalog(kind)=>catalog::query(kind,meta.probe.compatibility,false,limit),
             Self::Tables=>format!("SELECT c.oid::text AS native_id,
                 jsonb_build_object('schema_name',n.nspname,'name',c.relname,'kind',c.relkind::text,
@@ -97,7 +97,7 @@ impl Kind {
     pub(crate) fn decode(self, row: &Row, meta: &Metadata, sql_bytes: usize) -> Result<TelemetryRecord> {
         if matches!(self, Self::Settings) {
             let mut setting =
-                culprit_postgres::wire::settings::decode_native(row, SETTINGS.iter().copied(), MeasurementScope::Node)?;
+                culprit_pgwire::settings::decode_native(row, SETTINGS.iter().copied(), MeasurementScope::Node)?;
             setting.namespace = format!("pg_catalog.pg_settings@{}", meta.node);
             return Ok(TelemetryRecord::Setting(setting));
         }
@@ -176,4 +176,4 @@ impl Kind {
         }
     }
 }
-use culprit_postgres::wire::catalog::USER_SCHEMA;
+use culprit_pgwire::catalog::USER_SCHEMA;

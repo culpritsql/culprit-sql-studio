@@ -151,7 +151,7 @@ async fn a_changed_member_role_or_pool_cannot_publish_the_buffer_as_verified() {
         let _ = source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
         let _ = source.read_page(TelemetryStream::OperationalSamples, Some("1")).await.unwrap();
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 
@@ -162,7 +162,7 @@ async fn terminal_native_reads_stop_before_final_clock_and_identity_sql() {
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 6);
         assert!(source.finish().await.is_err());
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 

@@ -147,7 +147,7 @@ async fn non_hyperscale_readers_keep_current_member_unknown_and_never_turn_pid_o
     let rows = page(&mut source).await.unwrap();
     assert!(rows.iter().all(|row| matches!(row, TelemetryRecord::ResourceSample(sample) if sample.replica_id.is_none() && sample.data_io_accounting==DataIoAccounting::DataFiles)));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn initial_and_paired_native_role_process_member_and_database_changes_refuse_the_same_held_read() {
@@ -180,7 +180,7 @@ async fn initial_and_paired_native_role_process_member_and_database_changes_refu
                     assert!(source.finish().await.is_err());
                 }
             }
-            source.close().await;
+            let _ = source.close().await;
         }
     }
 }
@@ -200,7 +200,7 @@ async fn unknown_epoch_role_or_foreign_page_profile_does_not_gain_history_author
         let mut source = scripted_source(data);
         assert!(source.describe().await.is_err());
         assert_eq!(source.query_count(), 3);
-        source.close().await;
+        let _ = source.close().await;
     }
     for (field, value) in [
         ("replica_id", Val::Text("66666666-6666-6666-6666-666666666666".into())),
@@ -217,7 +217,7 @@ async fn unknown_epoch_role_or_foreign_page_profile_does_not_gain_history_author
         assert!(page(&mut source).await.is_err());
         assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), 6);
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -239,14 +239,14 @@ async fn role_changes_in_inventory_page_or_final_selection_and_transport_changes
                 assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
             }
         }
-        source.close().await;
+        let _ = source.close().await;
     }
     let mut source = scripted_source(replies(1));
     source.session = source.session.change_generation_at(4);
     source.describe().await.unwrap();
     assert!(page(&mut source).await.is_err());
     assert_eq!(source.query_count(), 4);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn empty_partial_and_missing_suffix_history_are_distinct_from_a_healthy_empty_or_completed_window() {
@@ -274,7 +274,7 @@ async fn empty_partial_and_missing_suffix_history_are_distinct_from_a_healthy_em
             matches!(source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap(), CollectionRead::Stopped(actual) if actual == stop)
         );
         assert_eq!(source.query_count(), 4);
-        source.close().await;
+        let _ = source.close().await;
     }
     let mut data = replies(1);
     data[5] = Ok(vec![]);
@@ -282,7 +282,7 @@ async fn empty_partial_and_missing_suffix_history_are_distinct_from_a_healthy_em
     source.describe().await.unwrap();
     assert!(page(&mut source).await.unwrap().is_empty());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post_error_guard_or_reopen() {
@@ -302,7 +302,7 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
         assert_eq!(source.query_count(), 6);
         assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), 6);
-        source.close().await;
+        let _ = source.close().await;
         assert_eq!(source.session.closed, 1);
     }
     let mut data = replies(1);
@@ -318,14 +318,14 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
     assert_eq!(source.query_count(), 6);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 6);
-    source.close().await;
+    let _ = source.close().await;
     let mut source = scripted_source(replies(1));
     source.session = source.session.with_query_limit(8);
     source.describe().await.unwrap();
     page(&mut source).await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 8);
-    source.close().await;
+    let _ = source.close().await;
     let mut source = scripted_source(replies(1));
     source.session = source.session.pause_on_query(3);
     assert!(tokio::time::timeout(std::time::Duration::from_millis(2), source.describe()).await.is_err());

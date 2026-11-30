@@ -42,7 +42,7 @@ async fn native_permission_or_missing_layout_keeps_original_scheduler_setting_wi
         );
         assert_eq!(io.queries.len(), 7);
         assert!(!io.queries.iter().any(|(sql, _, _)| sql.contains("FROM information_schema.EVENTS")));
-        io.close().await;
+        let _ = io.close().await;
     }
 }
 #[tokio::test]
@@ -60,7 +60,7 @@ async fn partial_or_unknown_visibility_null_status_and_truncated_rows_never_beco
         let captured = capture(&mut io, &connector(), &budget()).await.unwrap();
         assert_eq!(captured.snapshot.sources[0].state, culprit_core::SourceState::Partial);
         assert!(!captured.snapshot.sources[0].complete_scope);
-        io.close().await;
+        let _ = io.close().await;
     }
     let mut limits = budget();
     limits.max_snapshot_rows = 2;
@@ -69,7 +69,7 @@ async fn partial_or_unknown_visibility_null_status_and_truncated_rows_never_beco
     assert_eq!(captured.snapshot.observations.len(), 2);
     assert_eq!(captured.snapshot.sources[0].stopped, Some(CollectionStop::RowLimit));
     assert!(!captured.snapshot.sources[0].complete_scope);
-    io.close().await;
+    let _ = io.close().await;
 }
 #[tokio::test]
 async fn duplicate_foreign_malformed_and_late_lookahead_rows_refuse_without_partial_repair() {
@@ -83,7 +83,7 @@ async fn duplicate_foreign_malformed_and_late_lookahead_rows_refuse_without_part
     ] {
         let mut io = reader(rows);
         assert!(capture(&mut io, &connector(), &limits).await.is_err());
-        io.close().await;
+        let _ = io.close().await;
     }
 }
 #[tokio::test]
@@ -102,7 +102,7 @@ async fn native_member_process_connection_database_role_setting_and_clock_change
         rows[index] = Ok(vec![original.with_fields(&[(field, value)])]);
         let mut io = Read::with(rows);
         assert!(capture(&mut io, &connector(), &budget()).await.is_err(), "{field}");
-        io.close().await;
+        let _ = io.close().await;
     }
 }
 #[tokio::test]
@@ -119,7 +119,7 @@ async fn terminal_native_fences_never_continue_into_a_later_source_or_context() 
         let mut io = Read::with(rows);
         assert_eq!(CollectionStop::from_error(&capture(&mut io, &connector(), &budget()).await.err().unwrap()), stop);
         assert_eq!(io.queries.len(), 5);
-        io.close().await;
+        let _ = io.close().await;
     }
 }
 #[test]
@@ -146,7 +146,7 @@ async fn denied_event_rows_and_nullable_configuration_keep_independent_native_co
     assert_eq!(captured.snapshot.metadata.scheduler_setting, Some(MysqlEventSchedulerSetting::Off));
     assert_eq!(captured.snapshot.sources[0].error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(io.queries.len(), 8);
-    io.close().await;
+    let _ = io.close().await;
     let mut rows = replies(vec![event("known").with_fields(&[("source_scheduler", Value::NULL)])]);
     for index in [1, 6] {
         let original = std::mem::replace(&mut rows[index], Ok(vec![])).unwrap().remove(0);
@@ -156,7 +156,7 @@ async fn denied_event_rows_and_nullable_configuration_keep_independent_native_co
     let captured = capture(&mut io, &connector(), &budget()).await.unwrap();
     assert_eq!(captured.snapshot.metadata.scheduler_setting, None);
     assert_eq!(captured.snapshot.observations.len(), 1);
-    io.close().await;
+    let _ = io.close().await;
 }
 #[tokio::test]
 async fn mariadb_uses_its_native_uid_and_status_clock_without_requiring_statement_instrumentation() {
@@ -182,7 +182,7 @@ async fn mariadb_uses_its_native_uid_and_status_clock_without_requiring_statemen
     assert!(io.queries[2].0.contains("information_schema.GLOBAL_STATUS"));
     let OperationalFact::MysqlScheduledEvent(event) = &captured.snapshot.observations[0].fact else { unreachable!() };
     assert_eq!(event.status, Some(MysqlEventStatus::SlavesideDisabled));
-    io.close().await;
+    let _ = io.close().await;
 }
 #[tokio::test]
 async fn retained_encoded_body_obeys_the_callers_byte_cap_without_publishing_a_prefix() {
@@ -195,7 +195,7 @@ async fn retained_encoded_body_obeys_the_callers_byte_cap_without_publishing_a_p
         CollectionStop::from_error(&capture(&mut io, &connector(), &limit).await.err().unwrap()),
         CollectionStop::ByteLimit
     );
-    io.close().await;
+    let _ = io.close().await;
 }
 
 #[tokio::test]
@@ -210,7 +210,7 @@ async fn actual_data_frame_member_socket_role_or_configuration_change_cannot_bor
         for row in [event("one"), empty()] {
             let mut io = reader(vec![row.with_fields(&[(field, value.clone())])]);
             assert!(capture(&mut io, &connector(), &budget()).await.is_err(), "{field}");
-            io.close().await;
+            let _ = io.close().await;
         }
     }
 }
@@ -226,5 +226,5 @@ async fn zero_native_connection_identity_cannot_authorize_a_catalog_or_fall_back
         CollectionStop::SourceUnavailable
     );
     assert_eq!(io.queries.len(), 1);
-    io.close().await;
+    let _ = io.close().await;
 }

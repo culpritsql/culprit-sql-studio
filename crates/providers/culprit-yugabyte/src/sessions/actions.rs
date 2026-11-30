@@ -1,7 +1,7 @@
 use super::{literal, text};
 use crate::{native, probe, read};
 use culprit_core::{Result, SessionAction, SessionActionOutcome, SessionActionTarget, telemetry::*};
-use culprit_postgres::wire::{Connector, NativeRead, QueryRead, activity};
+use culprit_pgwire::{Connector, NativeRead, QueryRead, activity};
 use serde_json::Value;
 
 const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
@@ -16,11 +16,8 @@ pub(crate) async fn interrupt(
         total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
-    let mut reader = culprit_postgres::wire::ReadSession::for_engine(
-        connector.clone(),
-        budget.clone(),
-        culprit_core::Engine::Yugabyte,
-    );
+    let mut reader =
+        culprit_pgwire::ReadSession::for_engine(connector.clone(), budget.clone(), culprit_core::Engine::Yugabyte);
     let result = interrupt_from(&mut reader, &connector.host, connector.port, target, action, &budget).await;
     if reader.close().await == SourceShutdown::Unconfirmed {
         return Err(CollectionStop::CancellationUnconfirmed.error());
@@ -149,7 +146,7 @@ pub(super) fn original(row: &Value, p: &probe::Probe, node: &str) -> Option<Acti
         let value = text(row, key).map(|value| activity::generation_timestamp(&value)).transpose().ok()?;
         fields.push((alias.into(), value));
     }
-    let record = activity::decode_row(culprit_postgres::wire::Row::from_fields(fields), &p.oid.to_string()).ok()?;
+    let record = activity::decode_row(culprit_pgwire::Row::from_fields(fields), &p.oid.to_string()).ok()?;
     let mut original = record.facts?;
     qualify(&mut original, node);
     Some(original)

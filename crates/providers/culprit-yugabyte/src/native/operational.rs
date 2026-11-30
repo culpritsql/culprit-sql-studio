@@ -1,7 +1,7 @@
 //! Bounded native observations share their application readers. Samples and retained records never become rates.
 use super::{metadata::Metadata, *};
 use culprit_core::{MeasurementScope, SnapshotOptions};
-use culprit_postgres::wire::{QueryRead, ReadSession};
+use culprit_pgwire::{QueryRead, ReadSession};
 use std::collections::BTreeMap;
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -142,30 +142,25 @@ impl Kind {
                     crate::terminations::read_from(io, &probe, &options, budget.max_snapshot_rows as usize).await?;
                 complete = !history.partial;
                 for event in history.events {
-                    let id = serde_json::to_string(&(
-                        &event.query_id,
-                        &event.node,
-                        &event.started_at,
-                        &event.ended_at,
-                        event.reason,
-                    ))
-                    .map_err(|_| invalid())?;
-                    let mut properties = BTreeMap::from([
-                        ("ended-at".into(), event.ended_at),
-                        (
-                            "reason".into(),
-                            serde_json::to_string(&event.reason).map_err(|_| invalid())?.trim_matches('"').to_string(),
-                        ),
-                        ("observation-kind".into(), "retained-record".into()),
-                        ("history-complete".into(), "false".into()),
-                    ]);
-                    if let Some(start) = event.started_at {
-                        properties.insert("started-at".into(), start);
+                    let observation = YsqlTerminationObservation {
+                        node: meta.node.clone(),
+                        database_oid: meta.probe.oid,
+                        emitter_node: event.node,
+                        query_id: event.query_id,
+                        started_at: event.started_at,
+                        ended_at: event.ended_at,
+                        reason: event.reason,
+                        history_complete: false,
+                    };
+                    if !observation.is_valid() {
+                        return Err(invalid());
                     }
-                    if let Some(query) = event.query_id {
-                        properties.insert("query-id".into(), query);
-                    }
-                    records.push(record(source, identity(meta, &id), MeasurementScope::Node, vec![], properties)?);
+                    let key = observation.key()?;
+                    records.push(TelemetryRecord::Operational(OperationalObservation {
+                        source: source.into(),
+                        key,
+                        fact: OperationalFact::YsqlTermination(Box::new(observation)),
+                    }));
                 }
             }
         }

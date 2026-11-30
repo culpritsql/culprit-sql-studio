@@ -79,7 +79,7 @@ pub async fn query(client: &Client, sql: &str) -> Result<Vec<Row>> {
     checked_query(client, sql, culprit_core::limits::MAX_RESULT_ROWS).await
 }
 
-pub(crate) async fn checked_query(client: &Client, sql: &str, limit: usize) -> Result<Vec<Row>> {
+pub async fn checked_query(client: &Client, sql: &str, limit: usize) -> Result<Vec<Row>> {
     let (rows, stopped) = bounded_rows(client, sql, limit).await.map_err(|failure| failure.error)?;
     if let Some(stopped) = stopped {
         return Err(stopped.error());
@@ -87,7 +87,7 @@ pub(crate) async fn checked_query(client: &Client, sql: &str, limit: usize) -> R
     Ok(rows)
 }
 
-pub(crate) async fn checked_query_with_state(client: &Client, sql: &str, limit: usize) -> NativeResult<Vec<Row>> {
+pub async fn checked_query_with_state(client: &Client, sql: &str, limit: usize) -> NativeResult<Vec<Row>> {
     let (rows, stopped) = bounded_rows(client, sql, limit).await?;
     if let Some(stopped) = stopped {
         return Err(stopped.error().into());
@@ -134,7 +134,7 @@ pub fn tagged(sql: &str) -> String {
     format!("{sql}\n/* __YB_STAT_PLANS_SKIP */ {TAG}")
 }
 
-pub(crate) fn monitoring(sql: &str) -> String {
+pub fn monitoring(sql: &str) -> String {
     tagged(&format!(
         "{sql}\n/* culprit:monitor */ /* culprit:template:{} */",
         culprit_core::telemetry::digest(sql.as_bytes())

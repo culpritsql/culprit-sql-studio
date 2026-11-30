@@ -4,8 +4,8 @@ use crate::{
 };
 use culprit_core::{Engine, QueryProgress, Result, format, t, telemetry::*};
 #[cfg(test)]
-use culprit_postgres::wire::ObservedSession;
-use culprit_postgres::wire::{Connector, NativeRead, ReadSession, Row};
+use culprit_pgwire::ObservedSession;
+use culprit_pgwire::{Connector, NativeRead, ReadSession, Row};
 
 mod index;
 mod reader;
@@ -146,7 +146,7 @@ fn copy_step(
 
 pub(crate) async fn read(connector: &Connector, id: &str, with_plan: bool) -> Result<(QueryProgress, bool)> {
     target(id)?;
-    use culprit_postgres::wire::NativeRead;
+    use culprit_pgwire::NativeRead;
     let mut session = crate::read::application(connector.clone(), std::time::Duration::ZERO);
     let result = read_from(&mut session, id, with_plan).await;
     if session.close().await == SourceShutdown::Unconfirmed {
@@ -161,10 +161,10 @@ pub(crate) async fn read_session(
     id: &str,
     with_plan: bool,
 ) -> Result<(QueryProgress, bool)> {
-    read_from(&mut culprit_postgres::wire::BorrowedRead::new(session), id, with_plan).await
+    read_from(&mut culprit_pgwire::BorrowedRead::new(session), id, with_plan).await
 }
 pub(crate) async fn read_from(
-    session: &mut impl culprit_postgres::wire::NoticeRead,
+    session: &mut impl culprit_pgwire::NoticeRead,
     id: &str,
     with_plan: bool,
 ) -> Result<(QueryProgress, bool)> {
@@ -283,7 +283,7 @@ pub(crate) async fn read_from(
         && !worker
         && !partial
         && progress.statement.is_some()
-        && (row.flag("own") || !culprit_postgres::wire::elevated_read(session).await?);
+        && (row.flag("own") || !culprit_pgwire::elevated_read(session).await?);
     Ok((progress, allowed))
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::TelemetryProvider;
 use culprit_evidence::analytical::test_support::baseline_profile_expectation;
 use culprit_read::SourceProfileGuard;
 use std::sync::{
@@ -153,7 +154,7 @@ async fn held_transport_replacement_and_final_role_change_refuse_all_provisional
 
 #[tokio::test]
 async fn a_retired_actual_builtin_source_never_authenticates_or_runs_owned_set() {
-    use culprit_core::{Engine, Provider};
+    use culprit_core::Engine;
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let expected = context(true).await;
@@ -175,7 +176,7 @@ async fn a_retired_actual_builtin_source_never_authenticates_or_runs_owned_set()
 
 #[tokio::test]
 async fn native_route_retirement_cannot_authenticate_or_send_the_pending_setup_batch() {
-    use culprit_core::{ConnectionEndpoint, ConnectionTransport, Engine, Provider};
+    use culprit_core::{ConnectionEndpoint, ConnectionTransport, Engine};
     use std::sync::atomic::AtomicUsize;
     struct RetiringRoute {
         active: Arc<AtomicBool>,

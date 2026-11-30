@@ -205,7 +205,13 @@ async fn read(
                 .collect::<Vec<_>>();
             match selected.as_slice() {
                 [] => None,
-                [index] => Some(index.mssql_columnstore.clone().expect("canonical scan metadata")),
+                [index] => Some(
+                    index
+                        .mssql
+                        .as_ref()
+                        .and_then(|m| m.columnstore.clone())
+                        .expect("canonical scan metadata"),
+                ),
                 _ => panic!("one owned current index"),
             }
         };

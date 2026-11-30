@@ -105,10 +105,11 @@ async fn read_tables(fixture: &Fixture<'_>, mode: ReadMode, denied: bool) -> Tab
                     .into_iter()
                     .filter(|table| fixture.owns(&table.schema, &table.name))
                     .map(|table| {
+                        let mssql = table.mssql.expect("canonical MSSQL projection");
                         assert_rowstore_configuration(
-                            table.mssql_storage_configuration.as_ref().expect("canonical native configuration"),
+                            mssql.storage_configuration.as_ref().expect("canonical native configuration"),
                         );
-                        (table.name, table.mssql_full_text.expect("canonical MSSQL projection"))
+                        (table.name, mssql.full_text.expect("canonical MSSQL projection"))
                     })
                     .collect::<Vec<_>>()
             }

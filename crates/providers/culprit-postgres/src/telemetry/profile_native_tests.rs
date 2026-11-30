@@ -1,7 +1,7 @@
 //! Test-only adapter over the exact selected production profile, with no custom policy or native reader.
 use super::*;
 use culprit_collector::capture::SourceFactory;
-use culprit_core::Provider;
+use culprit_core::TelemetryProvider;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,

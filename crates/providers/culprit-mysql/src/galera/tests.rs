@@ -1,6 +1,7 @@
 use super::*;
 use crate::{native::galera::tests as rows, read::test_support::Read};
-use culprit_core::{ConnectionSpec, Engine, Provider};
+use culprit_core::TelemetryProvider;
+use culprit_core::{ConnectionSpec, Engine};
 use mysql_async::Value;
 fn request() -> CollectionRequest {
     CollectionRequest {

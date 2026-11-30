@@ -7,7 +7,7 @@ use culprit_core::{
 use serde_json::json;
 use std::collections::BTreeMap;
 
-use culprit_postgres::wire::catalog::{self as native_catalog, USER_SCHEMA as USER_RELATIONS};
+use culprit_pgwire::catalog::{self as native_catalog, USER_SCHEMA as USER_RELATIONS};
 
 fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T> {
     serde_json::from_value(value)

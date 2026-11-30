@@ -149,7 +149,7 @@ async fn native_lookahead_yields_a_retained_partial_prefix_without_extra_populat
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 6);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_zero() {
@@ -161,7 +161,7 @@ async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_ze
     assert!(!history(&description).coverage.complete_scope);
     assert!(drain(&mut source).await.is_empty());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
     for denied in [false, true] {
         let layout = if denied {
             layout_rows().iter().map(|row| replace(row, &[("server_state", Val::Int(0))])).collect()
@@ -184,7 +184,7 @@ async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_ze
         assert!(drain(&mut source).await.is_empty());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 3, "no denied/unsupported history or epoch query");
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -200,7 +200,7 @@ async fn boxed_instances_do_not_dispatch_managed_instance_layout_or_history_sql(
     assert!(drain(&mut source).await.is_empty());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 2);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn final_member_process_epoch_clock_and_connection_changes_withdraw_the_original_capture() {
@@ -226,7 +226,7 @@ async fn final_member_process_epoch_clock_and_connection_changes_withdraw_the_or
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed, "{label}");
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -256,7 +256,7 @@ async fn unknown_or_changed_original_connection_and_cancelled_description_cannot
         assert!(source.describe().await.is_err());
         assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), queries);
-        source.close().await;
+        let _ = source.close().await;
     }
     let mut reader = ObservedRead::new(vec![]);
     reader.native = StreamRead::new(vec![]).pause_on_query(1);

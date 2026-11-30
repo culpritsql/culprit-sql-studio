@@ -7,11 +7,29 @@ use culprit_core::{
     t,
 };
 use futures_util::TryStreamExt;
+use serde_json::Value;
 use tokio_postgres::{Client, SimpleQueryMessage, types::Type};
 
-use crate::{connect::map_error, json_value};
+use crate::connect::map_error;
 
 pub const MAX_ROWS: usize = MAX_RESULT_ROWS;
+
+pub fn json_value(text: Option<String>, kind: Option<&Type>) -> Value {
+    let Some(text) = text else { return Value::Null };
+    match kind {
+        Some(t) if *t == Type::BOOL => Value::Bool(text == "t"),
+        Some(t) if [Type::INT2, Type::INT4, Type::INT8, Type::OID].contains(t) => {
+            text.parse::<i64>().map(Value::from).unwrap_or(Value::String(text))
+        }
+        Some(t) if [Type::FLOAT4, Type::FLOAT8].contains(t) => text
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number)
+            .unwrap_or(Value::String(text)),
+        _ => Value::String(text),
+    }
+}
 
 pub async fn collect(
     client: &Client,

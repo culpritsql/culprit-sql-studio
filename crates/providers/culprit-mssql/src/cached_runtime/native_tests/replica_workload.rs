@@ -11,7 +11,8 @@ use crate::{
     value::Rec,
 };
 use culprit_collector::capture::SourceFactory;
-use culprit_core::{Engine, Environment, Provider, Result, telemetry::*};
+use culprit_core::TelemetryProvider;
+use culprit_core::{Engine, Environment, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};

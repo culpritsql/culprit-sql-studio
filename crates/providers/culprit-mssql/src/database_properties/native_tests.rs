@@ -58,7 +58,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
     let watch = match io.watch_template(&template) {
         Ok(watch) => watch,
         Err(error) => {
-            io.close().await;
+            let _ = io.close().await;
             return Err(error);
         }
     };

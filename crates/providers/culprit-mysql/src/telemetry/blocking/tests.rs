@@ -1,6 +1,7 @@
 use super::super::activity::tests::{connector, context, epoch, original_actor_on, visibility};
 use super::*;
 use crate::{native::activity::test_support as actor, read::test_support::Read};
+use culprit_core::TelemetryProvider;
 
 pub(super) fn waiter(at: &str, payload: bool) -> Rec {
     let row = actor::row_with(

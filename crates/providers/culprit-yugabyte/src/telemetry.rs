@@ -10,7 +10,7 @@ use crate::native::{
     schema, statements,
 };
 use culprit_core::{Engine, Error, ErrorCode, Result, telemetry::*};
-use culprit_postgres::wire::{Connector, NativeRead, ReadSession, Row, catalog};
+use culprit_pgwire::{Connector, NativeRead, ReadSession, Row, catalog};
 use culprit_read::{ReadBatch, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 pub(crate) use recipes::{declarations, open as source};
 #[derive(Clone, Copy)]

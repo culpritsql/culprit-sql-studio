@@ -40,8 +40,8 @@ pub struct Connector {
     tls: MakeRustlsConnect,
     transport: Option<Arc<dyn ConnectionTransport>>,
     profile: Option<culprit_read::SourceProfileGuard>,
-    pub(crate) fence: culprit_read::ReadFence,
-    pub(crate) observation: culprit_core::ProviderReadContext,
+    pub fence: culprit_read::ReadFence,
+    pub observation: culprit_core::ProviderReadContext,
     pub host: String,
     pub port: u16,
 }
@@ -50,7 +50,7 @@ pub struct Connector {
 /// return rows after skipping a node: callers must distinguish that partial read from an empty successful read.
 pub struct ObservedSession {
     pub client: Client,
-    pub(crate) notices: Arc<AtomicU64>,
+    pub notices: Arc<AtomicU64>,
 }
 
 impl ObservedSession {
@@ -64,7 +64,7 @@ impl Connector {
         self.observation = context;
         self
     }
-    pub(crate) fn set_profile(&mut self, profile: culprit_read::SourceProfileGuard) {
+    pub fn set_profile(&mut self, profile: culprit_read::SourceProfileGuard) {
         self.profile = Some(profile);
     }
     fn check_profile(&self) -> Result<()> {
@@ -86,7 +86,11 @@ impl Connector {
         if spec.host.trim().is_empty() {
             return Err(Error::invalid(t!("provider.postgres.connect.no_host")));
         }
-        let port = culprit_core::Engine::Postgres.network_port(spec.port)?;
+        let wire_engine = match spec.engine {
+            Some(Engine::Yugabyte) => Engine::Yugabyte,
+            _ => Engine::Postgres,
+        };
+        let port = wire_engine.network_port(spec.port)?;
         let mut config = tokio_postgres::Config::new();
         config.host(spec.host.trim()).application_name("culprit").connect_timeout(CONNECT_TIMEOUT).keepalives(true);
         if let Some(database) = spec.database.as_deref().filter(|d| !d.is_empty()) {
@@ -153,7 +157,7 @@ impl Connector {
         Ok((config, endpoint))
     }
 
-    pub(crate) async fn cancel(&self, token: &tokio_postgres::CancelToken) -> Result<()> {
+    pub async fn cancel(&self, token: &tokio_postgres::CancelToken) -> Result<()> {
         self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::UnhookedCancellation);
         token.cancel_query(self.tls.clone()).await.map_err(map_error)
     }
@@ -172,7 +176,7 @@ impl Connector {
 
     /// Only the owned native reader may defer setup; it runs these commands under the same cancellation owner
     /// as every subsequent statistics query before returning any caller-requested data.
-    pub(crate) async fn connect_unconfigured(&self) -> Result<ObservedSession> {
+    pub async fn connect_unconfigured(&self) -> Result<ObservedSession> {
         let (config, endpoint) = self.dial_config().await?;
         self.check_profile()?;
         let (client, mut connection) = tokio::time::timeout(CONNECT_TIMEOUT, config.connect(self.tls.clone()))
@@ -208,7 +212,7 @@ impl Connector {
     }
 }
 
-pub(crate) fn session_setup(limits: SessionLimits) -> String {
+pub fn session_setup(limits: SessionLimits) -> String {
     let mut setup = vec![
         "SET default_transaction_read_only = on".to_string(),
         format!("SET statement_timeout = '{}ms'", limits.statement_timeout.as_millis()),

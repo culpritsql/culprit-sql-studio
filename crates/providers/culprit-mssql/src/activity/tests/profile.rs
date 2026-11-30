@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::TelemetryProvider;
 use culprit_evidence::analytical::test_support::baseline_profile_expectation;
 use culprit_read::SourceProfileGuard;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -177,7 +178,6 @@ async fn an_unconfirmed_original_close_is_not_healed_by_profile_retirement() {
 }
 #[tokio::test]
 async fn retired_builtin_profile_starts_no_authentication_setup_or_native_source_work() {
-    use culprit_core::Provider;
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let admission = baseline_profile_expectation(&request(), &context(true), move || flag.load(Ordering::Acquire));
@@ -209,7 +209,7 @@ fn retirement_prevents_the_actual_owned_setup_recorder_from_charging_or_dispatch
 
 #[tokio::test]
 async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_without_losing_close_ownership() {
-    use culprit_core::{ConnectionEndpoint, ConnectionTransport, Provider};
+    use culprit_core::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::atomic::AtomicUsize;
     struct RetiringRoute {
         active: Arc<AtomicBool>,

@@ -47,7 +47,7 @@ async fn either_native_permission_admits_and_unknown_denied_or_missing_layout_do
         let d = source.describe().await.unwrap();
         drain(&mut source).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        source.close().await;
+        let _ = source.close().await;
         let h = d.observation.snapshot().unwrap();
         assert_eq!(h.sources[1].state, expected);
         assert_eq!(h.sources[2].state, expected);
@@ -59,7 +59,7 @@ async fn either_native_permission_admits_and_unknown_denied_or_missing_layout_do
     let d = source.describe().await.unwrap();
     drain(&mut source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
     let h = d.observation.snapshot().unwrap();
     assert_eq!(h.sources[1].state, SourceState::Unavailable);
     assert_eq!(h.sources[2].records, 1);
@@ -73,7 +73,7 @@ async fn independent_completed_scan_error_partial_tail_and_native_owner_or_clock
     let d = source.describe().await.unwrap();
     let records = drain(&mut source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
     assert_eq!(d.observation.snapshot().unwrap().sources[1].state, SourceState::Unavailable);
     assert_eq!(records.len(), 2);
     let mut rows = native_replies();
@@ -85,7 +85,7 @@ async fn independent_completed_scan_error_partial_tail_and_native_owner_or_clock
     assert_eq!(d.observation.snapshot().unwrap().sources[2].records, 64);
     assert_eq!(retained.len(), 66);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
     for change in ["epoch", "role", "clock", "dbid"] {
         let mut rows = native_replies();
         if change == "epoch" {
@@ -105,7 +105,7 @@ async fn independent_completed_scan_error_partial_tail_and_native_owner_or_clock
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -127,7 +127,7 @@ async fn source_caller_total_reserves_setup_and_cannot_fund_the_final_native_gua
     drain(&mut source).await;
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 11);
-    source.close().await;
+    let _ = source.close().await;
     request.budget.max_queries = 1;
     assert!(ReadSession::budget_after_setup(bounded_budget(&request.budget)).is_err());
 }

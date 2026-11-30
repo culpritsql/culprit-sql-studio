@@ -126,7 +126,7 @@ async fn missing_dmv_row_preserves_original_selected_header_without_synthetic_me
     assert_eq!(snapshot.sources[0].state, SourceState::Empty);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 11);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn unavailable_native_feature_permission_layout_or_disk_table_preserves_scope_and_skips_dmv_work() {
@@ -151,7 +151,7 @@ async fn unavailable_native_feature_permission_layout_or_disk_table_preserves_sc
         assert!(table_memory_context(&description).is_ok());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 9);
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -169,7 +169,7 @@ async fn native_before_a_frame_b_after_a_role_foreign_database_and_object_reuse_
         let (mut source, closed) = memory_source(data, &request(), Some(1));
         assert!(source.describe().await.is_err(), "{name}");
         assert_eq!(source.query_count(), 6);
-        source.close().await;
+        let _ = source.close().await;
         assert_eq!(closed.load(Ordering::SeqCst), 1);
     }
 }
@@ -197,7 +197,7 @@ async fn final_native_member_process_database_object_or_role_change_withdraws_or
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
-        source.close().await;
+        let _ = source.close().await;
     }
 }
 #[tokio::test]
@@ -218,7 +218,7 @@ async fn bounded_caller_setup_reservation_cancel_and_deadline_failures_never_sta
         let (mut source, closed) = memory_source(data, &request(), Some(1));
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 6);
-        source.close().await;
+        let _ = source.close().await;
         assert_eq!(closed.load(Ordering::SeqCst), 1);
     }
     let mut request = request();
@@ -226,20 +226,20 @@ async fn bounded_caller_setup_reservation_cancel_and_deadline_failures_never_sta
     let (mut source, _) = memory_source(replies(), &request, Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 5);
-    source.close().await;
+    let _ = source.close().await;
 }
 #[tokio::test]
 async fn unknown_original_connection_and_oversized_encoded_capture_never_look_empty() {
     let (mut source, _) = memory_source(replies(), &request(), None);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 3);
-    source.close().await;
+    let _ = source.close().await;
     let mut request = request();
     request.budget.page_bytes = 1024;
     request.budget.total_bytes = 1024;
     let (mut source, _) = memory_source(replies(), &request, Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::ByteLimit);
-    source.close().await;
+    let _ = source.close().await;
 }
 
 #[tokio::test]
@@ -249,7 +249,7 @@ async fn hidden_native_target_and_unsupported_platform_do_not_publish_a_zero_mem
     let (mut source, closed) = memory_source(data, &request(), Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
     assert_eq!(source.query_count(), 4);
-    source.close().await;
+    let _ = source.close().await;
     assert_eq!(closed.load(Ordering::SeqCst), 1);
     let mut data = replies();
     let original = data[0].as_ref().unwrap()[0].clone();
@@ -259,5 +259,5 @@ async fn hidden_native_target_and_unsupported_platform_do_not_publish_a_zero_mem
     let (mut source, _) = memory_source(data, &request(), Some(1));
     assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 3);
-    source.close().await;
+    let _ = source.close().await;
 }

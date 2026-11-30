@@ -191,7 +191,7 @@ async fn caller_row_limit_keeps_one_bounded_prefix_after_validating_the_native_l
     assert_eq!(coverage.stopped, Some(CollectionStop::RowLimit));
     assert_eq!(drain(&mut source).await.len(), 1);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    source.close().await;
+    let _ = source.close().await;
     let foreign = replace(&second, &[("database_guid", Val::Text(native::PHYSICAL.into()))]);
     let (mut source, _) = self::source(replies(3, vec![native::msdb_row(), foreign]), &limited);
     assert!(source.describe().await.is_err());
@@ -287,7 +287,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
             CollectionStop::SourceUnavailable
         );
         assert_eq!(source.query_count(), 1);
-        source.close().await;
+        let _ = source.close().await;
     }
     let mut reader = native::reader(replies(3, vec![]));
     reader.inner = reader.inner.pause_on_query(7);

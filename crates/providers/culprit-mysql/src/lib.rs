@@ -187,7 +187,7 @@ fn parameter_error(e: Error) -> Error {
 }
 
 #[async_trait]
-impl Provider for MysqlProvider {
+impl culprit_core::TelemetryProvider for MysqlProvider {
     fn telemetry_source_for_safety(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
@@ -199,17 +199,6 @@ impl Provider for MysqlProvider {
             return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
         }
         telemetry::safety_source(self.connector.clone(), request, profile)
-    }
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
-
-    fn engine(&self) -> Engine {
-        Engine::Mysql
-    }
-
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
-        self.connector.source_shutdown()
     }
 
     fn telemetry_source(
@@ -225,12 +214,30 @@ impl Provider for MysqlProvider {
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         telemetry::discover(self.connector.clone(), request).await
     }
+}
+
+#[async_trait]
+impl Provider for MysqlProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+
+    fn collector_version(&self) -> culprit_core::ComponentVersion {
+        component_version()
+    }
+
+    fn engine(&self) -> Engine {
+        Engine::Mysql
+    }
+
+    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+        self.connector.source_shutdown()
+    }
 
     async fn probe(&self) -> Result<ServerInfo> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let probe = probe::probe(&mut conn, &self.connector).await?;
-        conn.close().await;
-        Ok(probe.server_info())
+        let result = probe::probe(&mut conn, &self.connector).await.map(|probe| probe.server_info());
+        conn.finish(result).await
     }
 
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
@@ -274,17 +281,18 @@ impl Provider for MysqlProvider {
 
     async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        query_one(&mut conn, "SELECT VERSION() AS version").await?;
-        let out = deadlocks::lock_waits(&mut conn, self.connector.flavor()).await;
-        conn.close().await;
-        out
+        let out = async {
+            query_one(&mut conn, "SELECT VERSION() AS version").await?;
+            deadlocks::lock_waits(&mut conn, self.connector.flavor()).await
+        }
+        .await;
+        conn.finish(out).await
     }
 
     async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let out = deadlocks::recent(&mut conn, since_hours).await;
-        conn.close().await;
-        out
+        conn.finish(out).await
     }
 
     async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
@@ -294,8 +302,7 @@ impl Provider for MysqlProvider {
         // No default database: these catalog reads must not count as the application's statements.
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let out = recorded::changes(&mut conn, &database, since).await;
-        conn.close().await;
-        out
+        conn.finish(out).await
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
@@ -305,8 +312,7 @@ impl Provider for MysqlProvider {
             std::time::Duration::from_secs(seconds.into()),
         );
         let result = crate::pressure::sample(&mut conn, seconds).await;
-        conn.close().await;
-        result
+        conn.finish(result).await
     }
 
     /// Servers whose workload comes from the slow query log table compare any two periods straight from the log.
@@ -319,22 +325,23 @@ impl Provider for MysqlProvider {
         SnapshotOptions { workload_population: population.cloned(), ..Default::default() }
             .require_default_workload_population()?;
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let probe = probe::probe(&mut conn, &self.connector).await?;
-        if probe.performance_schema || !probe.slow_log_table() {
-            conn.close().await;
-            return Ok(None);
+        let result = async {
+            let probe = probe::probe(&mut conn, &self.connector).await?;
+            if probe.performance_schema || !probe.slow_log_table() {
+                return Ok(None);
+            }
+            let runs = slowlog::read(
+                &mut conn,
+                &probe.database,
+                &slowlog::sql_time(&baseline.start),
+                Some(&slowlog::sql_time(&recent.end)),
+            )
+            .await?;
+            let logged_since = runs.iter().map(|r| r.at).reduce(f64::min);
+            Ok(Some(slowlog::periods(&runs, baseline, recent, logged_since)))
         }
-        let runs = slowlog::read(
-            &mut conn,
-            &probe.database,
-            &slowlog::sql_time(&baseline.start),
-            Some(&slowlog::sql_time(&recent.end)),
-        )
         .await;
-        conn.close().await;
-        let runs = runs?;
-        let logged_since = runs.iter().map(|r| r.at).reduce(f64::min);
-        Ok(Some(slowlog::periods(&runs, baseline, recent, logged_since)))
+        conn.finish(result).await
     }
 
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {

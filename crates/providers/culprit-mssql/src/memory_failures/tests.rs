@@ -77,7 +77,7 @@ async fn a_verified_pool_snapshot_retains_duplicates_scope_and_no_invented_query
     assert!(snapshot.is_valid());
     assert_eq!(snapshot.scope, MeasurementScope::Pool);
     assert_eq!(snapshot.resource.unwrap().kind, SharedResourceKind::Pool);
-    assert_eq!(snapshot.observations.iter().map(|row| row.position).collect::<Vec<_>>(), [0, 1]);
+    assert_eq!(snapshot.observations.iter().map(MemoryFailureRecord::position).collect::<Vec<_>>(), [0, 1]);
     assert_eq!(state(&coverage), SourceState::Collected);
     assert_eq!(reader.calls.len(), 4);
     assert_eq!(reader.closed, 1);

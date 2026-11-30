@@ -113,7 +113,21 @@ async fn interactive<T: Send + 'static>(
 }
 
 #[async_trait]
+impl culprit_core::TelemetryProvider for SqliteProvider {
+    fn telemetry_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        telemetry::source(self.reader.clone(), self.path.clone(), request)
+    }
+}
+
+#[async_trait]
 impl Provider for SqliteProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+
     fn collector_version(&self) -> culprit_core::ComponentVersion {
         component_version()
     }
@@ -124,13 +138,6 @@ impl Provider for SqliteProvider {
 
     fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
         self.reader.shutdown()
-    }
-
-    fn telemetry_source(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.reader.clone(), self.path.clone(), request)
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -386,15 +393,17 @@ mod tests {
             [("main", true, "ix.\"main"), (attached, true, "ix.\"attached"), ("main", false, "ix.\"unqualified")]
         {
             let target = if qualified { dialect.qualified(&[schema, table]) } else { dialect.quote(table) };
-            let sql = dialect.create_index(&NewIndex {
-                target: &target,
-                unique: true,
-                name,
-                keys: &keys,
-                include: &[],
-                filter: Some(&filter),
-                online: Online::No,
-            });
+            let sql = dialect
+                .create_index(&NewIndex {
+                    target: &target,
+                    unique: true,
+                    name,
+                    keys: &keys,
+                    include: &[],
+                    filter: Some(&filter),
+                    online: Online::No,
+                })
+                .unwrap();
             conn.execute_batch(&sql).unwrap_or_else(|error| panic!("{sql}\n{error}"));
             let found: (String, bool) = conn
                 .query_row(

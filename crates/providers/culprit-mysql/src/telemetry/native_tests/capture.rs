@@ -4,6 +4,7 @@ use super::*;
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::outbox::Outbox;
+use culprit_core::TelemetryProvider;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
 

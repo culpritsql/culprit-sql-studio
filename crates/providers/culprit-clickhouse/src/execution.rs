@@ -54,13 +54,20 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     let statement = read(statement)?;
     // ClickHouse applies the HTTP limit setting to the explained SELECT and can insert a synthetic Limit step.
     // The plan fits in one JSON cell. Transport and source budgets still bound this read.
-    #[derive(Deserialize)]
-    struct ServerVersion {
-        version: String,
-    }
-    let versions = client.rows::<ServerVersion>("/* culprit */ SELECT version() AS version", vec![]).await?;
-    let [owner] = versions.as_slice() else { return Err(invalid_response()) };
-    let output = if culprit_core::version_at_least(&owner.version, [25, 9, 0]) {
+    let version = match client.cached_version() {
+        Some(v) => v.to_owned(),
+        None => {
+            #[derive(Deserialize)]
+            struct ServerVersion {
+                version: String,
+            }
+            let versions = client.rows::<ServerVersion>("/* culprit */ SELECT version() AS version", vec![]).await?;
+            let [owner] = versions.as_slice() else { return Err(invalid_response()) };
+            client.remember_version(&owner.version);
+            owner.version.clone()
+        }
+    };
+    let output = if culprit_core::version_at_least(&version, [25, 9, 0]) {
         QueryOutput::PruningPlan
     } else {
         QueryOutput::Native

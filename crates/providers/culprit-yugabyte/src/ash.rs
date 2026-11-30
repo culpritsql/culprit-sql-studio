@@ -3,9 +3,9 @@ use crate::{global, probe::Probe, sources};
 use culprit_core::{
     ActivityEvent, ActivityHistory, ActivityPeriod, CounterScope, Coverage, Error, Result, SnapshotOptions,
 };
-use culprit_postgres::wire::NoticeRead;
+use culprit_pgwire::NoticeRead;
 #[cfg(test)]
-use culprit_postgres::wire::{BorrowedRead, ObservedSession};
+use culprit_pgwire::{BorrowedRead, ObservedSession};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod request_waits;

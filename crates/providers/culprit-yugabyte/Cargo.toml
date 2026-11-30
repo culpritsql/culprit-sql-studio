@@ -10,9 +10,9 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+culprit-pgwire.workspace = true
 culprit-plans.workspace = true
 culprit-core.workspace = true
-culprit-postgres.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
 serde_json.workspace = true

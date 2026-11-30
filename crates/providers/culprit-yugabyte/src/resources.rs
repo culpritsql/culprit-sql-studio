@@ -1,9 +1,9 @@
 //! Shared host and TServer measurements. Never substitute them for database-specific pressure or RSS.
 use crate::{global, sources};
 use culprit_core::{Coverage, Error, ErrorCode, MemoryLimit, NodeResource, NodeResources, ProcessMemory, Result};
-use culprit_postgres::wire::NoticeRead;
+use culprit_pgwire::NoticeRead;
 #[cfg(test)]
-use culprit_postgres::wire::{BorrowedRead, ObservedSession};
+use culprit_pgwire::{BorrowedRead, ObservedSession};
 use std::collections::BTreeMap;
 
 const MAX_NODES: usize = 1000;
@@ -196,7 +196,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
 }
 
 fn native_measurements(
-    row: Option<&culprit_postgres::wire::Row>,
+    row: Option<&culprit_pgwire::Row>,
     node: &NodeResource,
 ) -> Result<culprit_core::telemetry::NativeCounterSet> {
     use culprit_core::{MeasurementScope, telemetry::*};

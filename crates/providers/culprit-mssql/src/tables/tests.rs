@@ -82,9 +82,9 @@ async fn cdc_enrollment_preserves_native_nulls_and_uses_the_existing_table_read(
         assert!(serde_json::from_value::<MssqlTableSnapshot>(saved).is_err());
         let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row])]);
         let tables = application(&mut reader, true).await.unwrap().tables;
-        assert_eq!(tables[0].mssql_tracked_by_cdc, expected);
+        assert_eq!(tables[0].mssql.as_ref().and_then(|m| m.tracked_by_cdc), expected);
         assert_eq!(
-            tables[0].mssql_full_text.as_ref().unwrap().availability,
+            tables[0].mssql.as_ref().and_then(|m| m.full_text.as_ref()).unwrap().availability,
             MssqlCatalogAvailability::PermissionDenied
         );
         assert_eq!(reader.calls.len(), 2, "enrollment adds no native dispatch");
@@ -103,7 +103,7 @@ async fn scan_projection_uses_the_same_exact_native_values_and_declares_limited_
     assert_eq!(result.tables[0].rows, Some(9_007_199_254_740_993_u64 as f64));
     assert_eq!(result.tables[0].total_bytes, Some(81920.0));
     assert_eq!(result.tables[0].in_row_bytes, Some(32768.0));
-    let full_text = result.tables[0].mssql_full_text.as_ref().unwrap();
+    let full_text = result.tables[0].mssql.as_ref().and_then(|m| m.full_text.as_ref()).unwrap();
     assert_eq!(full_text, &decode(&row(), &Layout::new(true)).unwrap().full_text);
     let index = full_text.index.as_ref().unwrap();
     assert_eq!(index.enabled, Some(false));
@@ -172,8 +172,9 @@ async fn unavailable_full_text_catalogs_preserve_the_same_bounded_table_projecti
         assert!(result.complete_scope);
         let table = &result.tables[0];
         assert_eq!(table.total_bytes, Some(81920.0));
-        assert_eq!(table.mssql_full_text.as_ref().unwrap().availability, expected);
-        assert!(table.mssql_full_text.as_ref().unwrap().index.is_none());
+        let full_text = table.mssql.as_ref().and_then(|m| m.full_text.as_ref()).unwrap();
+        assert_eq!(full_text.availability, expected);
+        assert!(full_text.index.is_none());
         assert_eq!(reader.calls.len(), 2);
         assert_eq!(reader.calls[1].limit, MAX_APPLICATION_TABLES + 1);
     }
@@ -217,7 +218,10 @@ async fn native_table_storage_configuration_survives_the_same_scan_and_stream_de
         }
         let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![native])]);
         let mut scan = application(&mut reader, true).await.unwrap();
-        assert_eq!(scan.tables.remove(0).mssql_storage_configuration, Some(streamed.storage_configuration));
+        assert_eq!(
+            scan.tables.remove(0).mssql.and_then(|m| m.storage_configuration),
+            Some(streamed.storage_configuration)
+        );
         assert_eq!(reader.calls.len(), 2);
         let sql = &reader.calls[1].sql;
         assert!(sql.contains("t.is_memory_optimized,t.durability,t.durability_desc"));

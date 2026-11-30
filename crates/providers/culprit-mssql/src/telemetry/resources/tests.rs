@@ -168,7 +168,7 @@ async fn premature_or_repeated_verification_and_closed_observations_never_send_s
     assert!(source.finish().await.is_err());
     assert!(source.read_page(TelemetryStream::ResourceSamples, None).await.is_err());
     assert_eq!(source.query_count(), calls);
-    source.close().await;
+    let _ = source.close().await;
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), calls);
 }

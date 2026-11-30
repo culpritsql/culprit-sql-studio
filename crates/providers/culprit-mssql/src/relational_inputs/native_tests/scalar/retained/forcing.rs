@@ -2,6 +2,7 @@
 use super::*;
 use crate::MssqlProvider;
 use culprit_collector::capture::SourceFactory;
+use culprit_core::TelemetryProvider;
 use culprit_core::{
     Environment, Provider, QueryStoreScope, ScenarioKind, SourceOutcome, SourceState,
     plan_compare::NativeRuntimeInputRelation,

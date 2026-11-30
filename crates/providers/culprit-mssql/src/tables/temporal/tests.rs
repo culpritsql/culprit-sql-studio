@@ -30,9 +30,12 @@ async fn one_scan_dispatch_and_native_decoder_preserve_the_same_six_configuratio
     let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![point])]);
     let scan = tables::application(&mut reader, true).await.unwrap();
     assert!(scan.complete_scope);
-    assert_eq!(scan.tables[0].mssql_temporal_configuration.as_ref(), Some(&original.temporal_configuration));
+    assert_eq!(
+        scan.tables[0].mssql.as_ref().and_then(|m| m.temporal_configuration.as_ref()),
+        Some(&original.temporal_configuration)
+    );
     assert_eq!(reader.calls.len(), 2);
-    assert!(scan.tables[0].mssql_full_text.is_some());
+    assert!(scan.tables[0].mssql.as_ref().and_then(|m| m.full_text.as_ref()).is_some());
 }
 #[test]
 fn independent_column_refusal_retains_other_fields_and_native_null_is_not_a_default() {
