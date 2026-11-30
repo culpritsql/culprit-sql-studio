@@ -5,6 +5,7 @@ import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
 import { bytes, count, oneLine } from "../../lib/format";
+import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import { indexKey, indexUsage, plannedQueryCount } from "../../lib/index-usage";
 import { setState } from "../../lib/store";
@@ -14,7 +15,7 @@ import { IndexConfiguration } from "./IndexConfiguration";
 /** Each index: keys, the captured queries that use it, reads and writes, size, and what its counters do and don't show. */
 export function Indexes({ report, table, indexes }: { report: Report; table: TableStat; indexes: IndexStat[] }) {
   const engine = report.snapshot.server.engine;
-  const sourceState = report.snapshot.sources?.find((source) => source.source === "indexes")?.state ?? null;
+  const sourceState = report.snapshot.sources?.find((source) => source.source === SOURCE_IDS.INDEXES)?.state ?? null;
   const usageId = useId();
   const usage = useMemo(() => indexUsage(report), [report]);
   const [open, setOpen] = useState<string | null>(null);

@@ -16,24 +16,26 @@ fn scan(case: IndexConfigurationCase) -> Report {
             index.schema = native.parent_schema.clone();
             index.table = native.parent_name.clone();
             index.name = native.name.clone();
-            index.mssql_configuration = native.configuration.clone();
-            index.mssql_columnstore = None;
+            index.mssql =
+                Some(culprit_core::MssqlIndexExt { configuration: native.configuration.clone(), columnstore: None });
             report.snapshot.tables[0].schema = native.parent_schema.clone();
             report.snapshot.tables[0].name = native.parent_name.clone();
+            report.snapshot.tables[0].mssql = None;
             report.snapshot.indexes = vec![index];
         }
         OperationalFact::MssqlTable(native) => {
             report.snapshot.tables[0].schema = native.schema.clone();
             report.snapshot.tables[0].name = native.name.clone();
             report.snapshot.tables[0].is_heap = Some(true);
-            report.snapshot.tables[0].mssql_heap_configuration = native.heap_configuration.clone();
+            report.snapshot.tables[0].mssql = Some(culprit_core::MssqlTableExt {
+                heap_configuration: native.heap_configuration.clone(),
+                ..Default::default()
+            });
             report.snapshot.indexes.clear();
         }
         _ => panic!(),
     }
     report.snapshot.tables.truncate(1);
-    report.snapshot.tables[0].mssql_full_text = None;
-    report.snapshot.tables[0].mssql_temporal_configuration = None;
     report
 }
 #[test]
@@ -84,7 +86,9 @@ fn selected_configuration_cannot_promote_unavailable_foreign_or_changed_native_p
                     .state = SourceState::Unavailable
             }
             "engine" => report.snapshot.server.engine = culprit_core::Engine::Postgres,
-            _ => report.snapshot.indexes[0].mssql_configuration.as_mut().unwrap().parent_name = "Different".into(),
+            _ => {
+                report.snapshot.indexes[0].mssql_mut().configuration.as_mut().unwrap().parent_name = "Different".into()
+            }
         }
         assert!(super::table(&report, &name).is_err(), "{cause}");
     }

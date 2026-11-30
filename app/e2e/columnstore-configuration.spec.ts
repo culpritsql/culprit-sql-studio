@@ -12,13 +12,16 @@ test("columnstore configuration folds, supports the keyboard and wraps bounded n
     const report = structuredClone(current.report);
     const index = report.snapshot.indexes[0]!;
     index.kind = "CLUSTERED COLUMNSTORE";
-    index.mssql_columnstore = {
-      table: { database_id: 7, object_id: 100, created_without_offset: "2026-11-10T07:00:00.123" },
-      index_id: 1, schema: index.schema, table_name: index.table, name: index.name,
-      table_modified_without_offset: "2026-11-10T07:01:00.123",
-      compression_delay_availability: "available", compression_delay_minutes: null,
-      column_store_order_availability: "available", data_clustering_availability: "unsupported",
-      columns: [{ index_column_id: 1, column_id: 1, name: "owned<script>column</script>" + "界".repeat(300), column_store_order_ordinal: 0, data_clustering_ordinal: null }],
+    index.mssql = {
+      configuration: null,
+      columnstore: {
+        table: { database_id: 7, object_id: 100, created_without_offset: "2026-11-10T07:00:00.123" },
+        index_id: 1, schema: index.schema, table_name: index.table, name: index.name,
+        table_modified_without_offset: "2026-11-10T07:01:00.123",
+        compression_delay_availability: "available", compression_delay_minutes: null,
+        column_store_order_availability: "available", data_clustering_availability: "unsupported",
+        columns: [{ index_column_id: 1, column_id: 1, name: "owned<script>column</script>" + "界".repeat(300), column_store_order_ordinal: 0, data_clustering_ordinal: null }],
+      },
     };
     setState({ report: { ...current, report }, view: "schema", advisor: false, schemaTable: `${index.schema}.${index.table}` });
   }, "/src/lib/store.ts");

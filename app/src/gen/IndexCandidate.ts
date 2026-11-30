@@ -13,6 +13,10 @@ reason: string,
  */
 sql: string | null, 
 /**
+ * Filter predicate when this candidate creates or widens a filtered/partial index.
+ */
+filter?: string, 
+/**
  * An existing index that already leads with these keys and should be widened instead.
  */
 widens: string | null, queries: Array<AdviceQuery>, 

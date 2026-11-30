@@ -5,7 +5,7 @@ import { IndexConfigurationDetails } from "../../components/IndexConfigurations"
 
 /** Current report entries match the embedded native owner, never a historical capture with similar labels. */
 export function IndexConfiguration({ report, index, table }: { report: Report; index?: IndexStat; table?: TableStat }) {
-  const native = index?.mssql_configuration ?? table?.mssql_heap_configuration;
+  const native = index?.mssql?.configuration ?? table?.mssql?.heap_configuration ?? null;
   if (native?.parent_kind !== "table" || report.snapshot.server.engine !== "mssql") return null;
   const expectedDataset = index ? "indexes" : "tables";
   if (report.snapshot.sources?.find((source) => source.source === expectedDataset)?.state === "unavailable") return null;

@@ -24,7 +24,8 @@ fn catalog_source(snapshot: &Snapshot) -> Option<CatalogSource> {
 }
 
 pub(super) fn configuration(snapshot: &Snapshot, table: &TableStat) -> Option<Value> {
-    let configuration = table.mssql_storage_configuration.as_ref().filter(|value| value.is_valid())?;
+    let configuration =
+        table.mssql.as_ref().and_then(|m| m.storage_configuration.as_ref()).filter(|value| value.is_valid())?;
     let source = catalog_source(snapshot)?;
     Some(json!({
         "source_state":source.state,
@@ -39,7 +40,7 @@ pub(super) fn configuration(snapshot: &Snapshot, table: &TableStat) -> Option<Va
 pub(super) fn change_data_capture(snapshot: &Snapshot, table: &TableStat) -> Option<Value> {
     let source = catalog_source(snapshot)?;
     Some(json!({
-        "tracked_by_cdc":table.mssql_tracked_by_cdc,
+        "tracked_by_cdc":table.mssql.as_ref().and_then(|m| m.tracked_by_cdc),
         "source_state":source.state,
         "source_qualification":source.qualification,
         "qualification":t!("view.table_cdc.qualification"),

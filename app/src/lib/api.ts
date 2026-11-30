@@ -37,6 +37,9 @@ export function isDesktop(): boolean {
 }
 
 export function isArchiveWeb(): boolean {
+  if (typeof document !== "undefined" && document.documentElement?.dataset?.culpritArchiveWeb === "true") {
+    return true;
+  }
   return (
     typeof window !== "undefined" &&
     "__CULPRIT_ARCHIVE_WEB__" in window &&

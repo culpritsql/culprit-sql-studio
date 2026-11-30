@@ -1,6 +1,7 @@
 {
   "mssql": {
     "default_port": 1433,
+    "page_size_kb": 8,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
       "storage_untimed": "ui.beyond_time.storage.untimed",
@@ -139,6 +140,7 @@
   },
   "postgres": {
     "default_port": 5432,
+    "page_size_kb": 8,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about_postgres",
       "storage_untimed": "ui.beyond_time.storage.untimed_postgres",
@@ -311,6 +313,7 @@
   },
   "yugabyte": {
     "default_port": 5433,
+    "page_size_kb": null,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
       "storage_untimed": "ui.beyond_time.storage.untimed",
@@ -481,6 +484,7 @@
   },
   "mysql": {
     "default_port": 3306,
+    "page_size_kb": null,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
       "storage_untimed": "ui.beyond_time.storage.untimed",
@@ -666,6 +670,7 @@
   },
   "sqlite": {
     "default_port": null,
+    "page_size_kb": null,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
       "storage_untimed": "ui.beyond_time.storage.untimed",
@@ -787,6 +792,7 @@
   },
   "clickhouse": {
     "default_port": 8443,
+    "page_size_kb": null,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
       "storage_untimed": "ui.beyond_time.storage.untimed",
@@ -898,7 +904,7 @@
           "description": "ui.connection_security.description.verify_identity",
           "allows_plaintext": false,
           "verifies_identity": true,
-          "certificate_options": false,
+          "certificate_options": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -921,7 +927,10 @@
         "sslmode"
       ],
       "ca_option": "sslrootcert",
-      "ca_aliases": [],
+      "ca_aliases": [
+        "sslrootcert",
+        "sslca"
+      ],
       "trust_certificate_option": null,
       "hostname_option": null
     }

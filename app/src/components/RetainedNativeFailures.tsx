@@ -10,6 +10,7 @@ import type { PostgresLogFailureObservation } from "../gen/PostgresLogFailureObs
 import type { RetainedFailureExplanation } from "../gen/RetainedFailureExplanation";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { SourceOutcome } from "../gen/SourceOutcome";
+import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import { ObservationList, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
 
@@ -24,7 +25,7 @@ export function RetainedNativeFailures({ evidence, report, importedDeadlocks = [
 }
 
 export function nativeFailureReadIssue(source: string | undefined, sources: SourceOutcome[], requested = false): SourceOutcome | undefined {
-  return observationReadIssue(source ?? "native failures", sources, requested);
+  return observationReadIssue(source ?? SOURCE_IDS.NATIVE_FAILURES, sources, requested);
 }
 
 export function NativeFailureSourceIssue({ source }: { source: SourceOutcome }) {

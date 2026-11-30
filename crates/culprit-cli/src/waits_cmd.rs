@@ -67,7 +67,7 @@ fn read_report(ws: &Workspace, args: &WaitsArgs, out: &Out) -> Result<u8> {
 
 fn from_file(ws: &Workspace, path: &Path, out: &Out) -> Result<u8> {
     let report = ws.analyze_file(path)?;
-    print_snapshot(&report.snapshot.connection, &report.snapshot, out);
+    print_snapshot(&report.snapshot.connection, &report, out);
     Ok(0)
 }
 
@@ -76,11 +76,12 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
         Error::not_found(t!("engine.reporting.no_report_yet", name = connection))
             .with_hint(t!("engine.reporting.no_report_yet_hint"))
     })?;
-    print_snapshot(connection, &report.snapshot, out);
+    print_snapshot(connection, &report, out);
     Ok(0)
 }
 
-fn print_snapshot(name: &str, snapshot: &Snapshot, out: &Out) {
+fn print_snapshot(name: &str, report: &culprit_core::Report, out: &Out) {
+    let snapshot = &report.snapshot;
     let waits = culprit_engine::explain_waits(snapshot);
     match out.format() {
         Format::Json => {
@@ -90,6 +91,42 @@ fn print_snapshot(name: &str, snapshot: &Snapshot, out: &Out) {
             }
             if let Some(history) = &snapshot.operations.termination_history {
                 value["terminations"] = json!(history);
+            }
+            if let Some(view) = &report.query_compilation {
+                value["query_compilation"] = json!(view);
+            }
+            if let Some(view) = &report.compiler_admission {
+                value["compiler_admission"] = json!(view);
+            }
+            if let Some(view) = &report.page_waits {
+                value["page_waits"] = json!(view);
+            }
+            if let Some(view) = &report.task_space {
+                value["task_space"] = json!(view);
+            }
+            if let Some(view) = &report.cleanup {
+                value["cleanup"] = json!(view);
+            }
+            if let Some(view) = &report.connection_outcomes {
+                value["connection_outcomes"] = json!(view);
+            }
+            if let Some(view) = &report.wait_counters {
+                value["wait_counters"] = json!(view);
+            }
+            if !report.performance_counters.is_empty() {
+                value["performance_counters"] = json!(report.performance_counters);
+            }
+            if let Some(view) = &report.instance_resources {
+                value["instance_resources"] = json!(view);
+            }
+            if let Some(view) = &report.completed_spills {
+                value["completed_spills"] = json!(view);
+            }
+            if let Some(view) = &report.statement_work {
+                value["statement_work"] = json!(view);
+            }
+            if let Some(view) = &report.jobs {
+                value["jobs"] = json!(view);
             }
             let mut notes = snapshot
                 .source_problem(&[
@@ -461,12 +498,15 @@ fn print_storage(files: &[FileIo]) {
     }
     println!();
     println!("{}", t!("cli.waits.storage"));
-    let avg = |ms: Option<f64>, n: f64| match ms {
-        Some(ms) if n > 0.0 => format!("{:>9} × {:<6}", format::storage_latency(ms / n), format::count(n)),
-        _ if n > 0.0 => format!("{:>9} × {:<6}", t!("cli.waits.untimed"), format::count(n)),
+    let avg = |valid: bool, ms: Option<f64>, n: f64| match ms {
+        Some(ms) if valid && n.is_finite() && n > 0.0 && ms.is_finite() && ms >= 0.0 => {
+            format!("{:>9} × {:<6}", format::storage_latency(ms / n), format::count(n))
+        }
+        _ if n.is_finite() && n > 0.0 => format!("{:>9} × {:<6}", t!("cli.waits.untimed"), format::count(n)),
         _ => format!("{:>18}", ""),
     };
     for f in files.iter().take(12) {
+        let valid = f.context.is_valid();
         let name = match &f.database {
             Some(db) if !f.name.starts_with(db.as_str()) => format!("{db} · {}", f.name),
             _ => f.name.clone(),
@@ -474,8 +514,8 @@ fn print_storage(files: &[FileIo]) {
         println!(
             "  {:<34} {}  {}",
             short(&name, 34),
-            t!("cli.waits.reads", reads = avg(f.read_ms, f.reads)),
-            t!("cli.waits.writes", writes = avg(f.write_ms, f.writes))
+            t!("cli.waits.reads", reads = avg(valid, f.read_ms, f.reads)),
+            t!("cli.waits.writes", writes = avg(valid, f.write_ms, f.writes))
         );
     }
 }

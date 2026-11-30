@@ -9,7 +9,8 @@ pub(crate) async fn blocking_workspace<T: Send + 'static>(
     ws: Arc<Workspace>,
     update: impl FnOnce(&Workspace) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    culprit_engine::run_blocking(move || update(&ws)).await
+    let language = culprit_core::i18n::current();
+    culprit_engine::run_blocking(move || culprit_core::i18n::scope(&language.code, || update(&ws))).await
 }
 #[cfg(test)]
 mod workspace_write_tests {

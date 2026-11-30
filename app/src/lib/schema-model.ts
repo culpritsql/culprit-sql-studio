@@ -1,14 +1,14 @@
-import type { ColumnInfo } from "../gen/ColumnInfo";
 import type { Engine } from "../gen/Engine";
 import type { Finding } from "../gen/Finding";
 import type { ForeignKey } from "../gen/ForeignKey";
 import type { IndexStat } from "../gen/IndexStat";
+import type { Message } from "../gen/Message";
 import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import type { TablePreviewOptions } from "../gen/TablePreviewOptions";
 import type { ColumnSort } from "../gen/ColumnSort";
 import { sqlSyntax } from "./engines";
-import { t } from "./i18n";
+import { key, t } from "./i18n";
 
 export const tableKey = (t: { schema: string; name: string }) => `${t.schema}.${t.name}`;
 
@@ -134,64 +134,34 @@ function sqlNote(note: string): string {
   return note.split("\n").map((line) => `-- ${line}`).join("\n");
 }
 
-/** Approximate DDL rebuilt from catalog metadata (columns, primary key, indexes, foreign keys). */
-export function ddl(engine: Engine, table: TableStat, columns: ColumnInfo[], indexes: IndexStat[], outgoing: Relation[]): string {
-  const original = table.definition ? `${table.definition.trimEnd().replace(/;$/, "")};` : null;
-  if (engine === "clickhouse") return original ?? sqlNote(t("provider.clickhouse.ddl"));
-  if (table.kind === "hypertable" || table.kind === "timescale-unresolved") return sqlNote(t("ui.schema_model.timescale"));
-  if (table.kind === "virtual") return original ?? sqlNote(t("ui.schema_model.virtual_missing"));
-  if (engine === "yugabyte" && !table.storage?.docdb) return original ?? sqlNote(t("ui.schema_model.docdb_missing"));
-  if (engine === "yugabyte" && columns.some((c) => c.generated)) return original ?? sqlNote(t("ui.schema_model.generated_missing"));
-  const q = (n: string) => quoteIdent(engine, n);
-  const name = `${q(table.schema)}.${q(table.name)}`;
-  const lines = columns.map((c) => {
-    const parts = [`  ${q(c.name)} ${c.data_type}`];
-    if (c.generated) parts.push(engine === "mssql" ? "IDENTITY" : engine === "mysql" ? "AUTO_INCREMENT" : "GENERATED");
-    parts.push(c.nullable ? "NULL" : "NOT NULL");
-    if (c.default && !c.generated) parts.push(`DEFAULT ${c.default}`);
-    return parts.join(" ");
-  });
-  const pk = indexes.find((i) => i.is_primary_key);
-  if (pk) {
-    if (engine === "yugabyte" && !pk.docdb) return sqlNote(t("ui.schema_model.primary_key_sharding_missing"));
-    const keys = engine === "yugabyte" ? nativeKeys(pk, q) : pk.columns.map((c) => q(c.replace(/\s+(ASC|DESC)$/i, ""))).join(", ");
-    lines.push(`  CONSTRAINT ${q(pk.name)} PRIMARY KEY (${keys})`);
+const CLICKHOUSE_DDL_NOTE = key("provider.clickhouse.ddl");
+
+function renderMessage(msg: Message): string {
+  switch (msg.kind) {
+    case "text":
+      return msg.text;
+    case "sequence":
+      return msg.messages.map(renderMessage).join(msg.separator);
+    case "catalog": {
+      const args: Record<string, string | number> = {};
+      for (const [k, v] of Object.entries(msg.arguments)) {
+        args[k] = v.kind === "message" ? renderMessage(v.value) : v.kind === "date-span" ? `${v.value.from}–${v.value.to}` : v.value;
+      }
+      return t(msg.key, args);
+    }
   }
-  outgoing.forEach(({ fk }) =>
-    lines.push(
-      `  CONSTRAINT ${q(fk.name)} FOREIGN KEY (${fk.columns.map(q).join(", ")}) REFERENCES ${q(fk.ref_schema)}.${q(fk.ref_table)} (${fk.ref_columns.map(q).join(", ")})`,
-    ),
-  );
-  const native = engine === "yugabyte" ? table.storage?.docdb : null;
-  const distribution = native ? ` WITH (colocation = ${native.colocated ? "true" : "false"})${!native.colocated && (native.hash_key_columns ?? 0) > 0 && (native.tablets ?? 0) > 1 ? ` SPLIT INTO ${native.tablets} TABLETS` : ""}` : "";
-  const out = [original ?? `CREATE TABLE ${name} (\n${lines.join(",\n")}\n)${distribution};`];
-  if (native) out.unshift(sqlNote(t("ui.schema_model.logical_ysql")));
-  indexes
-    .filter((i) => !i.is_primary_key && (engine !== "sqlite" || i.definition != null))
-    .forEach((i) => {
-      if (i.definition && /^CREATE /i.test(i.definition)) {
-        out.push(`${i.definition.replace(/;?\s*$/, "")};`);
-        return;
-      }
-      if (engine === "yugabyte") {
-        out.push(sqlNote(t("ui.schema_model.index_definition_missing", { index: q(i.name) })));
-        return;
-      }
-      const keys = i.columns.map((c) => {
-        const desc = /\s+DESC$/i.test(c);
-        return `${q(c.replace(/\s+(ASC|DESC)$/i, ""))}${desc ? " DESC" : ""}`;
-      });
-      const unique = i.is_unique ? "UNIQUE " : "";
-      const kind = engine === "mssql" ? (i.is_clustered ? "CLUSTERED " : "NONCLUSTERED ") : "";
-      const include = i.include.length ? ` INCLUDE (${i.include.map(q).join(", ")})` : "";
-      const where = i.filter ? ` WHERE ${i.filter}` : "";
-      out.push(`CREATE ${unique}${kind}INDEX ${q(i.name)} ON ${name} (${keys.join(", ")})${include}${where};`);
-    });
-  return out.join("\n\n");
 }
 
-function nativeKeys(index: IndexStat, quote: (name: string) => string): string {
-  const hashes = index.docdb?.hash_columns ?? [];
-  const group = hashes.length === 0 ? [] : [hashes.length === 1 ? `${quote(hashes[0]!)} HASH` : `(${hashes.map(quote).join(", ")}) HASH`];
-  return [...group, ...index.columns.filter((c) => !hashes.some((hash) => bare(c) === bare(hash))).map((c) => `${quote(c.replace(/\s+(ASC|DESC)$/i, ""))} ${/\s+DESC$/i.test(c) ? "DESC" : "ASC"}`)].join(", ");
+/** Rebuilt or captured DDL for `table`, produced by the Rust dialect (`Summary.table_ddls`). */
+export function tableDdl(report: Report, table: Pick<TableStat, "schema" | "name" | "definition">): string {
+  void CLICKHOUSE_DDL_NOTE;
+  const entry = report.summary.table_ddls?.find(
+    (d) => d.schema.toLowerCase() === table.schema.toLowerCase() && d.table.toLowerCase() === table.name.toLowerCase(),
+  );
+  if (!entry) return table.definition ? `${table.definition.trimEnd().replace(/;$/, "")};` : "";
+  if (!entry.items?.length) return entry.text;
+  return entry.items
+    .map((item) => (item.sql != null ? item.sql : item.note ? sqlNote(renderMessage(item.note)) : ""))
+    .filter((block) => block.length > 0)
+    .join("\n\n");
 }

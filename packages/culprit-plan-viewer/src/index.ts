@@ -10,8 +10,11 @@ export {
 export {
   bindPlanViewerClipboard,
   bindPlanViewerI18n,
+  PlanViewerHostProvider,
+  usePlanViewerHost,
   type MessageArgs,
   type PlanViewerClipboardHandler,
+  type PlanViewerHostConfig,
   type PlanViewerI18nAdapter,
 } from "./host.js";
 export { NodeDetails } from "./NodeDetails.js";

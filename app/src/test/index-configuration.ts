@@ -24,10 +24,10 @@ export function indexConfigurationReport(): IndexConfigurationReport {
 
 export function selectedIndexConfiguration() {
   const view = indexConfigurationReport(); const entry = view.entries[0]!;
-  const index = partial<IndexStat>({ schema: entry.parent_schema, table: entry.parent_name, name: entry.index_name!, mssql_configuration: {
+  const index = partial<IndexStat>({ schema: entry.parent_schema, table: entry.parent_name, name: entry.index_name!, mssql: { configuration: {
     parent_kind: "table", parent_object: structuredClone(entry.parent_object), parent_schema: entry.parent_schema, parent_name: entry.parent_name, index_id: entry.index_id, name: entry.index_name, type_code: entry.type_code,
     parent_modified_without_offset: entry.parent_modified_without_offset,
-  } });
+  } } });
   const report = healthReportFixture({ index_configuration: [view], snapshot: { id: "native-owner", server: { engine: "mssql" }, sources: [{ source: "indexes", state: "partial" }] } });
   return { report, index };
 }

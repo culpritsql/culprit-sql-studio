@@ -2,6 +2,8 @@
 import type { AdviceFacts } from "./AdviceFacts";
 import type { CatalogObjectRef } from "./CatalogObjectRef";
 import type { CleanupHorizon } from "./CleanupHorizon";
+import type { DashboardSignalSlot } from "./DashboardSignalSlot";
+import type { ElapsedTimeExplanation } from "./ElapsedTimeExplanation";
 import type { FileReference } from "./FileReference";
 import type { FindingBloat } from "./FindingBloat";
 import type { FindingCause } from "./FindingCause";
@@ -10,7 +12,9 @@ import type { FindingLockWait } from "./FindingLockWait";
 import type { FindingLogWrite } from "./FindingLogWrite";
 import type { FindingPlanChange } from "./FindingPlanChange";
 import type { FindingPlanRecommendation } from "./FindingPlanRecommendation";
+import type { FindingRole } from "./FindingRole";
 import type { FindingRuntimeVariation } from "./FindingRuntimeVariation";
+import type { FixActionKind } from "./FixActionKind";
 import type { NothingToCheck } from "./NothingToCheck";
 import type { PlanBaseline } from "./PlanBaseline";
 import type { StatementEvidence } from "./StatementEvidence";
@@ -62,4 +66,21 @@ storage_files?: Array<FileReference>,
  * Its first verify step says there is nothing to check for now, and why: refine keeps a check's own such step,
  * and the brief adds no step of its own to it.
  */
-nothing_to_check?: NothingToCheck, statement?: StatementEvidence, uncosted_plan_explained?: boolean, };
+nothing_to_check?: NothingToCheck, statement?: StatementEvidence, uncosted_plan_explained?: boolean, 
+/**
+ * Whether and how this finding's `impact.db_time_share` explains query elapsed time for `heavy-query` coverage.
+ * Defaults to `None` so external plugins and observational findings never accidentally suppress `heavy-query`.
+ */
+explains_elapsed_time?: ElapsedTimeExplanation, 
+/**
+ * Typed refinement role of this finding, eliminating check-ID string switches in `refine/`.
+ */
+refine_role?: FindingRole, 
+/**
+ * Typed action class of `fix.sql`, eliminating ad-hoc SQL string tokenization where the producer knows its action.
+ */
+fix_kind?: FixActionKind, 
+/**
+ * Dashboard tile signal slot this finding headlines, eliminating check-ID string switches in `views/dashboard/`.
+ */
+signal_slot?: DashboardSignalSlot, };

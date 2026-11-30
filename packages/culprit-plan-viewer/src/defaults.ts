@@ -5,6 +5,7 @@ import type { Engine, EngineFacts } from "./types.js";
 
 export type ViewerEngineSpec = {
   label: string;
+  page_size_kb: number | null;
   abilities: { plan_estimates: boolean };
   products: { id: string; label: string; prefix: string | null }[];
   evidence_presentation: { generic_plan_context: string };
@@ -28,6 +29,7 @@ export const DEFAULT_ENGINES: Record<Engine, ViewerEngineSpec> = Object.fromEntr
     key,
     {
       label: spec.label,
+      page_size_kb: spec.page_size_kb ?? null,
       abilities: { plan_estimates: Boolean(spec.abilities.plan_estimates) },
       products: spec.products.map((p) => ({ id: p.id, label: p.label, prefix: p.prefix })),
       evidence_presentation: { generic_plan_context: spec.evidence_presentation.generic_plan_context },

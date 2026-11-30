@@ -1,5 +1,6 @@
 import { ChevronRight, Search, TriangleAlert } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
+import { DEFAULT_ENGINES } from "./defaults.js";
 import { DocdbWork } from "./DocdbWork.js";
 import { cost, count, duration, estRowsForRuns, exact, misestimate, operatorRuns, operatorView, percent, propValue, shortPredicate, t } from "./host.js";
 import { OpIcon } from "./OpIcon.js";
@@ -80,14 +81,15 @@ function formatBytes(bytes: number): string {
   return `${Math.round(bytes)}\u00a0B`;
 }
 
-function uses8KbPages(engine?: Engine): boolean {
-  return engine === "postgres" || engine === "mssql" || engine === "yugabyte";
+function pageSizeKb(engine?: Engine): number | null {
+  return engine ? DEFAULT_ENGINES[engine]?.page_size_kb ?? null : null;
 }
 
 function formatPages(pages: number, engine?: Engine): string {
   const base = exact(pages);
-  if (!uses8KbPages(engine) || pages <= 0) return base;
-  return `${base} (${formatKb(pages * 8)})`;
+  const sizeKb = pageSizeKb(engine);
+  if (sizeKb == null || pages <= 0) return base;
+  return `${base} (${formatKb(pages * sizeKb)})`;
 }
 
 function optNumber(raw: string | undefined): number | null {

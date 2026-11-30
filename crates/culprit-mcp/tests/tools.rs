@@ -280,12 +280,7 @@ async fn run_query_needs_a_read_only_statement_and_a_person() {
             .await;
     assert_eq!(app.await.unwrap(), "SELECT TOP 5 email FROM shop.customers");
     assert!(!err, "{body}");
-    let batch = body["rows"][0][0].as_str().unwrap();
-    assert!(
-        batch.contains("BEGIN TRANSACTION")
-            && batch.contains("SELECT TOP 5 email")
-            && batch.ends_with("ROLLBACK TRANSACTION;")
-    );
+    assert_eq!(body["rows"][0][0], "SELECT TOP 5 email FROM shop.customers");
 
     let log = f.ws.audit_log(20).unwrap();
     let runs: Vec<_> = log.iter().filter(|e| e.tool == "run_query").collect();

@@ -23,7 +23,7 @@ const SHORT: Record<WindowMinutes, () => string> = {
 /** Workload window for history-keeping sources (Query Store, the slow query log). `coveredHours` is what the source
  *  actually had; `source` names it. */
 export function WindowPicker({ coveredHours, source }: { coveredHours: number | null; source: string | null }) {
-  const from = source ?? "Query Store";
+  const from = source ?? t("ui.window_picker.default_source");
   const minutes = useStore((s) => s.windowMinutes);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);

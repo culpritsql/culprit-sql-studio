@@ -1,42 +1,50 @@
 import { test } from "bun:test";
-import type { IndexStat } from "../gen/IndexStat";
-import type { TableStat } from "../gen/TableStat";
 import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
-import { ddl, nextColumnSort, previewSql, relations } from "./schema-model";
+import type { TableDdl } from "../gen/TableDdl";
+import type { TableStat } from "../gen/TableStat";
+import { nextColumnSort, previewSql, relations, tableDdl } from "./schema-model";
 import { ENGINES } from "./engines";
 import nativeSnapshot from "../../../fixtures/yugabyte-demo.json";
+import { t } from "./i18n";
 import { fromRust, partial } from "../test/fixtures";
 
 const check = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
 const table = { schema: "main", name: "search", kind: "virtual", definition: "CREATE VIRTUAL TABLE search USING fts5(title, tokenize = 'unicode61')" } as TableStat;
-const ordinary = { ...table, name: "documents", kind: "table", definition: "CREATE TABLE documents(id INTEGER PRIMARY KEY, title TEXT UNIQUE)" };
-const indexes = [
-  { name: "sqlite_autoindex_documents_1", is_primary_key: false, definition: null },
-  { name: "by_title", is_primary_key: false, definition: "CREATE INDEX by_title ON documents(title)" },
-] as IndexStat[];
 
-test("Schema DDL keeps native definitions, constraint indexes and managed tables", () => {
-  check(ddl("sqlite", table, [], [], []) === `${table.definition};`, "Virtual DDL must preserve its module and options");
-  check(!ddl("sqlite", { ...table, definition: null }, [], [], []).includes("CREATE TABLE"), "Missing virtual DDL must not become an ordinary table");
-  const sql = ddl("sqlite", ordinary, [], indexes, []);
-  check(sql.includes(`${ordinary.definition};`), "Original rowid and uniqueness constraints must survive");
-  check(sql.includes(`${indexes[1]!.definition};`), "Original table DDL must retain separately defined indexes");
-  check(!sql.includes("sqlite_autoindex"), "Constraint indexes must not become invalid standalone CREATE INDEX statements");
-  for (const kind of ["hypertable", "timescale-unresolved"]) {
-    const managed = ddl("postgres", { ...ordinary, kind }, [], indexes, []);
-    check(!managed.includes("CREATE TABLE") && managed.includes("TimescaleDB"), "Managed hypertables require a native schema export");
-  }
+test("Schema DDL renders Rust-built Summary.table_ddls items and localized notes without a frontend SQL dialect", () => {
+  const ddls: TableDdl[] = [
+    {
+      schema: "public",
+      table: "orders",
+      original: false,
+      text: "",
+      items: [
+        { note: { kind: "catalog", key: "ui.schema_model.logical_ysql", arguments: {} } },
+        { sql: 'CREATE TABLE "public"."orders" (\n  "id" bigint NOT NULL,\n  CONSTRAINT "orders_pkey" PRIMARY KEY ("id" ASC)\n) WITH (colocation = false) SPLIT INTO 3 TABLETS;' },
+        { note: { kind: "catalog", key: "ui.schema_model.index_definition_missing", arguments: { index: { kind: "text", value: '"orders_customer_idx"' } } } },
+      ],
+    },
+    {
+      schema: "default",
+      table: "events",
+      original: false,
+      text: "",
+      items: [{ note: { kind: "catalog", key: "provider.clickhouse.ddl", arguments: {} } }],
+    },
+  ];
+  const report = partial<Report>({ summary: { table_ddls: ddls, foreign_key_indexes: [] } });
+  const ysql = tableDdl(report, { schema: "public", name: "orders", definition: null });
+  check(ysql.startsWith(`-- ${t("ui.schema_model.logical_ysql").split("\n")[0]}`), "Catalog notes render as SQL comments");
+  check(ysql.includes('PRIMARY KEY ("id" ASC)'), "Rust-built SQL blocks pass through verbatim");
+  check(ysql.includes('"orders_customer_idx"'), "Message arguments interpolate into localized DDL notes");
+  const clickhouse = tableDdl(report, { schema: "default", name: "events", definition: null });
+  check(clickhouse.includes(t("provider.clickhouse.ddl").split("\n")[0]!), "ClickHouse DDL note renders from bundled catalog");
+  const fallback = partial<Report>({ summary: { foreign_key_indexes: [] } });
+  check(tableDdl(fallback, table) === `${table.definition};`, "Partial test fixtures without table_ddls preserve captured definition");
 });
 
 test("Table previews: every provider, quoted names, bounded rows and sort transitions", () => {
-  const nativeTable = { ...ordinary, schema: "public", kind: "docdb", definition: null, storage: { docdb: { tablets: 3, hash_key_columns: 0, colocated: false, tablegroup: null } } } as TableStat;
-  const nativePk = partial<IndexStat>({ ...indexes[1], name: "documents_pkey", kind: "lsm", columns: ["id"], include: [], is_primary_key: true, docdb: { hash_columns: [], tablets: 3 } });
-  const nativeSql = ddl("yugabyte", nativeTable, [], [nativePk], []);
-  check(nativeSql.includes('PRIMARY KEY ("id" ASC)'), "A range primary key must not silently become the YSQL default HASH key");
-  const hashPk = { ...nativePk, columns: ["tenant", "id", "created_at DESC"], docdb: { hash_columns: ["tenant", "id"], tablets: 3 } } as IndexStat;
-  check(ddl("yugabyte", nativeTable, [], [hashPk], []).includes('PRIMARY KEY (("tenant", "id") HASH, "created_at" DESC)'), "Composite hashes must stay one group");
-  check(!ddl("yugabyte", { ...nativeTable, storage: null }, [], [nativePk], []).includes("CREATE TABLE"), "Unknown native distribution cannot become a guessed recreation script");
   // Whether an index serves a foreign key is the checks' verdict (Summary.foreign_key_indexes), unknown stays unknown.
   const snapshot = fromRust<Snapshot>(nativeSnapshot);
   const orders = snapshot.tables.find((table) => table.name === "orders")!;

@@ -14,7 +14,7 @@ export interface ActivityApi {
   dashboardLive(name: string, dashboard: Dashboard): Promise<DashboardLive>;
   live(name: string): Promise<LiveState>;
   /** Where the latest scan's database time went, by wait category with the queries behind each. */
-  waits(name: string, windowMinutes: number | null): Promise<WaitsReport | null>;
+  waits(name: string, windowMinutes: number | null, reportId?: string): Promise<WaitsReport | null>;
   /** What the server waits on right now, sampled for `seconds`. */
   waitSample(name: string, seconds: number): Promise<WaitSample>;
   interruptSession(request: SessionActionRequest): Promise<SessionActionOutcome>;
@@ -28,7 +28,7 @@ export function desktopActivity(invoke: Invoke): ActivityApi {
   return {
     dashboardLive: (name, dashboard) => invoke("dashboard_live", { name, dashboard }),
     live: (name) => invoke("live", { name }),
-    waits: (name, windowMinutes) => invoke("waits", { name, windowMinutes }),
+    waits: (name, windowMinutes, reportId) => invoke("waits", { name, windowMinutes, reportId }),
     waitSample: (name, seconds) => invoke("wait_sample", { name, seconds }),
     interruptSession: (request) => invoke("interrupt_session", { request }),
     deadlocks: (name, sinceHours) => invoke("deadlocks", { name, sinceHours }),

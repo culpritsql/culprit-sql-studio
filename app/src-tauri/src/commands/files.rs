@@ -26,13 +26,15 @@ pub(crate) async fn choose_database_file(app: AppHandle) -> Result<Option<String
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
-        .set_title("Choose a SQLite database file")
-        .add_filter("SQLite databases", &culprit_engine::DATABASE_FILE_EXTENSIONS)
+        .set_title(culprit_core::t!("desktop.files.choose_sqlite"))
+        .add_filter(culprit_core::t!("desktop.files.sqlite_filter"), &culprit_engine::DATABASE_FILE_EXTENSIONS)
         .pick_file(move |picked| {
             let _ = sender.send(picked);
         });
     let Some(picked) = receiver.await.ok().flatten() else { return Ok(None) };
-    let path = picked.into_path().map_err(|e| Error::invalid(format!("That file can't be read from here: {e}")))?;
+    let path = picked
+        .into_path()
+        .map_err(|e| Error::invalid(culprit_core::t!("desktop.files.unreadable", error = e.to_string())))?;
     Ok(Some(culprit_engine::database_file_input(&path)))
 }
 #[tauri::command]
@@ -55,7 +57,7 @@ pub(crate) async fn choose_ca_certificate(app: AppHandle) -> Result<Option<Strin
 pub(crate) async fn choose_ssh_identity(app: AppHandle) -> Result<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_title("Choose an OpenSSH identity file").pick_file(move |picked| {
+    app.dialog().file().set_title(culprit_core::t!("desktop.files.choose_ssh_identity")).pick_file(move |picked| {
         let _ = sender.send(picked);
     });
     let Some(picked) = receiver.await.ok().flatten() else { return Ok(None) };
@@ -75,8 +77,8 @@ pub(crate) async fn choose_query_log(app: AppHandle, ws: Ws<'_>, name: String) -
     let mut dialog = app
         .dialog()
         .file()
-        .set_title("Choose the log your framework writes")
-        .add_filter("Logs", &["log", "jsonl", "ndjson", "txt"]);
+        .set_title(culprit_core::t!("desktop.files.choose_query_log"))
+        .add_filter(culprit_core::t!("desktop.files.logs_filter"), &["log", "jsonl", "ndjson", "txt"]);
     if let Some(dir) = start {
         dialog = dialog.set_directory(dir);
     }
@@ -84,6 +86,8 @@ pub(crate) async fn choose_query_log(app: AppHandle, ws: Ws<'_>, name: String) -
         let _ = sender.send(picked);
     });
     let Some(picked) = receiver.await.ok().flatten() else { return Ok(None) };
-    let path = picked.into_path().map_err(|e| Error::invalid(format!("That file can't be read from here: {e}")))?;
+    let path = picked
+        .into_path()
+        .map_err(|e| Error::invalid(culprit_core::t!("desktop.files.unreadable", error = e.to_string())))?;
     blocking_workspace(ws.inner().clone(), move |ws| ws.set_query_log(&name, Some(&path)).map(Some)).await
 }

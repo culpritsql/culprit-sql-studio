@@ -64,7 +64,7 @@ function ratioWords(c: QueryChange): string | null {
 
 /** Query Store names its plans; scan-based sources only know the shapes Culprit captured. */
 function namedPlans(changes: Changes): boolean {
-  return changes.source === "query-store" && changes.engine === "mssql";
+  return changes.source === "query-store";
 }
 
 /** The sentence for a row, in local time; the CLI and agents get the same facts in UTC. */

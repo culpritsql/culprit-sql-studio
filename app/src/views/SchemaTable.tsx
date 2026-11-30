@@ -5,7 +5,7 @@ import { Sql } from "../components/Sql";
 import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import { useHotkeys } from "../lib/hotkeys";
-import { ddl, relations, tableFindings } from "../lib/schema-model";
+import { relations, tableDdl, tableFindings } from "../lib/schema-model";
 import { copyAndTell } from "../lib/clipboard";
 import { remember, rememberedChoice } from "../lib/prefs";
 import { t } from "../lib/i18n";
@@ -94,7 +94,7 @@ export function SchemaTable({ report, table, onOpenTable }: { report: Report; ta
         {tab === "indexes" && <Indexes report={report} table={table} indexes={indexes} />}
         {tab === "relations" && <Relations links={links} onOpenTable={onOpenTable} />}
         {tab === "data" && <SchemaData key={JSON.stringify([snapshot.connection, engine, table.schema, table.name])} report={report} table={table} />}
-        {tab === "ddl" && <Ddl text={ddl(engine, table, columns, indexes, links.outgoing)} original={table.definition != null} />}
+        {tab === "ddl" && <Ddl text={tableDdl(report, table)} original={table.definition != null} />}
       </div>
     </div>
   );

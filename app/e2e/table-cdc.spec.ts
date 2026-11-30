@@ -12,7 +12,13 @@ test("captured CDC enrollment is folded and resets when the selected table obser
       if (current.status !== "ready") throw new Error("The owned demo report must be ready");
       const report = structuredClone(current.report);
       const table = report.snapshot.tables[0]!;
-      table.mssql_tracked_by_cdc = tracked;
+      table.mssql = {
+        full_text: null,
+        storage_configuration: null,
+        temporal_configuration: null,
+        heap_configuration: null,
+        tracked_by_cdc: tracked,
+      };
       setState({ report: { ...current, report }, view: "schema", advisor: false, schemaTable: `${table.schema}.${table.name}` });
     }, { path: "/src/lib/store.ts", tracked });
     const panel = page.locator(".td-head details.td-catalog").filter({ has: page.getByText(english["view.table_cdc.title"], { exact: true }) });

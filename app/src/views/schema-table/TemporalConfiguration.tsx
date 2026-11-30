@@ -10,7 +10,7 @@ const MAX_FIELD_CHARACTERS = 160;
 export function TemporalConfiguration({ engine, sourceState, table, report }: {
   engine: Engine; sourceState: SourceState | null; table: TableStat; report: TableTemporalReport | null | undefined;
 }) {
-  if (!report || !table.mssql_temporal_configuration || report.source_state !== sourceState) return null;
+  if (!report || !table.mssql?.temporal_configuration || report.source_state !== sourceState) return null;
   const entries = report.entries.filter((entry) => entry.schema === table.schema && entry.table === table.name);
   const entry = entries.length === 1 ? entries[0] : null;
   if (!entry) return null;

@@ -8,7 +8,7 @@ import { CdcEnrollment } from "../views/schema-table/CdcEnrollment";
 import { t } from "./i18n";
 
 function render(tracked: boolean | null, sourceState: SourceState | null = "collected", engine: Engine = "mssql") {
-  return renderToStaticMarkup(<CdcEnrollment engine={engine} sourceState={sourceState} table={partial<TableStat>({ mssql_tracked_by_cdc: tracked })} />);
+  return renderToStaticMarkup(<CdcEnrollment engine={engine} sourceState={sourceState} table={partial<TableStat>({ mssql: { tracked_by_cdc: tracked } })} />);
 }
 
 test("captured enrollment keeps enabled, disabled and native NULL separate without a job-health verdict", () => {

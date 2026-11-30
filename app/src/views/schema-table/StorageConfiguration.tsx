@@ -12,7 +12,7 @@ const MAX_NATIVE_DESCRIPTION = 60;
 export function StorageConfiguration({ engine, table, sourceState }: {
   engine: Engine; table: TableStat; sourceState: SourceState | null;
 }) {
-  const configuration = table.mssql_storage_configuration;
+  const configuration = table.mssql?.storage_configuration ?? null;
   if (!configuration) return null;
   const unknown = t("ui.indexes.columnstore.native_null");
   const description = configuration.durability_desc === null

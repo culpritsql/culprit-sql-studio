@@ -245,7 +245,10 @@ impl ArchiveWebApp {
                         if let Err(err) = self.verify_ref(&envelope.connection) {
                             return json_error(409, &err);
                         }
-                        respond_result(self.fleet.fleet(&envelope.request, cancellation).await)
+                        respond_result(
+                            culprit_core::i18n::scope_async(lang, self.fleet.fleet(&envelope.request, cancellation))
+                                .await,
+                        )
                     }
                     Err(err) => json_error(400, &err),
                 }
@@ -257,7 +260,13 @@ impl ArchiveWebApp {
                         if let Err(err) = self.verify_ref(&envelope.connection) {
                             return json_error(409, &err);
                         }
-                        respond_result(self.incidents.resources(&envelope.request, cancellation).await)
+                        respond_result(
+                            culprit_core::i18n::scope_async(
+                                lang,
+                                self.incidents.resources(&envelope.request, cancellation),
+                            )
+                            .await,
+                        )
                     }
                     Err(err) => json_error(400, &err),
                 }
@@ -269,11 +278,12 @@ impl ArchiveWebApp {
                         if let Err(err) = self.verify_ref(&envelope.connection) {
                             return json_error(409, &err);
                         }
-                        let res = self
-                            .incidents
-                            .incident(&envelope.resource, &envelope.around, cancellation)
-                            .await
-                            .map(|report| culprit_core::i18n::scope(lang, || WarehouseIncidentView::new(report)));
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            self.incidents.incident(&envelope.resource, &envelope.around, cancellation),
+                        )
+                        .await
+                        .map(|report| culprit_core::i18n::scope(lang, || WarehouseIncidentView::new(report)));
                         respond_result(res)
                     }
                     Err(err) => json_error(400, &err),
@@ -286,7 +296,13 @@ impl ArchiveWebApp {
                         if let Err(err) = self.verify_ref(&envelope.connection) {
                             return json_error(409, &err);
                         }
-                        respond_result(self.incidents.window(&envelope.request, cancellation).await)
+                        respond_result(
+                            culprit_core::i18n::scope_async(
+                                lang,
+                                self.incidents.window(&envelope.request, cancellation),
+                            )
+                            .await,
+                        )
                     }
                     Err(err) => json_error(400, &err),
                 }
@@ -298,7 +314,13 @@ impl ArchiveWebApp {
                         if let Err(err) = self.verify_ref(&envelope.connection) {
                             return json_error(409, &err);
                         }
-                        respond_result(self.incidents.artifacts(&envelope.request, cancellation).await)
+                        respond_result(
+                            culprit_core::i18n::scope_async(
+                                lang,
+                                self.incidents.artifacts(&envelope.request, cancellation),
+                            )
+                            .await,
+                        )
                     }
                     Err(err) => json_error(400, &err),
                 }
@@ -418,11 +440,10 @@ impl ArchiveWebApp {
         if resolved.file_name().and_then(|n| n.to_str()) == Some("index.html")
             && let Ok(html) = String::from_utf8(bytes.clone())
         {
-            let marker = "<script>window.__CULPRIT_ARCHIVE_WEB__=true;</script>";
-            let injected = if let Some(head_end) = html.find("</head>") {
-                format!("{}{marker}{}", &html[..head_end], &html[head_end..])
+            let injected = if let Some(pos) = html.find("<html") {
+                format!("{} data-culprit-archive-web=\"true\"{}", &html[..pos + 5], &html[pos + 5..])
             } else {
-                format!("{marker}{html}")
+                format!("<html data-culprit-archive-web=\"true\">{html}</html>")
             };
             return HttpResponse { status: 200, content_type: "text/html; charset=utf-8", body: injected.into_bytes() };
         }
@@ -696,5 +717,18 @@ mod tests {
         assert_eq!(fleet.status, 200);
 
         assert!(safe_join(Path::new("/srv/ui"), "../etc/passwd").is_none());
+
+        let dist = std::env::temp_dir().join(format!("culprit-archive-web-static-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dist);
+        std::fs::create_dir_all(&dist).unwrap();
+        std::fs::write(dist.join("index.html"), "<!doctype html><html lang=\"en\"><head></head><body></body></html>")
+            .unwrap();
+        let reader2 = Arc::new(StubReader);
+        let ui_app = ArchiveWebApp::new(conn, reader2.clone(), reader2, Some(dist.clone()), None);
+        let index = ui_app.dispatch("GET", "/", &BTreeMap::new(), b"", &cancellation).await;
+        let html = String::from_utf8(index.body).unwrap();
+        assert!(html.contains("data-culprit-archive-web=\"true\""), "{html}");
+        assert!(!html.contains("<script>"), "{html}");
+        let _ = std::fs::remove_dir_all(&dist);
     }
 }

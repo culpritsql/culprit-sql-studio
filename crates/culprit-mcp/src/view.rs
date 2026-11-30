@@ -82,6 +82,9 @@ pub fn next_tool(key: culprit_core::TileKey, engine: culprit_core::Engine) -> Op
     {
         return None;
     }
+    if key == TileKey::Deadlocks && !engine.abilities().deadlocks {
+        return None;
+    }
     Some(match key {
         TileKey::DbTime => "what_changed",
         TileKey::Findings => "findings",
@@ -224,9 +227,14 @@ pub fn top_queries(report: &Report, by: TopBy, limit: usize) -> Value {
 }
 
 pub fn query(report: &Report, id: &str) -> Result<Value> {
-    let w = report.snapshot.workload.as_ref().ok_or_else(|| Error::not_found("This scan has no query history"))?;
+    let w = report
+        .snapshot
+        .workload
+        .as_ref()
+        .ok_or_else(|| Error::not_found(culprit_core::t!("mcp.error.no_query_history")))?;
     let q = w.query(id).ok_or_else(|| {
-        Error::not_found(format!("No query '{id}' in the latest scan")).with_hint("Call top_queries for the ids")
+        Error::not_found(culprit_core::t!("mcp.error.no_query", id = id))
+            .with_hint(culprit_core::t!("mcp.error.no_query_hint"))
     })?;
     let mut row = query_row(w, q);
     row["text"] = json!(clip(&q.text, TEXT_FULL));
@@ -336,43 +344,7 @@ fn node_label(node: &PlanNode) -> String {
 
 /// The plan as an indented tree, one operator per line: cost share, operator, rows, predicates and warnings.
 pub fn plan_tree(plan: &Plan) -> String {
-    let mut out = String::new();
-    fn visit(plan: &Plan, node: &PlanNode, depth: usize, out: &mut String) {
-        let cost = share(plan, node).map(|s| format!("{:>4}", format::percent(s))).unwrap_or_else(|| "   -".into());
-        let mut line = format!("{cost}  {}{}", "  ".repeat(depth), node_label(node));
-        if plan.weighed() {
-            line.push_str(&format!("  rows est {}", format::count(node.est_rows_total())));
-        }
-        if let Some(actual) = node.act_rows {
-            line.push_str(&format!(" actual {}", format::count(actual)));
-        }
-        if let Some(read) = node.rows_read {
-            line.push_str(&format!(" read {}", format::count(read)));
-        }
-        if let Some(seek) = &node.seek_predicate {
-            line.push_str(&format!("  seek: {}", clip(seek, 160)));
-        }
-        if let Some(filter) = &node.predicate {
-            line.push_str(&format!("  filter: {}", clip(filter, 160)));
-        }
-        if !node.warnings.is_empty() {
-            let labels: Vec<String> = node.warnings.iter().map(|w| w.label()).collect();
-            line.push_str(&format!("  ⚠ {}", labels.join(", ")));
-        }
-        out.push_str(&line);
-        out.push('\n');
-        for child in &node.children {
-            visit(plan, child, depth + 1, out);
-        }
-    }
-    visit(plan, &plan.root, 0, &mut out);
-    // Shares of the estimated cost: say why a step has none ("-").
-    if culprit_core::self_times(plan).is_none()
-        && let Some(note) = culprit_engine::export::shares_note(plan, None)
-    {
-        out.push_str(&format!("   -  {note}\n"));
-    }
-    out
+    culprit_engine::export::format_plan_tree(plan)
 }
 
 /// Insights for a plan, computed if the plan doesn't carry them yet.
@@ -569,12 +541,16 @@ pub fn table(report: &Report, wanted: &str) -> Result<Value> {
     let t = match matches.as_slice() {
         [one] => *one,
         [] => {
-            return Err(Error::not_found(format!("No table '{wanted}' in the latest scan"))
-                .with_hint("Call schema without `table` for the list"));
+            return Err(Error::not_found(culprit_core::t!("mcp.error.no_table", wanted = &wanted))
+                .with_hint(culprit_core::t!("mcp.error.no_table_hint")));
         }
         many => {
             let names: Vec<String> = many.iter().map(|t| format!("{}.{}", t.schema, t.name)).collect();
-            return Err(Error::invalid(format!("'{wanted}' matches {}; pass schema.table", names.join(", "))));
+            return Err(Error::invalid(culprit_core::t!(
+                "mcp.error.ambiguous_table",
+                wanted = &wanted,
+                tables = names.join(", ")
+            )));
         }
     };
     let (schema, name) = (bare(&t.schema), bare(&t.name));
@@ -663,7 +639,7 @@ pub fn table(report: &Report, wanted: &str) -> Result<Value> {
         "columns": columns,
         "indexes": indexes,
         "foreign_keys": foreign_keys,
-        "note": format!("used_by_captured_plans covers the {planned} query plans captured in this scan; an index missing there may still serve other queries."),
+        "note": culprit_core::t!("mcp.table.captured_plans_note", planned = planned.to_string()),
     });
     if let Some(configuration) = table_catalog::configuration(s, t) {
         out["storage_configuration"] = configuration;
@@ -702,30 +678,22 @@ pub fn table(report: &Report, wanted: &str) -> Result<Value> {
 fn index_usage(report: &Report, schema: &str, table: &str) -> BTreeMap<String, Vec<Value>> {
     let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let Some(w) = report.snapshot.workload.as_ref() else { return out };
-    let mut queries: Vec<&QueryStat> = w.queries.iter().filter(|q| q.plan.is_some()).collect();
-    queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
-    for q in queries {
-        let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for node in q.plan.as_ref().map(|p| p.nodes()).unwrap_or_default() {
-            let (Some(object), Some(index)) = (node.object.as_deref(), node.index.as_deref()) else { continue };
-            let parts: Vec<String> = bare(object).split('.').map(str::to_string).collect();
-            let node_table = parts.last().map(String::as_str).unwrap_or_default();
-            let node_schema = (parts.len() >= 2).then(|| parts[parts.len() - 2].as_str());
-            if node_table != table || node_schema.is_some_and(|s| s != schema) {
-                continue;
-            }
-            let ops = seen.entry(bare(index)).or_default();
-            if !ops.contains(&node.op) {
-                ops.push(node.op.clone());
-            }
-        }
-        for (index, ops) in seen {
-            out.entry(index).or_default().push(json!({
-                "query_id": q.id,
-                "db_time_pct": pct(w.statement_share(q)),
-                "operators": ops,
-            }));
-        }
+    let computed;
+    let uses = if report.summary.index_usage.is_empty() {
+        computed = culprit_core::snapshot_index_usage(&report.snapshot);
+        &computed
+    } else {
+        &report.summary.index_usage
+    };
+    let prefix = format!("{}.{}.", bare(schema), bare(table));
+    for item in uses {
+        let Some(index) = item.key.strip_prefix(&prefix) else { continue };
+        let share = w.query(&item.query_id).map(|q| pct(w.statement_share(q))).unwrap_or(0.0);
+        out.entry(index.to_string()).or_default().push(json!({
+            "query_id": item.query_id,
+            "db_time_pct": share,
+            "operators": item.ops,
+        }));
     }
     out
 }

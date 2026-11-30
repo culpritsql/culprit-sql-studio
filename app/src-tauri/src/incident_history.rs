@@ -1,6 +1,7 @@
 //! The native dialog delegates one selected artifact; the webview never receives general filesystem access.
 use crate::requests;
-use culprit_core::{Error, IncidentHistoryReport, Result};
+use culprit_core::{Error, IncidentHistoryReport, Result, limits::OperationGuard, telemetry::CollectionStop};
+use culprit_read::cancellation::CollectionCancellation;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 
@@ -33,9 +34,10 @@ pub(crate) async fn open_incident_history(
     requests: State<'_, HistoryImports>,
     request_id: String,
 ) -> Result<Option<IncidentHistoryReport>> {
+    let cancellation = CollectionCancellation::default();
     requests
         .0
-        .run(window.label(), &request_id, async move {
+        .run_settled(window.label(), &request_id, &cancellation, |permit| async {
             let (sender, receiver) = tokio::sync::oneshot::channel();
             app.dialog()
                 .file()
@@ -44,14 +46,35 @@ pub(crate) async fn open_incident_history(
                 .pick_file(move |picked| {
                     let _ = sender.send(picked);
                 });
-            let picked = receiver
-                .await
-                .map_err(|_| Error::invalid(culprit_core::t!("view.incident_history.import.unreadable")))?;
+            let picked = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
+                picked = receiver => picked.map_err(|_| Error::invalid(culprit_core::t!("view.incident_history.import.unreadable")))?,
+            };
             let Some(picked) = picked else { return Ok(None) };
             let path = picked
                 .into_path()
                 .map_err(|_| Error::invalid(culprit_core::t!("view.incident_history.import.unreadable")))?;
-            culprit_engine::incident_history::open_selected_file(path).await.map(Some)
+            let guard = OperationGuard::new(culprit_engine::incident_history::HISTORY_IMPORT_TIMEOUT)?;
+            let operation = guard.handle();
+            let language = culprit_core::i18n::current();
+            let work = culprit_engine::run_blocking(move || {
+                let _permit = permit;
+                operation.check()?;
+                culprit_core::i18n::scope(&language.code, || {
+                    culprit_engine::incident_history::import_file(&path, &operation)
+                })
+            });
+            tokio::pin!(work);
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => {
+                    drop(guard);
+                    let _ = work.await;
+                    Err(CollectionStop::Cancelled.error())
+                }
+                result = &mut work => result.map(Some),
+            }
         })
         .await
 }

@@ -1,4 +1,5 @@
 import type { Engine } from "../gen/Engine";
+import { can } from "./engines";
 import type { Finding } from "../gen/Finding";
 import type { QueryStat } from "../gen/QueryStat";
 import { t } from "./i18n";
@@ -234,7 +235,7 @@ export function canOpenFixInEditor(sql: string | null | undefined, engine?: Engi
   if (!sql) return false;
   const stmts = splitSqlStatements(sql);
   if (stmts.length === 0) return false;
-  if (engine === "sqlite") {
+  if (engine && !can(engine, "writes")) {
     return stmts.every((s) => ["SELECT", "WITH", "VALUES", "EXPLAIN"].includes(leadingVerb(s)));
   }
   return true;

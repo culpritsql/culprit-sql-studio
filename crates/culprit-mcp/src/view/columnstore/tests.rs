@@ -22,7 +22,7 @@ fn fixture() -> Report {
     configuration.schema = target.schema.clone();
     configuration.table_name = target.table.clone();
     configuration.name = target.name.clone();
-    target.mssql_columnstore = Some(configuration);
+    target.mssql_mut().columnstore = Some(configuration);
     report
 }
 
@@ -30,7 +30,7 @@ fn fixture() -> Report {
 fn selected_index_json_keeps_native_null_zero_availability_and_bounded_exact_counts() {
     let mut report = fixture();
     let index = &mut report.snapshot.indexes[0];
-    let metadata = index.mssql_columnstore.as_mut().unwrap();
+    let metadata = index.mssql_mut().columnstore.as_mut().unwrap();
     for id in 3..=20 {
         metadata.columns.push(MssqlColumnstoreColumn {
             index_column_id: id,
@@ -77,10 +77,10 @@ fn foreign_engine_unavailable_source_changed_index_or_malformed_metadata_cannot_
                     .state = culprit_core::SourceState::Unavailable
             }
             "name" => report.snapshot.indexes[0].name = "other-index".into(),
-            "owner" => report.snapshot.indexes[0].mssql_columnstore.as_mut().unwrap().table.object_id = 0,
+            "owner" => report.snapshot.indexes[0].mssql_mut().columnstore.as_mut().unwrap().table.object_id = 0,
             "ordinal" => {
-                report.snapshot.indexes[0].mssql_columnstore.as_mut().unwrap().columns[1].column_store_order_ordinal =
-                    Some(1)
+                report.snapshot.indexes[0].mssql_mut().columnstore.as_mut().unwrap().columns[1]
+                    .column_store_order_ordinal = Some(1)
             }
             _ => unreachable!(),
         }

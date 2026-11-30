@@ -6,7 +6,7 @@ import type { SourceState } from "../gen/SourceState";
 import { partial } from "../test/fixtures";
 import { TemporalConfiguration } from "../views/schema-table/TemporalConfiguration";
 import { t } from "./i18n";
-const table = partial<TableStat>({ schema: "dbo", name: "Original", mssql_temporal_configuration: partial<NonNullable<TableStat["mssql_temporal_configuration"]>>({ temporal_type: 2 }) });
+const table = partial<TableStat>({ schema: "dbo", name: "Original", mssql: { temporal_configuration: { temporal_type: 2 } } });
 function report(): TableTemporalReport {
   return { title: t("view.table_temporal.title"), summary: "", source_state: "collected", source_reason: null, observed_from: null, observed_until: null, native_rows: null, observed_rows: 1, read_complete: null, qualification: t("view.table_temporal.qualification"), limitations: [t("view.table_temporal.limit.history")], entries: [{ schema: "dbo", table: "Original", observation_key: null, fields: [{ key: "native", label: t("view.table_temporal.field.type"), text: "2", availability: "available" }] }] };
 }

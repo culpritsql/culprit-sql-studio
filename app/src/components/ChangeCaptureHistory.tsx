@@ -2,6 +2,7 @@ import type { CdcReport } from "../gen/CdcReport";
 import type { ChangeFeedReport } from "../gen/ChangeFeedReport";
 import type { ChangeCaptureEntry } from "../gen/ChangeCaptureEntry";
 import type { SourceOutcome } from "../gen/SourceOutcome";
+import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import { NativeValue, nativeTextPreview } from "./NativeObservationFields";
 import { ObservationExplanationIssue, ObservationList, ObservationReadQualifications } from "./ObservationList";
@@ -12,8 +13,16 @@ const TEXT_CHARS = 1024;
 const NATIVE_FIELD_CHARS = 512;
 const CONTEXT_CHARS = 256;
 const TIME_CHARS = 128;
-export const CDC_HISTORY_SOURCES = ["cdc status", "cdc scan sessions", "cdc processing errors"];
-export const CHANGE_FEED_HISTORY_SOURCES = ["change feed availability", "change feed scan sessions", "change feed processing errors"];
+export const CDC_HISTORY_SOURCES = [
+  SOURCE_IDS.MSSQL_CDC_STATUS,
+  SOURCE_IDS.MSSQL_CDC_SCANS,
+  SOURCE_IDS.MSSQL_CDC_ERRORS,
+];
+export const CHANGE_FEED_HISTORY_SOURCES = [
+  SOURCE_IDS.MSSQL_CHANGE_FEED_STATUS,
+  SOURCE_IDS.MSSQL_CHANGE_FEED_SCANS,
+  SOURCE_IDS.MSSQL_CHANGE_FEED_ERRORS,
+];
 
 /** Presence/qualification only; the canonical Rust report owns every native interpretation. */
 export function changeCaptureHistoryState(reports: HistoryReport[] | undefined, recorded: number, names: string[], sources: SourceOutcome[]) {

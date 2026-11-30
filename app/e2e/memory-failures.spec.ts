@@ -45,7 +45,10 @@ function retainedEvidence(): MemoryFailureSnapshot {
     scope: "server",
     resource: null,
     // Native fields are identical; only the capture-local position distinguishes these retained rows.
-    observations: Array.from({ length: 12 }, (_, position) => observation(position)),
+    observations: Array.from({ length: 12 }, (_, position) => ({
+      native: "mssql-out-of-memory" as const,
+      observation: observation(position),
+    })),
   };
 }
 
@@ -58,13 +61,16 @@ function explanations(evidence: MemoryFailureSnapshot): RetainedFailureReport {
     source_state: "partial",
     source_reason: "Only a bounded native buffer was read.",
     limitations: ["Native clocks have no established UTC offset.", "Affected statements and memory owners are unresolved."],
-    entries: evidence.observations.map(({ position }) => ({
-      position,
-      title: `Retained native observation ${position}`,
-      explanation: "The source reports a heuristic cause, without identifying a responsible query.",
-      investigation: "Qualify the native clock and resource before correlating memory participants.",
-      verify: "Compare matching native observations after a measured change; an empty buffer alone is not proof of recovery.",
-    })),
+    entries: evidence.observations.map((record) => {
+      const { position } = record.observation;
+      return {
+        position,
+        title: `Retained native observation ${position}`,
+        explanation: "The source reports a heuristic cause, without identifying a responsible query.",
+        investigation: "Qualify the native clock and resource before correlating memory participants.",
+        verify: "Compare matching native observations after a measured change; an empty buffer alone is not proof of recovery.",
+      };
+    }),
   };
 }
 

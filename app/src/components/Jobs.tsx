@@ -2,14 +2,26 @@ import type { JobExecution } from "../gen/JobExecution";
 import type { JobsReport } from "../gen/JobsReport";
 import type { JobsSnapshot } from "../gen/JobsSnapshot";
 import { findingMetric } from "../lib/format";
+import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import { observationRowsBySource } from "../lib/observation-rows";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
-export const MYSQL_EVENTS_SOURCE = "mysql-scheduled-events";
-export const AGENT_JOB_SOURCES = ["mssql-agent-jobs", "mssql-agent-job-steps", "mssql-agent-job-history", "mssql-agent-context"] as const;
-export const JOBS_SOURCES = ["timescale-jobs", "timescale-job-runs", ...AGENT_JOB_SOURCES, "timescale-continuous-aggregates", MYSQL_EVENTS_SOURCE] as const;
+export const MYSQL_EVENTS_SOURCE = SOURCE_IDS.MYSQL_SCHEDULED_EVENTS;
+export const AGENT_JOB_SOURCES = [
+  SOURCE_IDS.MSSQL_AGENT_JOBS,
+  SOURCE_IDS.MSSQL_AGENT_STEPS,
+  SOURCE_IDS.MSSQL_AGENT_HISTORY,
+  SOURCE_IDS.MSSQL_AGENT_CONTEXT,
+] as const;
+export const JOBS_SOURCES = [
+  SOURCE_IDS.TIMESCALE_JOBS,
+  SOURCE_IDS.TIMESCALE_JOB_RUNS,
+  ...AGENT_JOB_SOURCES,
+  SOURCE_IDS.TIMESCALE_CONTINUOUS_AGGREGATES,
+  MYSQL_EVENTS_SOURCE,
+] as const;
 
 /** Rust words the native conditions; references locate only the exact original row, never a current worker. */
 export function Jobs({ evidence, report }: { evidence: JobsSnapshot; report: JobsReport }) {

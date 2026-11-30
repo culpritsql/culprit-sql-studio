@@ -40,6 +40,8 @@ export default function WaitsPanel({
   onClose: () => void;
 }) {
   const connection = report.snapshot.connection;
+  const reportId = report.snapshot.id;
+  const language = useLanguage();
   const windowMinutes = useStore((s) => s.windowMinutes);
   // Sampling right now needs a server to ask (not SQLite).
   const sampling = can(report.snapshot.server.engine, "wait_sample");
@@ -53,13 +55,13 @@ export default function WaitsPanel({
   useEffect(() => {
     let live = true;
     api()
-      .then((client) => client.waits(connection, windowMinutes))
+      .then((client) => client.waits(connection, windowMinutes, reportId))
       .then((r) => live && setLoaded({ status: "ready", report: r }))
       .catch((e) => live && setLoaded({ status: "error", error: errorMessage(e) }));
     return () => {
       live = false;
     };
-  }, [connection, windowMinutes]);
+  }, [connection, language, reportId, windowMinutes]);
 
   useEffect(() => {
     sheet.current?.focus();

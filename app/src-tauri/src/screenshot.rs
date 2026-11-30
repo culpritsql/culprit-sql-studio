@@ -3,17 +3,32 @@
 
 #[cfg(not(target_os = "macos"))]
 use culprit_core::ErrorCode;
-use culprit_core::{Error, Result};
+use culprit_core::{Error, Result, t};
 use serde::Deserialize;
+
+const MAX_SCREENSHOT_DIMENSION: f64 = 16_384.0;
 
 /// Part of the window in CSS pixels, from its top left corner.
 #[derive(Debug, Clone, Copy, Deserialize)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct Area {
     pub x: f64,
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+impl Area {
+    pub fn validate(self) -> Result<Self> {
+        let valid = self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.width <= MAX_SCREENSHOT_DIMENSION
+            && self.height > 0.0
+            && self.height <= MAX_SCREENSHOT_DIMENSION;
+        if valid { Ok(self) } else { Err(Error::invalid(t!("desktop.screenshot.invalid_area"))) }
+    }
 }
 
 /// Snapshot `area` at the screen's resolution and put it on the clipboard.
@@ -28,9 +43,12 @@ pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
     use objc2_foundation::NSError;
     use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
+    let area = area.validate()?;
+    let lang = culprit_core::i18n::current().code.clone();
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<()>>();
     webview
         .with_webview(move |platform| {
+            let lang = lang.clone();
             // WebKit hands the picture back later, on the main thread, through a block that may be called only once.
             let reply = Mutex::new(Some(tx));
             let send = move |result: Result<()>| {
@@ -39,7 +57,9 @@ pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
                 }
             };
             let Some(mtm) = MainThreadMarker::new() else {
-                return send(Err(Error::internal("The screenshot wasn't taken on the main thread")));
+                return send(Err(Error::internal(culprit_core::i18n::scope(&lang, || {
+                    t!("desktop.screenshot.not_main_thread")
+                }))));
             };
             // SAFETY: on macOS the platform webview is the window's WKWebView, alive for this call.
             let view: &WKWebView = unsafe { &*platform.inner().cast() };
@@ -51,31 +71,33 @@ pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
             }
             let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
                 // SAFETY: WebKit passes either a valid image or a valid error, each null otherwise.
-                let result = match (unsafe { image.as_ref() }, unsafe { error.as_ref() }) {
-                    (Some(image), _) => macos::png(image).and_then(|png| macos::copy(&png)),
-                    (None, Some(error)) => {
-                        Err(Error::internal(format!("Couldn't take the screenshot: {}", error.localizedDescription())))
-                    }
-                    (None, None) => Err(Error::internal("Couldn't take the screenshot")),
-                };
+                let result =
+                    culprit_core::i18n::scope(&lang, || match (unsafe { image.as_ref() }, unsafe { error.as_ref() }) {
+                        (Some(image), _) => macos::png(image).and_then(|png| macos::copy(&png)),
+                        (None, Some(error)) => Err(Error::internal(t!(
+                            "desktop.screenshot.failed_reason",
+                            error = error.localizedDescription().to_string()
+                        ))),
+                        (None, None) => Err(Error::internal(t!("desktop.screenshot.failed"))),
+                    });
                 send(result);
             });
             unsafe { view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done) };
         })
-        .map_err(|e| Error::internal(format!("Couldn't reach the window: {e}")))?;
-    rx.await.map_err(|_| Error::internal("The window closed before the screenshot was taken"))?
+        .map_err(|e| Error::internal(t!("desktop.screenshot.window_unreachable", error = e.to_string())))?;
+    rx.await.map_err(|_| Error::internal(t!("desktop.screenshot.window_closed")))?
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use culprit_core::{Error, Result};
+    use culprit_core::{Error, Result, t};
     use objc2::rc::Retained;
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSPasteboard, NSPasteboardTypePNG};
     use objc2_foundation::{NSData, NSDictionary};
 
     /// The image as PNG at its full pixel size (twice the CSS size on a Retina screen).
     pub fn png(image: &NSImage) -> Result<Retained<NSData>> {
-        let failed = || Error::internal("Couldn't turn the screenshot into a PNG");
+        let failed = || Error::internal(t!("desktop.screenshot.png_failed"));
         let tiff = image.TIFFRepresentation().ok_or_else(failed)?;
         let bitmap = NSBitmapImageRep::imageRepWithData(&tiff).ok_or_else(failed)?;
         unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
@@ -89,12 +111,27 @@ mod macos {
         if board.setData_forType(Some(png), unsafe { NSPasteboardTypePNG }) {
             Ok(())
         } else {
-            Err(Error::internal("The clipboard didn't take the screenshot; try again"))
+            Err(Error::internal(t!("desktop.screenshot.clipboard_failed")))
         }
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub async fn copy(_webview: &tauri::Webview, _area: Area) -> Result<()> {
-    Err(Error::new(ErrorCode::Unsupported, "Screenshots of the window are only on macOS for now"))
+pub async fn copy(_webview: &tauri::Webview, area: Area) -> Result<()> {
+    area.validate()?;
+    Err(Error::new(ErrorCode::Unsupported, t!("desktop.screenshot.unsupported")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_area_rejects_non_finite_non_positive_and_oversized_dimensions() {
+        assert!(Area { x: 0.0, y: 0.0, width: 800.0, height: 600.0 }.validate().is_ok());
+        assert!(Area { x: f64::NAN, y: 0.0, width: 100.0, height: 100.0 }.validate().is_err());
+        assert!(Area { x: 0.0, y: 0.0, width: 0.0, height: 100.0 }.validate().is_err());
+        assert!(Area { x: 0.0, y: 0.0, width: -10.0, height: 100.0 }.validate().is_err());
+        assert!(Area { x: 0.0, y: 0.0, width: 20_000.0, height: 100.0 }.validate().is_err());
+    }
 }

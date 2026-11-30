@@ -20,7 +20,7 @@ pub(crate) struct WindowRequests {
 }
 
 fn canceled() -> Error {
-    Error::new(ErrorCode::QueryFailed, "Request was canceled")
+    Error::new(ErrorCode::QueryFailed, culprit_core::t!("desktop.requests.canceled"))
 }
 
 impl WindowRequests {
@@ -32,7 +32,7 @@ impl WindowRequests {
     /// Registration precedes the async invocation, so a late old invocation cannot replace a newer request.
     pub(crate) fn begin(&self, window: &str, id: String) -> Result<()> {
         if id.is_empty() || id.len() > 128 {
-            return Err(Error::invalid("Invalid request id"));
+            return Err(Error::invalid(culprit_core::t!("desktop.requests.invalid_id")));
         }
         let request = Request { id, canceled: Arc::new(Notify::new()), started: false };
         if let Some(previous) = self.active.lock().unwrap_or_else(|e| e.into_inner()).insert(window.into(), request) {

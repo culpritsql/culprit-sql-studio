@@ -1,27 +1,41 @@
 import type { RetainedFailureExplanation } from "../gen/RetainedFailureExplanation";
 import type { MemoryFailureJsonDocument } from "../gen/MemoryFailureJsonDocument";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
+import type { MemoryFailureRecord } from "../gen/MemoryFailureRecord";
 import type { MemoryFailureSnapshot } from "../gen/MemoryFailureSnapshot";
 import type { MssqlOutOfMemoryObservation } from "../gen/MssqlOutOfMemoryObservation";
 import type { SourceOutcome } from "../gen/SourceOutcome";
 import { digits } from "../lib/format";
+import { SOURCE_IDS } from "../lib/health-sources";
 import { key, t } from "../lib/i18n";
 import { ObservationList, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
 
 /** The backend explains the source's classifications. The UI preserves native values and independently read bounds. */
 export function RetainedMemoryFailures({ evidence, report }: { evidence: MemoryFailureSnapshot; report: RetainedFailureReport }) {
-  const observations = new Map(evidence.observations.map((observation) => [observation.position, observation]));
+  const observations = new Map(evidence.observations.map((record) => [recordPosition(record), record]));
   return <ObservationList source={evidence.source} time={t("ui.memory_failures.read_between", { from: evidence.observed_from, until: evidence.observed_until })} report={report} scope={memoryScope(evidence.scope)} renderEntry={(entry) => {
-    const observation = observations.get(entry.position);
-    return observation
-      ? <MemoryFailureRow key={entry.position} explanation={entry} observation={observation} />
+    const record = observations.get(entry.position);
+    return record
+      ? <MemoryFailureRecordRow key={entry.position} explanation={entry} record={record} />
       : <div className="operational-card" key={entry.position}><p>{t("ui.memory_failures.missing_row")}</p></div>;
   }}><p className="muted">{report.incident_input_explanation}</p></ObservationList>;
 }
 
+function recordPosition(record: MemoryFailureRecord): number {
+  switch (record.native) {
+    case "mssql-out-of-memory": return record.observation.position;
+  }
+}
+
+function MemoryFailureRecordRow({ record, explanation }: { record: MemoryFailureRecord; explanation: RetainedFailureExplanation }) {
+  switch (record.native) {
+    case "mssql-out-of-memory": return <MemoryFailureRow observation={record.observation} explanation={explanation} />;
+  }
+}
+
 /** A rejected read must remain visible even when it could not admit a native wrapper or a derived explanation. */
 export function memoryFailureReadIssue(source: string | undefined, sources: SourceOutcome[], requested = false): SourceOutcome | undefined {
-  return observationReadIssue(source ?? "memory failures", sources, requested);
+  return observationReadIssue(source ?? SOURCE_IDS.MEMORY_FAILURES, sources, requested);
 }
 
 export function MemoryFailureSourceIssue({ source }: { source: SourceOutcome }) {

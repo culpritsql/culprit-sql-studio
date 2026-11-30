@@ -1,5 +1,6 @@
 import type { WindowClickHouseCapture } from "../gen/WindowClickHouseCapture";
 import { bytes, count, when } from "../lib/format";
+import { CLICKHOUSE_OBSERVATION_SOURCES } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import { RecordedPlanComparison } from "./ClickHouseRecordedPlanComparison";
 import { PartRetentionTable } from "./ClickHousePartRetention";
@@ -11,9 +12,9 @@ export function ClickHouseExecutionHistory({ capture }: { capture: WindowClickHo
     .flatMap(row => (row.kind === "query-sample" ? [row.observation] : []))
     .sort((a, b) => Number(a.sampled_us) - Number(b.sampled_us));
   const comparison = capture.observations.find(row => row.kind === "plan-comparison");
-  const planSource = capture.sources.find(source => source.source === "system.query_log.plan-comparison");
+  const planSource = capture.sources.find(source => source.source === CLICKHOUSE_OBSERVATION_SOURCES["plan-comparison"]);
   const retainedParts = capture.observations.flatMap(row => row.kind === "part-retention" ? [row.observation] : []);
-  const metric = capture.sources.find(source => source.source === "system.query_metric_log");
+  const metric = capture.sources.find(source => source.source === CLICKHOUSE_OBSERVATION_SOURCES["query-sample"]);
   return (
     <section className="ch-capture-history">
       <h4>{t("ui.clickhouse.execution_history")}</h4>

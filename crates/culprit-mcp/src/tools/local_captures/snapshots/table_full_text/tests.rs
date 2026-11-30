@@ -7,7 +7,7 @@ fn report(state: MssqlTableFullText) -> TableFullTextReport {
     )))
     .unwrap();
     let table = &mut scan.snapshot.tables[0];
-    table.mssql_full_text = Some(state);
+    table.mssql_mut().full_text = Some(state);
     let mut result =
         culprit_engine::explain_table_full_text(&scan.snapshot, &scan.snapshot.tables[0]).unwrap().unwrap();
     result.entries[0].observation_key = Some("PRIVATE-ORIGINAL-ROW-RECEIPT".into());

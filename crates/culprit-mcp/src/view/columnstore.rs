@@ -6,7 +6,8 @@ pub(super) fn configuration(snapshot: &culprit_core::Snapshot, index: &culprit_c
     if snapshot.server.engine != culprit_core::Engine::Mssql {
         return None;
     }
-    let configuration = index.mssql_columnstore.as_ref().filter(|value| value.is_for_index(index))?;
+    let configuration =
+        index.mssql.as_ref().and_then(|m| m.columnstore.as_ref()).filter(|value| value.is_for_index(index))?;
     let source = snapshot.sources.iter().find(|source| source.source == culprit_core::source_id::INDEXES);
     if source.is_some_and(|source| source.state == culprit_core::SourceState::Unavailable) {
         return None;

@@ -49,11 +49,19 @@ fn signal(s: &Signal) -> Value {
 
 /// One file's average latency since startup, in words an agent can quote.
 fn file(f: &FileIo) -> Value {
-    let avg = |ms: Option<f64>, n: f64| ms.filter(|_| n > 0.0).map(|ms| ms / n).map(format::storage_latency);
+    let valid = f.context.is_valid();
+    let avg = |ms: Option<f64>, n: f64| {
+        ms.filter(|ms| valid && n.is_finite() && n > 0.0 && ms.is_finite() && *ms >= 0.0)
+            .map(|ms| ms / n)
+            .map(format::storage_latency)
+    };
     json!({
         "file": f.name,
         "kind": f.kind,
         "database": f.database,
+        "scope": f.scope,
+        "read_accounting": f.context.read,
+        "write_accounting": f.context.write,
         "reads": f.reads,
         "avg_read": avg(f.read_ms, f.reads),
         "writes": f.writes,
@@ -106,7 +114,7 @@ pub fn report(report: &Report) -> Value {
         "source": waits.as_ref().map(|w| w.source.clone()),
         "categories": categories,
         "notes": waits.map(|w| w.notes).unwrap_or_else(|| {
-            let mut notes=vec!["The latest scan recorded no waits. Call waits with now=true to sample them.".into()];
+            let mut notes=vec![culprit_core::t!("mcp.waits.none_note")];
             if let Some(reason)=snapshot.source_problem(&[culprit_core::source_id::DOCDB_ACTIVITY_HISTORY]) {notes.push(reason);}
             notes
         }),

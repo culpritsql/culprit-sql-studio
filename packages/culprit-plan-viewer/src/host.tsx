@@ -1,4 +1,4 @@
-import { Fragment, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import {
   CARDINAL_LANGUAGES,
   CARDINAL_RULES,
@@ -31,6 +31,29 @@ export type PlanViewerI18nAdapter = {
 };
 
 export type PlanViewerClipboardHandler = (text: string, message?: string) => Promise<boolean> | boolean | void;
+
+export type PlanViewerHostConfig = {
+  i18n?: PlanViewerI18nAdapter | null;
+  clipboard?: PlanViewerClipboardHandler | null;
+};
+
+const PlanViewerHostContext = createContext<PlanViewerHostConfig | null>(null);
+
+export function PlanViewerHostProvider({
+  i18n,
+  clipboard,
+  children,
+}: PlanViewerHostConfig & { children: ReactNode }): ReactNode {
+  return <PlanViewerHostContext.Provider value={{ i18n, clipboard }}>{children}</PlanViewerHostContext.Provider>;
+}
+
+export function usePlanViewerHost(): PlanViewerHostConfig {
+  const ctx = useContext(PlanViewerHostContext);
+  return {
+    i18n: ctx?.i18n !== undefined ? ctx.i18n : customI18n,
+    clipboard: ctx?.clipboard !== undefined ? ctx.clipboard : customClipboard,
+  };
+}
 
 let customI18n: PlanViewerI18nAdapter | null = null;
 let customClipboard: PlanViewerClipboardHandler | null = null;

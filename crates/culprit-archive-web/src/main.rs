@@ -101,11 +101,27 @@ async fn run() -> Result<()> {
     Ok(())
 }
 
+const HTTP_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 async fn write_simple_busy(mut stream: TcpStream) -> std::io::Result<()> {
     stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nBusy").await
 }
 
-async fn handle_connection(mut stream: TcpStream, app: Arc<ArchiveWebApp>, cancellation: CollectionCancellation) {
+struct ParsedHttpRequest {
+    method: String,
+    path: String,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+enum ReadRequestError {
+    Closed,
+    BadRequest(&'static str),
+    PayloadTooLarge,
+    HeadersTooLarge,
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> std::result::Result<ParsedHttpRequest, ReadRequestError> {
     let mut buffer = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -113,6 +129,111 @@ async fn handle_connection(mut stream: TcpStream, app: Arc<ArchiveWebApp>, cance
             break pos;
         }
         if buffer.len() >= MAX_HTTP_HEADER_BYTES {
+            return Err(ReadRequestError::HeadersTooLarge);
+        }
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return Err(ReadRequestError::Closed),
+            Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+        }
+    };
+
+    let header_str =
+        std::str::from_utf8(&buffer[..header_end]).map_err(|_| ReadRequestError::BadRequest("Bad UTF-8"))?;
+    let mut lines = header_str.split("\r\n");
+    let request_line = lines.next().ok_or(ReadRequestError::BadRequest("Empty request line"))?;
+    let mut parts = request_line.split_whitespace();
+    let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
+        return Err(ReadRequestError::BadRequest("Malformed request line"));
+    };
+    let method = method.to_owned();
+    let path = path.to_owned();
+
+    let mut headers = BTreeMap::new();
+    let mut content_length = 0usize;
+    let mut seen_content_length = false;
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(ReadRequestError::BadRequest("Malformed header"));
+        };
+        let key = name.trim().to_ascii_lowercase();
+        let val = value.trim().to_owned();
+        if key == "transfer-encoding" {
+            return Err(ReadRequestError::BadRequest("Transfer-Encoding is not supported"));
+        }
+        if key == "content-length" {
+            if seen_content_length {
+                return Err(ReadRequestError::BadRequest("Duplicate Content-Length"));
+            }
+            seen_content_length = true;
+            let len = val.parse::<usize>().map_err(|_| ReadRequestError::BadRequest("Invalid Content-Length"))?;
+            if len > MAX_HTTP_BODY_BYTES {
+                return Err(ReadRequestError::PayloadTooLarge);
+            }
+            content_length = len;
+        }
+        headers.insert(key, val);
+    }
+
+    let body_start = header_end + 4;
+    let mut body = buffer[body_start..].to_vec();
+    while body.len() < content_length {
+        let needed = (content_length - body.len()).min(chunk.len());
+        match stream.read(&mut chunk[..needed]).await {
+            Ok(0) | Err(_) => return Err(ReadRequestError::Closed),
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+        }
+    }
+    body.truncate(content_length);
+    Ok(ParsedHttpRequest { method, path, headers, body })
+}
+
+async fn handle_connection(mut stream: TcpStream, app: Arc<ArchiveWebApp>, cancellation: CollectionCancellation) {
+    let parsed = match tokio::time::timeout(HTTP_READ_TIMEOUT, read_http_request(&mut stream)).await {
+        Ok(Ok(req)) => req,
+        Err(_) => {
+            cancellation.cancel();
+            let _ = write_response(
+                &mut stream,
+                "GET",
+                HttpResponse {
+                    status: 408,
+                    content_type: "text/plain; charset=utf-8",
+                    body: b"Request Timeout".to_vec(),
+                },
+            )
+            .await;
+            return;
+        }
+        Ok(Err(ReadRequestError::Closed)) => {
+            cancellation.cancel();
+            return;
+        }
+        Ok(Err(ReadRequestError::BadRequest(msg))) => {
+            let _ = write_response(
+                &mut stream,
+                "GET",
+                HttpResponse { status: 400, content_type: "text/plain; charset=utf-8", body: msg.as_bytes().to_vec() },
+            )
+            .await;
+            return;
+        }
+        Ok(Err(ReadRequestError::PayloadTooLarge)) => {
+            let _ = write_response(
+                &mut stream,
+                "POST",
+                HttpResponse {
+                    status: 413,
+                    content_type: "text/plain; charset=utf-8",
+                    body: b"Payload too large".to_vec(),
+                },
+            )
+            .await;
+            return;
+        }
+        Ok(Err(ReadRequestError::HeadersTooLarge)) => {
             let _ = write_response(
                 &mut stream,
                 "GET",
@@ -125,72 +246,10 @@ async fn handle_connection(mut stream: TcpStream, app: Arc<ArchiveWebApp>, cance
             .await;
             return;
         }
-        match stream.read(&mut chunk).await {
-            Ok(0) | Err(_) => {
-                cancellation.cancel();
-                return;
-            }
-            Ok(n) => buffer.extend_from_slice(&chunk[..n]),
-        }
     };
 
-    let Ok(header_str) = std::str::from_utf8(&buffer[..header_end]) else {
-        return;
-    };
-    let mut lines = header_str.split("\r\n");
-    let Some(request_line) = lines.next() else {
-        return;
-    };
-    let mut parts = request_line.split_whitespace();
-    let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
-        return;
-    };
-    let method = method.to_owned();
-    let path = path.to_owned();
-
-    let mut headers = BTreeMap::new();
-    let mut content_length = 0usize;
-    for line in lines {
-        if let Some((name, value)) = line.split_once(':') {
-            let key = name.trim().to_ascii_lowercase();
-            let val = value.trim().to_owned();
-            if key == "content-length" {
-                let Ok(len) = val.parse::<usize>() else { return };
-                if len > MAX_HTTP_BODY_BYTES {
-                    let _ = write_response(
-                        &mut stream,
-                        &method,
-                        HttpResponse {
-                            status: 413,
-                            content_type: "text/plain; charset=utf-8",
-                            body: b"Payload too large".to_vec(),
-                        },
-                    )
-                    .await;
-                    return;
-                }
-                content_length = len;
-            }
-            headers.insert(key, val);
-        }
-    }
-
-    let body_start = header_end + 4;
-    let mut body = buffer[body_start..].to_vec();
-    while body.len() < content_length {
-        let needed = (content_length - body.len()).min(chunk.len());
-        match stream.read(&mut chunk[..needed]).await {
-            Ok(0) | Err(_) => {
-                cancellation.cancel();
-                return;
-            }
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-        }
-    }
-    body.truncate(content_length);
-
-    let response = app.dispatch(&method, &path, &headers, &body, &cancellation).await;
-    let _ = write_response(&mut stream, &method, response).await;
+    let response = app.dispatch(&parsed.method, &parsed.path, &parsed.headers, &parsed.body, &cancellation).await;
+    let _ = write_response(&mut stream, &parsed.method, response).await;
 }
 
 async fn write_response(stream: &mut TcpStream, method: &str, response: HttpResponse) -> std::io::Result<()> {
@@ -201,6 +260,7 @@ async fn write_response(stream: &mut TcpStream, method: &str, response: HttpResp
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
         422 => "Unprocessable Content",
@@ -209,7 +269,7 @@ async fn write_response(stream: &mut TcpStream, method: &str, response: HttpResp
         _ => "Internal Server Error",
     };
     let head = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
         response.status,
         response.content_type,
         response.body.len(),

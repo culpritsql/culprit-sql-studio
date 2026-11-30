@@ -151,7 +151,7 @@ pub struct ScanArgs {
 /// The window a tool reads, in minutes: `window` ("6h", "90m", "2d"), else `window_days`, else none.
 fn window_minutes(window: Option<&str>, window_days: Option<u32>) -> Result<Option<u32>> {
     match (window, window_days) {
-        (Some(_), Some(_)) => Err(Error::invalid("Give window or window_days, not both.")),
+        (Some(_), Some(_)) => Err(Error::invalid(culprit_core::t!("mcp.error.window_conflict"))),
         (Some(text), None) => culprit_core::parse_window(text).map(Some).map_err(Error::invalid),
         (None, Some(days)) => Ok(Some(days.clamp(1, 90).saturating_mul(culprit_core::MINUTES_PER_DAY))),
         (None, None) => Ok(None),
@@ -186,6 +186,12 @@ pub struct FindingsArgs {
     pub min_severity: Option<SeverityArg>,
     /// At most this many findings, highest impact first. Default 30.
     pub limit: Option<usize>,
+    /// Optional workload window ("6h", "2d") to select a saved scan for that window.
+    pub window: Option<String>,
+    /// Optional workload window in days (1 to 90).
+    pub window_days: Option<u32>,
+    /// Optional exact saved report id.
+    pub report_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -195,6 +201,12 @@ pub struct FindingArgs {
     /// The finding id from `findings`, e.g. `missing-index:dbo.orders(customer_id)`. `finding_id` works too.
     #[serde(alias = "finding_id")]
     pub id: String,
+    /// Optional workload window ("6h", "2d") to select a saved scan for that window.
+    pub window: Option<String>,
+    /// Optional workload window in days (1 to 90).
+    pub window_days: Option<u32>,
+    /// Optional exact saved report id.
+    pub report_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Clone, Copy, Default)]
@@ -217,6 +229,12 @@ pub struct TopArgs {
     pub by: Option<TopBy>,
     /// How many queries. Default 15, at most 50.
     pub limit: Option<usize>,
+    /// Optional workload window ("6h", "2d") to select a saved scan for that window.
+    pub window: Option<String>,
+    /// Optional workload window in days (1 to 90).
+    pub window_days: Option<u32>,
+    /// Optional exact saved report id.
+    pub report_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -225,6 +243,12 @@ pub struct QueryArgs {
     pub connection: String,
     /// The query id from top_queries or a finding.
     pub query_id: String,
+    /// Optional workload window ("6h", "2d") to select a saved scan for that window.
+    pub window: Option<String>,
+    /// Optional workload window in days (1 to 90).
+    pub window_days: Option<u32>,
+    /// Optional exact saved report id.
+    pub report_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -281,6 +305,12 @@ pub struct SchemaArgs {
     pub connection: String,
     /// `schema.table` or `table`. Omit to list tables.
     pub table: Option<String>,
+    /// Optional workload window ("6h", "2d") to select a saved scan for that window.
+    pub window: Option<String>,
+    /// Optional workload window in days (1 to 90).
+    pub window_days: Option<u32>,
+    /// Optional exact saved report id.
+    pub report_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -299,6 +329,12 @@ pub struct WaitsArgs {
     pub now: Option<bool>,
     /// Length of the `now` sample, 1 to 30 seconds (default 10).
     pub seconds: Option<u32>,
+    /// Optional workload window ("6h", "2d") to select a saved scan for that window.
+    pub window: Option<String>,
+    /// Optional workload window in days (1 to 90).
+    pub window_days: Option<u32>,
+    /// Optional exact saved report id.
+    pub report_id: Option<String>,
 }
 
 fn tool<T: JsonSchema + 'static>(name: &'static str, title: &'static str, description: String) -> Tool {
@@ -594,7 +630,8 @@ fn native_definitions() -> Vec<Tool> {
 }
 
 fn args<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T> {
-    serde_json::from_value(value).map_err(|e| Error::invalid(format!("Invalid arguments: {e}")))
+    serde_json::from_value(value)
+        .map_err(|e| Error::invalid(culprit_core::t!("mcp.error.invalid_arguments", error = e.to_string())))
 }
 
 pub(crate) enum ToolOutput {
@@ -680,8 +717,8 @@ impl CulpritMcp {
                         self.ws.explain(&a.connection, statement, ExplainMode::Estimated, false).await?
                     }
                     (None, None) => {
-                        return Err(Error::invalid("Pass query_id or sql")
-                            .with_hint("query_id comes from top_queries or a finding's queries"));
+                        return Err(Error::invalid(culprit_core::t!("mcp.error.plan_insights_args"))
+                            .with_hint(culprit_core::t!("mcp.error.plan_insights_args_hint")));
                     }
                 };
                 Ok(view::plan_insights(&plan))
@@ -766,9 +803,10 @@ impl CulpritMcp {
                     let sample = self.ws.wait_sample(&a.connection, a.seconds.unwrap_or(10).clamp(1, 30)).await?;
                     return Ok(crate::waits_view::sample(&sample));
                 }
+                let window = window_minutes(a.window.as_deref(), a.window_days)?;
                 let server = self.clone();
                 culprit_engine::run_blocking(move || {
-                    let report = server.report(&a.connection)?;
+                    let report = server.report_for(&a.connection, window, a.report_id.as_deref())?;
                     Ok(crate::waits_view::report(&report))
                 })
                 .await
@@ -799,7 +837,8 @@ impl CulpritMcp {
             "findings" => {
                 let a: FindingsArgs = args(value)?;
                 self.allowed(&a.connection)?;
-                let report = self.report(&a.connection)?;
+                let window = window_minutes(a.window.as_deref(), a.window_days)?;
+                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
                 let category = a.category.map(|c| match c {
                     CategoryArg::Indexes => Category::Indexes,
                     CategoryArg::Queries => Category::Queries,
@@ -817,23 +856,26 @@ impl CulpritMcp {
             "finding" => {
                 let a: FindingArgs = args(value)?;
                 self.allowed(&a.connection)?;
-                let report = self.report(&a.connection)?;
+                let window = window_minutes(a.window.as_deref(), a.window_days)?;
+                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
                 let finding = report.findings.iter().find(|f| f.id == a.id).ok_or_else(|| {
-                    Error::not_found(format!("No finding '{}' in the latest report for {}", a.id, a.connection))
-                        .with_hint("Call findings for the current ids")
+                    Error::not_found(culprit_core::t!("mcp.error.no_finding", id = &a.id, connection = &a.connection))
+                        .with_hint(culprit_core::t!("mcp.error.no_finding_hint"))
                 })?;
                 Ok(view::finding(&report, finding))
             }
             "top_queries" => {
                 let a: TopArgs = args(value)?;
                 self.allowed(&a.connection)?;
-                let report = self.report(&a.connection)?;
+                let window = window_minutes(a.window.as_deref(), a.window_days)?;
+                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
                 Ok(view::top_queries(&report, a.by.unwrap_or_default(), a.limit.unwrap_or(15).clamp(1, 50)))
             }
             "query" => {
                 let a: QueryArgs = args(value)?;
                 self.allowed(&a.connection)?;
-                let report = self.report(&a.connection)?;
+                let window = window_minutes(a.window.as_deref(), a.window_days)?;
+                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
                 view::query(&report, &a.query_id)
             }
             "mark" => {
@@ -845,7 +887,8 @@ impl CulpritMcp {
             "schema" => {
                 let a: SchemaArgs = args(value)?;
                 self.allowed(&a.connection)?;
-                let report = self.report(&a.connection)?;
+                let window = window_minutes(a.window.as_deref(), a.window_days)?;
+                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
                 match a.table.as_deref() {
                     Some(table) => view::table(&report, table),
                     None => Ok(view::tables(&report)),
@@ -920,15 +963,12 @@ impl CulpritMcp {
             && (self.options.connections.is_empty() || self.options.connections.iter().any(|n| n == &c.name))
     }
 
-    /// The connection, if agents may use it at all.
     /// The connection, when agents may see it. A hidden one (agent access off, or outside `--connection`) answers
     /// exactly like one that doesn't exist, so its name isn't confirmed to an agent guessing names.
     fn allowed(&self, name: &str) -> Result<ConnectionInfo> {
         let unknown = || {
-            Error::not_found(format!("No connection named '{name}'")).with_hint(
-                "Call list_connections for the names this server exposes. A connection the person hasn't shared with \
-                 agents isn't listed; they can share it with `culprit conn set <name> --agent stats`.",
-            )
+            Error::not_found(culprit_core::t!("mcp.error.no_connection", name = name))
+                .with_hint(culprit_core::t!("mcp.error.no_connection_hint"))
         };
         let info = self.ws.connection(name).map_err(|_| unknown())?;
         let outside = !self.options.connections.is_empty() && !self.options.connections.iter().any(|n| n == name);
@@ -939,9 +979,17 @@ impl CulpritMcp {
     }
 
     fn report(&self, name: &str) -> Result<Report> {
-        let mut report = self.ws.latest_report(name, None)?.ok_or_else(|| {
-            Error::not_found(format!("'{name}' hasn't been scanned yet")).with_hint("Call scan first")
-        })?;
+        self.report_for(name, None, None)
+    }
+
+    fn report_for(&self, name: &str, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Report> {
+        let mut report = match report_id {
+            Some(id) => self.ws.report_at(name, id)?,
+            None => self.ws.latest_report(name, window_minutes)?.ok_or_else(|| {
+                Error::not_found(culprit_core::t!("mcp.error.not_scanned", name = name))
+                    .with_hint(culprit_core::t!("mcp.error.not_scanned_hint"))
+            })?,
+        };
         // The environment is the connection's now, not when it was scanned: it decides what agents may do.
         if let Ok(info) = self.ws.connection(name) {
             report.snapshot.environment = info.environment;
@@ -952,17 +1000,20 @@ impl CulpritMcp {
     async fn run_query(&self, client: &str, name: &str, text: &str) -> Result<Value> {
         let info = self.allowed(name)?;
         if info.agent_access != AgentAccess::Query {
-            return Err(Error::new(ErrorCode::PermissionDenied, format!("Agents can't run statements on '{name}'"))
-                .with_hint(format!(
-                    "Its agent access is `{}`. The person can allow approved read-only statements with \
-                     `culprit conn set {name} --agent query`",
-                    info.agent_access.label()
-                )));
+            return Err(Error::new(
+                ErrorCode::PermissionDenied,
+                culprit_core::t!("mcp.error.agent_access_denied", name = name),
+            )
+            .with_hint(culprit_core::t!(
+                "mcp.error.agent_access_hint",
+                access = info.agent_access.label(),
+                name = name
+            )));
         }
         let statement = sql::single_statement(text, info.engine)?;
         if !sql::reads_only(statement, info.engine) {
-            return Err(Error::new(ErrorCode::PermissionDenied, "run_query only runs statements that read data")
-                .with_hint("Send a single SELECT; Culprit never runs writes, DDL or procedure calls for agents"));
+            return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("mcp.error.read_only"))
+                .with_hint(culprit_core::t!("mcp.error.read_only_hint")));
         }
         let outcome =
             self.ws.request_approval(name, "run_query", statement, client, self.options.approval_timeout).await?;
@@ -971,21 +1022,32 @@ impl CulpritMcp {
         }
         let result =
             tokio::time::timeout(RUN_TIMEOUT, self.ws.run_read(name, statement, RUN_ROWS)).await.map_err(|_| {
-                Error::new(ErrorCode::Timeout, "The statement ran longer than 30 seconds and was cancelled")
-                    .with_hint("Narrow it down, e.g. with TOP/LIMIT or a more selective filter")
+                Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
+                    .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
             })??;
         Ok(view::result_set(&result))
     }
 }
 
 fn unknown_tool(name: &str) -> Error {
-    Error::not_found(format!("No tool named '{name}'")).with_hint("Call tools/list for the tools")
+    Error::not_found(culprit_core::t!("mcp.error.unknown_tool", name = name))
+        .with_hint(culprit_core::t!("mcp.error.unknown_tool_hint"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Engine;
+    use culprit_core::{Engine, TileKey};
+
+    #[test]
+    fn deadlocks_tile_next_tool_respects_engine_abilities() {
+        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Postgres), Some("deadlocks"));
+        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Mssql), Some("deadlocks"));
+        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Mysql), Some("deadlocks"));
+        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Clickhouse), None);
+        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Yugabyte), None);
+        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Sqlite), None);
+    }
 
     #[test]
     fn a_window_reads_hours_or_days_but_not_both() {
@@ -1047,10 +1109,10 @@ mod tests {
     }
 
     #[test]
-    fn sql_server_statements_run_inside_a_rolled_back_transaction() {
-        let batch = culprit_engine::read_only_batch(Engine::Mssql, "SELECT 1");
-        assert!(batch.starts_with("SET XACT_ABORT ON; BEGIN TRANSACTION;"));
-        assert!(batch.ends_with("ROLLBACK TRANSACTION;"));
-        assert_eq!(culprit_engine::read_only_batch(Engine::Postgres, "SELECT 1"), "SELECT 1");
+    fn engine_spec_declares_server_read_statement_allowlists() {
+        assert!(Engine::Mssql.spec().validates_statements_on_server());
+        assert!(Engine::Mssql.spec().is_server_read_statement("XML SELECT"));
+        assert!(!Engine::Mssql.spec().is_server_read_statement("SELECT INTO"));
+        assert!(!Engine::Postgres.spec().validates_statements_on_server());
     }
 }

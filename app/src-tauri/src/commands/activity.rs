@@ -21,8 +21,12 @@ pub(crate) async fn waits(
     ws: Ws<'_>,
     name: String,
     window_minutes: Option<u32>,
+    report_id: Option<String>,
 ) -> Result<Option<culprit_core::WaitsReport>> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.waits(&name, requested_window(window_minutes))).await
+    blocking_workspace(ws.inner().clone(), move |ws| {
+        ws.waits_for(&name, requested_window(window_minutes), report_id.as_deref())
+    })
+    .await
 }
 /// What the server waits on right now, sampled for `seconds`.
 #[tauri::command]

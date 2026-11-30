@@ -2,6 +2,7 @@ import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
 import type { ClickHouseRequestIdentity } from "../../gen/ClickHouseRequestIdentity";
 import type { ClickHouseWorkerExecution } from "../../gen/ClickHouseWorkerExecution";
 import type { WindowClickHouseCapture } from "../../gen/WindowClickHouseCapture";
+import { CLICKHOUSE_OBSERVATION_SOURCES } from "../../lib/health-sources";
 
 type MemberCapture = Pick<WindowClickHouseCapture, "observations" | "sources" | "read_complete">;
 
@@ -52,7 +53,7 @@ export function workerEvidence(
   let readable = false;
   let partial = !windowComplete;
   for (const capture of captures) {
-    const source = capture.sources.find(item => item.source === "system.query_log.workers");
+    const source = capture.sources.find(item => item.source === CLICKHOUSE_OBSERVATION_SOURCES["worker-execution"]);
     if (!source) continue;
     if (source.state === "unavailable" || source.state === "not-applicable") {
       partial = true;

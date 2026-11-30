@@ -5,7 +5,7 @@ import { t } from "../../lib/i18n";
 import { MssqlTableCatalog } from "./MssqlTableCatalog";
 
 export function CdcEnrollment({ engine, table, sourceState }: { engine: Engine; table: TableStat; sourceState: SourceState | null }) {
-  const tracked = table.mssql_tracked_by_cdc;
+  const tracked = table.mssql?.tracked_by_cdc ?? null;
   return <MssqlTableCatalog engine={engine} sourceState={sourceState} title={t("view.table_cdc.title")}>
     <dl>
       <dt>{t("view.table_cdc.tracked")}</dt>

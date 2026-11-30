@@ -50,33 +50,7 @@ pub(crate) fn check_statement(engine: culprit_core::Engine, sql: String) -> culp
 /// Lint migration or DDL SQL offline against the connection's latest saved snapshot (no database access).
 #[tauri::command]
 pub(crate) async fn lint_sql(ws: Ws<'_>, name: String, sql: String) -> Result<Vec<culprit_core::Finding>> {
-    blocking_workspace(ws.inner().clone(), move |ws| {
-        static CACHE: std::sync::Mutex<Option<(String, String, std::sync::Arc<culprit_core::Snapshot>)>> =
-            std::sync::Mutex::new(None);
-        let latest_id = culprit_engine::reports::latest_summary(&ws.connection_reports_dir(&name), None)
-            .map(|summary| summary.id)
-            .unwrap_or_default();
-        let cached = CACHE.lock().ok().and_then(|guard| {
-            guard
-                .as_ref()
-                .filter(|(cached_name, cached_id, _)| {
-                    !latest_id.is_empty() && cached_name == &name && cached_id == &latest_id
-                })
-                .map(|(_, _, snapshot)| snapshot.clone())
-        });
-        if let Some(snapshot) = cached {
-            return Ok(culprit_engine::lint_sql(&snapshot, &sql));
-        }
-        let Some(snapshot) = ws.latest_snapshot(&name)? else {
-            return Ok(Vec::new());
-        };
-        let snap = std::sync::Arc::new(snapshot);
-        if let Ok(mut guard) = CACHE.lock() {
-            *guard = Some((name, snap.id.clone(), std::sync::Arc::clone(&snap)));
-        }
-        Ok(culprit_engine::lint_sql(&snap, &sql))
-    })
-    .await
+    blocking_workspace(ws.inner().clone(), move |ws| ws.lint_sql_for_connection(&name, &sql)).await
 }
 #[tauri::command]
 pub(crate) async fn catalog(ws: Ws<'_>, name: String) -> Result<culprit_engine::catalog::Catalog> {

@@ -22,7 +22,13 @@ async function setConfiguration(page: Page, configuration: MssqlTableTemporalCon
     if (current.status !== "ready") throw new Error("The demo report must be ready");
     const report = structuredClone(current.report);
     const table = report.snapshot.tables[0]!;
-    table.mssql_temporal_configuration = configuration;
+    table.mssql = {
+      full_text: null,
+      storage_configuration: null,
+      tracked_by_cdc: null,
+      heap_configuration: null,
+      temporal_configuration: configuration,
+    };
     const fields = [
       ["view.table_temporal.field.type", "2"],
       ["view.table_temporal.field.type_desc", "SYSTEM_VERSIONED_TEMPORAL_TABLE"],

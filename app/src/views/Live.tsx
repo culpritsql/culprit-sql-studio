@@ -78,10 +78,12 @@ function LiveSessions({ connection }: { connection: string }) {
   const [history, setHistory] = useState<Sample[]>([]);
   const [located, setLocated] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const engine = owner?.engine ?? "postgres";
+  const engine = owner?.engine;
+  const canDeadlocks = engine ? can(engine, "deadlocks") : false;
+  const activeTab: Tab = canDeadlocks ? tab : "sessions";
   const recentDeadlocks = useStore((s) => databaseDeadlockGraphCount(currentReport(s)?.snapshot.deadlocks));
   const tableRef = useRef<HTMLDivElement>(null);
-  const stopped = paused || hidden || tab !== "sessions";
+  const stopped = paused || hidden || activeTab !== "sessions";
   const stoppedRef = useRef(stopped);
   stoppedRef.current = stopped;
   const [watching, setWatching] = useState<string | null>(null);
@@ -166,7 +168,7 @@ function LiveSessions({ connection }: { connection: string }) {
     ? t("ui.live.paused")
     : hidden
       ? t("ui.common.paused_while_hidden")
-      : tab === "deadlocks"
+      : activeTab === "deadlocks"
         ? t("ui.live.paused_on_deadlocks")
         : age == null
           ? t("ui.live.connecting")
@@ -177,22 +179,24 @@ function LiveSessions({ connection }: { connection: string }) {
   return (
     <div className="view live-view" style={{ overflow: "hidden" }}>
       <div className="live-top">
-        <span className={`live-status ${paused || hidden || tab === "deadlocks" ? "paused" : ""}`} title={state ? t("ui.live.last_read", { time: new Date(state.taken_at).toLocaleTimeString(dateLocale()) }) : undefined}>
+        <span className={`live-status ${paused || hidden || activeTab === "deadlocks" ? "paused" : ""}`} title={state ? t("ui.live.last_read", { time: new Date(state.taken_at).toLocaleTimeString(dateLocale()) }) : undefined}>
           <span className="live-dot" aria-hidden /> {withElements(t("ui.common.live_freshness", { freshness: slot(0) }), [<span key="age" className="live-age">{freshness}</span>])}
         </span>
-        {tab === "sessions" && <Sparkline samples={history} />}
-        <span className="seg live-tabs" role="tablist" aria-label={t("ui.common.view.live")} onKeyDown={tabListKeys}>
-          <button type="button" role="tab" aria-selected={tab === "sessions"} tabIndex={tab === "sessions" ? 0 : -1} className={tab === "sessions" ? "on" : ""} onClick={() => chooseTab("sessions")}>
-            {t("ui.live.tab.sessions")}
-            {blocked.length > 0 && <span className="tab-count warn">{t("ui.live.waiting", { n: blocked.length, count: String(blocked.length) })}</span>}
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "deadlocks"} tabIndex={tab === "deadlocks" ? 0 : -1} className={tab === "deadlocks" ? "on" : ""} onClick={() => chooseTab("deadlocks")}>
-            {t("ui.live.tab.deadlocks")}
-            {recentDeadlocks !== null && recentDeadlocks > 0 && <span className="tab-count">{recentDeadlocks}</span>}
-          </button>
-        </span>
+        {activeTab === "sessions" && <Sparkline samples={history} />}
+        {canDeadlocks && (
+          <span className="seg live-tabs" role="tablist" aria-label={t("ui.common.view.live")} onKeyDown={tabListKeys}>
+            <button type="button" role="tab" aria-selected={activeTab === "sessions"} tabIndex={activeTab === "sessions" ? 0 : -1} className={activeTab === "sessions" ? "on" : ""} onClick={() => chooseTab("sessions")}>
+              {t("ui.live.tab.sessions")}
+              {blocked.length > 0 && <span className="tab-count warn">{t("ui.live.waiting", { n: blocked.length, count: String(blocked.length) })}</span>}
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === "deadlocks"} tabIndex={activeTab === "deadlocks" ? 0 : -1} className={activeTab === "deadlocks" ? "on" : ""} onClick={() => chooseTab("deadlocks")}>
+              {t("ui.live.tab.deadlocks")}
+              {recentDeadlocks !== null && recentDeadlocks > 0 && <span className="tab-count">{recentDeadlocks}</span>}
+            </button>
+          </span>
+        )}
         <span className="spacer" />
-        {tab === "sessions" && (
+        {activeTab === "sessions" && (
           <>
             <label className="muted live-idle">
               <input type="checkbox" checked={showIdle} onChange={(e) => setShowIdle(e.target.checked)} /> {t("ui.live.show_idle")}
@@ -203,7 +207,7 @@ function LiveSessions({ connection }: { connection: string }) {
           </>
         )}
       </div>
-      {tab === "deadlocks" ? (
+      {activeTab === "deadlocks" && engine ? (
         <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
           <Deadlocks connection={connection} engine={engine} />
         </Suspense>

@@ -62,11 +62,14 @@ pub(crate) async fn warehouse_resources(
     request: PublishedResourceRequest,
     request_id: String,
 ) -> Result<PublishedResources> {
+    let lang = culprit_core::i18n::current().code.clone();
+    let cancellation = ReadCancellation::default();
+    let token = &cancellation.0;
     requests
         .0
-        .run(window.label(), &request_id, async {
-            let cancellation = ReadCancellation::default();
-            ws.warehouse_resources(&connection, &request, &cancellation.0).await
+        .run_settled(window.label(), &request_id, token, |permit| async move {
+            let _permit = permit;
+            culprit_core::i18n::scope_async(&lang, ws.warehouse_resources(&connection, &request, token)).await
         })
         .await
 }
@@ -79,23 +82,27 @@ pub(crate) async fn warehouse_fleet(
     request: WarehouseFleetRequest,
     request_id: String,
 ) -> Result<WarehouseFleetReport> {
+    let lang = culprit_core::i18n::current().code.clone();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
-            match permit {
-                Some(permit) => {
-                    ws.warehouse_fleet_with_permit(
-                        &connection,
-                        &request,
-                        token,
-                        culprit_engine::evidence::EvidenceReadPermit::from(permit),
-                    )
-                    .await
+            let fut = async {
+                match permit {
+                    Some(permit) => {
+                        ws.warehouse_fleet_with_permit(
+                            &connection,
+                            &request,
+                            token,
+                            culprit_engine::evidence::EvidenceReadPermit::from(permit),
+                        )
+                        .await
+                    }
+                    None => ws.warehouse_fleet(&connection, &request, token).await,
                 }
-                None => ws.warehouse_fleet(&connection, &request, token).await,
-            }
+            };
+            culprit_core::i18n::scope_async(&lang, fut).await
         })
         .await
 }
@@ -109,13 +116,17 @@ pub(crate) async fn warehouse_incident(
     around: String,
     request_id: String,
 ) -> Result<WarehouseIncidentView> {
+    let lang = culprit_core::i18n::current().code.clone();
+    let cancellation = ReadCancellation::default();
+    let token = &cancellation.0;
     requests
         .0
-        .run(window.label(), &request_id, async {
-            let cancellation = ReadCancellation::default();
-            ws.warehouse_incident(&connection, &resource, &around, &cancellation.0)
-                .await
-                .map(WarehouseIncidentView::new)
+        .run_settled(window.label(), &request_id, token, |permit| async move {
+            let _permit = permit;
+            let report =
+                culprit_core::i18n::scope_async(&lang, ws.warehouse_incident(&connection, &resource, &around, token))
+                    .await?;
+            Ok(culprit_core::i18n::scope(&lang, || WarehouseIncidentView::new(report)))
         })
         .await
 }
@@ -128,23 +139,27 @@ pub(crate) async fn warehouse_window(
     request: WarehouseWindowQuery,
     request_id: String,
 ) -> Result<WarehouseWindowReport> {
+    let lang = culprit_core::i18n::current().code.clone();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
-            match permit {
-                Some(permit) => {
-                    ws.warehouse_window_with_permit(
-                        &connection,
-                        &request,
-                        token,
-                        culprit_engine::evidence::EvidenceReadPermit::from(permit),
-                    )
-                    .await
+            let fut = async {
+                match permit {
+                    Some(permit) => {
+                        ws.warehouse_window_with_permit(
+                            &connection,
+                            &request,
+                            token,
+                            culprit_engine::evidence::EvidenceReadPermit::from(permit),
+                        )
+                        .await
+                    }
+                    None => ws.warehouse_window(&connection, &request, token).await,
                 }
-                None => ws.warehouse_window(&connection, &request, token).await,
-            }
+            };
+            culprit_core::i18n::scope_async(&lang, fut).await
         })
         .await
 }
@@ -157,23 +172,27 @@ pub(crate) async fn warehouse_artifacts(
     request: WarehouseArtifactQuery,
     request_id: String,
 ) -> Result<WarehouseArtifactReport> {
+    let lang = culprit_core::i18n::current().code.clone();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
-            match permit {
-                Some(permit) => {
-                    ws.warehouse_artifacts_with_permit(
-                        &connection,
-                        &request,
-                        token,
-                        culprit_engine::evidence::EvidenceReadPermit::from(permit),
-                    )
-                    .await
+            let fut = async {
+                match permit {
+                    Some(permit) => {
+                        ws.warehouse_artifacts_with_permit(
+                            &connection,
+                            &request,
+                            token,
+                            culprit_engine::evidence::EvidenceReadPermit::from(permit),
+                        )
+                        .await
+                    }
+                    None => ws.warehouse_artifacts(&connection, &request, token).await,
                 }
-                None => ws.warehouse_artifacts(&connection, &request, token).await,
-            }
+            };
+            culprit_core::i18n::scope_async(&lang, fut).await
         })
         .await
 }

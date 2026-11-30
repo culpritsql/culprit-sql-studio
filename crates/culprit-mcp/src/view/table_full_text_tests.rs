@@ -9,7 +9,7 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     )))
     .unwrap();
     let table = &mut report.snapshot.tables[0];
-    table.mssql_full_text = Some(MssqlTableFullText {
+    table.mssql_mut().full_text = Some(MssqlTableFullText {
         availability: MssqlCatalogAvailability::Available,
         index: Some(MssqlFullTextIndex {
             unique_index_id: Some(1),
@@ -20,7 +20,7 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
         }),
     });
     let name = format!("{}.{}", table.schema, table.name);
-    let retained = table.mssql_full_text.clone();
+    let retained = table.mssql.clone();
     let expected =
         culprit_engine::explain_table_full_text(&report.snapshot, &report.snapshot.tables[0]).unwrap().unwrap();
     report.table_full_text = Some(Box::new(expected.clone()));
@@ -29,9 +29,9 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     assert_eq!(output["full_text"]["summary"], expected.entries[0].summary);
     assert_eq!(output["full_text"]["qualification"], expected.entries[0].qualification);
     assert!(!output.to_string().contains("STALE_FULL_TEXT_MUST_NOT_RENDER"));
-    report.snapshot.tables[0].mssql_full_text = None;
+    report.snapshot.tables[0].mssql = None;
     assert!(super::table(&report, &name).unwrap().get("full_text").is_none());
-    report.snapshot.tables[0].mssql_full_text = retained;
+    report.snapshot.tables[0].mssql = retained;
     report.snapshot.server.engine = culprit_core::Engine::Postgres;
     assert!(super::table(&report, &name).is_err());
     report.snapshot.server.engine = culprit_core::Engine::Mssql;
@@ -63,7 +63,7 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
         (None, None, None),
     ] {
         let selected = &mut report.snapshot.tables[0];
-        selected.mssql_storage_configuration = Some(MssqlTableStorageConfiguration {
+        selected.mssql_mut().storage_configuration = Some(MssqlTableStorageConfiguration {
             memory_optimized,
             durability,
             durability_desc: description.map(str::to_owned),
@@ -78,7 +78,7 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
             culprit_core::t!("view.table_storage.qualification")
         );
     }
-    report.snapshot.tables[0].mssql_full_text = None;
+    report.snapshot.tables[0].mssql_mut().full_text = None;
     let name = report.snapshot.tables[0].qualified();
     let source =
         report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap();
@@ -112,20 +112,19 @@ fn storage_configuration_is_selected_by_its_original_table_and_invalid_native_pa
     .unwrap();
     let table = &mut report.snapshot.tables[0];
     let name = table.qualified();
-    table.mssql_storage_configuration = Some(MssqlTableStorageConfiguration {
+    table.mssql_mut().storage_configuration = Some(MssqlTableStorageConfiguration {
         memory_optimized: Some(true),
         durability: Some(1),
         durability_desc: Some("SCHEMA_ONLY".into()),
     });
     let mut other = table.clone();
     other.name = "IndependentTable".into();
-    other.mssql_full_text = None;
-    other.mssql_storage_configuration = None;
+    other.mssql = None;
     let other_name = other.qualified();
     report.snapshot.tables.push(other);
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_some());
     assert!(super::table(&report, &other_name).unwrap().get("storage_configuration").is_none());
-    report.snapshot.tables[0].mssql_storage_configuration.as_mut().unwrap().durability_desc =
+    report.snapshot.tables[0].mssql_mut().storage_configuration.as_mut().unwrap().durability_desc =
         Some("SCHEMA_AND_DATA".into());
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_none());
 }
@@ -139,7 +138,7 @@ fn selected_table_cdc_enrollment_keeps_unknown_and_partial_catalogs_distinct_fro
     .unwrap();
     let name = report.snapshot.tables[0].qualified();
     for tracked in [Some(true), Some(false), None] {
-        report.snapshot.tables[0].mssql_tracked_by_cdc = tracked;
+        report.snapshot.tables[0].mssql_mut().tracked_by_cdc = tracked;
         let output = super::table(&report, &name).unwrap();
         assert_eq!(output["change_data_capture"]["tracked_by_cdc"], json!(tracked));
         assert_eq!(output["change_data_capture"]["qualification"], culprit_core::t!("view.table_cdc.qualification"));

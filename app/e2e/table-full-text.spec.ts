@@ -9,10 +9,16 @@ async function setCatalog(page: Page, enabled: boolean | null) {
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
     const table = report.snapshot.tables[0]!;
-    table.mssql_full_text = {
-      availability: "available",
-      index: enabled === null ? null : {
-        unique_index_id: 1, catalog_id: 3, enabled, change_tracking: "manual", last_crawl_completed: null,
+    table.mssql = {
+      storage_configuration: null,
+      tracked_by_cdc: null,
+      temporal_configuration: null,
+      heap_configuration: null,
+      full_text: {
+        availability: "available",
+        index: enabled === null ? null : {
+          unique_index_id: 1, catalog_id: 3, enabled, change_tracking: "manual", last_crawl_completed: null,
+        },
       },
     };
     report.table_full_text = {

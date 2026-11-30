@@ -11,9 +11,9 @@ import { StorageConfiguration } from "../views/schema-table/StorageConfiguration
 import { t } from "./i18n";
 
 function table(memory: boolean | null, code: number | null, description: string | null): TableStat {
-  return partial<TableStat>({ mssql_temporal_configuration: null, mssql_storage_configuration: {
+  return partial<TableStat>({ mssql: { temporal_configuration: null, storage_configuration: {
     memory_optimized: memory, durability: code, durability_desc: description,
-  } });
+  } } });
 }
 function render(value: TableStat, sourceState: SourceState | null = "collected", engine: Engine = "mssql"): string {
   return renderToStaticMarkup(<StorageConfiguration engine={engine} table={value} sourceState={sourceState} />);
@@ -42,7 +42,7 @@ test("source refusal withholds settings while partial and unknown scope keep the
   expect(render(value, "partial")).toContain(t("view.table_catalog.partial"));
   expect(render(value, null)).toContain(t("view.table_catalog.unknown_source"));
   expect(render(value, "collected", "postgres")).toBe("");
-  expect(render(partial<TableStat>({ mssql_storage_configuration: null }))).toBe("");
+  expect(render(partial<TableStat>({ mssql: { storage_configuration: null } }))).toBe("");
 });
 
 test("native description is bounded escaped text including control characters", () => {
@@ -55,10 +55,10 @@ test("native description is bounded escaped text including control characters", 
 test("the existing table header exposes its captured child and never borrows another table’s configuration", () => {
   const report = fromRust<Report>(demo);
   const selected = report.snapshot.tables[0]!;
-  selected.mssql_storage_configuration = table(true, 1, "SCHEMA_ONLY").mssql_storage_configuration;
+  selected.mssql = table(true, 1, "SCHEMA_ONLY").mssql;
   const html = renderToStaticMarkup(<Header report={report} table={selected} findings={[]} />);
   expect(html).toContain(t("view.table_storage.title"));
   expect(html).toContain("<code>SCHEMA_ONLY</code>");
-  const other = { ...selected, name: "IndependentTable", mssql_storage_configuration: null };
+  const other = { ...selected, name: "IndependentTable", mssql: undefined };
   expect(renderToStaticMarkup(<Header report={report} table={other} findings={[]} />)).not.toContain(t("view.table_storage.title"));
 });

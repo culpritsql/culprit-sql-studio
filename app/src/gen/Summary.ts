@@ -4,9 +4,11 @@ import type { CategoryCount } from "./CategoryCount";
 import type { ForeignKeyIndex } from "./ForeignKeyIndex";
 import type { IndexNote } from "./IndexNote";
 import type { Message } from "./Message";
+import type { PlanIndexUse } from "./PlanIndexUse";
 import type { RunsSaid } from "./RunsSaid";
 import type { SeverityCount } from "./SeverityCount";
 import type { StatementCost } from "./StatementCost";
+import type { TableDdl } from "./TableDdl";
 
 export type Summary = { opportunities: number, by_category: Array<CategoryCount>, by_severity: Array<SeverityCount>, 
 /**
@@ -46,4 +48,12 @@ index_counting: string,
 /**
  * Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it.
  */
-foreign_key_indexes: Array<ForeignKeyIndex>, no_workload_capability?: Capability, takeaway: string | null, headline_message?: Message, takeaway_message?: Message, no_workload_message?: Message, };
+foreign_key_indexes: Array<ForeignKeyIndex>, 
+/**
+ * Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
+ */
+table_ddls?: Array<TableDdl>, 
+/**
+ * Captured query-plan index usage keyed by lowercased `schema.table.index`, heaviest queries first.
+ */
+index_usage?: Array<PlanIndexUse>, no_workload_capability?: Capability, takeaway: string | null, headline_message?: Message, takeaway_message?: Message, no_workload_message?: Message, };

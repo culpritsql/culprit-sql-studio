@@ -2,6 +2,7 @@ import type { PageServerReadEntry } from "../gen/PageServerReadEntry";
 import type { PageServerReadReport } from "../gen/PageServerReadReport";
 import type { SourceOutcome } from "../gen/SourceOutcome";
 import { digits } from "../lib/format";
+import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import { NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
@@ -70,7 +71,7 @@ function availability(report: PageServerReadReport): string {
 export function pageServerReadIssue(sources: readonly SourceOutcome[]): SourceOutcome | undefined {
   return sources.find((source) => {
     const message = source.reason?.source;
-    return source.source === "query_store" && message?.kind === "catalog"
+    return source.source === SOURCE_IDS.QUERY_STORE && message?.kind === "catalog"
       && message.key === "view.page_server_reads.invalid" && Object.keys(message.arguments).length === 0;
   });
 }

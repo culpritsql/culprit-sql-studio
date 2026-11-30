@@ -120,7 +120,7 @@ export default function Deadlocks({ connection, engine }: { connection: string; 
     const next = all[Math.min(all.length - 1, Math.max(0, i + delta))];
     if (next) {
       setSelected(next.id);
-      listRef.current?.querySelector(`[data-id="${next.id}"]`)?.scrollIntoView({ block: "nearest" });
+      listRef.current?.querySelector(`[data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: "nearest" });
     }
   };
   useHotkeys({ j: () => move(1), k: () => move(-1), ArrowDown: () => move(1), ArrowUp: () => move(-1) });
