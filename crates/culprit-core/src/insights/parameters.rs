@@ -5,7 +5,7 @@ use crate::plan_facts::{PlanParameter, PlanParameterComparison};
 
 mod lookup;
 pub(super) use lookup::LookupWork;
-pub(crate) use lookup::{LookupReadComparison, lookup_read_comparison};
+pub use lookup::{LookupReadComparison, lookup_read_comparison};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetainedParameterMechanism {

@@ -5,7 +5,8 @@ use super::{
     ExportNote, ExportOptions, estimated_cost, kind_inline, kind_label, node_label, plan_engine_label, prepared,
     rows_text, share, shares_note_standalone, top_costs, where_,
 };
-use culprit_core::{ChangeKind, Plan, PlanDiff, PlanNode, ScenarioKind, format, t};
+use crate::{ChangeKind, PlanDiff, ScenarioKind};
+use culprit_core::{Plan, PlanNode, format, t};
 use std::collections::HashMap;
 use std::fmt::Write;
 

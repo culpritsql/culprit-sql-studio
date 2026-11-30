@@ -248,180 +248,190 @@ pub fn redact_parameter_context(context: &mut crate::plan_facts::PlanParameterCo
         std::mem::take(&mut context.uses).into_iter().filter(|usage| context.parameter(usage).is_some()).collect();
 }
 
-/// Showplan XML attributes that carry SQL text or values.
-const SHOWPLAN_TEXT: &[&str] = &[
-    "StatementText",
-    "ScalarString",
-    "ParameterCompiledValue",
-    "ParameterRuntimeValue",
-    "ConstValue",
-    "ParameterizedText",
-    "Expression",
-];
+#[cfg(feature = "xml")]
+mod native_redact {
+    use super::*;
 
-/// The plan's original text (a .sqlplan, EXPLAIN JSON or text) with literal values redacted, keeping its format so it
-/// opens in the engine's own tools.
-pub fn redact_native(raw: &str, engine: Engine) -> String {
-    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
-    if trimmed.starts_with('<') {
-        return redact_showplan(raw);
-    }
-    if (trimmed.starts_with('{') || trimmed.starts_with('['))
-        && let Ok(mut value) = serde_json::from_str::<serde_json::Value>(trimmed)
-    {
-        redact_json(&mut value, engine);
-        return serde_json::to_string_pretty(&value).unwrap_or_default();
-    }
-    raw.lines().map(|line| redact_text_line(line, engine)).collect::<Vec<_>>().join("\n")
-}
+    /// Showplan XML attributes that carry SQL text or values.
+    const SHOWPLAN_TEXT: &[&str] = &[
+        "StatementText",
+        "ScalarString",
+        "ParameterCompiledValue",
+        "ParameterRuntimeValue",
+        "ConstValue",
+        "ParameterizedText",
+        "Expression",
+    ];
 
-fn redact_showplan(xml: &str) -> String {
-    // Wrap fragments too (some tools copy individual Showplan elements). Leave the original declaration in place
-    // when writing the result, but not inside the wrapper used to parse attributes and their exact source ranges.
-    let trimmed = xml.trim_start_matches('\u{feff}').trim_start();
-    let offset = if trimmed.strip_prefix("<?xml").is_some_and(|rest| rest.starts_with(char::is_whitespace)) {
-        let Some(end) = trimmed.find("?>") else { return redaction_failed() };
-        let decl_end = xml.len() - trimmed.len() + end + 2;
-        let decl_probe = format!("{}<culprit/>", &xml[..decl_end]);
-        let declaration_only = crate::xml::read(&decl_probe, |doc| {
-            doc.is_ok_and(|doc| !doc.descendants().any(|n| n.is_pi() || n.is_comment()))
-        });
-        if !declaration_only {
-            return redaction_failed();
+    /// The plan's original text (a .sqlplan, EXPLAIN JSON or text) with literal values redacted, keeping its format so it
+    /// opens in the engine's own tools.
+    pub fn redact_native(raw: &str, engine: Engine) -> String {
+        let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+        if trimmed.starts_with('<') {
+            return redact_showplan(raw);
         }
-        decl_end
-    } else {
-        0
-    };
-    const PREFIX: &str = "<culprit>";
-    let wrapped = format!("{PREFIX}{}</culprit>", &xml[offset..]);
-    let replacements = crate::xml::read(&wrapped, |doc| {
-        let doc = doc.ok()?;
-        let mut replacements = Vec::new();
-        for node in doc.descendants() {
-            if node.is_pi() {
-                return None;
+        if (trimmed.starts_with('{') || trimmed.starts_with('['))
+            && let Ok(mut value) = serde_json::from_str::<serde_json::Value>(trimmed)
+        {
+            redact_json(&mut value, engine);
+            return serde_json::to_string_pretty(&value).unwrap_or_default();
+        }
+        raw.lines().map(|line| redact_text_line(line, engine)).collect::<Vec<_>>().join("\n")
+    }
+
+    fn redact_showplan(xml: &str) -> String {
+        // Wrap fragments too (some tools copy individual Showplan elements). Leave the original declaration in place
+        // when writing the result, but not inside the wrapper used to parse attributes and their exact source ranges.
+        let trimmed = xml.trim_start_matches('\u{feff}').trim_start();
+        let offset = if trimmed.strip_prefix("<?xml").is_some_and(|rest| rest.starts_with(char::is_whitespace)) {
+            let Some(end) = trimmed.find("?>") else { return redaction_failed() };
+            let decl_end = xml.len() - trimmed.len() + end + 2;
+            let decl_probe = format!("{}<culprit/>", &xml[..decl_end]);
+            let declaration_only = crate::xml::read(&decl_probe, |doc| {
+                doc.is_ok_and(|doc| !doc.descendants().any(|n| n.is_pi() || n.is_comment()))
+            });
+            if !declaration_only {
+                return redaction_failed();
             }
-            if node.is_comment() {
-                replacements.push((node.range(), "<!-- … -->".to_string()));
-            }
-            if node.is_text()
-                && let Some(text) = node.text().filter(|t| !t.trim().is_empty())
-            {
-                replacements.push((node.range(), xml_escape(&strip_database(&redact_sql(text, Engine::Mssql)))));
-            }
-            for attr in node.attributes() {
-                let replacement = match attr.name() {
-                    "Database" => Some("[database]".to_string()),
-                    "Server" => Some("[server]".to_string()),
-                    // PSP boundaries are data values, including native unquoted spellings, not measurements.
-                    "LowBoundary" | "HighBoundary" => Some("?".to_string()),
-                    "ParameterDataType" => Some(xml_escape(&parameter_types::redact(attr.value()).unwrap_or_default())),
-                    name if SHOWPLAN_TEXT.contains(&name) => {
-                        Some(xml_escape(&strip_database(&redact_sql(attr.value(), Engine::Mssql))))
+            decl_end
+        } else {
+            0
+        };
+        const PREFIX: &str = "<culprit>";
+        let wrapped = format!("{PREFIX}{}</culprit>", &xml[offset..]);
+        let replacements = crate::xml::read(&wrapped, |doc| {
+            let doc = doc.ok()?;
+            let mut replacements = Vec::new();
+            for node in doc.descendants() {
+                if node.is_pi() {
+                    return None;
+                }
+                if node.is_comment() {
+                    replacements.push((node.range(), "<!-- … -->".to_string()));
+                }
+                if node.is_text()
+                    && let Some(text) = node.text().filter(|t| !t.trim().is_empty())
+                {
+                    replacements.push((node.range(), xml_escape(&strip_database(&redact_sql(text, Engine::Mssql)))));
+                }
+                for attr in node.attributes() {
+                    let replacement = match attr.name() {
+                        "Database" => Some("[database]".to_string()),
+                        "Server" => Some("[server]".to_string()),
+                        // PSP boundaries are data values, including native unquoted spellings, not measurements.
+                        "LowBoundary" | "HighBoundary" => Some("?".to_string()),
+                        "ParameterDataType" => {
+                            Some(xml_escape(&parameter_types::redact(attr.value()).unwrap_or_default()))
+                        }
+                        name if SHOWPLAN_TEXT.contains(&name) => {
+                            Some(xml_escape(&strip_database(&redact_sql(attr.value(), Engine::Mssql))))
+                        }
+                        _ => None,
+                    };
+                    if let Some(replacement) = replacement {
+                        replacements.push((attr.range_value(), replacement));
                     }
-                    _ => None,
-                };
-                if let Some(replacement) = replacement {
-                    replacements.push((attr.range_value(), replacement));
                 }
             }
+            Some(replacements)
+        });
+        let Some(mut replacements) = replacements else { return redaction_failed() };
+        replacements.sort_by_key(|(range, _)| range.start);
+        let mut out = String::with_capacity(xml.len());
+        let mut copied = 0;
+        for (range, replacement) in replacements {
+            let start = range.start - PREFIX.len() + offset;
+            let end = range.end - PREFIX.len() + offset;
+            out.push_str(&xml[copied..start]);
+            out.push_str(&replacement);
+            copied = end;
         }
-        Some(replacements)
-    });
-    let Some(mut replacements) = replacements else { return redaction_failed() };
-    replacements.sort_by_key(|(range, _)| range.start);
-    let mut out = String::with_capacity(xml.len());
-    let mut copied = 0;
-    for (range, replacement) in replacements {
-        let start = range.start - PREFIX.len() + offset;
-        let end = range.end - PREFIX.len() + offset;
-        out.push_str(&xml[copied..start]);
-        out.push_str(&replacement);
-        copied = end;
+        out.push_str(&xml[copied..]);
+        out
     }
-    out.push_str(&xml[copied..]);
-    out
-}
 
-fn redaction_failed() -> String {
-    "<!-- Culprit could not safely redact this XML plan. -->".into()
-}
-
-fn redact_json(value: &mut serde_json::Value, engine: Engine) {
-    match value {
-        serde_json::Value::String(s) if !is_measurement(s) => *s = redact_sql(s, engine),
-        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| redact_json(v, engine)),
-        serde_json::Value::Object(map) => map.values_mut().for_each(|v| redact_json(v, engine)),
-        _ => {}
+    fn redaction_failed() -> String {
+        "<!-- Culprit could not safely redact this XML plan. -->".into()
     }
-}
 
-/// Postgres text EXPLAIN and MySQL tree output: what comes before the `(cost=…)`/`(actual …)` figures, and `Key: value`
-/// detail lines, may hold literals; the figures are measurements and stay.
-fn redact_text_line(line: &str, engine: Engine) -> String {
-    let figures = ["(cost=", "(actual ", "(never executed)", "(rows="].iter().filter_map(|m| line.find(m)).min();
-    if let Some(at) = figures {
-        return format!("{}{}", redact_sql(&line[..at], engine), &line[at..]);
-    }
-    let body = line.trim_start();
-    if let Some((key, value)) = body.split_once(": ")
-        && !key.is_empty()
-        && key.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '-' || c == '/')
-    {
-        const MEASURES: &[&str] = &[
-            "Buffers",
-            "Planning",
-            "Planning Time",
-            "Execution Time",
-            "Workers Planned",
-            "Workers Launched",
-            "Sort Method",
-            "Heap Blocks",
-            "Batches",
-            "Memory Usage",
-            "I/O Timings",
-            "JIT",
-            "Functions",
-            "Options",
-            "Timing",
-            "Rows Removed by Filter",
-            "Rows Removed by Index Recheck",
-            "Rows Removed by Join Filter",
-            "Heap Fetches",
-            "Peak Memory Usage",
-            "Disk Usage",
-            "Cache Hits",
-            "Cache Misses",
-            "Cache Evictions",
-            "Hits",
-            "Misses",
-            "Evictions",
-        ];
-        if MEASURES.iter().any(|m| m.eq_ignore_ascii_case(key.trim())) {
-            return line.to_string();
-        }
-        let indent = &line[..line.len() - body.len()];
-        return format!("{indent}{key}: {}", redact_sql(value, engine));
-    }
-    redact_strings(line, engine)
-}
-
-fn xml_escape(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&apos;"),
-            // XML normalizes literal attribute whitespace. References preserve the decoded characters on every read.
-            '\t' => escaped.push_str("&#x9;"),
-            '\n' => escaped.push_str("&#xA;"),
-            '\r' => escaped.push_str("&#xD;"),
-            other => escaped.push(other),
+    fn redact_json(value: &mut serde_json::Value, engine: Engine) {
+        match value {
+            serde_json::Value::String(s) if !is_measurement(s) => *s = redact_sql(s, engine),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| redact_json(v, engine)),
+            serde_json::Value::Object(map) => map.values_mut().for_each(|v| redact_json(v, engine)),
+            _ => {}
         }
     }
-    escaped
+
+    /// Postgres text EXPLAIN and MySQL tree output: what comes before the `(cost=…)`/`(actual …)` figures, and `Key: value`
+    /// detail lines, may hold literals; the figures are measurements and stay.
+    fn redact_text_line(line: &str, engine: Engine) -> String {
+        let figures = ["(cost=", "(actual ", "(never executed)", "(rows="].iter().filter_map(|m| line.find(m)).min();
+        if let Some(at) = figures {
+            return format!("{}{}", redact_sql(&line[..at], engine), &line[at..]);
+        }
+        let body = line.trim_start();
+        if let Some((key, value)) = body.split_once(": ")
+            && !key.is_empty()
+            && key.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '-' || c == '/')
+        {
+            const MEASURES: &[&str] = &[
+                "Buffers",
+                "Planning",
+                "Planning Time",
+                "Execution Time",
+                "Workers Planned",
+                "Workers Launched",
+                "Sort Method",
+                "Heap Blocks",
+                "Batches",
+                "Memory Usage",
+                "I/O Timings",
+                "JIT",
+                "Functions",
+                "Options",
+                "Timing",
+                "Rows Removed by Filter",
+                "Rows Removed by Index Recheck",
+                "Rows Removed by Join Filter",
+                "Heap Fetches",
+                "Peak Memory Usage",
+                "Disk Usage",
+                "Cache Hits",
+                "Cache Misses",
+                "Cache Evictions",
+                "Hits",
+                "Misses",
+                "Evictions",
+            ];
+            if MEASURES.iter().any(|m| m.eq_ignore_ascii_case(key.trim())) {
+                return line.to_string();
+            }
+            let indent = &line[..line.len() - body.len()];
+            return format!("{indent}{key}: {}", redact_sql(value, engine));
+        }
+        redact_strings(line, engine)
+    }
+
+    fn xml_escape(text: &str) -> String {
+        let mut escaped = String::with_capacity(text.len());
+        for character in text.chars() {
+            match character {
+                '&' => escaped.push_str("&amp;"),
+                '<' => escaped.push_str("&lt;"),
+                '>' => escaped.push_str("&gt;"),
+                '"' => escaped.push_str("&quot;"),
+                '\'' => escaped.push_str("&apos;"),
+                // XML normalizes literal attribute whitespace. References preserve the decoded characters on every read.
+                '\t' => escaped.push_str("&#x9;"),
+                '\n' => escaped.push_str("&#xA;"),
+                '\r' => escaped.push_str("&#xD;"),
+                other => escaped.push(other),
+            }
+        }
+        escaped
+    }
 }
+
+#[cfg(feature = "xml")]
+pub use native_redact::redact_native;

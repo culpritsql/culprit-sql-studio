@@ -202,6 +202,13 @@ pub trait EngineSpec: Send + Sync {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         None
     }
+    /// Whether a recorded source outcome represents a native failure buffer or background job assessment for opt-in
+    /// `collect_native_failures` accounting.
+    #[cfg(feature = "telemetry")]
+    fn is_native_failure_or_job_source(&self, source_id: &str) -> bool {
+        source_id == crate::source_id::NATIVE_FAILURES
+    }
+
     #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence;
     #[cfg(feature = "telemetry")]
@@ -563,6 +570,172 @@ pub trait EngineSpec: Send + Sync {
     fn is_server_read_statement(&self, statement_type: &str) -> bool {
         statement_type.trim().eq_ignore_ascii_case("SELECT")
     }
+
+    /// Built-in check families that apply to this engine (`Engine::engines_where`).
+    fn check_support(&self) -> CheckSupport;
+
+    /// Native file extension for raw execution plans exported from the UI (`Some("sqlplan")` on SQL Server).
+    fn native_plan_extension(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Catalog key for the native plan download action label.
+    fn native_plan_save_label(&self) -> &'static str {
+        key!("ui.plans.share.save_native")
+    }
+
+    /// Catalog key for the native plan download action hint.
+    fn native_plan_save_hint(&self) -> &'static str {
+        key!("ui.plans.share.save_native_hint")
+    }
+
+    /// Whether compiled parameter lists bind `@`-prefixed tokens in SQL editor previews.
+    fn at_prefixed_compiled_parameters(&self) -> bool {
+        false
+    }
+
+    /// Optional UI tooltip key explaining primary-key storage sizing on this engine (`YugabyteDB`).
+    fn primary_key_size_note(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether archive query timelines track distributed worker executions across cluster nodes (`ClickHouse`).
+    fn distributed_query_workers(&self) -> bool {
+        false
+    }
+
+    /// Whether generated index DDL names preserve table-name casing (`SQL Server`) rather than lowercasing.
+    fn preserves_generated_index_name_case(&self) -> bool {
+        false
+    }
+
+    /// Whether presentation strips bracketed `[db].[` database prefixes from rendered finding prose (`SQL Server`).
+    fn strips_bracketed_database_prefix(&self) -> bool {
+        false
+    }
+
+    /// Whether windowed workload capture rounds requested windows up to whole hourly intervals (`Query Store`).
+    fn rounds_windowed_workload_to_intervals(&self) -> bool {
+        false
+    }
+
+    /// Whether truncating statement digests resets table and index I/O counters at the same time (`performance_schema`).
+    fn statement_digests_reset_with_table_counters(&self) -> bool {
+        false
+    }
+
+    /// Whether index-usage counters reset independently per cluster node and require `DOCDB_INDEX_USAGE`.
+    fn per_node_index_usage_resets(&self) -> bool {
+        false
+    }
+
+    /// How cumulative counter uptime relates to server start vs statistics resets.
+    fn counter_reset_basis(&self) -> CounterResetBasis {
+        CounterResetBasis::ServerRestart
+    }
+
+    /// Catalog key explaining an undated counter start when counter age is unavailable (`YugabyteDB`, `MariaDB userstat`).
+    fn unknown_counter_start_key(&self, _server: &ServerInfo) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether complete index-catalog assessment also requires `TABLE_STORAGE` and DocDB sharding metadata.
+    fn requires_docdb_sharding_for_index_catalog(&self) -> bool {
+        false
+    }
+
+    /// Phrase describing how one statement updates or deletes many keys (`verb` is `"UPDATE"` or `"DELETE"`).
+    fn many_keys_phrase(&self, verb: &str) -> String;
+
+    /// Phrase describing how one statement inserts many rows.
+    fn bulk_insert_phrase(&self) -> String;
+
+    /// Advice for replacing per-row sequence/counter round trips in chatty workloads.
+    fn sequence_allocation_advice(&self, server: &ServerInfo) -> SequenceAllocationAdvice;
+
+    /// Whether the engine's native deadlock report retains only the single most recent deadlock (`InnoDB`).
+    fn deadlocks_keep_latest_only(&self) -> bool {
+        false
+    }
+
+    /// Whether `EXPLAIN` plans may reflect generic parameter planning (`PostgreSQL`).
+    fn plans_may_be_generic(&self) -> bool {
+        false
+    }
+
+    /// Whether catalog index stats count per-index write operations directly (`SQL Server`).
+    fn counts_per_index_writes(&self) -> bool {
+        false
+    }
+
+    /// Whether query plans omit filter and join predicate expressions (`SQLite EXPLAIN QUERY PLAN`).
+    fn plan_omits_filter_predicates(&self) -> bool {
+        false
+    }
+
+    /// Whether foreign-key enforcement is opt-in per connection (`SQLite PRAGMA foreign_keys`).
+    fn foreign_keys_opt_in_per_connection(&self) -> bool {
+        false
+    }
+
+    /// Whether integer column declarations enforce fixed 32-bit bounds (`false` on SQLite dynamic type affinity).
+    fn enforces_integer_column_bounds(&self) -> bool {
+        true
+    }
+
+    /// Optional engine-specific type-affinity canonicalization for foreign-key column type matching (`SQLite`).
+    fn fk_type_affinity(&self, _lower_trimmed: &str) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether heap storage tracks HOT (heap-only tuple) updates (`PostgreSQL`).
+    fn tracks_heap_hot_updates(&self) -> bool {
+        false
+    }
+
+    /// Native SQL to force a prior plan ID for a regressed query when supported (`Query Store`).
+    fn force_plan_sql(&self, _query_id: &str, _plan_id: &str) -> Option<String> {
+        None
+    }
+
+    /// Whether `data_type` is an out-of-line / LOB / variable-max column type on this engine.
+    fn is_large_value_column_type(&self, _data_type: &str) -> bool {
+        false
+    }
+
+    /// Whether large values are automatically compressed out-of-line (`PostgreSQL TOAST`).
+    fn compresses_large_values_out_of_line(&self) -> bool {
+        false
+    }
+
+    /// Guidance keys and capabilities for diagnosing unstable query runtimes on this engine.
+    fn unstable_query_guidance(&self) -> UnstableQueryGuidance;
+
+    /// Thresholds and wording selectors for connection-churn detection on this server.
+    fn connection_churn_spec(&self, _server: &ServerInfo) -> Option<ConnectionChurnSpec> {
+        None
+    }
+
+    /// Whether unfinished statement counts come from windowed execution history without SQL error codes (`Query Store`).
+    fn failing_query_windowed_aborts_without_codes(&self) -> bool {
+        false
+    }
+
+    /// Native replication mechanism family for replica-lag wording.
+    fn replica_lag_kind(&self) -> ReplicaLagKind {
+        ReplicaLagKind::TransactionLogRedo
+    }
+
+    /// How physical storage latency files are grouped and named in findings.
+    fn storage_file_grouping(&self) -> StorageFileGrouping {
+        StorageFileGrouping::NamedFiles
+    }
+
+    /// Connection-slot architecture when `connections` signal tracks a hard slot ceiling (`Some(true)` = process-per-conn,
+    /// `Some(false)` = thread-per-conn, `None` = handled by dedicated worker pool or serverless/embedded).
+    fn connection_slot_uses_processes(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// The SQL grammar a server speaks, independently of its storage engine and measurements.
@@ -837,9 +1010,20 @@ pub struct EngineFacts {
     pub integrity_history_note: Option<String>,
     pub wait_sampling: Option<WaitSampling>,
     pub connection_security: Option<crate::ConnectionSecuritySpec>,
+    pub native_plan_extension: Option<String>,
+    pub native_plan_save_label: String,
+    pub native_plan_save_hint: String,
+    pub at_prefixed_compiled_parameters: bool,
+    pub primary_key_size_note: Option<String>,
+    pub distributed_query_workers: bool,
 }
 
 impl Engine {
+    /// Engines whose [`CheckSupport`] satisfies `predicate`, in canonical [`Engine::ALL`] order.
+    pub fn engines_where(predicate: impl Fn(CheckSupport) -> bool) -> Vec<Engine> {
+        Engine::ALL.into_iter().filter(|e| predicate(e.spec().check_support())).collect()
+    }
+
     /// Resolve only the configured/default route. This never establishes a native database incarnation.
     pub fn network_port(self, explicit: Option<u16>) -> crate::Result<u16> {
         explicit
@@ -919,8 +1103,110 @@ impl Engine {
                 .filter(|a| !abilities.has(*a))
                 .map(|a| (wire_name(&a), spec.refusal(a)))
                 .collect(),
+            native_plan_extension: spec.native_plan_extension().map(str::to_owned),
+            native_plan_save_label: spec.native_plan_save_label().to_owned(),
+            native_plan_save_hint: spec.native_plan_save_hint().to_owned(),
+            at_prefixed_compiled_parameters: spec.at_prefixed_compiled_parameters(),
+            primary_key_size_note: spec.primary_key_size_note().map(str::to_owned),
+            distributed_query_workers: spec.distributed_query_workers(),
         }
     }
+}
+
+/// Built-in multi-engine check families supported by an engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckSupport {
+    pub deadlocks: bool,
+    pub over_indexed: bool,
+    pub index_usage_or_filtered: bool,
+    pub scan_heavy: bool,
+    pub btree_duplicate_or_fk: bool,
+    pub stale_stats: bool,
+    pub config: bool,
+    pub server_posture: bool,
+    pub network_and_backup_posture: bool,
+    pub operational_signals: bool,
+    pub chatty_query: bool,
+    pub query_plans_or_regression: bool,
+    pub failing_query: bool,
+    pub large_rows_or_log_or_planning: bool,
+    pub untrusted_or_query_family: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterResetBasis {
+    ServerRestart,
+    CompareWithServerStart,
+    AlwaysResetTimestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SequenceAllocationAdvice {
+    CounterSequence(String),
+    BatchInserts(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReferencedKeyLockKind {
+    KeyShare,
+    Shared,
+    InspectQuery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageWaitComparison {
+    None,
+    Checkpoint,
+    LogAndStorage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnstableQueryGuidance {
+    pub verify_log_key: &'static str,
+    pub storage_wait_key: &'static str,
+    pub referenced_lock: ReferencedKeyLockKind,
+    pub query_store_waits_only: bool,
+    pub can_log_slow_waits: bool,
+    pub storage_comparison: StorageWaitComparison,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionChurnDetail {
+    None,
+    Static(&'static str),
+    PostgresSessionLength,
+    MssqlPooledReuse,
+    MysqlThreadCacheMisses,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionChurnFix {
+    Static(&'static str),
+    MysqlThreadCache,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConnectionChurnSpec {
+    pub min_per_second: f64,
+    pub check_long_session_length: bool,
+    pub check_high_pooled_reuse: bool,
+    pub check_thread_cache: bool,
+    pub detail: ConnectionChurnDetail,
+    pub fix: ConnectionChurnFix,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplicaLagKind {
+    WalSlots,
+    BinlogRelay,
+    TransactionLogRedo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageFileGrouping {
+    MssqlDatabaseFiles,
+    PostgresClusterFiles,
+    NamedFiles,
 }
 
 /// Online/non-blocking index DDL mechanism supported by an engine's SQL grammar.

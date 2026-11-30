@@ -7,12 +7,12 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::format;
-use crate::model::{Engine, StatisticsInfo};
-use crate::plan::{NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use crate::plan_diff::PlanDiff;
-use crate::redact::redact_sql;
-use crate::t;
+use culprit_core::format;
+use culprit_core::model::{Engine, StatisticsInfo};
+use culprit_core::plan::{NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
+use culprit_core::redact::redact_sql;
+use culprit_core::t;
 mod scalar_reuse;
 
 /// A native parser compares complete runtime tuples while their original attributes are in memory.
@@ -49,7 +49,7 @@ pub fn compare_native_pair(
     name_b: &str,
     context: &CompareContext,
 ) -> PlanDiff {
-    let (a, b) = (crate::redact::redact_plan(pair.a), crate::redact::redact_plan(pair.b));
+    let (a, b) = (culprit_core::redact::redact_plan(pair.a), culprit_core::redact::redact_plan(pair.b));
     let mut diff = crate::plan_diff::plan_diff_in(&a, name_a, &b, name_b, context);
     if let Some(scenario) = scalar_reuse::scenario(&pair, name_a, name_b) {
         diff.scenarios.push(scenario);
@@ -242,7 +242,7 @@ pub(crate) fn scenarios(
         p.facts()
             .conversions
             .iter()
-            .find(|c| !crate::insights::current_conversions(p, &c.expression).is_empty())
+            .find(|c| !culprit_core::insights::current_conversions(p, &c.expression).is_empty())
             .map(|c| c.text())
             .or_else(|| {
                 p.nodes()
@@ -250,7 +250,7 @@ pub(crate) fn scenarios(
                     .filter(|n| n.warnings.contains(&PlanWarning::ImplicitConversion))
                     .flat_map(|n| [n.predicate.as_ref(), n.seek_predicate.as_ref()])
                     .flatten()
-                    .find(|text| !crate::insights::current_conversions(p, text).is_empty())
+                    .find(|text| !culprit_core::insights::current_conversions(p, text).is_empty())
                     .cloned()
             })
     };
@@ -565,7 +565,7 @@ impl<'a> PlanName<'a> {
     }
 }
 
-impl From<&PlanName<'_>> for crate::i18n::Arg {
+impl From<&PlanName<'_>> for culprit_core::i18n::Arg {
     fn from(value: &PlanName<'_>) -> Self {
         Self::from(value.inline)
     }
@@ -574,8 +574,8 @@ impl From<&PlanName<'_>> for crate::i18n::Arg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Engine, Properties};
     use crate::plan_diff::plan_diff_in;
+    use culprit_core::model::{Engine, Properties};
 
     fn node(
         op: &str,
@@ -611,7 +611,7 @@ mod tests {
         }
     }
 
-    fn plan(root: PlanNode, facts: crate::PlanFacts) -> Plan {
+    fn plan(root: PlanNode, facts: culprit_core::PlanFacts) -> Plan {
         let mut plan = Plan {
             facts,
             view: None,
@@ -640,11 +640,11 @@ mod tests {
     fn database_names_are_ignored_when_lining_plans_up() {
         let a = plan(
             node("Index Seek", NodeKind::Seek, Some("shop_prod.dbo.orders"), Some("ix_status"), 12.0, vec![]),
-            crate::PlanFacts::default(),
+            culprit_core::PlanFacts::default(),
         );
         let b = plan(
             node("Index Seek", NodeKind::Seek, Some("shop_test.dbo.orders"), Some("ix_status"), 12.0, vec![]),
-            crate::PlanFacts::default(),
+            culprit_core::PlanFacts::default(),
         );
         let diff = plan_diff_in(&a, "prod", &b, "test", &CompareContext::default());
         assert!(diff.same_shape, "{:#?}", diff.changes);
@@ -655,7 +655,7 @@ mod tests {
     fn stale_statistics_and_parameters_explain_different_estimates() {
         let a = plan(
             node("Index Seek", NodeKind::Seek, Some("dbo.orders"), Some("ix_status"), 12.0, vec![]),
-            crate::PlanFacts {
+            culprit_core::PlanFacts {
                 compiled_parameters: Some("@p1 = N'open'".into()),
                 cardinality_estimator: Some(150),
                 ..Default::default()
@@ -663,7 +663,7 @@ mod tests {
         );
         let b = plan(
             node("Clustered Index Scan", NodeKind::Scan, Some("dbo.orders"), Some("pk_orders"), 140_000.0, vec![]),
-            crate::PlanFacts {
+            culprit_core::PlanFacts {
                 compiled_parameters: Some("@p1 = N'open'".into()),
                 cardinality_estimator: Some(160),
                 ..Default::default()
@@ -704,11 +704,13 @@ mod tests {
 
     #[test]
     fn spill_comparison_reports_captured_warnings_without_proving_a_clean_execution_or_cause() {
-        let mut actual = plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), crate::PlanFacts::default());
+        let mut actual =
+            plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), culprit_core::PlanFacts::default());
         actual.kind = PlanKind::Actual;
         actual.root.act_rows = Some(10_000.0);
         actual.root.warnings.push(PlanWarning::Spill);
-        let estimated = plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), crate::PlanFacts::default());
+        let estimated =
+            plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), culprit_core::PlanFacts::default());
         let diff = plan_diff_in(&actual, "Actual", &estimated, "Estimated", &CompareContext::default());
         let spill = diff.scenarios.iter().find(|scenario| scenario.kind == ScenarioKind::Memory).unwrap();
         assert!(spill.title.contains("records a spill warning"));
@@ -722,11 +724,11 @@ mod tests {
     fn different_parameter_values_are_named() {
         let a = plan(
             node("Index Seek", NodeKind::Seek, Some("dbo.orders"), Some("ix_status"), 12.0, vec![]),
-            crate::PlanFacts { compiled_parameters: Some("@p1 = N'rare'".into()), ..Default::default() },
+            culprit_core::PlanFacts { compiled_parameters: Some("@p1 = N'rare'".into()), ..Default::default() },
         );
         let b = plan(
             node("Clustered Index Scan", NodeKind::Scan, Some("dbo.orders"), Some("pk_orders"), 140_000.0, vec![]),
-            crate::PlanFacts { compiled_parameters: Some("@p1 = N'common'".into()), ..Default::default() },
+            culprit_core::PlanFacts { compiled_parameters: Some("@p1 = N'common'".into()), ..Default::default() },
         );
         let diff = plan_diff_in(&a, "plan A", &b, "plan B", &CompareContext::default());
         let p = diff.scenarios.iter().find(|s| s.kind == ScenarioKind::Parameters).expect("parameters");
@@ -745,7 +747,7 @@ mod tests {
         let seek = || node("Index Seek", NodeKind::Seek, Some("dbo.orders"), Some("ix_status"), 12.0, vec![]);
         let scan =
             || node("Clustered Index Scan", NodeKind::Scan, Some("dbo.orders"), Some("pk_orders"), 140_000.0, vec![]);
-        let facts = crate::PlanFacts::default;
+        let facts = culprit_core::PlanFacts::default;
         let stats = |taken_at: Option<&str>| CompareContext {
             statistics: vec![StatisticsInfo {
                 schema: "dbo".into(),
@@ -769,12 +771,12 @@ mod tests {
         converts.root.warnings = vec![PlanWarning::ImplicitConversion];
         converts.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)=[@p1]".into());
         let parallel = |dop: Option<u32>, blocker: Option<&str>| {
-            let mut p = plan(seek(), crate::PlanFacts { degree_of_parallelism: dop, ..facts() });
+            let mut p = plan(seek(), culprit_core::PlanFacts { degree_of_parallelism: dop, ..facts() });
             p.facts_mut().parallelism_blocker = blocker.map(str::to_string);
             p
         };
         let gathered = plan(node("Parallelism", NodeKind::Parallelism, None, None, 12.0, vec![seek()]), facts());
-        let granted = |kb: f64| plan(seek(), crate::PlanFacts { memory_granted_kb: Some(kb), ..facts() });
+        let granted = |kb: f64| plan(seek(), culprit_core::PlanFacts { memory_granted_kb: Some(kb), ..facts() });
         let misestimated = |rows: f64| {
             let mut root = seek();
             root.act_rows = Some(rows);
@@ -796,7 +798,7 @@ mod tests {
                 "estimator and parameters",
                 plan(
                     seek(),
-                    crate::PlanFacts {
+                    culprit_core::PlanFacts {
                         cardinality_estimator: Some(70),
                         compiled_parameters: Some("@p1 = N'rare'".into()),
                         ..facts()
@@ -804,7 +806,7 @@ mod tests {
                 ),
                 plan(
                     scan(),
-                    crate::PlanFacts {
+                    culprit_core::PlanFacts {
                         cardinality_estimator: Some(160),
                         compiled_parameters: Some("@p1 = N'common'".into()),
                         ..facts()
@@ -896,7 +898,7 @@ Memory: Plan 2 reserves 39.1 MB of memory per run; plan A 1.0 MB. | Sorts and ha
             let outer = node("Index Seek", NodeKind::Seek, Some("dbo.orders"), Some("ix_status"), orders, vec![]);
             plan(
                 node("Nested Loops", NodeKind::Join, None, None, orders * per_order, vec![outer, customers]),
-                crate::PlanFacts::default(),
+                culprit_core::PlanFacts::default(),
             )
         };
         assert_eq!(
@@ -918,7 +920,7 @@ Memory: Plan 2 reserves 39.1 MB of memory per run; plan A 1.0 MB. | Sorts and ha
             n
         };
         let actual = |root: PlanNode| {
-            let mut p = plan(root, crate::PlanFacts::default());
+            let mut p = plan(root, culprit_core::PlanFacts::default());
             p.kind = PlanKind::Actual;
             p
         };

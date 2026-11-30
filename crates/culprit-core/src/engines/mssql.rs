@@ -25,6 +25,18 @@ impl EngineSpec for Mssql {
     }
 
     #[cfg(feature = "telemetry")]
+    fn is_native_failure_or_job_source(&self, source_id: &str) -> bool {
+        matches!(
+            source_id,
+            crate::source_id::NATIVE_FAILURES
+                | crate::telemetry::MSSQL_AGENT_JOBS_SOURCE
+                | crate::telemetry::MSSQL_AGENT_STEPS_SOURCE
+                | crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE
+                | crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE
+        )
+    }
+
+    #[cfg(feature = "telemetry")]
     fn execution_task_wait(&self, native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
         execution_profile::wait_kind(native_type)
     }
@@ -322,6 +334,99 @@ impl EngineSpec for Mssql {
     fn is_server_read_statement(&self, statement_type: &str) -> bool {
         const READ_TYPES: [&str; 4] = ["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"];
         READ_TYPES.iter().any(|r| r.eq_ignore_ascii_case(statement_type.trim()))
+    }
+
+    fn check_support(&self) -> CheckSupport {
+        CheckSupport {
+            deadlocks: true,
+            over_indexed: true,
+            index_usage_or_filtered: true,
+            scan_heavy: false,
+            btree_duplicate_or_fk: true,
+            stale_stats: true,
+            config: true,
+            server_posture: true,
+            network_and_backup_posture: true,
+            operational_signals: true,
+            chatty_query: true,
+            query_plans_or_regression: true,
+            failing_query: true,
+            large_rows_or_log_or_planning: true,
+            untrusted_or_query_family: true,
+        }
+    }
+
+    fn native_plan_extension(&self) -> Option<&'static str> {
+        Some("sqlplan")
+    }
+    fn native_plan_save_label(&self) -> &'static str {
+        key!("ui.plans.share.save_sqlplan")
+    }
+    fn native_plan_save_hint(&self) -> &'static str {
+        key!("ui.plans.share.save_sqlplan_hint")
+    }
+    fn at_prefixed_compiled_parameters(&self) -> bool {
+        true
+    }
+    fn preserves_generated_index_name_case(&self) -> bool {
+        true
+    }
+    fn strips_bracketed_database_prefix(&self) -> bool {
+        true
+    }
+    fn rounds_windowed_workload_to_intervals(&self) -> bool {
+        true
+    }
+    fn many_keys_phrase(&self, verb: &str) -> String {
+        t!("queries.many_keys.mssql", verb = verb)
+    }
+    fn bulk_insert_phrase(&self) -> String {
+        t!("queries.bulk_insert.mssql")
+    }
+    fn sequence_allocation_advice(&self, _server: &ServerInfo) -> SequenceAllocationAdvice {
+        SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.mssql"))
+    }
+    fn counts_per_index_writes(&self) -> bool {
+        true
+    }
+    fn force_plan_sql(&self, query_id: &str, plan_id: &str) -> Option<String> {
+        let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        (numeric(query_id) && numeric(plan_id))
+            .then(|| format!("EXEC sp_query_store_force_plan @query_id = {query_id}, @plan_id = {plan_id};"))
+    }
+    fn is_large_value_column_type(&self, data_type: &str) -> bool {
+        let lower = data_type.to_ascii_lowercase();
+        lower.ends_with("(max)")
+            || matches!(lower.as_str(), "xml" | "text" | "ntext" | "image" | "geography" | "geometry")
+    }
+    fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
+        UnstableQueryGuidance {
+            verify_log_key: key!("check.unstable_query.verify.server_log"),
+            storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
+            referenced_lock: ReferencedKeyLockKind::Shared,
+            query_store_waits_only: true,
+            can_log_slow_waits: false,
+            storage_comparison: StorageWaitComparison::LogAndStorage,
+        }
+    }
+    fn connection_churn_spec(&self, server: &ServerInfo) -> Option<ConnectionChurnSpec> {
+        if server.on(crate::Platform::AzureSqlDatabase) {
+            return None;
+        }
+        Some(ConnectionChurnSpec {
+            min_per_second: 10.0,
+            check_long_session_length: false,
+            check_high_pooled_reuse: true,
+            check_thread_cache: false,
+            detail: ConnectionChurnDetail::MssqlPooledReuse,
+            fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.mssql")),
+        })
+    }
+    fn failing_query_windowed_aborts_without_codes(&self) -> bool {
+        true
+    }
+    fn storage_file_grouping(&self) -> StorageFileGrouping {
+        StorageFileGrouping::MssqlDatabaseFiles
     }
 
     fn dialect(&self) -> &'static dyn Dialect {

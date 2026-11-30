@@ -320,10 +320,10 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
         properties: Default::default(),
     };
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![live]);
-    snapshot.operations.memory_clerks = Some(Box::new(read()));
-    let before = serde_json::to_vec(&snapshot.operations.memory_clerks).unwrap();
+    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(read())));
+    let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
     let shared = crate::redact::redact_snapshot(&snapshot);
-    assert!(shared.operations.memory_clerks.is_none());
+    assert!(crate::facts::mssql::memory_clerks(&shared).is_none());
     let live = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
     assert_eq!(live.len(), 1);
     assert_eq!(live[0].counters[0].value.integer(), Some(17));
@@ -341,7 +341,7 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
     let source = shared.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);
     let repeated = crate::redact::redact_snapshot(&shared);
-    assert!(repeated.operations.memory_clerks.is_none());
+    assert!(crate::facts::mssql::memory_clerks(&repeated).is_none());
     assert_eq!(
         repeated
             .sources
@@ -354,14 +354,15 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
             .cloned(),
         source.reason.as_ref().and_then(crate::LocalizedText::source).cloned()
     );
-    assert_eq!(before, serde_json::to_vec(&snapshot.operations.memory_clerks).unwrap());
+    assert_eq!(before, serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap());
 }
 
 #[test]
 fn counters_only_projection_never_includes_captured_proof_or_rows() {
-    let operations =
-        crate::operations::OperationalStats { memory_clerks: Some(Box::new(read())), ..Default::default() };
-    let encoded = serde_json::to_string(&operations.counters_only()).unwrap();
+    let mut snap: crate::Snapshot =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    crate::facts::mssql::set_memory_clerks(&mut snap, Some(Box::new(read())));
+    let encoded = serde_json::to_string(&snap.counters_summary()).unwrap();
     for private in ["memory_clerks", "origin", "source_sha256", "original-private", "private-native-group"] {
         assert!(!encoded.contains(private), "{private}");
     }

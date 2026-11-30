@@ -258,10 +258,12 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     let original = TimescaleJobsSnapshot::from_source(&source, vec![row]).unwrap();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    snapshot.operations.jobs =
-        Some(Box::new(JobsSnapshot::Timescale { snapshot: Box::new(original.clone()), read_complete: true }));
+    snapshot.set_jobs(Some(Box::new(JobsSnapshot::Timescale {
+        snapshot: Box::new(original.clone()),
+        read_complete: true,
+    })));
     let shared = crate::redact::redact_snapshot(&snapshot);
-    let read = shared.operations.jobs.as_ref().unwrap();
+    let read = shared.jobs().unwrap();
     assert!(read.is_valid());
     let json = serde_json::to_string(read).unwrap();
     for private in
@@ -274,12 +276,9 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     assert!(json.contains("negative-infinity"));
     assert_eq!(
         serde_json::to_value(read).unwrap(),
-        serde_json::to_value(crate::redact::redact_snapshot(&shared).operations.jobs.unwrap()).unwrap()
+        serde_json::to_value(crate::redact::redact_snapshot(&shared).jobs().unwrap()).unwrap()
     );
-    let JobsSnapshot::Timescale { snapshot: native, read_complete } = snapshot.operations.jobs.as_deref().unwrap()
-    else {
-        panic!()
-    };
+    let JobsSnapshot::Timescale { snapshot: native, read_complete } = snapshot.jobs().unwrap() else { panic!() };
     assert_eq!(native.as_ref(), &original);
     assert!(*read_complete);
 }

@@ -134,12 +134,13 @@ fn saved_catalog_reason_preserves_original_bytes_until_explicit_reader_localizat
     assert_eq!(restored.source.reason.as_ref().unwrap().source(), Some(&message));
     assert_eq!(restored.indexes, original.indexes);
     assert!(restored.is_valid());
-    let mut operations =
-        crate::operations::OperationalStats { indexed_views: Some(Box::new(original.clone())), ..Default::default() };
-    operations.clear_recorded_text();
-    assert_eq!(operations.indexed_views.as_ref().unwrap().source.reason_text(), Some(""));
-    let stored = serde_json::to_vec(&operations).unwrap();
-    let mut loaded: crate::operations::OperationalStats = serde_json::from_slice(&stored).unwrap();
+    let mut snap: crate::Snapshot =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    crate::facts::mssql::set_indexed_views(&mut snap, Some(Box::new(original.clone())));
+    snap.clear_observation_recorded_text();
+    assert_eq!(crate::facts::mssql::indexed_views(&snap).unwrap().source.reason_text(), Some(""));
+    let stored = serde_json::to_vec(&snap).unwrap();
+    let mut loaded: crate::Snapshot = serde_json::from_slice(&stored).unwrap();
     crate::i18n::scope("fr", || loaded.render_recorded_messages());
-    assert_eq!(loaded.indexed_views.as_ref().unwrap().as_ref(), &restored);
+    assert_eq!(crate::facts::mssql::indexed_views(&loaded).unwrap(), &restored);
 }

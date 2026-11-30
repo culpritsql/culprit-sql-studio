@@ -434,85 +434,10 @@ impl DiagnosticCaptureDescription {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MssqlSourceObservation {
-    MssqlReadableResources(Box<MssqlReadableResourceHistory>),
-    MssqlManagedInstanceResources(Box<MssqlManagedInstanceResourceHistory>),
-    SuspectPages {
-        snapshot: StateSnapshotDescription,
-        native_database: Box<NativeIdentity>,
-        database_writable: bool,
-    },
-    BackupHistory {
-        snapshot: StateSnapshotDescription,
-        scope: Box<MssqlBackupHistoryScope>,
-        database_writable: bool,
-    },
-    MssqlAgentJobs {
-        snapshot: StateSnapshotDescription,
-        metadata: Box<MssqlAgentJobsMetadata>,
-    },
-    CacheEntryMemory {
-        snapshot: StateSnapshotDescription,
-        focus: Box<CacheEntryMemoryFocus>,
-    },
-    MssqlPoolCurrent {
-        snapshot: StateSnapshotDescription,
-        authority: Box<MssqlPoolCurrentAuthority>,
-    },
-    MssqlPoolSettings {
-        snapshot: StateSnapshotDescription,
-        membership: Box<MssqlPoolSettingsMembership>,
-    },
-    MssqlReplication {
-        snapshot: StateSnapshotDescription,
-        scope: Box<MssqlReplicationScope>,
-        database_writable: bool,
-    },
-    TableMemory {
-        snapshot: StateSnapshotDescription,
-        target: Box<MssqlObjectIdentity>,
-        metadata: Box<MssqlTableMemoryMetadata>,
-        database_writable: bool,
-    },
-    ColumnstoreRowgroups {
-        snapshot: StateSnapshotDescription,
-        target: Box<MssqlColumnstoreTarget>,
-        index_type: u8,
-        database_writable: bool,
-    },
-    FullTextPopulations {
-        snapshot: StateSnapshotDescription,
-        target: Box<MssqlFullTextPopulationTarget>,
-        metadata: Box<MssqlFullTextPopulationMetadata>,
-        database_writable: bool,
-    },
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum PostgresSourceObservation {
-    Jobs { snapshot: StateSnapshotDescription, metadata: Box<TimescaleJobsMetadata> },
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MysqlSourceObservation {
-    MysqlEvents { snapshot: StateSnapshotDescription, metadata: Box<MysqlEventsMetadata> },
-    GroupReplication { snapshot: StateSnapshotDescription, metadata: Box<MysqlGroupReplicationMetadata> },
-    Galera { snapshot: StateSnapshotDescription, metadata: Box<MariadbGaleraMetadata> },
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ClickHouseSourceObservation {
-    ClickHouseInvestigation { snapshot: StateSnapshotDescription, focus: Box<ClickHouseInvestigation> },
-}
+pub use crate::facts::clickhouse::ClickHouseSourceObservation;
+pub use crate::facts::mssql::MssqlSourceObservation;
+pub use crate::facts::mysql::MysqlSourceObservation;
+pub use crate::facts::postgres::PostgresSourceObservation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

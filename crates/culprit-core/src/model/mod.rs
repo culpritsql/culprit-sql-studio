@@ -28,7 +28,7 @@ pub use workload::{
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
 /// or mean something else.
 #[cfg(feature = "telemetry")]
-pub const SNAPSHOT_FORMAT: u32 = 58;
+pub const SNAPSHOT_FORMAT: u32 = 59;
 
 /// [`SNAPSHOT_FORMAT`] as a snapshot writes it, and the refusal of any other as it is read.
 #[cfg(feature = "telemetry")]
@@ -881,7 +881,8 @@ mod telemetry_model {
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
     pub struct Snapshot {
-        pub operations: crate::operations::OperationalStats,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub observations: Vec<crate::Observation>,
         #[serde(with = "current_format")]
         #[ts(as = "u32")]
         pub format: u32,
@@ -950,7 +951,7 @@ mod telemetry_model {
 
     impl Snapshot {
         pub fn render_recorded_messages(&mut self) {
-            self.operations.render_recorded_messages();
+            self.render_observation_messages();
             if let Some(workload) = &mut self.workload {
                 workload.refresh_language();
                 for query in &mut workload.queries {
@@ -1016,10 +1017,6 @@ mod telemetry_model {
 
         pub fn queries(&self) -> &[QueryStat] {
             self.workload.as_ref().map(|w| w.queries.as_slice()).unwrap_or_default()
-        }
-
-        pub fn posture(&self) -> Option<&crate::PostureSnapshot> {
-            self.operations.posture.as_deref()
         }
     }
 

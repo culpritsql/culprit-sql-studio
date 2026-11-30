@@ -91,10 +91,7 @@ impl CompilationBaseline {
     }
 
     pub fn from_snapshot(snapshot: &crate::Snapshot) -> Option<Self> {
-        let captured = snapshot
-            .operations
-            .query_compilation
-            .as_ref()
+        let captured = crate::facts::mssql::query_compilation(snapshot)
             .filter(|value| value.is_valid() && value.fits_database(&snapshot.database_identity()))?;
         let source = snapshot.sources.iter().find(|source| source.source == captured.source);
         let rows: Vec<_> = captured.observations.iter().collect();

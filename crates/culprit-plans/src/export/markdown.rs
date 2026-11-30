@@ -3,7 +3,8 @@ use super::{
     ExportNote, ExportOptions, estimated_cost, kind_inline, plan_engine_label, prepared, rows_text, share,
     shares_note_standalone, top_costs, where_,
 };
-use culprit_core::{ChangeKind, Plan, PlanDiff, PlanNode, format, t};
+use crate::{ChangeKind, PlanDiff};
+use culprit_core::{Plan, PlanNode, format, t};
 use std::fmt::Write;
 
 const MAX_STEPS: usize = 40;

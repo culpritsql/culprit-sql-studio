@@ -291,12 +291,12 @@ fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_e
     assert!(captured.is_valid());
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    original.operations.memory_failures = Some(captured.clone());
+    original.set_memory_failures(Some(captured.clone()));
 
     let shared = crate::redact::redact_snapshot(&original);
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
-    let evidence = shared.operations.memory_failures.as_ref().unwrap();
+    let evidence = shared.memory_failures().unwrap();
     assert!(evidence.is_valid());
     assert_eq!(evidence.scope, MeasurementScope::Pool);
     assert_eq!(evidence.source, captured.source);
@@ -315,7 +315,7 @@ fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_e
             assert!(value.starts_with("redacted-"));
         }
     }
-    assert_eq!(original.operations.memory_failures.as_ref().unwrap(), &captured);
+    assert_eq!(original.memory_failures().unwrap(), &captured);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()
@@ -357,14 +357,10 @@ fn observation_and_snapshot_counts_have_an_explicit_bound() {
 
 #[test]
 fn native_buffers_are_omitted_from_the_counters_only_projection() {
-    let operations = crate::operations::OperationalStats {
-        memory_failures: Some(snapshot(vec![observation()])),
-        ..Default::default()
-    };
-    assert!(serde_json::to_value(&operations).unwrap().get("memory_failures").is_some());
-    assert!(serde_json::to_value(operations.counters_only()).unwrap().get("memory_failures").is_none());
-    assert!(
-        serde_json::to_value(crate::operations::OperationalStats::default()).unwrap().get("memory_failures").is_none()
-    );
+    let mut snap: crate::Snapshot =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    snap.set_memory_failures(Some(snapshot(vec![observation()])));
+    assert!(snap.memory_failures().is_some());
+    assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("memory_failures").is_none());
     assert_eq!(SnapshotDataset::MemoryFailures.streams(), &[TelemetryStream::OperationalSamples]);
 }

@@ -234,6 +234,78 @@ impl EngineSpec for Sqlite {
         })
     }
 
+    fn check_support(&self) -> CheckSupport {
+        CheckSupport {
+            deadlocks: false,
+            over_indexed: false,
+            index_usage_or_filtered: false,
+            scan_heavy: false,
+            btree_duplicate_or_fk: true,
+            stale_stats: false,
+            config: true,
+            server_posture: false,
+            network_and_backup_posture: false,
+            operational_signals: false,
+            chatty_query: false,
+            query_plans_or_regression: false,
+            failing_query: false,
+            large_rows_or_log_or_planning: false,
+            untrusted_or_query_family: false,
+        }
+    }
+
+    fn many_keys_phrase(&self, verb: &str) -> String {
+        t!("queries.many_keys.mysql", verb = verb)
+    }
+    fn bulk_insert_phrase(&self) -> String {
+        t!("queries.bulk_insert.sqlite")
+    }
+    fn sequence_allocation_advice(&self, _server: &ServerInfo) -> SequenceAllocationAdvice {
+        SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.sqlite"))
+    }
+    fn plan_omits_filter_predicates(&self) -> bool {
+        true
+    }
+    fn foreign_keys_opt_in_per_connection(&self) -> bool {
+        true
+    }
+    fn enforces_integer_column_bounds(&self) -> bool {
+        false
+    }
+    fn fk_type_affinity(&self, lower_trimmed: &str) -> Option<&'static str> {
+        Some(if lower_trimmed.contains("int") {
+            "integer"
+        } else if lower_trimmed.contains("char") || lower_trimmed.contains("clob") || lower_trimmed.contains("text") {
+            "text"
+        } else if lower_trimmed.contains("blob") {
+            "blob"
+        } else if lower_trimmed.contains("real") || lower_trimmed.contains("floa") || lower_trimmed.contains("doub") {
+            "real"
+        } else {
+            "numeric"
+        })
+    }
+    fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
+        UnstableQueryGuidance {
+            verify_log_key: key!("check.unstable_query.verify.server_log"),
+            storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
+            referenced_lock: ReferencedKeyLockKind::Shared,
+            query_store_waits_only: false,
+            can_log_slow_waits: false,
+            storage_comparison: StorageWaitComparison::LogAndStorage,
+        }
+    }
+    fn connection_churn_spec(&self, _server: &ServerInfo) -> Option<ConnectionChurnSpec> {
+        Some(ConnectionChurnSpec {
+            min_per_second: 10.0,
+            check_long_session_length: false,
+            check_high_pooled_reuse: false,
+            check_thread_cache: false,
+            detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.sqlite")),
+            fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.sqlite")),
+        })
+    }
+
     #[cfg(feature = "telemetry")]
     fn wait_report_scope_and_source(
         &self,

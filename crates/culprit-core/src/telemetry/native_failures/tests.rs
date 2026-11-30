@@ -156,8 +156,9 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
     let enabled = crate::SnapshotOptions { collect_native_failures: true, ..options }.with_window_minutes(90);
     assert!(enabled.collect_native_failures);
     assert_eq!(enabled.window_minutes, 90);
-    let operations =
-        crate::operations::OperationalStats { native_failures: Some(snapshot(vec![])), ..Default::default() };
-    assert!(serde_json::to_value(&operations).unwrap().get("native_failures").is_some());
-    assert!(serde_json::to_value(operations.counters_only()).unwrap().get("native_failures").is_none());
+    let mut snap: crate::Snapshot =
+        serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+    snap.set_native_failures(Some(snapshot(vec![])));
+    assert!(snap.native_failures().is_some());
+    assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("native_failures").is_none());
 }

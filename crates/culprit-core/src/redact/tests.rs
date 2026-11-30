@@ -67,7 +67,7 @@ fn plan_redaction_keeps_scan_restrictions_from_facts_even_when_the_prose_matches
 #[test]
 fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
-    let node = snapshot.operations.node_resources.as_ref().unwrap().nodes[0].node.clone();
+    let node = snapshot.node_resources().unwrap().nodes[0].node.clone();
     let scope = format!("node {node}, role 4294000001 only");
     let w = snapshot.workload.as_mut().unwrap();
     w.source = scope.clone();
@@ -84,7 +84,7 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
             h.source = scope.clone().into();
         }
     }
-    let h = snapshot.operations.activity_history.as_mut().unwrap();
+    let h = snapshot.activity_history_mut().unwrap();
     h.period.source = scope.clone().into();
     h.period.source.set(crate::message!(
         "model.observation.source.ysql",
@@ -94,11 +94,11 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
         limited = "yes",
         role = "4294000001"
     ));
-    let h = snapshot.operations.termination_history.as_mut().unwrap();
+    let h = snapshot.termination_history_mut().unwrap();
     h.source = scope.clone().into();
     h.visibility = scope.into();
     h.visibility.set(crate::message!("provider.yugabyte.terminations.role_visibility", role = "4294000001"));
-    crate::i18n::scope("fr", || snapshot.operations.render_recorded_messages());
+    crate::i18n::scope("fr", || snapshot.render_observation_messages());
     snapshot.bind_identity(crate::DatabaseIdentity::server(
         Engine::Yugabyte,
         &snapshot.server.database.clone(),
@@ -109,15 +109,15 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
     let shared = redact_snapshot(&snapshot);
     let text = serde_json::to_string(&shared).unwrap();
     assert!(!text.contains(&node) && !text.contains("4294000001"));
-    let masked = &shared.operations.node_resources.as_ref().unwrap().nodes[0].node;
+    let masked = &shared.node_resources().unwrap().nodes[0].node;
     assert!(masked.starts_with("redacted-"));
     let w = shared.workload.as_ref().unwrap();
     assert!(w.source_label.is_none());
     assert!(w.counter_set.as_ref().unwrap().members.contains_key(masked));
     assert!(w.source.contains(masked) && w.source.contains("role [redacted] only"));
-    let h = shared.operations.activity_history.as_ref().unwrap();
+    let h = shared.activity_history().unwrap();
     assert!(h.period.nodes.contains(masked) && h.events.iter().all(|e| e.node.as_ref() == Some(masked)));
-    let h = shared.operations.termination_history.as_ref().unwrap();
+    let h = shared.termination_history().unwrap();
     assert!(h.nodes.contains(masked) && h.events.iter().all(|e| e.node.as_ref() == Some(masked)));
     assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_snapshot(&shared)).unwrap());
 }
@@ -478,10 +478,14 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     snapshot.contention_before = Some(crate::ContentionBaseline { reference: reference.clone(), ..Default::default() });
     snapshot.evictions_before = Some(CountBaseline { reference: reference.clone(), measurement, ..Default::default() });
     snapshot.sizes_before = Some(crate::SizeBaseline { reference: reference.clone(), ..Default::default() });
-    snapshot.operations.sqlite = Some(crate::operations::SqliteFileHealth {
-        wal_bytes: Some(100.0),
-        before: Some(crate::operations::CounterReading { at: snapshot.taken_at.clone(), count: 50.0, reference }),
-    });
+    let taken_at = snapshot.taken_at.clone();
+    crate::facts::sqlite::set_file_health(
+        &mut snapshot,
+        Some(crate::operations::SqliteFileHealth {
+            wal_bytes: Some(100.0),
+            before: Some(crate::operations::CounterReading { at: taken_at, count: 50.0, reference }),
+        }),
+    );
     snapshot.indexes[0].filter = Some("tenant = 'literal-value-canary'".into());
     snapshot.indexes[0].definition =
         Some("CREATE INDEX ix ON public.orders (id) WHERE tenant = 'literal-value-canary'".into());

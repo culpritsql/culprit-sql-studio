@@ -120,12 +120,15 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
     let exported =
         ExportedRecord::new(&description, &identity, TelemetryRecord::Operational(observation.clone())).unwrap();
     let position = CapturedSnapshotPosition::from_export(&exported, 0).unwrap();
-    snapshot.operations.hyperscale_log_components = Some(Box::new(
-        CapturedOperationalRead::captured(description, reference, vec![position], vec![observation], true).unwrap(),
-    ));
+    crate::facts::mssql::set_hyperscale_log_components(
+        &mut snapshot,
+        Some(Box::new(
+            CapturedOperationalRead::captured(description, reference, vec![position], vec![observation], true).unwrap(),
+        )),
+    );
     let shared = crate::redact::redact_snapshot(&snapshot);
     let text = serde_json::to_string(&shared).unwrap();
-    assert!(shared.operations.hyperscale_log_components.is_none());
+    assert!(crate::facts::mssql::hyperscale_log_components(&shared).is_none());
     assert!(!text.contains("11111111-2222-3333-4444-555555555555"));
     assert!(
         shared.sources.iter().any(|source| source.source == HYPERSCALE_LOG_COMPONENTS_SOURCE

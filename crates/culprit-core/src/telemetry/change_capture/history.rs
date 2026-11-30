@@ -1,7 +1,7 @@
 //! Own independent recorded families and their existing append/sharing policy without combining native evidence.
 use super::*;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct RecordedChangeCaptureHistories {

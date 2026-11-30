@@ -175,7 +175,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    snapshot.operations.jobs = Some(Box::new(JobsSnapshot::Timescale { snapshot: read, read_complete: false }));
+    snapshot.set_jobs(Some(Box::new(JobsSnapshot::Timescale { snapshot: read, read_complete: false })));
     snapshot
         .sources
         .retain(|source| source.source != TIMESCALE_JOBS_SOURCE && source.source != TIMESCALE_JOB_RUNS_SOURCE);
@@ -187,10 +187,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> Snapshot {
     snapshot
 }
 fn assert_unavailable(snapshot: &Snapshot) -> SourceOutcome {
-    assert!(
-        snapshot.operations.jobs.is_none(),
-        "invalid original rows must be withheld, not repaired or partially published"
-    );
+    assert!(snapshot.jobs().is_none(), "invalid original rows must be withheld, not repaired or partially published");
     let markers = snapshot.sources.iter().filter(|source| source.source == TIMESCALE_JOBS_SOURCE).collect::<Vec<_>>();
     assert_eq!(markers.len(), 1, "one explicit source gap replaces prior native success");
     let marker = markers[0];

@@ -3,9 +3,10 @@ pub mod html;
 pub mod markdown;
 mod shares;
 pub mod svg;
+use crate::PlanDiff;
 pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
 use culprit_core::redact::{redact_native, redact_plan, redact_sql};
-use culprit_core::{Engine, Error, Plan, PlanDiff, PlanKind, PlanNode, Result, t};
+use culprit_core::{Engine, Error, Plan, PlanKind, PlanNode, Result, t};
 pub use html::{diff_html, plan_html};
 pub use markdown::{diff_markdown, plan_markdown};
 #[cfg(feature = "telemetry")]

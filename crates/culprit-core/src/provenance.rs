@@ -155,10 +155,10 @@ impl Snapshot {
         if let Some(b) = &self.sizes_before {
             record(BaselinePurpose::TableGrowth, &b.taken_at, &b.reference, None);
         }
-        for before in self.operations.counters.iter().filter_map(|c| c.before.as_ref()) {
+        for before in self.counters().filter_map(|c| c.before.as_ref()) {
             record(BaselinePurpose::Operations, &before.at, &before.reference, None);
         }
-        if let Some(before) = self.operations.sqlite.as_ref().and_then(|s| s.before.as_ref()) {
+        if let Some(before) = crate::facts::sqlite::file_health(self).and_then(|s| s.before.as_ref()) {
             record(BaselinePurpose::Operations, &before.at, &before.reference, None);
         }
         references

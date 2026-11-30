@@ -141,7 +141,7 @@ fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_a
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.identity = Some(database());
-    snapshot.operations.postgres_settings = Some(Box::new(original(true)));
+    crate::facts::postgres::set_settings_read(&mut snapshot, Some(Box::new(original(true))));
     snapshot.settings.retain(|setting| setting.name != "autovacuum");
     snapshot.settings.push(Setting {
         name: "autovacuum".into(),
@@ -151,7 +151,7 @@ fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_a
     });
     assert!(snapshot.postgres_configuration().unwrap().setting("autovacuum").is_some());
     let shared = crate::redact::redact_snapshot(&snapshot);
-    let read = shared.operations.postgres_settings.as_ref().unwrap();
+    let read = crate::facts::postgres::settings_read(&shared).unwrap();
     assert!(read.observations.is_empty());
     assert!(matches!(
         read.acquisition,
@@ -163,5 +163,5 @@ fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_a
     for private in ["settings-system", "settings-member", "settings-db-process-generation", "fixture.invalid"] {
         assert!(!json.contains(private), "private original acquisition must be withdrawn");
     }
-    assert_eq!(snapshot.operations.postgres_settings.as_ref().unwrap().observations.len(), 1);
+    assert_eq!(crate::facts::postgres::settings_read(&snapshot).unwrap().observations.len(), 1);
 }

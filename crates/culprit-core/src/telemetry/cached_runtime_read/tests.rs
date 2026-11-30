@@ -192,7 +192,7 @@ fn read_reference_changes_with_native_scope_and_clock_but_is_not_counter_continu
 fn snapshot(read: CachedRuntimeRead) -> crate::Snapshot {
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.operations.cached_runtime = Some(Box::new(read));
+    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read)));
     snapshot
 }
 
@@ -225,15 +225,18 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     assert!(read.is_valid());
     let original = snapshot(read);
     let first = crate::redact::redact_snapshot(&original);
-    let shared = first.operations.cached_runtime.as_deref().unwrap();
+    let shared = crate::facts::mssql::cached_runtime(&first).unwrap();
     assert!(shared.is_valid());
     let text = serde_json::to_string(shared).unwrap();
     assert!(!text.contains("private-cache-"));
     assert!(text.contains("9007199254740993"));
     assert!(text.contains("2020-01-01T11:30:00.003"));
-    assert_eq!(crate::redact::redact_snapshot(&first).operations.cached_runtime, first.operations.cached_runtime);
+    assert_eq!(
+        crate::facts::mssql::cached_runtime(&crate::redact::redact_snapshot(&first)),
+        crate::facts::mssql::cached_runtime(&first)
+    );
     assert!(
-        serde_json::to_string(original.operations.cached_runtime.as_ref().unwrap())
+        serde_json::to_string(crate::facts::mssql::cached_runtime(&original).unwrap())
             .unwrap()
             .contains("private-cache-route.invalid")
     );
@@ -262,7 +265,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         assert!(!read.is_valid());
         let original = snapshot(read);
         let first = crate::redact::redact_snapshot(&original);
-        assert!(first.operations.cached_runtime.is_none());
+        assert!(crate::facts::mssql::cached_runtime(&first).is_none());
         assert!(first.sources.iter().any(
             |source| source.source == CACHED_RUNTIME_READ_SOURCE && source.state == crate::SourceState::Unavailable
         ));
@@ -271,7 +274,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         let gap = second.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
         assert_eq!(gap.state, crate::SourceState::Unavailable);
         assert_eq!(gap.reason_text(), Some(crate::t!("view.completed_spills.invalid").as_str()));
-        assert!(second.operations.cached_runtime.is_none());
+        assert!(crate::facts::mssql::cached_runtime(&second).is_none());
     }
 }
 
@@ -293,14 +296,14 @@ fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overw
     assert!(read.is_valid(), "independent original native namespaces remain distinct before sharing");
     let original = snapshot(read);
     let shared = crate::redact::redact_snapshot(&original);
-    assert!(shared.operations.cached_runtime.is_none());
+    assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
     assert!(
         shared.sources.iter().any(
             |source| source.source == CACHED_RUNTIME_READ_SOURCE && source.state == crate::SourceState::Unavailable
         )
     );
     assert!(!serde_json::to_string(&shared).unwrap().contains(original_label));
-    assert_eq!(original.operations.cached_runtime.as_ref().unwrap().observations.len(), 2);
+    assert_eq!(crate::facts::mssql::cached_runtime(&original).unwrap().observations.len(), 2);
 }
 
 #[test]

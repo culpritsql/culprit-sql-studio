@@ -484,7 +484,7 @@ mod tests {
         let tree = "QUERY PLAN\n|--SCAN c\n`--CORRELATED SCALAR SUBQUERY 1\n   |--SEARCH o USING INDEX ix_orders_customer (customer_id=?)\n   `--USE TEMP B-TREE FOR ORDER BY\n";
         assert!(is_text_plan(tree));
         let plan = parse_text(tree).unwrap();
-        let comparison = culprit_core::plan_diff(&plan, &plan);
+        let comparison = crate::plan_diff(&plan, &plan);
         assert!(comparison.cost_a.is_none() && comparison.cost_b.is_none() && comparison.cost_ratio.is_none());
         let kids = &plan.root.children;
         assert_eq!(kids.len(), 2);

@@ -465,11 +465,18 @@ impl Plan {
             .max_by(|a, b| a.self_cost.total_cmp(&b.self_cost))
     }
 
+    /// What operator shares are measured against. Usually the plan's cost, but under a Postgres `Limit` the children's
+    /// costs assume they run to completion, so their self costs add up to more than the root's early-stop cost.
+    pub fn cost_basis(&self) -> f64 {
+        let own: f64 = self.nodes().iter().map(|n| n.self_cost).sum();
+        [self.total_cost, self.root.subtree_cost, own].into_iter().fold(0.0, f64::max).max(f64::MIN_POSITIVE)
+    }
+
     /// A step's share of the plan's cost, at most 1: its own cost over what the plan's costs add up to
-    /// ([`crate::plan_diff::plan_cost_basis`]), never over the root's alone, which under a PostgreSQL Limit is a
+    /// ([`Plan::cost_basis`]), never over the root's alone, which under a PostgreSQL Limit is a
     /// fraction of what its children are costed at.
     pub fn cost_share(&self, node: &PlanNode) -> f64 {
-        (node.self_cost / crate::plan_diff::plan_cost_basis(self)).clamp(0.0, 1.0)
+        (node.self_cost / self.cost_basis()).clamp(0.0, 1.0)
     }
 
     /// A step's share of the plan's cost where the plan can state one, which is what every "N% of the plan's cost" a

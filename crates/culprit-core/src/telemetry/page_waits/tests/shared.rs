@@ -225,15 +225,11 @@ fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identit
             .unwrap();
     let mut pages = snapshot();
     pages.observations = vec![shared_observation()];
-    original.operations.page_waits = Some(pages.clone());
+    original.set_page_waits(Some(pages.clone()));
     let shared = crate::redact::redact_snapshot(&original);
-    let public = shared.operations.page_waits.as_ref().unwrap();
+    let public = shared.page_waits().unwrap();
     assert!(public.is_valid());
-    assert_eq!(
-        original.operations.page_waits.as_ref().unwrap(),
-        &pages,
-        "sharing never mutates native archive evidence"
-    );
+    assert_eq!(original.page_waits().unwrap(), &pages, "sharing never mutates native archive evidence");
     let original_target = pages.observations[0].target.as_ref().unwrap();
     let shared_target = public.observations[0].target.as_ref().unwrap();
     let PageTargetScope::SharedResource { context: before } = &original_target.scope else { panic!() };
@@ -251,7 +247,7 @@ fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identit
         assert!(!encoded.contains(canary), "{canary}");
     }
     let twice = crate::redact::redact_snapshot(&shared);
-    assert_eq!(twice.operations.page_waits.as_ref(), Some(public));
+    assert_eq!(twice.page_waits(), Some(public));
 }
 
 #[test]
@@ -458,11 +454,11 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
         .into_iter()
         .map(primary_file_observation)
         .collect();
-    original.operations.page_waits = Some(pages.clone());
+    original.set_page_waits(Some(pages.clone()));
     let shared = crate::redact::redact_snapshot(&original);
-    let public = shared.operations.page_waits.as_ref().unwrap();
+    let public = shared.page_waits().unwrap();
     assert!(public.is_valid());
-    assert_eq!(original.operations.page_waits.as_ref(), Some(&pages));
+    assert_eq!(original.page_waits(), Some(&pages));
     for row in &public.observations {
         let target = row.target.as_ref().unwrap();
         assert_eq!(target.identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch);
@@ -481,7 +477,7 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
     {
         assert!(!encoded.contains(canary), "{canary}");
     }
-    assert_eq!(crate::redact::redact_snapshot(&shared).operations.page_waits.as_ref(), Some(public));
+    assert_eq!(crate::redact::redact_snapshot(&shared).page_waits(), Some(public));
 }
 
 #[test]
@@ -495,9 +491,9 @@ fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
         assert!(!row.target.as_ref().unwrap().is_valid());
         let mut pages = snapshot();
         pages.observations = vec![row];
-        original.operations.page_waits = Some(pages);
+        original.set_page_waits(Some(pages));
         let shared = crate::redact::redact_snapshot(&original);
-        let row = &shared.operations.page_waits.as_ref().unwrap().observations[0];
+        let row = &shared.page_waits().unwrap().observations[0];
         assert!(row.target.is_none());
         assert_eq!(row.resolution, PageWaitResolution::UnverifiedSource);
         assert!(row.statement_identity.is_none());

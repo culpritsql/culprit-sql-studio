@@ -575,75 +575,11 @@ pub struct OperationalSpace {
     pub reuse_wait: Option<String>,
     pub parts: Vec<SpaceAllocation>,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MssqlOperationalFact {
-    MssqlDatabaseFile(Box<MssqlDatabaseFile>),
-    MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint>),
-    MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint>),
-    MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
-    MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
-    MssqlAgentJob(Box<MssqlAgentJob>),
-    MssqlAgentStep(Box<MssqlAgentStep>),
-    MssqlAgentHistory(Box<MssqlAgentHistory>),
-    MssqlAgentContext(Box<MssqlAgentContext>),
-    MssqlCdc(Box<MssqlCdcObservation>),
-    MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
-    MssqlBackupHistory(Box<MssqlBackupHistoryObservation>),
-    MssqlColumnstoreRowgroup(Box<MssqlColumnstoreRowgroup>),
-    MssqlTableMemory(Box<MssqlTableMemory>),
-    MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
-    MssqlCleanupHorizon(MssqlCleanupHorizon),
-    MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
-    MssqlStatementGrants(Box<StatementGrantStatistics>),
-    MssqlCacheEntryMemory(Box<MssqlCacheEntryMemory>),
-    MssqlIndexOperations(Box<MssqlIndexOperations>),
-    MssqlTable(Box<MssqlTableSnapshot>),
-    MssqlStatistics(Box<MssqlStatisticsSnapshot>),
-    MssqlIndex(Box<MssqlIndexSnapshot>),
-    MssqlMissingIndex(Box<MssqlMissingIndexSnapshot>),
-    MssqlQueryCompilation(Box<MssqlQueryCompilation>),
-    HyperscaleLogComponent(Box<HyperscaleLogComponent>),
-    MssqlCachedRuntime(Box<CachedStatementRuntime>),
-    SuspectPages(Box<MssqlSuspectPageHistory>),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum PostgresOperationalFact {
-    PostgresTransactionMetadata(Box<PostgresTransactionMetadata>),
-    PostgresLog(Box<PostgresLogFailureObservation>),
-    TimescaleJobState(Box<TimescaleJobState>),
-    TimescaleJobRun(Box<TimescaleJobRun>),
-    TimescaleContinuousAggregate(Box<TimescaleContinuousAggregate>),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MysqlOperationalFact {
-    MysqlErrorLog(Box<MysqlErrorLogObservation>),
-    MysqlScheduledEvent(Box<MysqlScheduledEvent>),
-    MysqlGroupReplication(Box<MysqlGroupReplicationPoint>),
-    MariadbGalera(Box<MariadbGaleraPoint>),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum YugabyteOperationalFact {
-    YsqlTermination(Box<YsqlTerminationObservation>),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ClickHouseOperationalFact {
-    ClickHouse(Box<ClickHouseObservation>),
-}
+pub use crate::facts::clickhouse::ClickHouseOperationalFact;
+pub use crate::facts::mssql::MssqlOperationalFact;
+pub use crate::facts::mysql::MysqlOperationalFact;
+pub use crate::facts::postgres::PostgresOperationalFact;
+pub use crate::facts::yugabyte::YugabyteOperationalFact;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

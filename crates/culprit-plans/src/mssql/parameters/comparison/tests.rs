@@ -60,10 +60,10 @@ fn changed(plan: &Plan, before: &str, after: &str) -> Plan {
     assert!(plan.raw.as_ref().unwrap().contains(before), "the control must change native evidence");
     crate::mssql::parse(&plan.raw.as_ref().unwrap().replacen(before, after, 1)).unwrap()
 }
-fn diff(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> culprit_core::PlanDiff {
-    culprit_core::plan_compare::compare_native_pair(compare(a, b), name_a, name_b, &Default::default())
+fn diff(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> crate::PlanDiff {
+    crate::plan_compare::compare_native_pair(compare(a, b), name_a, name_b, &Default::default())
 }
-fn observed(diff: &culprit_core::PlanDiff) -> Option<&culprit_core::Scenario> {
+fn observed(diff: &crate::PlanDiff) -> Option<&crate::Scenario> {
     diff.scenarios.iter().find(|scenario| {
         scenario
             .detail

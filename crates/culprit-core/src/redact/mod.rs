@@ -37,7 +37,9 @@ mod tests;
 #[cfg(feature = "telemetry")]
 mod wait_counters;
 
-pub use plan::{redact_native, redact_parameter_context, redact_plan};
+#[cfg(feature = "xml")]
+pub use plan::redact_native;
+pub use plan::{redact_parameter_context, redact_plan};
 pub use sql::{redact_prose, redact_prose_in_mode, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
 
 fn opaque(value: &str) -> String {
@@ -323,10 +325,10 @@ fn admit_shared_evidence<T>(
 pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     let engine = snapshot.server.engine;
     let mut s = snapshot.clone();
-    for point in &mut s.operations.clickhouse {
+    for point in crate::facts::clickhouse::observations_mut(&mut s) {
         point.redact_for_sharing(opaque);
     }
-    if let Some(read) = &mut s.operations.postgres_settings {
+    if let Some(read) = crate::facts::postgres::settings_read_mut(&mut s) {
         read.withdraw_for_sharing();
     }
     if page_server_reads::redact(&mut s).is_err() {
@@ -362,117 +364,140 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    for recorded in &mut s.operations.group_replication {
-        *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.group_replication.sharing_withheld"),
-        };
+    for obs in &mut s.observations {
+        match &mut obs.body {
+            crate::ObservationBody::Engine(crate::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplication(
+                recorded,
+            ))) => {
+                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
+                    reason: crate::message!("view.group_replication.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mysql(crate::facts::MysqlFact::Galera(recorded))) => {
+                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
+                    reason: crate::message!("view.galera.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(
+                crate::facts::MssqlFact::ManagedInstanceResources(recorded),
+            )) => {
+                **recorded = crate::telemetry::RecordedManagedInstanceResourceRead::Unavailable {
+                    reason: crate::message!("view.mi_resources.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::PoolSettings(
+                recorded,
+            ))) => {
+                **recorded = crate::telemetry::RecordedPoolSettingsRead::Unavailable {
+                    reason: crate::message!("view.pool_settings.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::RuntimeFragments(recorded) => {
+                **recorded = crate::telemetry::RecordedQueryHistoryRead::Unavailable {
+                    reason: crate::message!("view.runtime_fragments.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::QueryWaitFragments(recorded) => {
+                **recorded = crate::telemetry::RecordedQueryHistoryRead::Unavailable {
+                    reason: crate::message!("view.query_wait_fragments.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::IndexedViewOriginal(
+                recorded,
+            ))) => {
+                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
+                    reason: crate::message!("view.indexed_views.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::IndexConfiguration(
+                recorded,
+            ))) => {
+                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
+                    reason: crate::message!("view.index_configuration.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::ProviderAcquisition(recorded) => {
+                **recorded = crate::RecordedProviderAcquisition::Unavailable {
+                    reason: crate::message!("view.provider_acquisition.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::SourceAcquisition(recorded) => {
+                *recorded = crate::RecordedSourceAcquisition::Unavailable {
+                    reason: crate::message!("view.source_overhead.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::TableMemory(
+                recorded,
+            ))) => {
+                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
+                    reason: crate::message!("view.table_memory.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::ChangeCapture(
+                histories,
+            ))) => {
+                histories.withdraw_for_sharing();
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::ProcessCpuOriginal(
+                recorded,
+            ))) => {
+                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
+                    reason: crate::message!("view.process_cpu.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::NumaNodes(recorded))) => {
+                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
+                    reason: crate::message!("view.numa_nodes.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulation(
+                recorded,
+            ))) => {
+                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
+                    reason: crate::message!("view.full_text_populations.sharing_withheld"),
+                };
+            }
+            crate::ObservationBody::DatabasePerformanceCounters(recorded) => {
+                *recorded = crate::telemetry::RecordedPerformanceCounters::Unavailable {
+                    reason: crate::message!("view.performance_counters.sharing_withheld"),
+                };
+            }
+            _ => {}
+        }
     }
-    for recorded in &mut s.operations.galera {
-        *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.galera.sharing_withheld"),
-        };
-    }
-    if let Some(recorded) = &mut s.operations.managed_instance_resources {
-        **recorded = crate::telemetry::RecordedManagedInstanceResourceRead::Unavailable {
-            reason: crate::message!("view.mi_resources.sharing_withheld"),
-        };
-    }
-    if let Some(recorded) = &mut s.operations.pool_settings {
-        **recorded = crate::telemetry::RecordedPoolSettingsRead::Unavailable {
-            reason: crate::message!("view.pool_settings.sharing_withheld"),
-        };
-    }
-    if let Some(recorded) = &mut s.operations.runtime_fragments {
-        **recorded = crate::telemetry::RecordedQueryHistoryRead::Unavailable {
-            reason: crate::message!("view.runtime_fragments.sharing_withheld"),
-        };
-    }
-    if let Some(recorded) = &mut s.operations.query_wait_fragments {
-        **recorded = crate::telemetry::RecordedQueryHistoryRead::Unavailable {
-            reason: crate::message!("view.query_wait_fragments.sharing_withheld"),
-        };
-    }
-    for recorded in &mut s.operations.indexed_view_originals {
-        *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.indexed_views.sharing_withheld"),
-        };
-    }
-    for recorded in &mut s.operations.index_configuration {
-        *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.index_configuration.sharing_withheld"),
-        };
-    }
-    if s.operations.provider_acquisition.is_some() {
-        s.operations.provider_acquisition = Some(Box::new(crate::RecordedProviderAcquisition::Unavailable {
-            reason: crate::message!("view.provider_acquisition.sharing_withheld"),
-        }));
-    }
-    for recorded in &mut s.operations.source_acquisitions {
-        *recorded = crate::RecordedSourceAcquisition::Unavailable {
-            reason: crate::message!("view.source_overhead.sharing_withheld"),
-        };
-    }
-    for recorded in &mut s.operations.table_memory {
-        *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.table_memory.sharing_withheld"),
-        };
-    }
-    s.operations.change_capture.withdraw_for_sharing();
-    for recorded in &mut s.operations.process_cpu_originals {
-        *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.process_cpu.sharing_withheld"),
-        };
-    }
-    for recorded in &mut s.operations.numa_nodes {
-        *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.numa_nodes.sharing_withheld"),
-        };
-    }
-    for recorded in &mut s.operations.full_text_populations {
-        *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.full_text_populations.sharing_withheld"),
-        };
-    }
-    if let Some(recorded) = &mut s.operations.database_performance_counters {
-        // An indivisible original cannot be masked and re-signed. Keep only this population's typed gap;
-        // its shared-counter sibling has independent source coverage and remains untouched.
-        *recorded = crate::telemetry::RecordedPerformanceCounters::Unavailable {
-            reason: crate::message!("view.performance_counters.sharing_withheld"),
-        };
-    }
-    if s.operations.hyperscale_log_components.take().is_some() {
+    if crate::facts::mssql::take_hyperscale_log_components(&mut s).is_some() {
         s.record_unavailable_evidence(
             crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
             crate::message!("view.hyperscale_log_components.sharing_withheld"),
         );
     }
-    if s.operations.storage.take().is_some() {
+    if s.take_storage_read().is_some() {
         s.record_unavailable_evidence(
             crate::source_id::FILE_CAPACITY,
             crate::message!("view.storage.sharing_withheld"),
         );
     }
-    if s.operations.tempdb_metadata_memory.take().is_some() {
+    if crate::facts::mssql::take_tempdb_metadata_memory(&mut s).is_some() {
         // The exact receipt/body is indivisible; masking cannot grant a new signature or source incarnation.
         s.record_unavailable_evidence(
             crate::source_id::TEMPDB_METADATA_MEMORY,
             crate::message!("view.tempdb_metadata_memory.sharing_withheld"),
         );
     }
-    if s.operations.memory_clerks.take().is_some() {
+    if crate::facts::mssql::take_memory_clerks(&mut s).is_some() {
         // Original receipt inputs are indivisible: withholding cannot repair or re-sign a masked body.
         s.record_unavailable_evidence(
             crate::source_id::MEMORY_CLERKS,
             crate::message!("collected.memory_clerks.sharing_withheld"),
         );
     }
-    if s.operations.suspect_pages.take().is_some() {
+    if crate::facts::mssql::take_suspect_pages(&mut s).is_some() {
         s.record_unavailable_evidence(
             crate::source_id::SUSPECT_PAGES,
             crate::message!("view.suspect_pages.sharing_withheld"),
         );
     }
-    if s.operations.database_properties.take().is_some() {
+    if s.take_database_properties().is_some() {
         s.record_unavailable_evidence(
             crate::telemetry::DATABASE_PROPERTIES_SOURCE,
             crate::message!("view.database_properties.sharing_withheld"),
@@ -543,22 +568,23 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             .is_some_and(|m| m.value.split(',').any(|f| f.trim().eq_ignore_ascii_case("ANSI_QUOTES")));
     let redact_stmt = |text: &str| redact_sql_in_mode(text, engine, ansi_quotes);
     let redact_words = |text: &str| redact_prose_in_mode(text, engine, ansi_quotes);
-    for failure in &mut s.operations.log_failures {
+    for failure in s.log_failures_mut() {
         failure.statement = redact_stmt(&failure.statement);
     }
-    if let Some(resource) = s.operations.memory_failures.as_mut().and_then(|evidence| evidence.resource.as_mut()) {
+    if let Some(resource) = s.memory_failures_mut().and_then(|evidence| evidence.resource.as_mut()) {
         redact_resource_identity(resource);
     }
-    if let Some(read) = s.operations.cached_runtime.take() {
+    if let Some(read) = crate::facts::mssql::take_cached_runtime(&mut s) {
         let result = cached_runtime::redact(&mut s, read);
-        s.operations.cached_runtime = admit_shared_evidence(
+        let retained = admit_shared_evidence(
             &mut s,
             crate::telemetry::CACHED_RUNTIME_READ_SOURCE,
             crate::message!("view.completed_spills.invalid"),
             result,
         );
+        crate::facts::mssql::set_cached_runtime(&mut s, retained);
     }
-    if let Some(evidence) = s.operations.jobs.take() {
+    if let Some(evidence) = s.take_jobs() {
         let source = evidence.primary_source();
         let message = if matches!(evidence.as_ref(), crate::telemetry::JobsSnapshot::MssqlAgent { .. })
             && evidence.is_valid()
@@ -570,7 +596,8 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         } else {
             crate::message!("view.jobs.invalid")
         };
-        s.operations.jobs = admit_shared_evidence(&mut s, source, message, jobs::redact(*evidence));
+        let retained = admit_shared_evidence(&mut s, source, message, jobs::redact(*evidence));
+        s.set_jobs(retained);
     }
     let configured = s.pressure.as_mut().and_then(|pressure| pressure.configured_log_rates.take());
     if let Some(evidence) = configured {
@@ -596,19 +623,19 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             pressure.connection_outcomes = redacted;
         }
     }
-    if let Some(evidence) = &mut s.operations.native_failures {
+    if let Some(evidence) = s.native_failures_mut() {
         evidence.redact_for_sharing();
         if let Some(resource) = &mut evidence.resource {
             redact_resource_identity(resource);
         }
     }
-    if let Some(evidence) = &mut s.operations.session_memory {
+    if let Some(evidence) = s.session_memory_mut() {
         redact_resource_identity(&mut evidence.resource);
         for row in &mut evidence.observations {
             redact_native_identity(&mut row.identity);
         }
     }
-    if let Some(evidence) = &mut s.operations.compiler_admission {
+    if let Some(evidence) = s.compiler_admission_mut() {
         if let Some(context) = &mut evidence.context {
             redact_read_context(context);
         }
@@ -619,7 +646,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    s.operations.statement_work = s.operations.statement_work.take().map(|read| {
+    let redacted_statement_work = s.take_statement_work().map(|read| {
         // Invalid original evidence remains an explicit gap; masking must not repair it into native proof.
         let source = opaque(&read.source);
         statement_work::redact(read).unwrap_or_else(|error| {
@@ -630,13 +657,14 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             ))
         })
     });
-    if let Some(context) = s.operations.query_compilation.as_mut().and_then(|read| read.context.as_mut()) {
+    s.set_statement_work(redacted_statement_work);
+    if let Some(context) = crate::facts::mssql::query_compilation_mut(&mut s).and_then(|read| read.context.as_mut()) {
         redact_read_context(context);
     }
     if let Some(context) = s.compilations_before.as_mut().and_then(|baseline| baseline.context.as_mut()) {
         redact_read_context(context);
     }
-    if let Some(evidence) = &mut s.operations.maintenance_progress {
+    if let Some(evidence) = s.maintenance_progress_mut() {
         redact_read_context(&mut evidence.context);
         if let Some(focus) = &mut evidence.result.focus {
             redact_target(&mut focus.target);
@@ -653,7 +681,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    if let Some(evidence) = &mut s.operations.page_waits {
+    if let Some(evidence) = s.page_waits_mut() {
         for observation in &mut evidence.observations {
             observation.redact(engine);
             redact_activity_context_for_sharing(&mut observation.request);
@@ -677,7 +705,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    if let Some(evidence) = &mut s.operations.task_space {
+    if let Some(evidence) = s.task_space_mut() {
         for observation in &mut evidence.observations {
             observation.redact(engine);
             if let Some(request) = &mut observation.request {
@@ -685,7 +713,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    if let Some(resources) = &mut s.operations.node_resources {
+    if let Some(resources) = s.node_resources_mut() {
         resources.source.redact(redact_scoped_message);
         for note in &mut resources.notes {
             note.redact(redact_scoped_message);
@@ -697,7 +725,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    if let Some(history) = &mut s.operations.activity_history {
+    if let Some(history) = s.activity_history_mut() {
         history.period.source.redact(redact_scoped_message);
         for note in &mut history.period.notes {
             note.redact(redact_scoped_message);
@@ -709,7 +737,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             event.node = event.node.as_deref().map(opaque);
         }
     }
-    if let Some(history) = &mut s.operations.termination_history {
+    if let Some(history) = s.termination_history_mut() {
         history.source.redact(redact_scoped_message);
         history.visibility.redact(redact_scoped_message);
         for note in &mut history.notes {
@@ -722,7 +750,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             event.node = event.node.as_deref().map(opaque);
         }
     }
-    s.operations.render_recorded_messages();
+    s.render_observation_messages();
     for table in &mut s.tables {
         table.definition = table.definition.as_deref().map(redact_stmt);
         if let Some(storage) = &mut table.storage {
@@ -787,8 +815,16 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         .chain(s.sizes_before.iter_mut().filter_map(|b| b.reference.as_mut()))
         .chain(s.evictions_before.iter_mut().filter_map(|b| b.reference.as_mut()))
         .chain(s.compilations_before.iter_mut().filter_map(|b| b.reference.as_mut()))
-        .chain(s.operations.counters.iter_mut().filter_map(|c| c.before.as_mut()).filter_map(|b| b.reference.as_mut()))
-        .chain(s.operations.sqlite.iter_mut().filter_map(|c| c.before.as_mut()).filter_map(|b| b.reference.as_mut()))
+    {
+        redact_reference(reference);
+    }
+    for counter in s.counters_mut() {
+        if let Some(reference) = counter.before.as_mut().and_then(|b| b.reference.as_mut()) {
+            redact_reference(reference);
+        }
+    }
+    if let Some(reference) =
+        crate::facts::sqlite::file_health_mut(&mut s).and_then(|c| c.before.as_mut()).and_then(|b| b.reference.as_mut())
     {
         redact_reference(reference);
     }
@@ -889,7 +925,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         // A failed re-key cannot leave a raw native identity in the shared snapshot.
         p.replication = p.replication.take().and_then(|read| replication::redact(read).ok());
     }
-    for space in &mut s.operations.spaces {
+    for space in s.spaces_mut() {
         space.origin = None;
         space.name = shareable_name(&space.name);
         for part in &mut space.parts {

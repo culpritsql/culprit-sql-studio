@@ -89,10 +89,9 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
         let mut snapshot: Box<crate::Snapshot> =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
                 .unwrap();
-        snapshot.operations.statement_work = Some(original);
+        snapshot.set_statement_work(Some(original));
         let shared = crate::redact::redact_snapshot(&snapshot);
-        let unavailable =
-            shared.operations.statement_work.as_ref().expect("invalid evidence stays explicitly unavailable");
+        let unavailable = shared.statement_work().expect("invalid evidence stays explicitly unavailable");
         assert!(unavailable.is_valid());
         assert_eq!(unavailable.coverage.state, SourceState::Unavailable);
         assert_eq!(unavailable.coverage.stopped, Some(CollectionStop::InvalidPage));

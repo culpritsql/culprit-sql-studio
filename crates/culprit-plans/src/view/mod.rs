@@ -52,7 +52,7 @@ fn build_plan_view(
 ) -> PlanView {
     let nodes = plan.nodes();
     let weighed = plan.weighed();
-    let cost_basis = if weighed { culprit_core::plan_diff::plan_cost_basis(plan) } else { 1.0 };
+    let cost_basis = if weighed { crate::plan_cost_basis(plan) } else { 1.0 };
     let states_shares = plan.states_shares();
     let real_work = culprit_core::insights::does_real_work(plan);
     let guessed: BTreeMap<_, _> = plan.guesses().into_iter().collect();

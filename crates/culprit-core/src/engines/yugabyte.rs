@@ -345,6 +345,75 @@ impl EngineSpec for Yugabyte {
         true
     }
 
+    fn check_support(&self) -> CheckSupport {
+        CheckSupport {
+            deadlocks: false,
+            over_indexed: false,
+            index_usage_or_filtered: true,
+            scan_heavy: false,
+            btree_duplicate_or_fk: true,
+            stale_stats: false,
+            config: false,
+            server_posture: false,
+            network_and_backup_posture: true,
+            operational_signals: false,
+            chatty_query: true,
+            query_plans_or_regression: true,
+            failing_query: false,
+            large_rows_or_log_or_planning: false,
+            untrusted_or_query_family: true,
+        }
+    }
+
+    fn primary_key_size_note(&self) -> Option<&'static str> {
+        Some(key!("ui.indexes.yugabyte_pk_size"))
+    }
+    fn per_node_index_usage_resets(&self) -> bool {
+        true
+    }
+    fn counter_reset_basis(&self) -> CounterResetBasis {
+        CounterResetBasis::AlwaysResetTimestamp
+    }
+    fn unknown_counter_start_key(&self, _server: &ServerInfo) -> Option<&'static str> {
+        Some(key!("support.since.cluster_nodes"))
+    }
+    fn requires_docdb_sharding_for_index_catalog(&self) -> bool {
+        true
+    }
+    fn many_keys_phrase(&self, verb: &str) -> String {
+        t!("queries.many_keys.postgres", verb = verb)
+    }
+    fn bulk_insert_phrase(&self) -> String {
+        t!("queries.bulk_insert.postgres")
+    }
+    fn sequence_allocation_advice(&self, _server: &ServerInfo) -> SequenceAllocationAdvice {
+        SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.postgres"))
+    }
+    fn is_large_value_column_type(&self, data_type: &str) -> bool {
+        let lower = data_type.to_ascii_lowercase();
+        matches!(lower.as_str(), "text" | "bytea" | "json" | "jsonb" | "xml" | "varchar" | "character varying")
+    }
+    fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
+        UnstableQueryGuidance {
+            verify_log_key: key!("check.unstable_query.verify.server_log"),
+            storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
+            referenced_lock: ReferencedKeyLockKind::KeyShare,
+            query_store_waits_only: false,
+            can_log_slow_waits: true,
+            storage_comparison: StorageWaitComparison::LogAndStorage,
+        }
+    }
+    fn connection_churn_spec(&self, _server: &ServerInfo) -> Option<ConnectionChurnSpec> {
+        Some(ConnectionChurnSpec {
+            min_per_second: 10.0,
+            check_long_session_length: false,
+            check_high_pooled_reuse: false,
+            check_thread_cache: false,
+            detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.yugabyte")),
+            fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.yugabyte")),
+        })
+    }
+
     fn metadata_only_type_widening(
         &self,
         old_base: &str,

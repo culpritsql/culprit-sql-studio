@@ -17,278 +17,6 @@ pub enum IndexUsageScope {
     ConnectedMember,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
-#[ts(export)]
-pub struct OperationalStats {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clickhouse: Vec<crate::telemetry::ClickHouseObservation>,
-    /// Raw settings and the actual held acquisition, separate from independent display/statistics values.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub postgres_settings: Option<Box<crate::telemetry::PostgresSettingsRead>>,
-    /// Current native indexed-view indexes from the same combined Indexes read. Never a base-table or query owner.
-    pub indexed_views: Option<Box<crate::telemetry::MssqlIndexedViewCatalog>>,
-    pub indexed_view_originals: Vec<crate::telemetry::RecordedOperationalRead>,
-    /// Independently sealed, sanitized acquisition history; never current native workload evidence.
-    pub source_acquisitions: Vec<crate::RecordedSourceAcquisition>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub provider_acquisition: Option<Box<crate::RecordedProviderAcquisition>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub runtime_fragments: Option<Box<crate::telemetry::RecordedQueryHistoryRead>>,
-    /// One explicitly selected original wait-history capture; never joined to current scan workload by names.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub query_wait_fragments: Option<Box<crate::telemetry::RecordedQueryHistoryRead>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub managed_instance_resources: Option<Box<crate::telemetry::RecordedManagedInstanceResourceRead>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub suspect_pages: Option<Box<crate::telemetry::SuspectPageHistoryRead>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub storage: Option<Box<crate::telemetry::StorageRead>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cached_runtime: Option<Box<crate::telemetry::CachedRuntimeRead>>,
-    /// An independent original capture; its shared target and receipts are never current database ownership.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub memory_clerks: Option<Box<crate::telemetry::CapturedOperationalRead>>,
-    /// Original selected-database counter context is historical, not current scan ownership.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub database_performance_counters: Option<crate::telemetry::RecordedPerformanceCounters>,
-    /// One authenticated selected-table memory original, independent of a later scan's table/member identities.
-    pub table_memory: Vec<crate::telemetry::RecordedOperationalRead>,
-    pub index_configuration: Vec<crate::telemetry::RecordedOperationalRead>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub pool_settings: Option<Box<crate::telemetry::RecordedPoolSettingsRead>>,
-    /// Independently captured observer/group points never grade the current database or workload.
-    pub group_replication: Vec<crate::telemetry::RecordedOperationalRead>,
-    /// Independently captured Galera node points never grade the current database or workload.
-    pub galera: Vec<crate::telemetry::RecordedOperationalRead>,
-    pub full_text_populations: Vec<crate::telemetry::RecordedOperationalRead>,
-    /// Independent original native histories; current scan membership supplies no historical ownership.
-    pub change_capture: crate::telemetry::RecordedChangeCaptureHistories,
-    /// Independently captured original NUMA node populations, never merged with the later scan.
-    pub numa_nodes: Vec<crate::telemetry::RecordedOperationalRead>,
-    pub process_cpu_originals: Vec<crate::telemetry::RecordedOperationalRead>,
-    /// Historical shared tempdb points retain their original scope and receipt; the current database supplies none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub tempdb_metadata_memory: Option<Box<crate::telemetry::CapturedOperationalRead>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub hyperscale_log_components: Option<Box<crate::telemetry::CapturedOperationalRead>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub database_properties: Option<Box<crate::telemetry::DatabasePropertiesRead>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub statement_work: Option<Box<crate::telemetry::StatementCounterSnapshot>>,
-    /// None means that the native usage population was not established.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub index_usage_scope: Option<IndexUsageScope>,
-    pub log_failures: Vec<LoggedFailure>,
-    pub spaces: Vec<SpaceUsage>,
-    pub counters: Vec<OperationalCounter>,
-    pub sequences: Vec<SequenceCapacity>,
-    pub multixacts: Vec<FreezeAge>,
-    pub sqlite: Option<SqliteFileHealth>,
-    pub cluster: Option<ClusterHealth>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub activity_history: Option<crate::waits::ActivityHistory>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub termination_history: Option<TerminationHistory>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub memory_failures: Option<MemoryFailureSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub native_failures: Option<crate::telemetry::NativeFailureSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub jobs: Option<Box<crate::telemetry::JobsSnapshot>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub session_memory: Option<crate::telemetry::SessionMemorySnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub page_waits: Option<crate::telemetry::PageWaitSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub task_space: Option<crate::telemetry::TaskSpaceSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub query_compilation: Option<crate::telemetry::CompilationSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub compiler_admission: Option<crate::telemetry::CompilerAdmissionSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub maintenance_progress: Option<crate::telemetry::MaintenanceProgressSnapshot>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cleanup: Vec<crate::telemetry::CleanupSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub node_resources: Option<NodeResources>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub posture: Option<Box<crate::PostureSnapshot>>,
-}
-
-impl OperationalStats {
-    /// Native job diagnostics and retained error buffers are independent source-owned assessments of the opt-in.
-    /// An explicit unavailable/not-applicable source still counts as assessed; it never becomes successful evidence.
-    pub fn native_failure_diagnostics_assessed(&self, sources: &[crate::SourceOutcome]) -> bool {
-        self.native_failures.is_some()
-            || self.jobs.is_some()
-            || sources.iter().any(|source| {
-                matches!(
-                    source.source.as_str(),
-                    crate::source_id::NATIVE_FAILURES
-                        | crate::telemetry::TIMESCALE_JOBS_SOURCE
-                        | crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE
-                        | crate::telemetry::MSSQL_AGENT_JOBS_SOURCE
-                        | crate::telemetry::MSSQL_AGENT_STEPS_SOURCE
-                        | crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE
-                        | crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE
-                )
-            })
-    }
-    pub fn render_recorded_messages(&mut self) {
-        if let Some(catalog) = &mut self.indexed_views {
-            catalog.source.refresh_language();
-        }
-        if let Some(resources) = &mut self.node_resources {
-            resources.source.render();
-            resources.notes.iter_mut().for_each(crate::LocalizedText::render);
-            for memory in resources.nodes.iter_mut().filter_map(|node| node.process_memory.as_mut()) {
-                memory.name.render();
-            }
-        }
-        if let Some(history) = &mut self.activity_history {
-            history.period.source.render();
-            history.period.notes.iter_mut().for_each(crate::LocalizedText::render);
-        }
-        if let Some(history) = &mut self.termination_history {
-            history.source.render();
-            history.visibility.render();
-            history.notes.iter_mut().for_each(crate::LocalizedText::render);
-        }
-    }
-
-    pub fn clear_recorded_text(&mut self) {
-        if let Some(reason) = self.indexed_views.as_mut().and_then(|catalog| catalog.source.reason.as_mut()) {
-            reason.clear_rendered();
-        }
-        if let Some(resources) = &mut self.node_resources {
-            resources.source.clear_rendered();
-            resources.notes.iter_mut().for_each(crate::LocalizedText::clear_rendered);
-            for memory in resources.nodes.iter_mut().filter_map(|node| node.process_memory.as_mut()) {
-                memory.name.clear_rendered();
-            }
-        }
-        if let Some(history) = &mut self.activity_history {
-            history.period.source.clear_rendered();
-            history.period.notes.iter_mut().for_each(crate::LocalizedText::clear_rendered);
-        }
-        if let Some(history) = &mut self.termination_history {
-            history.source.clear_rendered();
-            history.visibility.clear_rendered();
-            history.notes.iter_mut().for_each(crate::LocalizedText::clear_rendered);
-        }
-    }
-}
-
-impl OperationalStats {
-    /// Views project detailed observations separately. Borrow the remaining counters without first serializing
-    /// or cloning raw histories and node inventories just to discard them.
-    pub fn counters_only(&self) -> impl Serialize + '_ {
-        #[derive(Serialize, TS)]
-        struct Counters<'a> {
-            #[serde(skip_serializing_if = "Option::is_none")]
-            #[ts(optional)]
-            index_usage_scope: Option<IndexUsageScope>,
-            log_failures: &'a [LoggedFailure],
-            spaces: &'a [SpaceUsage],
-            counters: &'a [OperationalCounter],
-            sequences: &'a [SequenceCapacity],
-            multixacts: &'a [FreezeAge],
-            sqlite: &'a Option<SqliteFileHealth>,
-            cluster: &'a Option<ClusterHealth>,
-        }
-        let Self {
-            clickhouse: _,
-            postgres_settings: _,
-            indexed_views: _,
-            indexed_view_originals: _,
-            source_acquisitions: _,
-            provider_acquisition: _,
-            process_cpu_originals: _,
-            runtime_fragments: _,
-            query_wait_fragments: _,
-            statement_work: _,
-            cached_runtime: _,
-            memory_clerks: _,
-            database_performance_counters: _,
-            managed_instance_resources: _,
-            table_memory: _,
-            index_configuration: _,
-            pool_settings: _,
-            group_replication: _,
-            galera: _,
-            full_text_populations: _,
-            change_capture: _,
-            numa_nodes: _,
-            tempdb_metadata_memory: _,
-            storage: _,
-            hyperscale_log_components: _,
-            database_properties: _,
-            suspect_pages: _,
-            index_usage_scope,
-            log_failures,
-            spaces,
-            counters,
-            sequences,
-            multixacts,
-            sqlite,
-            cluster,
-            activity_history: _,
-            termination_history: _,
-            memory_failures: _,
-            native_failures: _,
-            jobs: _,
-            session_memory: _,
-            page_waits: _,
-            task_space: _,
-            query_compilation: _,
-            compiler_admission: _,
-            maintenance_progress: _,
-            cleanup: _,
-            node_resources: _,
-            posture: _,
-        } = self;
-        Counters {
-            index_usage_scope: *index_usage_scope,
-            log_failures,
-            spaces,
-            counters,
-            sequences,
-            multixacts,
-            sqlite,
-            cluster,
-        }
-    }
-}
-
 /// Rows retained in a native memory-failure buffer when it was read. A complete buffer read is not complete
 /// historical coverage; even an empty observation cannot establish absence of failures.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -397,7 +125,7 @@ impl TerminationReason {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct LoggedFailure {
     pub query_id: String,
@@ -409,7 +137,7 @@ pub struct LoggedFailure {
     pub last_at: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct RequestEvidence {
     /// Counts describe the bounded set of request identifiers actually present in the log.
@@ -419,7 +147,7 @@ pub struct RequestEvidence {
     pub sample_truncated: bool,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct SpaceUsage {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -436,7 +164,7 @@ pub struct SpaceUsage {
     pub reuse_wait: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct SpacePart {
     pub name: String,
@@ -457,7 +185,7 @@ pub enum OperationalCounterKind {
     ConnectionFailures,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct CounterReading {
     pub at: String,
@@ -467,7 +195,7 @@ pub struct CounterReading {
     pub reference: Option<crate::ScanReference>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 /// Native cumulative event counters. Mutable retained populations use their own typed historical reads.
 pub struct OperationalCounter {
@@ -480,7 +208,7 @@ pub struct OperationalCounter {
     pub before: Option<CounterReading>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct FreezeAge {
     pub subject: String,
@@ -530,48 +258,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn index_usage_population_survives_full_and_counter_only_serialization_without_qualifying_unknown() {
-        for scope in [
-            None,
-            Some(IndexUsageScope::ConnectedMember),
-            Some(IndexUsageScope::ObservedMembers),
-            Some(IndexUsageScope::AllReadMembers),
-        ] {
-            let operations = OperationalStats { index_usage_scope: scope, ..Default::default() };
-            let full = serde_json::to_value(&operations).unwrap();
-            let counters = serde_json::to_value(operations.counters_only()).unwrap();
-            assert_eq!(full.get("index_usage_scope"), counters.get("index_usage_scope"));
-            assert_eq!(full.get("index_usage_scope").is_some(), scope.is_some());
-            let restored: OperationalStats = serde_json::from_value(full).unwrap();
-            assert_eq!(restored.index_usage_scope, scope);
-        }
-        assert_eq!(OperationalStats::default().index_usage_scope, None);
-    }
-
-    #[test]
-    fn captured_change_histories_are_excluded_from_shared_counter_only_output() {
-        let marker = crate::telemetry::RecordedOperationalRead::Unavailable {
-            reason: crate::message!("view.change_capture.history.sharing_withheld"),
-        };
-        let histories =
-            serde_json::from_value(serde_json::json!({"cdc":[marker.clone()],"change_feed":[marker]})).unwrap();
-        let operations = OperationalStats { change_capture: histories, ..Default::default() };
-        let original = serde_json::to_value(&operations).unwrap();
-        let counters = serde_json::to_value(operations.counters_only()).unwrap();
-        for key in ["cdc", "change_feed"] {
-            assert!(original["change_capture"][key].is_array());
-        }
-        assert!(counters.get("change_capture").is_none());
-        assert!(original.get("cdc_history").is_none() && original.get("change_feed_history").is_none());
-        let mut legacy = original.clone();
-        legacy.as_object_mut().unwrap().remove("change_capture");
-        legacy["cdc_history"] = serde_json::json!([]);
-        legacy["change_feed_history"] = serde_json::json!([]);
-        assert!(serde_json::from_value::<OperationalStats>(legacy).is_err());
-        assert!(!counters.to_string().contains("sharing_withheld"));
-    }
-
-    #[test]
     fn decimal38_and_descending_steps_keep_their_exact_remaining_range() {
         let mut s = SequenceCapacity {
             name: "items.id".into(),
@@ -590,14 +276,14 @@ mod tests {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct SqliteFileHealth {
     pub wal_bytes: Option<f64>,
     pub before: Option<CounterReading>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 pub struct ClusterHealth {
     pub ready: Option<bool>,
@@ -615,11 +301,11 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
     {
         return;
     }
-    for counter in &mut current.operations.counters {
+    let taken_at = previous.taken_at.clone();
+    let reference = crate::ScanReference::of(previous);
+    for counter in current.counters_mut() {
         counter.before = previous
-            .operations
-            .counters
-            .iter()
+            .counters()
             .find(|p| {
                 p.kind == counter.kind
                     && p.subject == counter.subject
@@ -628,17 +314,10 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
                     && p.since == counter.since
                     && counter.count >= p.count
             })
-            .map(|p| CounterReading {
-                at: previous.taken_at.clone(),
-                count: p.count,
-                reference: Some(crate::ScanReference::of(previous)),
-            });
+            .map(|p| CounterReading { at: taken_at.clone(), count: p.count, reference: Some(reference.clone()) });
     }
-    if let Some(sqlite) = &mut current.operations.sqlite {
-        sqlite.before = previous.operations.sqlite.as_ref().and_then(|p| p.wal_bytes).map(|count| CounterReading {
-            at: previous.taken_at.clone(),
-            count,
-            reference: Some(crate::ScanReference::of(previous)),
-        });
+    let previous_wal = crate::facts::sqlite::file_health(previous).and_then(|p| p.wal_bytes);
+    if let Some(sqlite) = crate::facts::sqlite::file_health_mut(current) {
+        sqlite.before = previous_wal.map(|count| CounterReading { at: taken_at, count, reference: Some(reference) });
     }
 }

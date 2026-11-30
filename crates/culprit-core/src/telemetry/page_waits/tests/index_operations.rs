@@ -144,10 +144,10 @@ fn sharing_strips_private_catalog_qualifiers_for_linked_and_unlinked_points_with
         }
         let mut evidence = snapshot();
         evidence.observations = vec![row];
-        original.operations.page_waits = Some(evidence.clone());
+        original.set_page_waits(Some(evidence.clone()));
         let shared = crate::redact::redact_snapshot(&original);
         assert!(!serde_json::to_string(&shared).unwrap().contains("point-private-canary"));
-        let shared = shared.operations.page_waits.as_ref().unwrap();
+        let shared = shared.page_waits().unwrap();
         assert!(shared.is_valid(), "linked={linked}");
         let Some(PageIndexOperations::Observed { counters, object, .. }) = &shared.observations[0].index_operations
         else {
@@ -156,7 +156,7 @@ fn sharing_strips_private_catalog_qualifiers_for_linked_and_unlinked_points_with
         assert_eq!(counters.identity.object_id, 128);
         assert_eq!(object.as_ref().unwrap().id, "128");
         assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some("9007199254740993"));
-        assert_eq!(original.operations.page_waits.as_ref().unwrap(), &evidence);
+        assert_eq!(original.page_waits().unwrap(), &evidence);
         assert!(serde_json::to_string(&evidence).unwrap().contains("point-private-canary"));
     }
 }

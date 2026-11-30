@@ -1,5 +1,6 @@
 //! Pure operations over the existing models. JSON is the transport, never a second parser or DTO.
-use culprit_core::{CompareContext, Engine, Error, NativeLogLimits, Plan, Result};
+use culprit_core::{Engine, Error, NativeLogLimits, Plan, Result};
+use culprit_plans::CompareContext;
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 

@@ -289,26 +289,30 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
 fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_owner_or_native_quantities() {
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.operations.table_memory = vec![
-        RecordedOperationalRead::Captured { read: Box::new(captured(source(), point(), "a")) },
-        RecordedOperationalRead::Captured { read: Box::new(captured(source(), point(), "c")) },
-    ];
-    let before = serde_json::to_value(&snapshot.operations.table_memory).unwrap();
+    crate::facts::mssql::set_table_memory(
+        &mut snapshot,
+        vec![
+            RecordedOperationalRead::Captured { read: Box::new(captured(source(), point(), "a")) },
+            RecordedOperationalRead::Captured { read: Box::new(captured(source(), point(), "c")) },
+        ],
+    );
+    let before = serde_json::to_value(crate::facts::mssql::table_memory(&snapshot)).unwrap();
     let shared = crate::redact::redact_snapshot(&snapshot);
-    assert_eq!(shared.operations.table_memory.len(), 2);
+    assert_eq!(crate::facts::mssql::table_memory(&shared).len(), 2);
     assert!(
-        shared
-            .operations
-            .table_memory
+        crate::facts::mssql::table_memory(&shared)
             .iter()
             .all(|original| matches!(original, RecordedOperationalRead::Unavailable { .. }))
     );
-    let text = serde_json::to_string(&shared.operations.table_memory).unwrap();
+    let text = serde_json::to_string(&crate::facts::mssql::table_memory(&shared)).unwrap();
     for private in
         ["9007199254740993", "original-process-and-database", "member", "created_without_offset", "manifest_sha256"]
     {
         assert!(!text.contains(private), "{private}");
     }
-    assert_eq!(crate::redact::redact_snapshot(&shared).operations.table_memory, shared.operations.table_memory);
-    assert_eq!(serde_json::to_value(&snapshot.operations.table_memory).unwrap(), before);
+    assert_eq!(
+        crate::facts::mssql::table_memory(&crate::redact::redact_snapshot(&shared)),
+        crate::facts::mssql::table_memory(&shared)
+    );
+    assert_eq!(serde_json::to_value(crate::facts::mssql::table_memory(&snapshot)).unwrap(), before);
 }

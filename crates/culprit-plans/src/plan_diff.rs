@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::format::{self, digits};
-use crate::plan::{NodeKind, Plan, PlanNode, PlanWarning};
 use crate::plan_compare::{CompareContext, PlanName, Scenario, scenarios};
-use crate::t;
+use culprit_core::format::{self, digits};
+use culprit_core::plan::{NodeKind, Plan, PlanNode, PlanWarning};
+use culprit_core::t;
 
 /// A cost-share move smaller than this (10 points of the plan's cost) is noise.
 const SHARE_SHIFT: f64 = 0.10;
@@ -739,12 +739,12 @@ fn headlines(
                 t!("core.plan_diff.because.operator", op = &y.op, other = name_a, other_op = &x.op)
             };
             let key = match (m.by_time, m.b_worse) {
-                (true, true) => crate::key!("core.plan_diff.headline.took_longer_because"),
-                (true, false) => crate::key!("core.plan_diff.headline.took_less_time_because"),
-                (false, true) => crate::key!("core.plan_diff.headline.more_expensive_because"),
-                (false, false) => crate::key!("core.plan_diff.headline.cheaper_because"),
+                (true, true) => culprit_core::key!("core.plan_diff.headline.took_longer_because"),
+                (true, false) => culprit_core::key!("core.plan_diff.headline.took_less_time_because"),
+                (false, true) => culprit_core::key!("core.plan_diff.headline.more_expensive_because"),
+                (false, false) => culprit_core::key!("core.plan_diff.headline.cheaper_because"),
             };
-            out.push(crate::i18n::t(
+            out.push(culprit_core::i18n::t(
                 key,
                 &[("plan", plan.into()), ("factor", m.factor.into()), ("because", because.into())],
             ));
@@ -752,12 +752,12 @@ fn headlines(
         }
         (Some(m), None) => {
             let key = match (m.by_time, m.b_worse) {
-                (true, true) => crate::key!("core.plan_diff.headline.took_longer_than"),
-                (true, false) => crate::key!("core.plan_diff.headline.took_less_time_than"),
-                (false, true) => crate::key!("core.plan_diff.headline.more_expensive_than"),
-                (false, false) => crate::key!("core.plan_diff.headline.cheaper_than"),
+                (true, true) => culprit_core::key!("core.plan_diff.headline.took_longer_than"),
+                (true, false) => culprit_core::key!("core.plan_diff.headline.took_less_time_than"),
+                (false, true) => culprit_core::key!("core.plan_diff.headline.more_expensive_than"),
+                (false, false) => culprit_core::key!("core.plan_diff.headline.cheaper_than"),
             };
-            out.push(crate::i18n::t(
+            out.push(culprit_core::i18n::t(
                 key,
                 &[
                     ("plan", plan.into()),
@@ -1006,8 +1006,8 @@ fn initial(op: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Engine, Properties};
-    use crate::plan::PlanKind;
+    use culprit_core::model::{Engine, Properties};
+    use culprit_core::plan::PlanKind;
 
     fn node(
         op: &str,

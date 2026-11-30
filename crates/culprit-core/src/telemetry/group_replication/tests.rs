@@ -167,15 +167,17 @@ fn known_shared_instance_selection_is_required_without_database_scope_from_names
 fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_healthy_zero() {
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
-    snapshot.operations.group_replication =
-        vec![RecordedOperationalRead::Unavailable { reason: crate::message!("view.group_replication.invalid") }];
+    crate::facts::mysql::set_group_replication(
+        &mut snapshot,
+        vec![RecordedOperationalRead::Unavailable { reason: crate::message!("view.group_replication.invalid") }],
+    );
     let shared = crate::redact::redact_snapshot(&snapshot);
     assert!(
-        matches!(&shared.operations.group_replication[0],RecordedOperationalRead::Unavailable{reason} if reason==&crate::message!("view.group_replication.sharing_withheld"))
+        matches!(&crate::facts::mysql::group_replication(&shared)[0],RecordedOperationalRead::Unavailable{reason} if reason==&crate::message!("view.group_replication.sharing_withheld"))
     );
     assert_eq!(
-        crate::redact::redact_snapshot(&shared).operations.group_replication,
-        shared.operations.group_replication
+        crate::facts::mysql::group_replication(&crate::redact::redact_snapshot(&shared)),
+        crate::facts::mysql::group_replication(&shared)
     );
 }
 

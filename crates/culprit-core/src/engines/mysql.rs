@@ -415,6 +415,76 @@ impl EngineSpec for Mysql {
         super::OnlineIndexDdlKind::MysqlInplaceLockNone
     }
 
+    fn check_support(&self) -> CheckSupport {
+        CheckSupport {
+            deadlocks: true,
+            over_indexed: true,
+            index_usage_or_filtered: true,
+            scan_heavy: true,
+            btree_duplicate_or_fk: true,
+            stale_stats: false,
+            config: true,
+            server_posture: true,
+            network_and_backup_posture: true,
+            operational_signals: true,
+            chatty_query: true,
+            query_plans_or_regression: true,
+            failing_query: true,
+            large_rows_or_log_or_planning: false,
+            untrusted_or_query_family: false,
+        }
+    }
+
+    fn statement_digests_reset_with_table_counters(&self) -> bool {
+        true
+    }
+    fn unknown_counter_start_key(&self, server: &ServerInfo) -> Option<&'static str> {
+        (!server.has(Capability::PerformanceSchema) && server.has(Capability::IndexUsage))
+            .then_some(key!("support.since.userstat"))
+    }
+    fn many_keys_phrase(&self, verb: &str) -> String {
+        t!("queries.many_keys.mysql", verb = verb)
+    }
+    fn bulk_insert_phrase(&self) -> String {
+        t!("queries.bulk_insert.mysql")
+    }
+    fn sequence_allocation_advice(&self, server: &ServerInfo) -> SequenceAllocationAdvice {
+        SequenceAllocationAdvice::CounterSequence(if server.is_mariadb() {
+            t!("check.chatty_query.sequence.mariadb")
+        } else {
+            t!("check.chatty_query.sequence.mysql")
+        })
+    }
+    fn deadlocks_keep_latest_only(&self) -> bool {
+        true
+    }
+    fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
+        UnstableQueryGuidance {
+            verify_log_key: key!("check.unstable_query.verify.slow_query_log"),
+            storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
+            referenced_lock: ReferencedKeyLockKind::Shared,
+            query_store_waits_only: false,
+            can_log_slow_waits: true,
+            storage_comparison: StorageWaitComparison::LogAndStorage,
+        }
+    }
+    fn connection_churn_spec(&self, _server: &ServerInfo) -> Option<ConnectionChurnSpec> {
+        Some(ConnectionChurnSpec {
+            min_per_second: 10.0,
+            check_long_session_length: false,
+            check_high_pooled_reuse: false,
+            check_thread_cache: true,
+            detail: ConnectionChurnDetail::MysqlThreadCacheMisses,
+            fix: ConnectionChurnFix::MysqlThreadCache,
+        })
+    }
+    fn replica_lag_kind(&self) -> ReplicaLagKind {
+        ReplicaLagKind::BinlogRelay
+    }
+    fn connection_slot_uses_processes(&self) -> Option<bool> {
+        Some(false)
+    }
+
     #[cfg(feature = "telemetry")]
     fn wait_report_scope_and_source(
         &self,

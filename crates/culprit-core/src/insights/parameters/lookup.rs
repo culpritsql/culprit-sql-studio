@@ -5,7 +5,7 @@ const MIN_LOOKUP_LOGICAL_READS: f64 = MANY_RUNS;
 const MIN_READ_REDUCTION: f64 = MANY_RUNS;
 const MIN_READ_FACTOR: f64 = 2.0;
 
-pub(crate) struct LookupReadComparison {
+pub struct LookupReadComparison {
     pub reused_node: u32,
     pub scan_node: u32,
     pub executions: f64,
@@ -15,7 +15,7 @@ pub(crate) struct LookupReadComparison {
 }
 
 /// Compare independent operator counters without adding inclusive plan reads or inferring equal elapsed cost.
-pub(crate) fn lookup_read_comparison(reused: &Plan, counterpart: &Plan) -> Option<LookupReadComparison> {
+pub fn lookup_read_comparison(reused: &Plan, counterpart: &Plan) -> Option<LookupReadComparison> {
     if counterpart.kind != PlanKind::Actual {
         return None;
     }

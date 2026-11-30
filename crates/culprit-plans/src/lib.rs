@@ -21,19 +21,20 @@ pub mod clickhouse;
 pub mod export;
 pub mod mssql;
 pub mod mysql;
+pub mod plan_compare;
+pub mod plan_diff;
 pub mod postgres;
 pub mod sqlite;
 pub mod view;
 pub mod yugabyte;
+pub use plan_compare::{CompareContext, Scenario, ScenarioKind};
+pub use plan_diff::{
+    ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis, plan_diff,
+    plan_diff_in, plan_diff_named, verify_hypothetical_index,
+};
 
 /// Compare already supplied plans. Native runtime inputs are re-read only from their existing native payloads.
-pub fn compare_plans(
-    a: &Plan,
-    name_a: &str,
-    b: &Plan,
-    name_b: &str,
-    context: &culprit_core::CompareContext,
-) -> culprit_core::PlanDiff {
+pub fn compare_plans(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &CompareContext) -> PlanDiff {
     compare::compare(a, name_a, b, name_b, context)
 }
 

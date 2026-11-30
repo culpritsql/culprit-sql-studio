@@ -1,15 +1,16 @@
 //! Source-free HTTP handler for shared browser access to telemetry archives.
 //! Contains zero database drivers, zero collector schedulers and zero write-store features.
 use culprit_core::{
-    Error, ErrorCode, Plan, PlanDiff, PublishedResourceRequest, PublishedResourceSelector, Result,
-    WarehouseArtifactQuery, WarehouseAwsProfile, WarehouseAzureProfile, WarehouseConnectionInfo,
-    WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint, WarehouseFleetRequest,
-    WarehouseIncidentView, WarehouseRecovery, WarehouseWindowQuery,
+    Error, ErrorCode, Plan, PublishedResourceRequest, PublishedResourceSelector, Result, WarehouseArtifactQuery,
+    WarehouseAwsProfile, WarehouseAzureProfile, WarehouseConnectionInfo, WarehouseConnectionRef,
+    WarehouseConnectionSettings, WarehouseEndpoint, WarehouseFleetRequest, WarehouseIncidentView, WarehouseRecovery,
+    WarehouseWindowQuery,
     export::{ExportFile, ExportFormat, ExportOptions},
     limits::{OperationGuard, QUERY_TIMEOUT},
     t,
     telemetry::digest,
 };
+use culprit_plans::PlanDiff;
 use culprit_plans::export::{DiffExport, export_diff, export_plan};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::{WarehouseFleetReader, WarehouseIncidentReader, evidence::EvidenceConfig};

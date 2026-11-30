@@ -23,8 +23,6 @@ pub mod measurement;
 pub mod model;
 pub mod native_log_analysis;
 pub mod plan;
-pub mod plan_compare;
-pub mod plan_diff;
 pub mod plan_facts;
 #[cfg(test)]
 mod plan_facts_tests;
@@ -43,6 +41,7 @@ pub mod telemetry;
 pub mod telemetry;
 pub mod wait_resources;
 pub mod window;
+#[cfg(feature = "xml")]
 pub mod xml;
 
 pub use actual::page_server_io::{PlanPageServerIo, PlanPageServerIoIssue, PlanPageServerMetric};
@@ -86,11 +85,6 @@ pub use native_log_analysis::{
 #[cfg(feature = "telemetry")]
 pub use native_log_analysis::{ImportedNativeEvents, NativeLogAnalysis};
 pub use plan::*;
-pub use plan_compare::{CompareContext, Scenario, ScenarioKind};
-pub use plan_diff::{
-    ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis, plan_diff,
-    plan_diff_in, plan_diff_named, verify_hypothetical_index,
-};
 pub use plan_facts::{
     PlanAutomaticIndex, PlanChangedColumn, PlanConversion, PlanConversionIssue, PlanExecutionMode, PlanFacts,
     PlanIndexColumns, PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue, PlanMemoryGrantFeedbackState,
@@ -153,6 +147,8 @@ pub mod drift;
 #[cfg(feature = "telemetry")]
 pub mod events;
 #[cfg(feature = "telemetry")]
+pub mod facts;
+#[cfg(feature = "telemetry")]
 pub mod finding_facts;
 #[cfg(feature = "telemetry")]
 mod incident_read;
@@ -162,6 +158,8 @@ pub mod local_capture_analysis;
 pub mod maintenance;
 #[cfg(feature = "telemetry")]
 pub mod memory_participants;
+#[cfg(feature = "telemetry")]
+pub mod observation;
 #[cfg(feature = "telemetry")]
 pub mod operations;
 #[cfg(feature = "telemetry")]
@@ -219,6 +217,7 @@ mod telemetry_reexports {
     };
     pub use crate::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, server_label};
     pub use crate::events::{ChangeEvent, EventAction, EventKind, EventLink, EventSource};
+    pub use crate::facts::EngineFact;
     pub use crate::finding_facts::*;
     pub use crate::incident_read::*;
     pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
@@ -227,6 +226,7 @@ mod telemetry_reexports {
         MemoryGrantAdmission, MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantReference,
         MemoryParticipantsReport,
     };
+    pub use crate::observation::{Observation, ObservationBody, ObservationWindow, SourceId};
     pub use crate::operations::{
         MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory,
         TerminationReason,

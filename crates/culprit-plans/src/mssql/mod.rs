@@ -93,7 +93,7 @@ pub fn parse(xml: &str) -> Result<Plan> {
 }
 
 /// Recompare original selected runtime attributes transiently; detached JSON flags never assert equal inputs.
-pub fn runtime_input_pair<'a>(a: &'a Plan, b: &'a Plan) -> culprit_core::plan_compare::NativeRuntimeInputPair<'a> {
+pub fn runtime_input_pair<'a>(a: &'a Plan, b: &'a Plan) -> crate::plan_compare::NativeRuntimeInputPair<'a> {
     parameters::comparison::compare(a, b)
 }
 

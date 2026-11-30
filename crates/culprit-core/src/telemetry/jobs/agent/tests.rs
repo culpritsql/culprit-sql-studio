@@ -236,10 +236,9 @@ fn sharing_withholds_immutable_agent_identities_and_retains_one_repeatable_expli
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    snapshot.operations.jobs =
-        Some(Box::new(JobsSnapshot::MssqlAgent { snapshot: Box::new(read), read_complete: true }));
+    snapshot.set_jobs(Some(Box::new(JobsSnapshot::MssqlAgent { snapshot: Box::new(read), read_complete: true })));
     let shared = crate::redact::redact_snapshot(&snapshot);
-    assert!(shared.operations.jobs.is_none());
+    assert!(shared.jobs().is_none());
     let marker = shared.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE).unwrap();
     assert_eq!(marker.state, SourceState::Unavailable);
     assert_eq!(
@@ -249,10 +248,7 @@ fn sharing_withholds_immutable_agent_identities_and_retains_one_repeatable_expli
     assert!(!serde_json::to_string(&shared).unwrap().contains("PRIVATE-"));
     let repeated = crate::redact::redact_snapshot(&shared);
     assert_eq!(repeated.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE), Some(marker));
-    let JobsSnapshot::MssqlAgent { snapshot: original, .. } = snapshot.operations.jobs.as_ref().unwrap().as_ref()
-    else {
-        panic!()
-    };
+    let JobsSnapshot::MssqlAgent { snapshot: original, .. } = snapshot.jobs().unwrap() else { panic!() };
     assert_eq!(original.as_ref(), &before);
 }
 

@@ -220,15 +220,15 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
     });
     let mut evidence = snapshot();
     evidence.observations = vec![row.clone()];
-    scan.operations.task_space = Some(evidence);
+    scan.set_task_space(Some(evidence));
     let shared = crate::redact::redact_snapshot(&scan);
-    let task = &shared.operations.task_space.as_ref().unwrap().observations[0];
+    let task = &shared.task_space().unwrap().observations[0];
     assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
     assert!(task.request.as_ref().unwrap().client.is_none());
     assert_eq!(task.task, row.task);
     assert_eq!(task.user_allocated_pages, row.user_allocated_pages);
     assert!(task.is_valid());
-    assert_eq!(scan.operations.task_space.as_ref().unwrap().observations[0], row);
+    assert_eq!(scan.task_space().unwrap().observations[0], row);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()

@@ -1248,6 +1248,7 @@ dependencies = [
  "culprit-core",
  "culprit-engine",
  "culprit-evidence",
+ "culprit-plans",
  "culprit-read",
  "rmcp",
  "schemars 1.2.3",
@@ -1418,6 +1419,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

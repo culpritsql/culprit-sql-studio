@@ -153,10 +153,10 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    snapshot.operations.suspect_pages = Some(Box::new(read));
+    crate::facts::mssql::set_suspect_pages(&mut snapshot, Some(Box::new(read)));
     snapshot.sources.clear();
     let redacted = crate::redact::redact_snapshot(&snapshot);
-    assert!(redacted.operations.suspect_pages.is_none());
+    assert!(crate::facts::mssql::suspect_pages(&redacted).is_none());
     let source = redacted.sources.iter().find(|source| source.source == crate::source_id::SUSPECT_PAGES).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);
     let json = serde_json::to_value(&redacted).unwrap();

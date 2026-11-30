@@ -4,10 +4,8 @@ use crate::mssql;
 use crate::mssql::query_plan_of;
 use crate::mssql::select_native_statement;
 use crate::mssql::{LocalName, StatementSelection};
-use culprit_core::{
-    Engine, Plan, PlanKind, PlanNode,
-    plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation as Relation},
-};
+use crate::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation as Relation};
+use culprit_core::{Engine, Plan, PlanKind, PlanNode};
 use roxmltree::Document;
 
 const MAX_COMPARISON_XML_BYTES: usize = 32 * 1024 * 1024;

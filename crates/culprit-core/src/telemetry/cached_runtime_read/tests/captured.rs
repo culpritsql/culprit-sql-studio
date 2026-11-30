@@ -148,9 +148,9 @@ fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
 #[test]
 fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_gap_idempotently() {
     let original = snapshot(captured());
-    let before = serde_json::to_vec(&original.operations.cached_runtime).unwrap();
+    let before = serde_json::to_vec(&crate::facts::mssql::cached_runtime(&original)).unwrap();
     let shared = crate::redact::redact_snapshot(&original);
-    assert!(shared.operations.cached_runtime.is_none());
+    assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
     let gap = shared.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
     assert_eq!(gap.state, crate::SourceState::Unavailable);
     let encoded = serde_json::to_string(&shared).unwrap();
@@ -158,10 +158,10 @@ fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_ga
         assert!(!encoded.contains(private), "proof field escaped sharing: {private}");
     }
     let repeated = crate::redact::redact_snapshot(&shared);
-    assert!(repeated.operations.cached_runtime.is_none());
+    assert!(crate::facts::mssql::cached_runtime(&repeated).is_none());
     assert_eq!(
         repeated.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap().state,
         crate::SourceState::Unavailable
     );
-    assert_eq!(before, serde_json::to_vec(&original.operations.cached_runtime).unwrap());
+    assert_eq!(before, serde_json::to_vec(&crate::facts::mssql::cached_runtime(&original)).unwrap());
 }

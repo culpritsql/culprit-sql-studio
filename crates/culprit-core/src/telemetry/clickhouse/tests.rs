@@ -3,12 +3,11 @@ use super::*;
 fn failed_insert() -> ClickHouseFailure {
     let snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/clickhouse-demo.json")).unwrap();
-    snapshot
-        .operations
-        .clickhouse
-        .into_iter()
+    crate::facts::clickhouse::observations(&snapshot)
         .find_map(|point| match point {
-            ClickHouseObservation::Failure(failure) if failure.exception_name == "TOO_MANY_PARTS" => Some(failure),
+            ClickHouseObservation::Failure(failure) if failure.exception_name == "TOO_MANY_PARTS" => {
+                Some(failure.clone())
+            }
             _ => None,
         })
         .unwrap()

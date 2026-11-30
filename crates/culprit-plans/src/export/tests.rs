@@ -9,7 +9,7 @@ fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
     let mut b = a.clone();
     a.facts_mut().compiled_parameters = Some("@p0 = N'private-first-canary'".into());
     b.facts_mut().compiled_parameters = Some("@p0 = N'private-second-canary'".into());
-    let diff = culprit_core::plan_diff_named(&a, "A", &b, "B");
+    let diff = crate::plan_diff_named(&a, "A", &b, "B");
     assert!(serde_json::to_string(&diff).unwrap().contains("private-first-canary"));
     for redacted in [true, false] {
         let options = ExportOptions { redact: redacted, ..Default::default() };
@@ -80,7 +80,7 @@ fn a_plan_file_never_puts_markup_into_an_html_page() {
     let options = ExportOptions::default();
     let page = plan_html(&plan, "Plan", &options, EXPORTED_AT);
     assert!(!page.contains("onerror"), "plan page");
-    let diff = culprit_core::plan_diff_named(&plan, "A", &plan, "B");
+    let diff = crate::plan_diff_named(&plan, "A", &plan, "B");
     assert!(!diff_html(&plan, &plan, &diff, "A", "B", &options, EXPORTED_AT).contains("onerror"), "diff page");
 }
 
@@ -88,7 +88,7 @@ fn a_plan_file_never_puts_markup_into_an_html_page() {
 fn caller_owned_clock_makes_plan_and_comparison_exports_deterministic_without_touching_native_text() {
     let plan = crate::parse_plan(include_str!("../../../culprit-engine/tests/plans/pg-index.json")).unwrap();
     let options = ExportOptions::default();
-    let difference = culprit_core::plan_diff_named(&plan, "Before", &plan, "After");
+    let difference = crate::plan_diff_named(&plan, "Before", &plan, "After");
     let comparison =
         DiffExport { before: &plan, after: &plan, difference: &difference, before_name: "Before", after_name: "After" };
     for format in [ExportFormat::Markdown, ExportFormat::Html] {

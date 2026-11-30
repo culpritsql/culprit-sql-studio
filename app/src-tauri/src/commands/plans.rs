@@ -1,7 +1,8 @@
 //! Desktop plans capability; native work remains with the existing Workspace owner.
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::{ExplainMode, Plan, PlanDiff, Result};
+use culprit_core::{ExplainMode, Plan, Result};
 use culprit_engine::export::{ExportFile, ExportFormat, ExportOptions};
+use culprit_plans::PlanDiff;
 
 #[tauri::command]
 pub(crate) async fn explain(ws: Ws<'_>, name: String, sql: String, mode: ExplainMode, confirmed: bool) -> Result<Plan> {

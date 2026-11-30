@@ -361,9 +361,9 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
     };
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    snapshot.operations.maintenance_progress = Some(point.clone());
+    snapshot.set_maintenance_progress(Some(point.clone()));
     let shared = crate::redact::redact_snapshot(&snapshot);
-    let retained = shared.operations.maintenance_progress.as_ref().unwrap();
+    let retained = shared.maintenance_progress().unwrap();
     assert!(retained.is_valid());
     assert_eq!(retained.context.observed_from, point.context.observed_from);
     assert_eq!(retained.context.observed_until, point.context.observed_until);

@@ -172,11 +172,11 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
     let evidence = snapshot();
-    original.operations.session_memory = Some(evidence.clone());
+    original.set_session_memory(Some(evidence.clone()));
     let shared = crate::redact::redact_snapshot(&original);
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains(INSTANCE_UUID), "a row qualifier must not republish the sanitized hosting UUID");
-    let shared_evidence = shared.operations.session_memory.as_ref().unwrap();
+    let shared_evidence = shared.session_memory().unwrap();
     assert!(shared_evidence.is_valid());
     assert_eq!(
         shared_evidence.observations[0].identity.qualifiers.get("server_uuid"),
@@ -185,7 +185,7 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
     );
     assert_eq!(shared_evidence.observations[0].current_bytes, evidence.observations[0].current_bytes);
     assert_eq!(shared_evidence.observations[0].current_context, evidence.observations[0].current_context);
-    assert_eq!(original.operations.session_memory.as_ref().unwrap(), &evidence);
+    assert_eq!(original.session_memory().unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()

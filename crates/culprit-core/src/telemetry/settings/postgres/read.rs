@@ -165,7 +165,7 @@ impl Snapshot {
         if self.server.engine != Engine::Postgres {
             return None;
         }
-        Some(match &self.operations.postgres_settings {
+        Some(match crate::facts::postgres::settings_read(self) {
             Some(read) => read.configuration(self.identity.as_ref()),
             None => PostgresConfigurationAdvice {
                 settings: vec![],

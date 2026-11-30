@@ -153,6 +153,16 @@ impl EngineSpec for Postgres {
         }
     }
     #[cfg(feature = "telemetry")]
+    fn is_native_failure_or_job_source(&self, source_id: &str) -> bool {
+        matches!(
+            source_id,
+            crate::source_id::NATIVE_FAILURES
+                | crate::telemetry::TIMESCALE_JOBS_SOURCE
+                | crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE
+        )
+    }
+
+    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::SampledSessions
     }
@@ -462,6 +472,81 @@ impl EngineSpec for Postgres {
 
     fn supports_vacuum_and_not_valid_constraints(&self) -> bool {
         true
+    }
+
+    fn check_support(&self) -> CheckSupport {
+        CheckSupport {
+            deadlocks: true,
+            over_indexed: true,
+            index_usage_or_filtered: true,
+            scan_heavy: true,
+            btree_duplicate_or_fk: true,
+            stale_stats: true,
+            config: true,
+            server_posture: true,
+            network_and_backup_posture: true,
+            operational_signals: true,
+            chatty_query: true,
+            query_plans_or_regression: true,
+            failing_query: false,
+            large_rows_or_log_or_planning: true,
+            untrusted_or_query_family: true,
+        }
+    }
+
+    fn counter_reset_basis(&self) -> CounterResetBasis {
+        CounterResetBasis::CompareWithServerStart
+    }
+    fn many_keys_phrase(&self, verb: &str) -> String {
+        t!("queries.many_keys.postgres", verb = verb)
+    }
+    fn bulk_insert_phrase(&self) -> String {
+        t!("queries.bulk_insert.postgres")
+    }
+    fn sequence_allocation_advice(&self, _server: &ServerInfo) -> SequenceAllocationAdvice {
+        SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.postgres"))
+    }
+    fn plans_may_be_generic(&self) -> bool {
+        true
+    }
+    fn tracks_heap_hot_updates(&self) -> bool {
+        true
+    }
+    fn is_large_value_column_type(&self, data_type: &str) -> bool {
+        let lower = data_type.to_ascii_lowercase();
+        matches!(lower.as_str(), "text" | "bytea" | "json" | "jsonb" | "xml" | "varchar" | "character varying")
+    }
+    fn compresses_large_values_out_of_line(&self) -> bool {
+        true
+    }
+    fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
+        UnstableQueryGuidance {
+            verify_log_key: key!("check.unstable_query.verify.server_log"),
+            storage_wait_key: key!("check.unstable_query.wait.storage_checkpoint"),
+            referenced_lock: ReferencedKeyLockKind::KeyShare,
+            query_store_waits_only: false,
+            can_log_slow_waits: true,
+            storage_comparison: StorageWaitComparison::Checkpoint,
+        }
+    }
+    fn connection_churn_spec(&self, _server: &ServerInfo) -> Option<ConnectionChurnSpec> {
+        Some(ConnectionChurnSpec {
+            min_per_second: 2.0,
+            check_long_session_length: true,
+            check_high_pooled_reuse: false,
+            check_thread_cache: false,
+            detail: ConnectionChurnDetail::PostgresSessionLength,
+            fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.postgres")),
+        })
+    }
+    fn replica_lag_kind(&self) -> ReplicaLagKind {
+        ReplicaLagKind::WalSlots
+    }
+    fn storage_file_grouping(&self) -> StorageFileGrouping {
+        StorageFileGrouping::PostgresClusterFiles
+    }
+    fn connection_slot_uses_processes(&self) -> Option<bool> {
+        Some(true)
     }
 
     fn metadata_only_type_widening(

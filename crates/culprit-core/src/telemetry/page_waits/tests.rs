@@ -460,20 +460,20 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
         user: Some("page-user-canary".into()),
         host: Some("page-host-canary".into()),
     });
-    original.operations.page_waits = Some(evidence.clone());
+    original.set_page_waits(Some(evidence.clone()));
     let shared = crate::redact::redact_snapshot(&original);
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
     assert!(!serialized.contains("native-database-guid"));
     assert!(!serialized.contains("native-file-guid"));
-    let shared_evidence = shared.operations.page_waits.as_ref().unwrap();
+    let shared_evidence = shared.page_waits().unwrap();
     assert!(shared_evidence.is_valid());
     let shared_row = &shared_evidence.observations[0];
     assert!(shared_row.request.client.is_none());
     assert_eq!(shared_row.request.key, evidence.observations[0].request.key);
     assert_eq!(shared_row.resource, evidence.observations[0].resource);
     assert_eq!(shared_row.target.as_ref().unwrap().header, evidence.observations[0].target.as_ref().unwrap().header);
-    assert_eq!(original.operations.page_waits.as_ref().unwrap(), &evidence);
+    assert_eq!(original.page_waits().unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()

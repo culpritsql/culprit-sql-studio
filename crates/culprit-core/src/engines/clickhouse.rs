@@ -189,6 +189,59 @@ impl EngineSpec for ClickHouse {
         t!("core.engines.clickhouse.waits")
     }
 
+    fn check_support(&self) -> CheckSupport {
+        CheckSupport {
+            deadlocks: false,
+            over_indexed: false,
+            index_usage_or_filtered: false,
+            scan_heavy: false,
+            btree_duplicate_or_fk: false,
+            stale_stats: false,
+            config: false,
+            server_posture: false,
+            network_and_backup_posture: false,
+            operational_signals: false,
+            chatty_query: true,
+            query_plans_or_regression: false,
+            failing_query: false,
+            large_rows_or_log_or_planning: false,
+            untrusted_or_query_family: false,
+        }
+    }
+
+    fn distributed_query_workers(&self) -> bool {
+        true
+    }
+    fn many_keys_phrase(&self, _verb: &str) -> String {
+        t!("provider.clickhouse.batch")
+    }
+    fn bulk_insert_phrase(&self) -> String {
+        t!("provider.clickhouse.batch")
+    }
+    fn sequence_allocation_advice(&self, _server: &ServerInfo) -> SequenceAllocationAdvice {
+        SequenceAllocationAdvice::BatchInserts(t!("provider.clickhouse.batch"))
+    }
+    fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
+        UnstableQueryGuidance {
+            verify_log_key: key!("check.unstable_query.verify.server_log"),
+            storage_wait_key: key!("core.engines.clickhouse.inspect_query"),
+            referenced_lock: ReferencedKeyLockKind::InspectQuery,
+            query_store_waits_only: false,
+            can_log_slow_waits: false,
+            storage_comparison: StorageWaitComparison::None,
+        }
+    }
+    fn connection_churn_spec(&self, _server: &ServerInfo) -> Option<ConnectionChurnSpec> {
+        Some(ConnectionChurnSpec {
+            min_per_second: 10.0,
+            check_long_session_length: false,
+            check_high_pooled_reuse: false,
+            check_thread_cache: false,
+            detail: ConnectionChurnDetail::None,
+            fix: ConnectionChurnFix::Static(key!("provider.clickhouse.connections")),
+        })
+    }
+
     #[cfg(feature = "telemetry")]
     fn wait_report_scope_and_source(
         &self,

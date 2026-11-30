@@ -154,9 +154,9 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     let mut data: Box<crate::Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
-    data.operations.statement_work = Some(Box::new(input));
+    data.set_statement_work(Some(Box::new(input)));
     let shared = crate::redact::redact_snapshot(&data);
-    let retained = shared.operations.statement_work.as_ref().unwrap();
+    let retained = shared.statement_work().unwrap();
     assert!(retained.is_valid());
     let OperationalFact::StatementCounters(point) = &retained.observations[0].fact else { panic!() };
     assert_eq!(retained.context.as_ref().unwrap().target.database().unwrap().database, "public-database");
