@@ -34,7 +34,7 @@ fn analyze_log(code: Value) -> Report {
         state: SourceState::Collected,
         reason: None,
     });
-    snapshot.operations.log_failures = log.failures();
+    snapshot.set_log_failures(log.failures());
     snapshot.workload = Some(log.workload(format, 100));
     culprit_checks::analyze(snapshot)
 }
@@ -53,7 +53,7 @@ fn symbolic_and_numeric_allocation_failures_keep_affected_statement_and_do_not_i
         let workload = report.snapshot.workload.as_ref().expect("timed successful observation");
         assert_eq!(workload.total_executions, 1.0);
         assert_eq!(workload.total_time_ms, 12.0);
-        let failures = &report.snapshot.operations.log_failures;
+        let failures: Vec<_> = report.snapshot.log_failures().collect();
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].code, expected);
         assert_eq!(failures[0].count, 1.0);
@@ -73,7 +73,7 @@ fn symbolic_and_numeric_allocation_failures_keep_affected_statement_and_do_not_i
 fn unrecognized_memory_prose_remains_a_generic_failure_without_an_allocation_or_host_oom_diagnosis() {
     for description in ["out of memory", "killed by OOM killer", "memory exhausted", "SQLITE_NOMEM_UNKNOWN"] {
         let report = analyze_log(json!(description));
-        assert_eq!(report.snapshot.operations.log_failures[0].code, "Logged SQL error");
+        assert_eq!(report.snapshot.log_failures().next().unwrap().code, "Logged SQL error");
         let finding =
             report.findings.iter().find(|finding| finding.check == "logged-errors").expect("retained unknown error");
         assert_eq!(finding.actionability, Actionability::Information);

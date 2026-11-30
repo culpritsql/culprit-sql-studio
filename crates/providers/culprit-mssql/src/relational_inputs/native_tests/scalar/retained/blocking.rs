@@ -1,7 +1,7 @@
 //! An original lock incident is independent evidence alongside the completed scalar access work.
 //! Fixture coordination never turns client submission, elapsed time or a plan shape into lock ownership.
 use super::*;
-use culprit_core::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
+use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use serde_json::json;
 use tokio::sync::Notify;
 
@@ -190,7 +190,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     let scan_reads = counterpart.logical_reads("Clustered Index Scan");
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
     let comparison =
-        culprit_core::plan_compare::compare_native_pair(pair, "Blocked original", "Scan", &Default::default());
+        culprit_plans::plan_compare::compare_native_pair(pair, "Blocked original", "Scan", &Default::default());
     let observed = comparison
         .scenarios
         .iter()

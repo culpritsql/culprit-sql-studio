@@ -76,17 +76,14 @@ async fn observe(
         sizes_before: None,
         sources: vec![],
         identity: None,
-        operations: culprit_core::operations::OperationalStats {
-            index_usage_scope: Some(culprit_core::operations::IndexUsageScope::ConnectedMember),
-            ..Default::default()
-        },
+        observations: Vec::new(),
     };
+    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     catalog::details(session, &mut snapshot, &mut coverage).await;
     crate::index_usage::read(session, &probe, &mut snapshot, &mut coverage).await;
-    snapshot.operations.node_resources = crate::resources::collect(session, &mut coverage).await;
-    snapshot.operations.activity_history = crate::ash::collect(session, &probe, options, &mut coverage).await;
-    snapshot.operations.termination_history =
-        crate::terminations::collect(session, &probe, options, &mut coverage).await;
+    snapshot.set_node_resources(crate::resources::collect(session, &mut coverage).await);
+    snapshot.set_activity_history(crate::ash::collect(session, &probe, options, &mut coverage).await);
+    snapshot.set_termination_history(crate::terminations::collect(session, &probe, options, &mut coverage).await);
     snapshot.statistics = snapshot
         .tables
         .iter()

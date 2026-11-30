@@ -23,7 +23,7 @@ fn snapshot() -> Box<Snapshot> {
     snapshot.server.database = "app".into();
     snapshot.bind_identity(target().database().unwrap().clone());
     snapshot.workload = None;
-    snapshot.operations = Default::default();
+    snapshot.observations.clear();
     snapshot.pressure = Some(Default::default());
     snapshot.sources.clear();
     snapshot

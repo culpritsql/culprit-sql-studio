@@ -27,17 +27,16 @@ fn reports(report: &Report) -> &[TableMemoryReport] {
     report.table_memory.as_deref().unwrap()
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
-    let [RecordedOperationalRead::Captured { read }] = report.snapshot.operations.table_memory.as_slice() else {
-        panic!()
-    };
+    let memories = culprit_core::facts::mssql::table_memory(&report.snapshot);
+    let [RecordedOperationalRead::Captured { read }] = memories.as_slice() else { panic!() };
     assert!(read.is_valid());
     assert_eq!(&read.description, source);
     assert_eq!(reports(report)[0].original.as_ref().unwrap().context, read.context().unwrap());
     assert_eq!(reports(report)[0].source.state, source.observation.snapshot().unwrap().sources[0].state);
     assert!(reports(report)[0].limitations.contains(&culprit_core::t!("view.table_memory.limit.historical")));
     assert_eq!(
-        report.evidence.as_ref().unwrap().collected.as_ref().unwrap().operations.table_memory,
-        report.snapshot.operations.table_memory
+        culprit_core::facts::mssql::table_memory(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
+        culprit_core::facts::mssql::table_memory(&report.snapshot)
     );
 }
 #[tokio::test]
@@ -68,7 +67,8 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
             result
                 .populations
                 .iter()
-                .all(|report| report.snapshot.operations.table_memory.is_empty() && report.table_memory.is_none())
+                .all(|report| culprit_core::facts::mssql::table_memory(&report.snapshot).is_empty()
+                    && report.table_memory.is_none())
         );
         let expected = serde_json::to_value(&result.requested.table_memory).unwrap();
         let id = result.requested.snapshot.id.clone();
@@ -119,11 +119,10 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
         let mut batch = snapshots();
         let (_home, preparation, _) = workspace(batch.clone(), SourceShutdown::Quiescent);
         let first_analysis = analyze(&preparation, &first).await;
-        batch
-            .requested
-            .operations
-            .table_memory
-            .push(RecordedOperationalRead::Captured { read: Box::new(first_analysis.original().read().clone()) });
+        culprit_core::facts::mssql::set_table_memory(
+            &mut batch.requested,
+            vec![RecordedOperationalRead::Captured { read: Box::new(first_analysis.original().read().clone()) }],
+        );
         let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
         let second_analysis = analyze(&workspace, &second).await;
         let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
@@ -131,7 +130,7 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
         })
         .await
         .unwrap();
-        assert_eq!(report.snapshot.operations.table_memory.len(), 2);
+        assert_eq!(culprit_core::facts::mssql::table_memory(&report.snapshot).len(), 2);
         assert_eq!(reports(&report).len(), 2);
         assert_eq!(reports(&report)[1].original.as_ref().unwrap().context.partition, source.partition);
         assert_eq!(reports(&report)[1].original.as_ref().unwrap().context.target, source.target);
@@ -206,10 +205,10 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     assert_eq!(reports(&replay)[0].native_rows, None);
     assert!(reports(&replay)[0].metrics.is_empty());
     assert!(matches!(
-        replay.snapshot.operations.table_memory.as_slice(),
+        culprit_core::facts::mssql::table_memory(&replay.snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]
     ));
-    let text = serde_json::to_string(&replay.snapshot.operations.table_memory).unwrap();
+    let text = serde_json::to_string(&culprit_core::facts::mssql::table_memory(&replay.snapshot)).unwrap();
     for private in [
         "9007199254740993",
         "private-machine-canary",

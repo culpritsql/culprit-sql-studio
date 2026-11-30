@@ -30,7 +30,7 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
         html.contains("Row estimate unavailable") && html.contains("unavailable</div><div class=\"l\">estimated cost")
     );
     assert!(!html.contains("0 rows") && !html.contains("0.000"));
-    let diff = culprit_core::plan_diff(&plan, &plan);
+    let diff = culprit_plans::plan_diff(&plan, &plan);
     assert!(
         diff_markdown(&plan, &plan, &diff, "A", "B", &options)
             .contains("| Estimated cost | unavailable | unavailable |")

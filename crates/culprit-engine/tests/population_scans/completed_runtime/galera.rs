@@ -25,15 +25,16 @@ async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAna
 }
 
 fn assert_original(report: &Report, source: &CollectionDescription) {
-    let [RecordedOperationalRead::Captured { read }] = report.snapshot.operations.galera.as_slice() else { panic!() };
+    let groups = culprit_core::facts::mysql::galera(&report.snapshot);
+    let [RecordedOperationalRead::Captured { read }] = groups.as_slice() else { panic!() };
     assert!(read.is_valid());
     assert_eq!(&read.description, source);
     let [group] = report.galera.as_deref().unwrap() else { panic!() };
     assert_eq!(group.original.as_ref().unwrap().context, read.context().unwrap());
     assert!(group.limitations.contains(&culprit_core::t!("view.galera.non_atomic")));
     assert_eq!(
-        report.evidence.as_ref().unwrap().collected.as_ref().unwrap().operations.galera,
-        report.snapshot.operations.galera
+        culprit_core::facts::mysql::galera(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
+        culprit_core::facts::mysql::galera(&report.snapshot)
     );
 }
 #[tokio::test]
@@ -61,10 +62,9 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(
-            result
-                .populations
-                .iter()
-                .all(|report| report.snapshot.operations.galera.is_empty() && report.galera.is_none())
+            result.populations.iter().all(
+                |report| culprit_core::facts::mysql::galera(&report.snapshot).is_empty() && report.galera.is_none()
+            )
         );
         let expected = serde_json::to_value(&result.requested.galera).unwrap();
         let id = result.requested.snapshot.id.clone();
@@ -83,11 +83,10 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     let mut batch = snapshots();
     let (_home, preparation, _) = workspace(batch.clone(), SourceShutdown::Quiescent);
     let prior = analyze(&preparation, &first).await;
-    batch
-        .requested
-        .operations
-        .galera
-        .push(RecordedOperationalRead::Captured { read: Box::new(prior.original().read().clone()) });
+    culprit_core::facts::mysql::set_galera(
+        &mut batch.requested,
+        vec![RecordedOperationalRead::Captured { read: Box::new(prior.original().read().clone()) }],
+    );
     let (mut next, rows) = galera_evidence(GaleraCase::Denied);
     let SourcePartition::InstanceLocal { member: Some(member), epoch } = &mut next.partition else { panic!() };
     member.native.id = "other-original-observer".into();
@@ -174,8 +173,11 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     assert_eq!(replay.galera.as_deref().unwrap()[0].sources[0].state, SourceState::Unavailable);
     assert_eq!(replay.galera.as_deref().unwrap()[0].native_rows, None);
     assert!(replay.galera.as_deref().unwrap()[0].entries.is_empty());
-    assert!(matches!(replay.snapshot.operations.galera.as_slice(), [RecordedOperationalRead::Unavailable { .. }]));
-    let text = serde_json::to_string(&replay.snapshot.operations.galera).unwrap();
+    assert!(matches!(
+        culprit_core::facts::mysql::galera(&replay.snapshot).as_slice(),
+        [RecordedOperationalRead::Unavailable { .. }]
+    ));
+    let text = serde_json::to_string(&culprit_core::facts::mysql::galera(&replay.snapshot)).unwrap();
     for private in [
         "9007199254740993",
         "aaaaaaaa-0000-4000-8000-000000000001",

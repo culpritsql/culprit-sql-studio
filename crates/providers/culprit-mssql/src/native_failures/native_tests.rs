@@ -46,7 +46,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                     &SnapshotOptions { collect_native_failures: true, ..Default::default() },
                 )
                 .await?;
-            assert!(scan.operations.native_failures.is_none());
+            assert!(scan.native_failures().is_none());
             let outcome = scan.sources.iter().find(|entry| entry.source == sources::NATIVE_FAILURES.name).unwrap();
             assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
             assert_eq!(db_provider.source_shutdown(), SourceShutdown::Quiescent);
@@ -80,8 +80,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                     &SnapshotOptions { collect_native_failures: true, ..Default::default() },
                 )
                 .await?;
-            let scan_failures =
-                scan.operations.native_failures.as_ref().expect("system_health native failures snapshot");
+            let scan_failures = scan.native_failures().expect("system_health native failures snapshot");
             assert_eq!(scan_failures.resource.as_ref(), Some(&instance));
             assert!(
                 scan_failures.observations.iter().any(|record| matches!(

@@ -251,7 +251,7 @@ fn load_or_empty_snapshot(
         return Ok(ws.analyze_file(p)?.snapshot);
     }
     Ok(culprit_core::Snapshot {
-        operations: Default::default(),
+        observations: Vec::new(),
         format: culprit_core::SNAPSHOT_FORMAT,
         id: "offline-triage".into(),
         connection: db.into(),

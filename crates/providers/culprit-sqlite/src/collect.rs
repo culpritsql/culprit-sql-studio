@@ -371,11 +371,11 @@ pub(crate) fn snapshot_with_handle(
         coverage.partial(&crate::sources::SETTINGS, pragmas_partial());
     }
     let server = server_info(conn, path, have, missing);
-    let mut operations = culprit_core::operations::OperationalStats::default();
+    let mut sqlite_health = None;
     if pragma(conn, "journal_mode").is_some_and(|m| m.eq_ignore_ascii_case("wal")) {
         let size = crate::native::wal_bytes(path).map(|bytes| bytes as f64);
         let wal_bytes = coverage.read(&crate::sources::WAL_FILE, size);
-        operations.sqlite = Some(culprit_core::operations::SqliteFileHealth { wal_bytes, before: None });
+        sqlite_health = Some(culprit_core::operations::SqliteFileHealth { wal_bytes, before: None });
     } else if settings.iter().any(|s| s.name == "journal_mode") {
         coverage.not_applicable(&crate::sources::WAL_FILE, culprit_core::message!("provider.sqlite.wal.not_wal"));
     } else {
@@ -416,8 +416,9 @@ pub(crate) fn snapshot_with_handle(
         contention_before: None,
         evictions_before: None,
         sizes_before: None,
-        operations,
+        observations: Vec::new(),
     };
+    culprit_core::facts::sqlite::set_file_health(&mut snapshot, sqlite_health);
     coverage.append_to(&mut snapshot);
     let identity = if let Some(file) = file {
         file.bound_to(conn, path)?;

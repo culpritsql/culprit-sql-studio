@@ -58,12 +58,14 @@ fn space(database: &str, fact: native::SpaceFact, source: &str) -> Option<SpaceU
 }
 fn attach(snapshot: &mut Snapshot, facts: native::Facts, source: &str) {
     match facts {
-        native::Facts::Spaces(facts) | native::Facts::Files { spaces: facts, .. } => snapshot
-            .operations
-            .spaces
-            .extend(facts.into_iter().filter_map(|fact| space(&snapshot.server.database, fact, source))),
+        native::Facts::Spaces(facts) | native::Facts::Files { spaces: facts, .. } => {
+            let db = snapshot.server.database.clone();
+            for item in facts.into_iter().filter_map(|fact| space(&db, fact, source)) {
+                snapshot.push_space(item);
+            }
+        }
         native::Facts::Sequences(sequences) => {
-            snapshot.operations.sequences.extend(sequences.into_iter().map(|fact| fact.capacity))
+            snapshot.extend_sequences(sequences.into_iter().map(|fact| fact.capacity))
         }
         // Editable status/history rows are retained independently in SuspectPageHistoryRead.
         // They are neither cumulative failure events nor evidence of current physical corruption.
@@ -129,8 +131,10 @@ async fn collect_with<R: crate::read::NativeRead>(
             }
         });
         if kind == native::Kind::SuspectPages {
-            snapshot.operations.suspect_pages =
-                retain_suspect_pages(&target, &result, started, shutdown == SourceShutdown::Quiescent);
+            culprit_core::facts::mssql::set_suspect_pages(
+                snapshot,
+                retain_suspect_pages(&target, &result, started, shutdown == SourceShutdown::Quiescent),
+            );
         }
         if StorageRead::recognizes(kind.source().name) {
             sources.push(match &result {
@@ -159,7 +163,7 @@ async fn collect_with<R: crate::read::NativeRead>(
         read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
     });
     match result {
-        Ok(read) => snapshot.operations.storage = Some(Box::new(read)),
+        Ok(read) => snapshot.set_storage_read(Some(Box::new(read))),
         Err(error) => {
             coverage.source_failed(&crate::sources::FILE_CAPACITY, &error);
         }

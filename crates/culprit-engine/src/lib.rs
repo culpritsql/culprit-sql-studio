@@ -734,7 +734,7 @@ impl Workspace {
         name: &str,
         sql: &str,
         indexes: &[String],
-    ) -> Result<culprit_core::HypotheticalIndexVerification> {
+    ) -> Result<culprit_plans::HypotheticalIndexVerification> {
         self.execution_service().verify_index(name, sql, indexes).await
     }
 

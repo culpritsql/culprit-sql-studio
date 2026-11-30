@@ -44,7 +44,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
     assert_eq!(wrong.code, ErrorCode::InvalidInput);
     assert!(wrong.hint.as_deref().unwrap().contains("--engine yugabyte"));
     let connector = Connector::new(&spec).unwrap();
-    let client = connector.connect(INTERACTIVE).await.unwrap();
+    let client = connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     client.batch_execute(&tagged("SET application_name='culprit_native_workspace_test'")).await.unwrap();
     let row = query_one(
         &client,

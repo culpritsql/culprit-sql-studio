@@ -121,7 +121,7 @@ pub fn report(report: &Report) -> Value {
         "signals": snapshot.pressure.as_ref().map(|p| p.signals.iter().map(signal).collect::<Vec<_>>()).unwrap_or_default(),
         "storage": snapshot.pressure.as_ref().map(|p| p.files.iter().take(12).map(file).collect::<Vec<_>>()).unwrap_or_default(),
         "replication": snapshot.pressure.as_ref().map(|p| p.replicas.clone()).unwrap_or_default(),
-        "operations": snapshot.operations.counters_only(),
+        "operations": snapshot.counters_summary(),
         "oldest_open_transaction": snapshot.pressure.as_ref().and_then(|p| p.oldest_transaction.as_ref()).map(|t| json!({
             "session": t.session, "open_for": format::duration(t.seconds * 1000.0), "state": t.state_words(), "program": t.program,
         })),
@@ -248,7 +248,7 @@ pub fn report(report: &Report) -> Value {
             "limitations": cleanup.limitations,
         });
     }
-    if let Some(resources) = &snapshot.operations.node_resources {
+    if let Some(resources) = snapshot.node_resources() {
         response["node_resources"] = json!({
             "source":resources.source,"observed_from":resources.observed_from,"observed_until":resources.observed_until,
             "nodes_expected":resources.nodes_expected,"nodes_retained":resources.nodes.len(),"nodes_available":resources.nodes.iter().filter(|n|n.available).count(),
@@ -257,7 +257,7 @@ pub fn report(report: &Report) -> Value {
     } else if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_NODE_RESOURCES]) {
         response["node_resources_unavailable"] = json!(reason);
     }
-    if let Some(history) = &snapshot.operations.termination_history {
+    if let Some(history) = snapshot.termination_history() {
         let mut by_reason = std::collections::BTreeMap::<String, usize>::new();
         for event in &history.events {
             *by_reason.entry(culprit_core::wire_name(&event.reason)).or_default() += 1;
@@ -361,18 +361,18 @@ mod tests {
                 })
                 .collect(),
         });
-        data.snapshot.operations.page_waits = Some(PageWaitSnapshot {
+        data.snapshot.set_page_waits(Some(PageWaitSnapshot {
             source: "private-raw-page-source-canary".into(),
             observed_from: "2026-11-13T10:00:00Z".into(),
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: vec![],
-        });
-        data.snapshot.operations.task_space = Some(TaskSpaceSnapshot {
+        }));
+        data.snapshot.set_task_space(Some(TaskSpaceSnapshot {
             source: "private-raw-task-source-canary".into(),
             observed_from: "2026-11-13T10:00:00Z".into(),
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: vec![],
-        });
+        }));
         let response = report(&data);
         for (name, count) in [("page_waits", PARTICIPANT_ENTRIES + 2), ("task_space", PARTICIPANT_ENTRIES + 3)] {
             assert_eq!(response[name]["entries_retained"], count);
@@ -504,7 +504,7 @@ mod tests {
             observations,
         };
         assert!(raw.is_valid());
-        data.snapshot.operations.query_compilation = Some(raw);
+        culprit_core::facts::mssql::set_query_compilation(&mut data.snapshot, Some(raw));
         data.snapshot.workload.as_mut().unwrap().queries[0].text =
             "SELECT private_value FROM compilation_sql_body_canary".into();
         data.query_compilation = Some(CompilationReport {
@@ -684,7 +684,7 @@ mod tests {
             }],
             entries,
         });
-        data.snapshot.operations.cleanup = vec![CleanupSnapshot {
+        data.snapshot.set_cleanups(vec![CleanupSnapshot {
             source: "private-cleanup-body-source-canary".into(),
             observed_from: "2026-11-13T10:00:00Z".into(),
             observed_until: "2026-11-13T10:00:01Z".into(),
@@ -718,8 +718,8 @@ mod tests {
                     },
                 )),
             }],
-        }];
-        assert!(data.snapshot.operations.cleanup[0].is_valid());
+        }]);
+        assert!(data.snapshot.cleanups().next().unwrap().is_valid());
         data.snapshot.workload.as_mut().unwrap().queries[0].text =
             "SELECT private_value FROM cleanup_sql_body_canary".into();
         let original = data.cleanup.as_ref().unwrap();
@@ -837,7 +837,7 @@ mod tests {
     fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
         let mut data: Report =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.report.json")).unwrap();
-        data.snapshot.operations.node_resources = Some(culprit_core::NodeResources {
+        data.snapshot.set_node_resources(Some(culprit_core::NodeResources {
             source: culprit_core::LocalizedText::raw("shared native nodes"),
             observed_from: "2026-10-01T00:00:00Z".into(),
             observed_until: "2026-10-01T00:00:01Z".into(),
@@ -856,8 +856,8 @@ mod tests {
                     process_memory: None,
                 })
                 .collect(),
-        });
-        let resources = data.snapshot.operations.node_resources.as_mut().unwrap();
+        }));
+        let resources = data.snapshot.node_resources_mut().unwrap();
         let mut failed = resources.nodes[0].clone();
         failed.node = "ffffffffffffffffffffffffffffffff".into();
         failed.available = false;
@@ -879,7 +879,7 @@ mod tests {
     fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_history() {
         let mut data: Report =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.report.json")).unwrap();
-        data.snapshot.operations.termination_history = Some(culprit_core::TerminationHistory {
+        data.snapshot.set_termination_history(Some(culprit_core::TerminationHistory {
             source: culprit_core::LocalizedText::raw("native termination buffer"),
             requested_start: "2026-10-01T00:00:00Z".into(),
             requested_end: "2026-10-08T00:00:00Z".into(),
@@ -894,12 +894,12 @@ mod tests {
                     node: Some("sample-node".into()),
                     started_at: None,
                     ended_at: "2026-10-02T00:00:00Z".into(),
-                    reason: culprit_core::TerminationReason::Sigkill
+                    reason: culprit_core::TerminationReason::Sigkill,
                 };
                 10_000
             ],
-        });
-        let history = data.snapshot.operations.termination_history.as_mut().unwrap();
+        }));
+        let history = data.snapshot.termination_history_mut().unwrap();
         let mut older = history.events[0].clone();
         older.reason = culprit_core::TerminationReason::Sigsegv;
         history.events.push(older);
@@ -922,7 +922,7 @@ mod tests {
     fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_durations() {
         let mut data: Report =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.report.json")).unwrap();
-        data.snapshot.operations.activity_history = Some(culprit_core::ActivityHistory {
+        data.snapshot.set_activity_history(Some(culprit_core::ActivityHistory {
             period: culprit_core::ActivityPeriod {
                 source: culprit_core::LocalizedText::raw("native test samples"),
                 requested_start: "2026-10-01T00:00:00Z".into(),
@@ -947,7 +947,7 @@ mod tests {
                     weighted_observations: 2.0,
                 })
                 .collect(),
-        });
+        }));
         let result = report(&data);
         assert!(result["activity"]["period"]["partial"].as_bool().unwrap());
         let category = &result["activity"]["categories"][0];

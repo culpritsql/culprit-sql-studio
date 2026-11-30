@@ -41,7 +41,7 @@ async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalHyperscaleL
     result
 }
 fn assert_original(report: &culprit_core::Report, source: &CollectionDescription) {
-    let read = report.snapshot.operations.hyperscale_log_components.as_deref().unwrap();
+    let read = culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).unwrap();
     assert!(read.is_valid());
     assert!(read.read_complete);
     assert_eq!(&read.description, source);
@@ -61,7 +61,9 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
         assert_eq!(point.last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
     }
     assert_eq!(
-        report.evidence.as_ref().unwrap().collected.as_ref().unwrap().operations.hyperscale_log_components.as_deref(),
+        culprit_core::facts::mssql::hyperscale_log_components(
+            report.evidence.as_ref().unwrap().collected.as_ref().unwrap()
+        ),
         Some(read)
     );
 }
@@ -87,8 +89,8 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(reports.populations.iter().all(|report| report.hyperscale_log_components.is_none()
-            && report.snapshot.operations.hyperscale_log_components.is_none()));
-        let read = reports.requested.snapshot.operations.hyperscale_log_components.as_deref().unwrap();
+            && culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).is_none()));
+        let read = culprit_core::facts::mssql::hyperscale_log_components(&reports.requested.snapshot).unwrap();
         let references = read.captured_references().unwrap();
         for (ordinal, reference) in references.iter().enumerate() {
             assert_eq!(reference.row_ordinal, ordinal as u32);
@@ -108,7 +110,7 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         drop(captured);
         let reopened = workspace.report_at("shop", &id).unwrap();
         assert_original(&reopened, &source);
-        assert_eq!(reopened.snapshot.operations.hyperscale_log_components.as_deref(), Some(&original));
+        assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(&original));
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "replay constructs no source");
     }
 }
@@ -191,7 +193,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .unwrap()
         .into_operational_read()
         .unwrap();
-    batch.requested.operations.hyperscale_log_components = Some(Box::new(read));
+    culprit_core::facts::mssql::set_hyperscale_log_components(&mut batch.requested, Some(Box::new(read)));
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace

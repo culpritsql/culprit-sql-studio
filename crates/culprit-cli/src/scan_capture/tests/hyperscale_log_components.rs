@@ -52,7 +52,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     .unwrap();
     let report = observed_scan(&workspace, &parsed).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let read = report.snapshot.operations.hyperscale_log_components.as_deref().unwrap();
+    let read = culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).unwrap();
     assert_eq!(read.description, source);
     assert_eq!(read.origin.capture.capture, fixture.manifest.capture);
     assert_eq!(read.captured_references().unwrap().len(), 2);
@@ -71,7 +71,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
         .unwrap(),
     );
     let reopened = offline.analyze_file(&path).unwrap();
-    assert_eq!(reopened.snapshot.operations.hyperscale_log_components.as_deref(), Some(read));
+    assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(read));
     assert_eq!(
         serde_json::to_value(&reopened.hyperscale_log_components).unwrap(),
         serde_json::to_value(&report.hyperscale_log_components).unwrap()

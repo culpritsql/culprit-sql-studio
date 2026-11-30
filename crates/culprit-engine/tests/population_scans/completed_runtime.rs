@@ -158,7 +158,7 @@ impl Captured {
 }
 
 fn assert_captured(report: &culprit_core::Report, original: &Captured) {
-    let read = report.snapshot.operations.cached_runtime.as_deref().unwrap();
+    let read = culprit_core::facts::mssql::cached_runtime(&report.snapshot).unwrap();
     assert!(matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }));
     assert_eq!(read.description, *original.source());
     assert_eq!(read.captured_references().unwrap(), Some(vec![original.reference()]));
@@ -169,7 +169,7 @@ fn assert_captured(report: &culprit_core::Report, original: &Captured) {
     assert_eq!(view.context.observed_from, "2020-01-01T12:00:00Z");
     assert_ne!(view.context.observed_from, report.snapshot.taken_at);
     let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
-    assert_eq!(retained.operations.cached_runtime.as_deref(), Some(read));
+    assert_eq!(culprit_core::facts::mssql::cached_runtime(retained), Some(read));
 }
 
 #[tokio::test]
@@ -200,7 +200,7 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
     for population in ["1", "7"] {
         let selected =
             workspace.latest_population_report("shop", None, Some(&NativeIdentity::new(population))).unwrap().unwrap();
-        assert!(selected.snapshot.operations.cached_runtime.is_none());
+        assert!(culprit_core::facts::mssql::cached_runtime(&selected.snapshot).is_none());
         assert!(selected.completed_spills.is_none());
     }
 }
@@ -222,7 +222,7 @@ async fn the_population_api_attaches_a_partial_native_population_once_without_co
     .await
     .unwrap();
     assert_captured(&reports.requested, &captured);
-    let read = reports.requested.snapshot.operations.cached_runtime.as_deref().unwrap();
+    let read = culprit_core::facts::mssql::cached_runtime(&reports.requested.snapshot).unwrap();
     assert!(read.read_complete);
     assert_eq!(read.description.observation.snapshot().unwrap().sources[0].state, SourceState::Partial);
     let view = reports.requested.completed_spills.as_deref().unwrap();
@@ -230,10 +230,8 @@ async fn the_population_api_attaches_a_partial_native_population_once_without_co
     assert_eq!(view.sources[0].state, SourceState::Partial);
     assert_eq!(reports.populations.len(), 2);
     assert!(
-        reports
-            .populations
-            .iter()
-            .all(|report| report.snapshot.operations.cached_runtime.is_none() && report.completed_spills.is_none())
+        reports.populations.iter().all(|report| culprit_core::facts::mssql::cached_runtime(&report.snapshot).is_none()
+            && report.completed_spills.is_none())
     );
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }
@@ -329,7 +327,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
         .into_cached_runtime_read()
         .unwrap();
     let mut batch = captured.batch();
-    batch.requested.operations.cached_runtime = Some(Box::new(existing));
+    culprit_core::facts::mssql::set_cached_runtime(&mut batch.requested, Some(Box::new(existing)));
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
@@ -468,7 +466,7 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
     })
     .await
     .unwrap();
-    assert!(report.snapshot.operations.cached_runtime.is_none());
+    assert!(culprit_core::facts::mssql::cached_runtime(&report.snapshot).is_none());
     assert!(report.completed_spills.is_none());
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }

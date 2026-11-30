@@ -26,9 +26,9 @@ fn cached() -> HistoricalSourceOverhead {
 fn saved_metadata_projection_reinterprets_original_markers_without_trusting_cached_prose_or_current_scan_identity() {
     let mut report = report();
     report.source_acquisitions = vec![cached()];
-    report.snapshot.operations.source_acquisitions = vec![RecordedSourceAcquisition::Unavailable {
+    report.snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Unavailable {
         reason: culprit_core::message!("view.source_overhead.initial_missing"),
-    }];
+    }]);
     let mut value = json!({});
     attach(&mut value, &report);
     assert_eq!(value["source_acquisitions"][0]["kind"], "unavailable");
@@ -39,7 +39,7 @@ fn saved_metadata_projection_reinterprets_original_markers_without_trusting_cach
 #[test]
 fn cached_available_metadata_without_original_cannot_supply_measurements_and_unrequested_history_is_absent() {
     let mut report = report();
-    report.snapshot.operations.source_acquisitions.clear();
+    report.snapshot.clear_source_acquisitions();
     report.source_acquisitions = vec![cached()];
     let mut value = json!({});
     attach(&mut value, &report);

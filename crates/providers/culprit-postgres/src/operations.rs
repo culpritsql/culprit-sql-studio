@@ -14,16 +14,18 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'";
     if let Some(rows) = coverage.read_rows(&sources::MULTIXACTS, query(client, age_sql).await) {
-        snapshot.operations.multixacts = rows
-            .iter()
-            .filter_map(|r| {
-                Some(FreezeAge {
-                    subject: r.string("subject"),
-                    age: r.number("age")?,
-                    freeze_max_age: r.number("freeze_max"),
+        culprit_core::facts::postgres::set_multixacts(
+            snapshot,
+            rows.iter()
+                .filter_map(|r| {
+                    Some(FreezeAge {
+                        subject: r.string("subject"),
+                        age: r.number("age")?,
+                        freeze_max_age: r.number("freeze_max"),
+                    })
                 })
-            })
-            .collect();
+                .collect(),
+        );
     }
     let archive = format!(
         "SELECT failed_count::float8 AS count, {} AS since, {} AS last_at FROM pg_stat_archiver",
@@ -33,7 +35,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
     if let Some(rows) = coverage.read_rows(&sources::ARCHIVER, query(client, &archive).await) {
         for r in rows {
             if let Some(count) = r.number("count") {
-                snapshot.operations.counters.push(OperationalCounter {
+                snapshot.push_counter(OperationalCounter {
                     kind: Kind::ArchiveFailures,
                     subject: "WAL archive (whole server)".into(),
                     scope: FileScope::Server,
@@ -55,7 +57,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
                     [(Kind::SubscriptionApplyErrors, "apply_errors"), (Kind::SubscriptionSyncErrors, "sync_errors")]
                 {
                     if let Some(count) = r.number(column) {
-                        snapshot.operations.counters.push(OperationalCounter {
+                        snapshot.push_counter(OperationalCounter {
                             kind,
                             subject: r.string("subname"),
                             scope: FileScope::Database,
@@ -80,7 +82,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
     if let Some(rows) = coverage.read_rows(&sources::STANDBY_CONFLICTS, query(client, &conflicts).await) {
         for r in rows {
             if let Some(count) = r.number("count") {
-                snapshot.operations.counters.push(OperationalCounter {
+                snapshot.push_counter(OperationalCounter {
                     kind: Kind::StandbyConflicts,
                     subject: snapshot.server.database.clone(),
                     scope: FileScope::Database,
@@ -103,7 +105,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
         if let Ok(rows) = query(client, &checksum_sql).await {
             for r in rows {
                 if let Some(count) = r.number("count").filter(|c| *c > 0.0) {
-                    snapshot.operations.counters.push(OperationalCounter {
+                    snapshot.push_counter(OperationalCounter {
                         kind: Kind::ChecksumFailures,
                         subject: snapshot.server.database.clone(),
                         scope: FileScope::Database,
@@ -121,7 +123,7 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
             rows.into_iter().map(crate::native::sequences::decode).collect::<culprit_core::Result<Vec<_>>>()
         });
         if let Some(rows) = coverage.read_rows(&sources::SEQUENCE_CAPACITY, result) {
-            snapshot.operations.sequences.extend(rows.into_iter().filter_map(crate::native::sequences::project));
+            snapshot.extend_sequences(rows.into_iter().filter_map(crate::native::sequences::project));
         }
     } else {
         coverage.not_applicable(

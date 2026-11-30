@@ -145,10 +145,11 @@ fn strip_managed(snapshot: &mut Snapshot) {
     snapshot.statistics.retain(|s| !managed_schema(&s.schema));
     snapshot.constraints.retain(|c| !managed_schema(&c.schema));
     // The database-wide freeze age still covers chunk heaps. Do not issue maintenance advice on managed chunks.
-    snapshot
-        .operations
-        .multixacts
-        .retain(|age| age.subject == snapshot.server.database || !age.subject.starts_with("_timescaledb_"));
+    let kept: Vec<_> = culprit_core::facts::postgres::multixacts(snapshot)
+        .filter(|age| age.subject == snapshot.server.database || !age.subject.starts_with("_timescaledb_"))
+        .cloned()
+        .collect();
+    culprit_core::facts::postgres::set_multixacts(snapshot, kept);
 }
 
 fn unresolved_catalog(snapshot: &mut Snapshot) {
@@ -262,7 +263,7 @@ mod tests {
             ..Default::default()
         };
         let provider = crate::PostgresProvider::new(&spec).unwrap();
-        let client = provider.connector.connect(crate::connect::COLLECTOR).await.unwrap();
+        let client = provider.connector.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
         let probe = crate::probe::probe(&mut &client, &spec.host).await.unwrap();
         let api = Engine::Postgres.dialect().quote(probe.timescale_schema.as_deref().unwrap());
         let row = crate::rows::query_one(&client, &format!(

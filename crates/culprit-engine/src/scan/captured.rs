@@ -153,60 +153,57 @@ impl CapturedScanEvidence {
             }
             Self::SourceAcquisition(original) => match original {
                 culprit_core::RecordedSourceAcquisition::Captured { original } => {
-                    culprit_core::append_source_acquisition(&mut snapshot.operations.source_acquisitions, original)?;
+                    snapshot.append_source_acquisition(original)?;
                 }
                 original @ culprit_core::RecordedSourceAcquisition::Unavailable { .. } => {
-                    if snapshot.operations.source_acquisitions.len() >= culprit_core::MAX_RECORDED_SOURCE_ACQUISITIONS {
+                    if snapshot.source_acquisitions().count() >= culprit_core::MAX_RECORDED_SOURCE_ACQUISITIONS {
                         return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
                     }
-                    snapshot.operations.source_acquisitions.push(original);
+                    snapshot.push_source_acquisition(original);
                 }
             },
             #[cfg(feature = "collector")]
             Self::ProcessCpu(read) => {
-                culprit_core::telemetry::append_recorded_operational_read(
-                    &mut snapshot.operations.process_cpu_originals,
-                    read,
-                )?;
+                culprit_core::facts::mssql::append_process_cpu_original(snapshot, read)?;
             }
             Self::NumaNodes(read) => {
-                culprit_core::telemetry::append_recorded_operational_read(&mut snapshot.operations.numa_nodes, read)?;
+                culprit_core::facts::mssql::append_numa_node(snapshot, read)?;
             }
             Self::IndexedViews(read) => {
                 culprit_checks::indexed_views::explain_captured(&read)?;
-                culprit_core::telemetry::append_recorded_operational_read(
-                    &mut snapshot.operations.indexed_view_originals,
-                    read,
-                )?;
+                culprit_core::facts::mssql::append_indexed_view_original(snapshot, read)?;
             }
             Self::IndexConfiguration(read) => {
                 culprit_checks::index_configuration::explain_captured(&read)?;
-                culprit_core::telemetry::append_recorded_operational_read(
-                    &mut snapshot.operations.index_configuration,
-                    read,
-                )?;
+                culprit_core::facts::mssql::append_index_configuration(snapshot, read)?;
             }
             Self::ChangeCapture { family, read } => {
-                snapshot.operations.change_capture.append(family, read)?;
+                culprit_core::facts::mssql::append_change_capture(snapshot, family, read)?;
             }
 
             Self::RuntimeFragments(read) => {
                 culprit_checks::query_runtime_fragments::explain(&read)?;
-                retain_history_original(&mut snapshot.operations.runtime_fragments, read)?;
+                let mut slot = snapshot.runtime_fragments().cloned().map(Box::new);
+                retain_history_original(&mut slot, read)?;
+                snapshot.set_runtime_fragments(slot);
             }
             Self::QueryWaitFragments(read) => {
                 culprit_checks::query_wait_fragments::explain(&read)?;
-                retain_history_original(&mut snapshot.operations.query_wait_fragments, read)?;
+                let mut slot = snapshot.query_wait_fragments().cloned().map(Box::new);
+                retain_history_original(&mut slot, read)?;
+                snapshot.set_query_wait_fragments(slot);
             }
             Self::ManagedInstanceResources(read) => {
                 culprit_checks::managed_instance_resources::explain_captured(&read)?;
-                if snapshot.operations.managed_instance_resources.as_deref().is_some_and(|original|!matches!(original,culprit_core::telemetry::RecordedManagedInstanceResourceRead::Captured {read:previous} if previous.as_ref()==read.as_ref())) {return Err(DeliveryProblem::Conflict.error())}
-                snapshot.operations.managed_instance_resources =
-                    Some(Box::new(culprit_core::telemetry::RecordedManagedInstanceResourceRead::Captured { read }));
+                if culprit_core::facts::mssql::managed_instance_resources(snapshot).is_some_and(|original|!matches!(original,culprit_core::telemetry::RecordedManagedInstanceResourceRead::Captured {read:previous} if previous.as_ref()==read.as_ref())) {return Err(DeliveryProblem::Conflict.error())}
+                culprit_core::facts::mssql::set_managed_instance_resources(
+                    snapshot,
+                    Some(Box::new(culprit_core::telemetry::RecordedManagedInstanceResourceRead::Captured { read })),
+                );
             }
             Self::PoolSettings(read) => {
                 culprit_checks::pool_settings::explain_captured(&read)?;
-                if snapshot.operations.pool_settings.as_deref().is_some_and(|original| {
+                if culprit_core::facts::mssql::pool_settings(snapshot).is_some_and(|original| {
                     !matches!(
                         original,
                         culprit_core::telemetry::RecordedPoolSettingsRead::Captured { read: previous }
@@ -215,12 +212,14 @@ impl CapturedScanEvidence {
                 }) {
                     return Err(DeliveryProblem::Conflict.error());
                 }
-                snapshot.operations.pool_settings =
-                    Some(Box::new(culprit_core::telemetry::RecordedPoolSettingsRead::Captured { read }));
+                culprit_core::facts::mssql::set_pool_settings(
+                    snapshot,
+                    Some(Box::new(culprit_core::telemetry::RecordedPoolSettingsRead::Captured { read })),
+                );
             }
             #[cfg(feature = "collector")]
             Self::CachedRuntime(read) => {
-                if snapshot.operations.cached_runtime.is_some() {
+                if culprit_core::facts::mssql::cached_runtime(snapshot).is_some() {
                     return Err(DeliveryProblem::Conflict.error());
                 }
                 if !matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. })
@@ -229,57 +228,52 @@ impl CapturedScanEvidence {
                 {
                     return Err(DeliveryProblem::InvalidContract.error());
                 }
-                snapshot.operations.cached_runtime = Some(read);
+                culprit_core::facts::mssql::set_cached_runtime(snapshot, Some(read));
             }
             Self::HyperscaleLogComponents(read) => {
-                if snapshot.operations.hyperscale_log_components.is_some() {
+                if culprit_core::facts::mssql::hyperscale_log_components(snapshot).is_some() {
                     return Err(DeliveryProblem::Conflict.error());
                 }
                 if !read.is_valid() || !read.description.target.matches_native_database(snapshot) {
                     return Err(DeliveryProblem::InvalidContract.error());
                 }
-                snapshot.operations.hyperscale_log_components = Some(read);
+                culprit_core::facts::mssql::set_hyperscale_log_components(snapshot, Some(read));
             }
             Self::DatabasePerformanceCounters(read) => {
-                if snapshot.operations.database_performance_counters.is_some() {
+                if snapshot.database_performance_counters().is_some() {
                     return Err(DeliveryProblem::Conflict.error());
                 }
                 // The saved connection authorizes attachment, not continuity with the current native member/DB.
                 // The original is independently scoped and never enters shared counters or workload grading.
-                snapshot.operations.database_performance_counters =
-                    Some(culprit_core::telemetry::RecordedPerformanceCounters::Captured { read });
+                snapshot.set_database_performance_counters(Some(
+                    culprit_core::telemetry::RecordedPerformanceCounters::Captured { read },
+                ));
             }
             Self::GroupReplication(read) => {
                 // Exact saved connection authorizes this historical attachment; no current route/member join.
-                culprit_core::telemetry::append_recorded_operational_read(
-                    &mut snapshot.operations.group_replication,
-                    read,
-                )?;
+                culprit_core::facts::mysql::append_group_replication(snapshot, read)?;
             }
             Self::Galera(read) => {
                 // Exact saved connection authorizes this historical attachment; no current route/member join.
-                culprit_core::telemetry::append_recorded_operational_read(&mut snapshot.operations.galera, read)?;
+                culprit_core::facts::mysql::append_galera(snapshot, read)?;
             }
             Self::TableMemory(read) => {
                 // Saved-connection admission does not establish a match to current scan tables or native members.
-                culprit_core::telemetry::append_recorded_operational_read(&mut snapshot.operations.table_memory, read)?;
+                culprit_core::facts::mssql::append_table_memory(snapshot, read)?;
             }
             Self::FullTextPopulations(read) => {
                 // Saved-connection admission does not establish a match to current scan tables or native members.
-                culprit_core::telemetry::append_recorded_operational_read(
-                    &mut snapshot.operations.full_text_populations,
-                    read,
-                )?;
+                culprit_core::facts::mssql::append_full_text_population(snapshot, read)?;
             }
             Self::TempdbMetadataMemory(read) => {
-                if snapshot.operations.tempdb_metadata_memory.is_some() {
+                if culprit_core::facts::mssql::tempdb_metadata_memory(snapshot).is_some() {
                     return Err(DeliveryProblem::Conflict.error());
                 }
                 // Keep the authenticated shared native owner, including an unknown current scan identity.
-                snapshot.operations.tempdb_metadata_memory = Some(read);
+                culprit_core::facts::mssql::set_tempdb_metadata_memory(snapshot, Some(read));
             }
             Self::MemoryClerks(read) => {
-                if snapshot.operations.memory_clerks.is_some()
+                if culprit_core::facts::mssql::memory_clerks(snapshot).is_some()
                     || snapshot.pressure.as_ref().is_some_and(|pressure| {
                         pressure
                             .resource_counters
@@ -291,7 +285,7 @@ impl CapturedScanEvidence {
                 }
                 // The original SharedInstance describes historical server allocations. A current database scan
                 // supplies no matching member proof and cannot turn this into database-local/current evidence.
-                snapshot.operations.memory_clerks = Some(read);
+                culprit_core::facts::mssql::set_memory_clerks(snapshot, Some(read));
             }
         }
         Ok(())

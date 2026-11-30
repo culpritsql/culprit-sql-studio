@@ -112,7 +112,7 @@ impl CatalogContext {
         snapshot.foreign_keys = self.foreign_keys.clone();
         snapshot.constraints = self.constraints.clone();
         if !self.sequences.is_empty() {
-            snapshot.operations.sequences = self.sequences.clone();
+            snapshot.set_sequences(self.sequences.clone());
         }
         for source in &self.sources {
             if let Some(existing) = snapshot.sources.iter_mut().find(|existing| existing.source == source.source) {

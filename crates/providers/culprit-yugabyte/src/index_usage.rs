@@ -39,7 +39,7 @@ pub(crate) async fn read(
     coverage: &mut Coverage,
 ) {
     // A previous successful global read cannot authorize absence after a later incomplete observation.
-    snapshot.operations.index_usage_scope = Some(culprit_core::operations::IndexUsageScope::ConnectedMember);
+    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     if !probe.global {
         coverage.recorded_message(
             &sources::INDEX_USAGE,
@@ -53,7 +53,7 @@ pub(crate) async fn read(
         );
         return;
     }
-    snapshot.operations.index_usage_scope = None;
+    snapshot.set_index_usage_scope(None);
     let notices = session.notices();
     let inventory = global::nodes_from(session).await;
     if let Err(error) = &inventory {
@@ -136,7 +136,7 @@ pub(crate) async fn read(
         );
     } else {
         // This proves today's contributors. A member removed since these counters began can have unseen reads.
-        snapshot.operations.index_usage_scope = Some(culprit_core::operations::IndexUsageScope::ObservedMembers);
+        snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ObservedMembers));
         coverage.delivered(Capability::IndexUsage);
     }
     let common_reset = reset.filter(|at| epochs.values().all(|value| value.as_deref() == Some(*at)));

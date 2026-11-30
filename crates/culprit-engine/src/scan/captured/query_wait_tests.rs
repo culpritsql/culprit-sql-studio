@@ -65,16 +65,13 @@ async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_hist
     assert_ne!(read.read.capture, second.read.capture);
     assert!(CapturedScanEvidence::query_wait_fragments(second).unwrap().attach(&mut snapshot).is_err());
     let shared = culprit_core::redact::redact_snapshot(&snapshot);
-    assert!(matches!(
-        shared.operations.query_wait_fragments.as_deref(),
-        Some(RecordedQueryHistoryRead::Unavailable { .. })
-    ));
+    assert!(matches!(shared.query_wait_fragments(), Some(RecordedQueryHistoryRead::Unavailable { .. })));
     let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap());
     let report = replay.query_wait_fragments.as_ref().unwrap();
     assert_eq!(report.source_state, SourceState::Unavailable);
     assert!(report.read.is_none() && report.description.is_none() && report.entries.is_empty());
     let twice = culprit_core::redact::redact_snapshot(&shared);
-    assert_eq!(twice.operations.query_wait_fragments, shared.operations.query_wait_fragments);
+    assert_eq!(twice.query_wait_fragments(), shared.query_wait_fragments());
 }
 
 async fn runtime_original() -> Box<CapturedQueryHistoryRead> {

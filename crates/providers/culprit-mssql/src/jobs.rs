@@ -118,8 +118,9 @@ pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16, snapshot: &m
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = ReadSession::new(pool, budget.clone());
     let (read, coverage) = collect_from(&mut io, &budget, host, port).await;
-    snapshot.operations.jobs =
-        read.map(|snapshot| Box::new(JobsSnapshot::MssqlAgent { snapshot: Box::new(snapshot), read_complete: true }));
+    snapshot.set_jobs(
+        read.map(|snapshot| Box::new(JobsSnapshot::MssqlAgent { snapshot: Box::new(snapshot), read_complete: true })),
+    );
     coverage.append_to(snapshot);
 }
 async fn collect_from<R: NativeRead>(

@@ -146,8 +146,8 @@ pub async fn attach(
         })
     };
     let read = aggregator.entries();
-    snapshot.operations.log_failures = aggregator.failures();
-    if !snapshot.operations.log_failures.is_empty() {
+    snapshot.set_log_failures(aggregator.failures());
+    if !(snapshot.log_failures().next().is_none()) {
         snapshot.notes.push(note(Message::paragraph(vec![
             message!("engine.query_log.failures.retained"),
             message!("engine.query_log.failures.no_duration"),
@@ -217,7 +217,7 @@ pub async fn attach(
             count = MessageValue::Count(elsewhere as f64)
         )));
     }
-    coverage.completed(&QUERY_LOG_SOURCE, workload.queries.len() + snapshot.operations.log_failures.len());
+    coverage.completed(&QUERY_LOG_SOURCE, workload.queries.len() + snapshot.log_failures().count());
     if let Some(reason) = limitation {
         coverage.partial(&QUERY_LOG_SOURCE, reason);
     }

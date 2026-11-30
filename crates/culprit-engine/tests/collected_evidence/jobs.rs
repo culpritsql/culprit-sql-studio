@@ -190,9 +190,9 @@ async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withho
     };
     point.name = "private-event-catalog-canary".into();
     rows[0].key = point.key().unwrap();
-    report.snapshot.operations.jobs = Some(Box::new(JobsSnapshot::from_source(&source, rows, true).unwrap()));
+    report.snapshot.set_jobs(Some(Box::new(JobsSnapshot::from_source(&source, rows, true).unwrap())));
     let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
-    assert!(shared.operations.jobs.is_none());
+    assert!(shared.jobs().is_none());
     assert!(
         shared
             .sources

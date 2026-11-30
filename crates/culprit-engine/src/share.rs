@@ -1,7 +1,8 @@
 //! Sharing and the verify loop on top of the workspace: compare plans with what the latest scan knows, export findings,
 //! reports, plans and comparisons, and check whether fixes worked.
 
-use culprit_core::{CompareContext, Error, Plan, PlanDiff, Result, SnapshotOptions, Verification, compare_reports, t};
+use culprit_core::{Error, Plan, Result, SnapshotOptions, Verification, compare_reports, t};
+use culprit_plans::{CompareContext, PlanDiff};
 
 use crate::Workspace;
 use crate::export::{self, ExportFile, ExportFormat, ExportOptions};

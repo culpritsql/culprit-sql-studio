@@ -239,8 +239,7 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
     assert_eq!(displayed["provider_acquisition"], serde_json::to_value(&report.provider_acquisition).unwrap());
     assert!(displayed.get("evidence").is_none(), "display keeps the curated report without replay bodies");
     let saved = ws.latest_report("pilot", None).unwrap().unwrap();
-    let Some(culprit_core::RecordedProviderAcquisition::Available { summary }) =
-        saved.snapshot.operations.provider_acquisition.as_deref()
+    let Some(culprit_core::RecordedProviderAcquisition::Available { summary }) = saved.snapshot.provider_acquisition()
     else {
         panic!("saved original")
     };
@@ -248,7 +247,7 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     let shared = culprit_core::redact::redact_snapshot(&saved.snapshot);
     assert!(matches!(
-        shared.operations.provider_acquisition.as_deref(),
+        shared.provider_acquisition(),
         Some(culprit_core::RecordedProviderAcquisition::Unavailable { .. })
     ));
     assert!(!serde_json::to_string(&shared).unwrap().contains(&expected.observation_id));

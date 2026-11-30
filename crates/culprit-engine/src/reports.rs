@@ -271,8 +271,8 @@ pub(crate) fn apply_counter_baselines(
     immediate: Option<&culprit_core::Snapshot>,
 ) {
     if !snapshot.indexes.iter().any(|i| i.contention.is_some())
-        && snapshot.operations.counters.is_empty()
-        && snapshot.operations.sqlite.is_none()
+        && (snapshot.counters().next().is_none())
+        && culprit_core::facts::sqlite::file_health(snapshot).is_none()
     {
         return;
     }
@@ -511,16 +511,6 @@ struct WrappedSnapshot {
     snapshot: culprit_core::Snapshot,
 }
 
-#[derive(Deserialize, Default)]
-struct CounterBaselineOperations {
-    #[serde(default)]
-    counters: Vec<culprit_core::operations::OperationalCounter>,
-    #[serde(default)]
-    sqlite: Option<culprit_core::operations::SqliteFileHealth>,
-    #[serde(default)]
-    index_usage_scope: Option<culprit_core::operations::IndexUsageScope>,
-}
-
 #[derive(Deserialize)]
 struct CounterBaselineSnapshot {
     format: u32,
@@ -536,7 +526,7 @@ struct CounterBaselineSnapshot {
     #[serde(default)]
     indexes: Vec<culprit_core::IndexStat>,
     #[serde(default)]
-    operations: CounterBaselineOperations,
+    observations: Vec<culprit_core::Observation>,
 }
 
 impl CounterBaselineSnapshot {
@@ -579,12 +569,7 @@ impl CounterBaselineSnapshot {
             contention_before: None,
             evictions_before: None,
             sizes_before: None,
-            operations: culprit_core::operations::OperationalStats {
-                counters: self.operations.counters,
-                sqlite: self.operations.sqlite,
-                index_usage_scope: self.operations.index_usage_scope,
-                ..Default::default()
-            },
+            observations: self.observations,
         })
     }
 }
@@ -791,18 +776,25 @@ mod tests {
         let visibility = culprit_core::message!("provider.yugabyte.terminations.role_visibility", role = "42");
         let resources_source = culprit_core::message!("provider.yugabyte.resources.source");
         let tracker_name = culprit_core::message!("provider.yugabyte.resources.root_tracker");
-        let activity = snapshot.operations.activity_history.as_mut().unwrap();
+        let activity = snapshot.activity_history_mut().unwrap();
         activity.period.source.set(activity_source.clone());
         activity.period.notes = vec!["raw native context".into(), weights.clone().into(), "raw trailing note".into()];
-        snapshot.operations.termination_history.as_mut().unwrap().visibility.set(visibility.clone());
-        let resources = snapshot.operations.node_resources.as_mut().unwrap();
+        snapshot.termination_history_mut().unwrap().visibility.set(visibility.clone());
+        let resources = snapshot.node_resources_mut().unwrap();
         resources.source.set(resources_source.clone());
         resources.nodes[0].process_memory.as_mut().unwrap().name.set(tracker_name.clone());
         scope("fr", || save(&dir, &culprit_checks::analyze(snapshot.clone())).unwrap());
         let stored: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join(format!("{}.json", snapshot.id))).unwrap()).unwrap();
-        assert_eq!(stored["snapshot"]["operations"]["activity_history"]["period"]["source"]["text"], "");
-        let notes = &stored["snapshot"]["operations"]["activity_history"]["period"]["notes"];
+        let stored_activity = stored["snapshot"]["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|obs| obs["body"]["kind"] == "activity-history")
+            .map(|obs| &obs["body"]["data"])
+            .unwrap();
+        assert_eq!(stored_activity["period"]["source"]["text"], "");
+        let notes = &stored_activity["period"]["notes"];
         assert_eq!(notes[0]["text"], "raw native context");
         assert!(notes[0]["source"].is_null());
         assert_eq!(notes[1]["text"], "");
@@ -821,17 +813,14 @@ mod tests {
                     workload.queries.iter().find(|q| q.id == query_id).unwrap().plan_history.as_ref().unwrap();
                 assert_eq!(history.source.text(), history_source.render());
                 assert_eq!(history.note.text(), history_note.render());
-                let activity = restored.operations.activity_history.as_ref().unwrap();
+                let activity = restored.activity_history().unwrap();
                 assert_eq!(activity.period.source.text(), activity_source.render());
                 assert_eq!(
                     activity.period.notes.iter().map(culprit_core::LocalizedText::text).collect::<Vec<_>>(),
                     vec!["raw native context", weights.render().as_str(), "raw trailing note"]
                 );
-                assert_eq!(
-                    restored.operations.termination_history.as_ref().unwrap().visibility.text(),
-                    visibility.render()
-                );
-                let resources = restored.operations.node_resources.as_ref().unwrap();
+                assert_eq!(restored.termination_history().unwrap().visibility.text(), visibility.render());
+                let resources = restored.node_resources().unwrap();
                 assert_eq!(resources.source.text(), resources_source.render());
                 assert_eq!(resources.nodes[0].process_memory.as_ref().unwrap().name.text(), tracker_name.render());
             });
@@ -1218,7 +1207,7 @@ mod tests {
             5432,
             None,
         ));
-        prev.snapshot.operations.counters = vec![culprit_core::operations::OperationalCounter {
+        prev.snapshot.set_counters(vec![culprit_core::operations::OperationalCounter {
             kind: culprit_core::operations::OperationalCounterKind::StandbyConflicts,
             subject: "standby".into(),
             scope: culprit_core::FileScope::Database,
@@ -1226,7 +1215,7 @@ mod tests {
             since: Some("2026-10-01T00:00:00Z".into()),
             last_event_at: None,
             before: None,
-        }];
+        }]);
         save(&dir, &prev).unwrap();
 
         // Corrupt workload and tables in the saved candidate: `load_snapshot` fails, while `apply_counter_baselines`
@@ -1246,9 +1235,9 @@ mod tests {
         let mut current = prev.snapshot.clone();
         current.id = "20261018T100000.000Z".into();
         current.taken_at = "2026-10-18T10:00:00Z".into();
-        current.operations.counters[0].count = 25.0;
+        current.counters_mut().next().unwrap().count = 25.0;
         apply_counter_baselines(&dir, &mut current, None);
-        assert_eq!(current.operations.counters[0].before.as_ref().map(|b| b.count), Some(10.0));
+        assert_eq!(current.counters_mut().next().unwrap().before.as_ref().map(|b| b.count), Some(10.0));
 
         fs::remove_dir_all(dir).unwrap();
     }

@@ -94,7 +94,7 @@ fn data(count: usize) -> Box<Report> {
         observations,
     };
     assert!(read.is_valid());
-    data.snapshot.operations.cached_runtime = Some(Box::new(read));
+    culprit_core::facts::mssql::set_cached_runtime(&mut data.snapshot, Some(Box::new(read)));
     data
 }
 
@@ -105,7 +105,7 @@ fn compact(data: &Report) -> Value {
 }
 
 fn header(data: &mut Report) -> &mut StateSnapshotDescription {
-    let read = data.snapshot.operations.cached_runtime.as_deref_mut().unwrap();
+    let read = culprit_core::facts::mssql::cached_runtime_mut(&mut data.snapshot).unwrap();
     let SourceObservation::Snapshot(header) = &mut read.description.observation else { panic!() };
     header
 }
@@ -113,7 +113,7 @@ fn header(data: &mut Report) -> &mut StateSnapshotDescription {
 #[test]
 fn compact_native_read_keeps_exact_counts_clocks_and_opaque_positions_with_five_entries() {
     let data = data(ENTRY_LIMIT + 3);
-    let original = serde_json::to_vec(&data.snapshot.operations.cached_runtime).unwrap();
+    let original = serde_json::to_vec(&culprit_core::facts::mssql::cached_runtime(&data.snapshot)).unwrap();
     let response = super::super::report(&data);
     let view = &response["completed_spills"];
     assert_eq!(view["entries_retained"], ENTRY_LIMIT + 3);
@@ -138,7 +138,7 @@ fn compact_native_read_keeps_exact_counts_clocks_and_opaque_positions_with_five_
     for field in ["identity", "context", "reset", "statement_preview", "database_id", "snapshot", "observations"] {
         assert!(view["entries"][0].get(field).is_none(), "raw {field} must stay outside compact entries");
     }
-    assert_eq!(original, serde_json::to_vec(&data.snapshot.operations.cached_runtime).unwrap());
+    assert_eq!(original, serde_json::to_vec(&culprit_core::facts::mssql::cached_runtime(&data.snapshot)).unwrap());
     assert!(serialized.len() < 20_000);
 }
 
@@ -153,7 +153,7 @@ fn fully_read_partial_native_population_is_distinct_from_a_missing_warehouse_bod
     let mut body_partial = data(1);
     header(&mut body_partial).records = 3;
     header(&mut body_partial).sources[0] = StateSourceCoverage::collected(SOURCE.into(), 3);
-    body_partial.snapshot.operations.cached_runtime.as_deref_mut().unwrap().read_complete = false;
+    culprit_core::facts::mssql::cached_runtime_mut(&mut body_partial.snapshot).unwrap().read_complete = false;
     let body = compact(&body_partial);
     assert_eq!(body["completed_spills"]["read_complete"], false);
     assert_eq!(body["completed_spills"]["native_rows"], 3);
@@ -180,7 +180,7 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     assert_eq!(value["completed_spills"]["sources"][0]["state"], "unavailable");
     assert_eq!(value["completed_spills"]["entries"], json!([]));
     let mut zero = data(1);
-    let row = &mut zero.snapshot.operations.cached_runtime.as_deref_mut().unwrap().observations[0];
+    let row = &mut culprit_core::facts::mssql::cached_runtime_mut(&mut zero.snapshot).unwrap().observations[0];
     let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)) =
         &mut row.fact
     else {
@@ -194,7 +194,7 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     assert_eq!(value["completed_spills"]["entries"][0]["state"], "no-recorded-spills");
     assert_eq!(value["completed_spills"]["entries"][0]["metrics"][0]["text"], "0");
     let mut missing = data(1);
-    let row = &mut missing.snapshot.operations.cached_runtime.as_deref_mut().unwrap().observations[0];
+    let row = &mut culprit_core::facts::mssql::cached_runtime_mut(&mut missing.snapshot).unwrap().observations[0];
     let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)) =
         &mut row.fact
     else {
@@ -217,18 +217,18 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
     let mut foreign = data(1);
     foreign.completed_spills = culprit_engine::explain_completed_spills(&foreign.snapshot).unwrap().map(Box::new);
     let CollectionTarget::Database(database) =
-        &mut foreign.snapshot.operations.cached_runtime.as_deref_mut().unwrap().description.target
+        &mut culprit_core::facts::mssql::cached_runtime_mut(&mut foreign.snapshot).unwrap().description.target
     else {
         panic!()
     };
     database.database = "other-database".into();
     let mut duplicate = data(2);
-    let read = duplicate.snapshot.operations.cached_runtime.as_deref_mut().unwrap();
+    let read = culprit_core::facts::mssql::cached_runtime_mut(&mut duplicate.snapshot).unwrap();
     read.observations[1] = read.observations[0].clone();
     let mut derived_only = data(1);
     derived_only.completed_spills =
         culprit_engine::explain_completed_spills(&derived_only.snapshot).unwrap().map(Box::new);
-    derived_only.snapshot.operations.cached_runtime = None;
+    culprit_core::facts::mssql::set_cached_runtime(&mut derived_only.snapshot, None);
     for input in [&foreign, &duplicate, &derived_only] {
         let value = compact(input);
         assert!(value.get("completed_spills").is_none());
@@ -252,7 +252,7 @@ fn valid_native_input_is_explained_once_without_trusting_a_stale_precomputed_vie
 #[test]
 fn a_source_only_gap_is_explicit_and_does_not_render_private_reason_text() {
     let mut data = data(0);
-    data.snapshot.operations.cached_runtime = None;
+    culprit_core::facts::mssql::set_cached_runtime(&mut data.snapshot, None);
     data.snapshot.sources = vec![SourceOutcome {
         source: CACHED_RUNTIME_READ_SOURCE.into(),
         state: SourceState::Unavailable,
@@ -268,7 +268,7 @@ fn a_source_only_gap_is_explicit_and_does_not_render_private_reason_text() {
 #[test]
 fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native_receipt_fields() {
     let data = data(1);
-    let read = data.snapshot.operations.cached_runtime.as_deref().unwrap();
+    let read = culprit_core::facts::mssql::cached_runtime(&data.snapshot).unwrap();
     let source = &read.description;
     let capture = CaptureIdentity {
         observation_id: "a".repeat(32),

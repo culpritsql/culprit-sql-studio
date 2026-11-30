@@ -26,7 +26,7 @@ async fn analyze(workspace: &Workspace, captured: &Captured, kind: LocalCaptureA
     result
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
-    let read = report.snapshot.operations.tempdb_metadata_memory.as_deref().unwrap();
+    let read = culprit_core::facts::mssql::tempdb_metadata_memory(&report.snapshot).unwrap();
     assert!(read.is_valid() && read.read_complete);
     assert_eq!(&read.description, source);
     assert_eq!(read.captured_references().unwrap().len(), read.observations.len());
@@ -40,7 +40,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(view.feature_observed_at.as_deref(), Some("2020-01-01T12:00:00.2Z"));
     assert_ne!(context.observed_from, report.snapshot.taken_at);
     let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
-    assert_eq!(retained.operations.tempdb_metadata_memory.as_deref(), Some(read));
+    assert_eq!(culprit_core::facts::mssql::tempdb_metadata_memory(retained), Some(read));
     assert_eq!(
         serde_json::to_value(culprit_engine::reports::display(report)).unwrap()["tempdb_metadata_memory"],
         serde_json::to_value(view).unwrap()
@@ -133,7 +133,7 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
                 .unwrap()
                 .into_operational_read()
                 .unwrap();
-            batch.requested.operations.tempdb_metadata_memory = Some(Box::new(read));
+            culprit_core::facts::mssql::set_tempdb_metadata_memory(&mut batch.requested, Some(Box::new(read)));
         }
         let (_home, workspace, state) =
             workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
@@ -166,8 +166,8 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
     .await
     .unwrap();
     let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
-    assert!(shared.operations.tempdb_metadata_memory.is_none());
-    assert!(report.snapshot.operations.tempdb_metadata_memory.is_some());
+    assert!(culprit_core::facts::mssql::tempdb_metadata_memory(&shared).is_none());
+    assert!(culprit_core::facts::mssql::tempdb_metadata_memory(&report.snapshot).is_some());
     let source =
         shared.sources.iter().find(|source| source.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);

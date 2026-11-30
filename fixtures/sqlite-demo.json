@@ -1,27 +1,4 @@
 {
-  "operations": {
-    "group_replication": [],
-    "full_text_populations": [],
-    "table_memory": [],
-    "log_failures": [],
-    "spaces": [],
-    "counters": [],
-    "sequences": [],
-    "multixacts": [],
-    "sqlite": null,
-    "cluster": null,
-    "galera": [],
-    "index_configuration": [],
-    "numa_nodes": [],
-    "source_acquisitions": [],
-    "indexed_views": null,
-    "indexed_view_originals": [],
-    "process_cpu_originals": [],
-    "change_capture": {
-      "cdc": [],
-      "change_feed": []
-    }
-  },
   "sources": [
     {
       "source": "catalog",
@@ -51,7 +28,7 @@
       "reason": null
     }
   ],
-  "format": 58,
+  "format": 59,
   "id": "20261016T210115.862Z",
   "connection": "sqlite-demo",
   "environment": "development",

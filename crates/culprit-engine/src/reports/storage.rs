@@ -11,7 +11,7 @@ const STORAGE_VERSION: u32 = 7;
 
 fn retained_snapshot(snapshot: &culprit_core::Snapshot) -> serde_json::Result<Value> {
     let mut snapshot = snapshot.clone();
-    snapshot.operations.clear_recorded_text();
+    snapshot.clear_observation_recorded_text();
     if let Some(workload) = &mut snapshot.workload {
         if let Some(label) = &mut workload.source_label {
             label.clear_rendered();

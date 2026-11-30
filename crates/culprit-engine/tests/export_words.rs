@@ -8,8 +8,9 @@
 
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Report, VerifyStatus, compare_reports, plan_diff_named};
+use culprit_core::{Report, VerifyStatus, compare_reports};
 use culprit_engine::export::{self, ExportNote, ExportOptions};
+use culprit_plans::plan_diff_named;
 
 use crate::plan_samples::captured;
 

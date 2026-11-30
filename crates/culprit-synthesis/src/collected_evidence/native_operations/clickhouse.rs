@@ -30,7 +30,7 @@ impl OperationalProjection for Projection {
         if snapshot.workload.is_some() {
             snapshot.server.capabilities.push(Capability::ClickHouseQueryLog);
         }
-        snapshot.operations.clickhouse = observations;
+        culprit_core::facts::clickhouse::set_observations(snapshot, observations);
         Ok(())
     }
 

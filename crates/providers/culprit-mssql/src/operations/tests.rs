@@ -10,7 +10,7 @@ fn fresh_snapshot() -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.server.database = "sample".into();
-    snapshot.operations = Default::default();
+    snapshot.observations.clear();
     snapshot.sources.clear();
     snapshot
 }
@@ -35,18 +35,12 @@ async fn scan_and_operational_stream_reuse_the_same_exact_points_only_after_conf
     collect_with(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.calls.len(), 5);
     assert_eq!(io.closed, 1);
-    assert_eq!(snapshot.operations.spaces.len(), 3);
-    let read = snapshot.operations.storage.as_ref().unwrap();
+    assert_eq!(snapshot.spaces().count(), 3);
+    let read = snapshot.storage_read().unwrap();
     assert!(read.is_valid());
     assert_eq!(read.observations.len(), 4);
     assert!(read.context.native().is_none());
-    assert!(
-        snapshot.operations.spaces.iter().all(|space| space
-            .origin
-            .as_ref()
-            .and_then(|reference| read.space(reference))
-            .is_some())
-    );
+    assert!(snapshot.spaces().all(|space| space.origin.as_ref().and_then(|reference| read.space(reference)).is_some()));
 }
 #[tokio::test]
 async fn uncertain_shutdown_discards_staged_positives_and_preserves_explicit_unavailable_sources() {
@@ -56,11 +50,11 @@ async fn uncertain_shutdown_discards_staged_positives_and_preserves_explicit_una
     let probe = crate::probe::tests::probe(3, false);
     collect_with(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.closed, 1);
-    assert!(snapshot.operations.spaces.is_empty());
-    let history = snapshot.operations.suspect_pages.as_ref().unwrap();
+    assert!((snapshot.spaces().next().is_none()));
+    let history = culprit_core::facts::mssql::suspect_pages(&snapshot).unwrap();
     assert!(history.observation.is_none());
     assert!(!history.read_complete);
-    let read = snapshot.operations.storage.as_ref().unwrap();
+    let read = snapshot.storage_read().unwrap();
     assert!(read.observations.is_empty());
     assert!(!read.read_complete);
     assert!(read.sources.iter().all(|source| source.state == SourceState::Unavailable
@@ -75,14 +69,7 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     assert_eq!(io.calls.len(), 1);
     assert_eq!(io.closed, 1);
     assert!(
-        snapshot
-            .operations
-            .storage
-            .as_ref()
-            .unwrap()
-            .sources
-            .iter()
-            .all(|source| source.stopped == Some(CollectionStop::TimedOut))
+        snapshot.storage_read().unwrap().sources.iter().all(|source| source.stopped == Some(CollectionStop::TimedOut))
     );
     let mut responses = replies();
     responses[1] = Err(crate::read::ReadError::Source(culprit_core::Error::new(
@@ -94,7 +81,7 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     collect_with(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.calls.len(), 5);
     assert_eq!(io.closed, 1);
-    let read = snapshot.operations.storage.unwrap();
+    let read = snapshot.storage_read().unwrap();
     assert_eq!(read.observations.len(), 2);
     assert_eq!(
         read.sources.iter().find(|source| source.source == culprit_core::source_id::FILE_CAPACITY).unwrap().state,
@@ -111,10 +98,10 @@ async fn retained_history_statuses_stay_visible_without_becoming_cumulative_chec
         let mut snapshot = fresh_snapshot();
         let probe = crate::probe::tests::probe(3, false);
         collect_with(&mut io, &probe, target(), &mut snapshot).await;
-        let point = snapshot.operations.suspect_pages.as_ref().unwrap().observation.as_ref().unwrap();
+        let point = culprit_core::facts::mssql::suspect_pages(&snapshot).unwrap().observation.as_ref().unwrap();
         assert_eq!(point.retained_rows, total.to_string());
         assert_eq!(point.count, active.to_string());
-        assert!(snapshot.operations.counters.is_empty());
+        assert!((snapshot.counters().next().is_none()));
         assert_eq!(io.calls.len(), 5);
         assert_eq!(io.closed, 1);
     }
@@ -144,11 +131,11 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
         let previous = scan_retained_history(old_active, old_retained, "2026-11-20T06:00:00Z").await;
         let mut current = scan_retained_history(active, retained, "2026-11-20T07:00:00Z").await;
         assert!(previous.same_database(&current));
-        let original = serde_json::to_value(&current.operations.suspect_pages).unwrap();
+        let original = serde_json::to_value(culprit_core::facts::mssql::suspect_pages(&current)).unwrap();
         culprit_core::operations::compare(&previous, &mut current);
-        assert_eq!(serde_json::to_value(&current.operations.suspect_pages).unwrap(), original);
-        assert!(previous.operations.counters.is_empty());
-        assert!(current.operations.counters.is_empty());
+        assert_eq!(serde_json::to_value(culprit_core::facts::mssql::suspect_pages(&current)).unwrap(), original);
+        assert!((previous.counters().next().is_none()));
+        assert!((current.counters().next().is_none()));
         assert!(check.run(&previous).is_empty());
         assert!(check.run(&current).is_empty());
         let report = culprit_checks::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
@@ -172,7 +159,7 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                 active = culprit_core::format::digits(active.to_string())
             )
         );
-        let read = current.operations.suspect_pages.as_ref().unwrap();
+        let read = culprit_core::facts::mssql::suspect_pages(&current).unwrap();
         let acquisition = read.context.native().expect("the original acquisition retains its native clock");
         let point = read.observation.as_ref().unwrap();
         assert_eq!(acquisition.target, read.target);
@@ -190,7 +177,7 @@ async fn retained_history_unknown_identity_never_establishes_an_event_interval()
     current.identity = None;
     assert!(!previous.same_database(&current));
     culprit_core::operations::compare(&previous, &mut current);
-    assert!(current.operations.counters.is_empty());
+    assert!((current.counters().next().is_none()));
     let report = culprit_checks::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
     assert_eq!(report.active_rows.as_deref(), Some("20"));
     assert_eq!(report.retained_rows.as_deref(), Some("22"));

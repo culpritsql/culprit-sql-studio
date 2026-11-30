@@ -5,7 +5,7 @@ use culprit_core::telemetry::CompilationBaseline;
 const MAX_BASELINE_READS: usize = 32;
 
 pub(crate) fn apply(dir: &Path, snapshot: &mut culprit_core::Snapshot, immediate: Option<&culprit_core::Snapshot>) {
-    if snapshot.operations.query_compilation.is_none() {
+    if culprit_core::facts::mssql::query_compilation(snapshot).is_none() {
         return;
     }
     if let Some(previous) = immediate.filter(|previous| eligible_snapshot(previous, snapshot))

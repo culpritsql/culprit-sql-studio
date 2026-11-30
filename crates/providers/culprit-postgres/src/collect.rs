@@ -263,13 +263,11 @@ pub async fn snapshot(
         contention_before: None,
         evictions_before: None,
         sizes_before: None,
-        operations: culprit_core::operations::OperationalStats {
-            postgres_settings,
-            posture: posture_out,
-            index_usage_scope: Some(culprit_core::operations::IndexUsageScope::ConnectedMember),
-            ..Default::default()
-        },
+        observations: Vec::new(),
     };
+    culprit_core::facts::postgres::set_settings_read(&mut snapshot, postgres_settings);
+    snapshot.set_posture(posture_out);
+    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
         Engine::Postgres,
         &snapshot.server.database,

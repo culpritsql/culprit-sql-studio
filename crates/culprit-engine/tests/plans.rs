@@ -1,6 +1,7 @@
 //! Plan import and comparison on plans captured from the demo databases (dev/mssql, dev/postgres, dev/mysql).
 
-use culprit_core::{ChangeKind, Engine, ErrorCode, NodeKind, Plan, PlanKind, PlanNode, plan_diff, plan_diff_named};
+use culprit_core::{Engine, ErrorCode, NodeKind, Plan, PlanKind, PlanNode};
+use culprit_plans::{ChangeKind, plan_diff, plan_diff_named};
 use culprit_plans::{PlanFormat, decode, detect, parse_plan};
 mod hash_build;
 mod native_inputs;

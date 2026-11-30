@@ -146,7 +146,7 @@ fn limited_snapshot(shared: &Snapshot, options: &SnapshotOptions) -> Snapshot {
         contention_before: None,
         evictions_before: None,
         sizes_before: None,
-        operations: Default::default(),
+        observations: Vec::new(),
     };
     let mut coverage = Coverage::default();
     coverage.source_failed(&sources::QUERY_STORE, &CollectionStop::ByteLimit.error());

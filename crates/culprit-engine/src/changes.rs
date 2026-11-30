@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use culprit_core::Engine;
 pub use culprit_core::changes::{ChangeRequest, iso, resolve};
 use culprit_core::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
-use culprit_core::{ChangeKind, Changes, TimelineSource, t};
+use culprit_core::{Changes, TimelineSource, t};
+use culprit_plans::ChangeKind;
 
 use crate::trends::{self, Counters, QueryMeta, StepKind};
 
@@ -40,7 +41,7 @@ pub fn options(request: &ChangeRequest) -> CompareOptions {
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
 pub fn what_differs(a: &culprit_core::Plan, b: &culprit_core::Plan) -> Option<String> {
-    let diff = culprit_core::plan_diff(a, b);
+    let diff = culprit_plans::plan_diff(a, b);
     diff.changes
         .iter()
         .find(|c| c.kind == ChangeKind::Access)

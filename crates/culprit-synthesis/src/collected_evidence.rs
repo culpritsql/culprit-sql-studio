@@ -383,7 +383,7 @@ fn snapshot(
         contention_before: None,
         evictions_before: None,
         sizes_before: None,
-        operations: Default::default(),
+        observations: Vec::new(),
         sources,
         identity: Some(database),
     }

@@ -2,14 +2,14 @@
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 use super::*;
 use culprit_core::{
-    Actionability, FindingRuntimeVariation, ScenarioKind, Severity,
+    Actionability, FindingRuntimeVariation, Severity,
     collected_analysis::EvidenceGapReason,
-    plan_compare::NativeRuntimeInputRelation,
     plan_facts::{
         PlanParameter, PlanParameterComparison, PlanParameterContext, PlanParameterIssue, PlanParameterUse,
         PlanParameterUseKind, PlanParameterValueState,
     },
 };
+use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use test_support::{
     ParameterEvidenceCase, QueryCohortCase, QueryCompilationFollowupCase, TvpLoopCase, parameter_evidence,
     query_cohort_evidence, query_compilation_followup_original, query_compilation_followup_result,
@@ -715,7 +715,8 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
     let fresh_scan = culprit_plans::mssql::parse_statement(fresh_scan_xml, None).unwrap();
     let pair = culprit_plans::mssql::runtime_input_pair(&reused, &fresh_scan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
-    let cmp = culprit_core::plan_compare::compare_native_pair(pair, "Cached lookup", "Fresh scan", &Default::default());
+    let cmp =
+        culprit_plans::plan_compare::compare_native_pair(pair, "Cached lookup", "Fresh scan", &Default::default());
     let scenario = cmp.scenarios.iter().find(|s| s.kind == ScenarioKind::Parameters).expect("parameter A/B scenario");
     assert!(scenario.detail.as_deref().unwrap().contains(&t!("core.plan_compare.scalar_reuse.limit")));
     assert!(!scenario.detail.as_deref().unwrap().contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));

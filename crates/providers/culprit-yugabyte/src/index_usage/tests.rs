@@ -44,7 +44,7 @@ fn snapshot() -> Snapshot {
     )))
     .unwrap();
     snapshot.indexes.truncate(1);
-    snapshot.operations.index_usage_scope = Some(IndexUsageScope::AllReadMembers);
+    snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
     snapshot
 }
 fn probe(global: bool) -> Probe {
@@ -82,13 +82,13 @@ fn reader(snapshot: &Snapshot) -> Reader {
 #[tokio::test]
 async fn a_complete_current_population_preserves_positive_totals_without_proving_historical_membership() {
     let mut snapshot = snapshot();
-    snapshot.operations.index_usage_scope = Some(IndexUsageScope::ConnectedMember);
+    snapshot.set_index_usage_scope(Some(IndexUsageScope::ConnectedMember));
     let mut reader = reader(&snapshot);
     let mut coverage = Coverage::default();
     read(&mut reader, &probe(true), &mut snapshot, &mut coverage).await;
     assert_eq!(reader.calls, 5);
     assert!(reader.replies.is_empty());
-    assert_eq!(snapshot.operations.index_usage_scope, Some(IndexUsageScope::ObservedMembers));
+    assert_eq!(snapshot.index_usage_scope(), Some(IndexUsageScope::ObservedMembers));
     assert_eq!(snapshot.indexes[0].reads, Some(9264.0));
     assert_eq!(snapshot.indexes[0].counters_since.as_deref(), Some("2026-10-01T00:00:00Z"));
     assert!(
@@ -117,7 +117,7 @@ async fn old_epochs_and_zero_reads_on_all_current_members_never_establish_histor
     assert!(reader.replies.is_empty());
     assert_eq!(snapshot.indexes[0].reads, Some(0.0));
     assert_eq!(snapshot.indexes[0].counters_since.as_deref(), Some("2026-10-01T00:00:00Z"));
-    assert_eq!(snapshot.operations.index_usage_scope, Some(IndexUsageScope::ObservedMembers));
+    assert_eq!(snapshot.index_usage_scope(), Some(IndexUsageScope::ObservedMembers));
     assert!(
         coverage
             .outcomes()
@@ -152,7 +152,7 @@ async fn changed_contributors_epochs_or_partial_index_rows_withdraw_previous_glo
         read(&mut reader, &probe(true), &mut snapshot, &mut coverage).await;
         assert_eq!(reader.calls, 5);
         assert!(reader.replies.is_empty());
-        assert_eq!(snapshot.operations.index_usage_scope, None, "{changed}");
+        assert_eq!(snapshot.index_usage_scope(), None, "{changed}");
         assert!(
             coverage
                 .outcomes()
@@ -171,7 +171,7 @@ async fn a_local_projection_does_not_inherit_global_scope_from_an_old_snapshot_o
     let mut coverage = Coverage::default();
     read(&mut reader, &probe(false), &mut snapshot, &mut coverage).await;
     assert_eq!(reader.calls, 0);
-    assert_eq!(snapshot.operations.index_usage_scope, Some(IndexUsageScope::ConnectedMember));
+    assert_eq!(snapshot.index_usage_scope(), Some(IndexUsageScope::ConnectedMember));
     assert_eq!(snapshot.indexes[0].reads, original_reads);
     assert!(
         coverage

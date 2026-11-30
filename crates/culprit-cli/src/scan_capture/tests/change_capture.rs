@@ -42,12 +42,15 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let (originals, view) = if flag == "--cdc-capture" {
             (
-                report.snapshot.operations.change_capture.originals(MssqlChangeCaptureFamily::Cdc),
+                culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
                 serde_json::to_value(report.change_capture.cdc.as_ref().unwrap()).unwrap(),
             )
         } else {
             (
-                report.snapshot.operations.change_capture.originals(MssqlChangeCaptureFamily::ChangeFeed),
+                culprit_core::facts::mssql::change_capture_originals(
+                    &report.snapshot,
+                    MssqlChangeCaptureFamily::ChangeFeed,
+                ),
                 serde_json::to_value(report.change_capture.change_feed.as_ref().unwrap()).unwrap(),
             )
         };

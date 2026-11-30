@@ -176,7 +176,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         )))
         .unwrap();
         point.last_good_checkdb_without_offset = native.map(str::to_owned);
-        snapshot.operations.database_properties = Some(Box::new(DatabasePropertiesRead {
+        snapshot.set_database_properties(Some(Box::new(DatabasePropertiesRead {
             target: culprit_core::DatabaseIdentity::server(
                 culprit_core::Engine::Mssql,
                 "sample",
@@ -192,7 +192,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
             source: StateSourceCoverage::collected(DATABASE_PROPERTIES_SOURCE.into(), 1),
             observation: Some(Box::new(point)),
             read_complete: true,
-        }));
+        })));
         std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
         // File reanalysis invokes the production pure interpretation without a provider or new dependency.
         let report = workspace.analyze_file(&path).unwrap().operational.database_properties.unwrap();

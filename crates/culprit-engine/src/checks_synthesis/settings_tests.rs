@@ -251,7 +251,7 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
         let pipeline = culprit_checks::Pipeline::builtin();
         let retained = crate::collected_evidence::analyze_settings_original(&original, &pipeline).unwrap();
         let snapshot = &retained.report.snapshot;
-        let read = snapshot.operations.postgres_settings.as_ref().unwrap();
+        let read = culprit_core::facts::postgres::settings_read(snapshot).unwrap();
         assert_eq!(read.observations.len(), capture.records().len());
         assert_eq!(read.observations[0].value_in_use.as_deref(), Some("off"));
         let PostgresSettingsAcquisition::Completed { context } = &read.acquisition else { panic!() };

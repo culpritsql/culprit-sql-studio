@@ -196,7 +196,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     };
     assert!(matches!(specification.database.as_deref(), Some("culprit_smoke" | "culprit_timescale")));
     let provider = crate::PostgresProvider::new(&specification).unwrap();
-    let holder = provider.connector.connect(INTERACTIVE).await.unwrap();
+    let holder = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     holder
         .batch_execute(&crate::rows::tagged(
             "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT oid FROM pg_catalog.pg_class LIMIT 1",
@@ -234,7 +234,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     limited.user = Some("smoke_reader".into());
     limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap());
     let limited = crate::PostgresProvider::new(&limited).unwrap();
-    let client = limited.connector.connect(COLLECTOR).await.unwrap();
+    let client = limited.connector.connect_unsettled_for_test(COLLECTOR).await.unwrap();
     let probe = crate::probe::probe(&mut &client, "127.0.0.1").await;
     let pressure = match &probe {
         Ok(probe) => Some(

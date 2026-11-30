@@ -44,7 +44,7 @@ async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalMemoryClerk
     result
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
-    let read = report.snapshot.operations.memory_clerks.as_deref().unwrap();
+    let read = culprit_core::facts::mssql::memory_clerks(&report.snapshot).unwrap();
     assert!(read.is_valid());
     assert_eq!(&read.description, source);
     assert!(read.read_complete);
@@ -70,7 +70,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
         None
     );
     let evidence = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
-    assert_eq!(evidence.operations.memory_clerks.as_deref(), Some(read));
+    assert_eq!(culprit_core::facts::mssql::memory_clerks(evidence), Some(read));
     assert!(
         report.snapshot.pressure.as_ref().is_none_or(|pressure| {
             pressure.resource_counters.as_deref().is_none_or(|sets| !sets.iter().any(memory_clerk_candidate))
@@ -100,10 +100,8 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert!(
-        reports
-            .populations
-            .iter()
-            .all(|report| report.snapshot.operations.memory_clerks.is_none() && report.memory_clerks.is_none())
+        reports.populations.iter().all(|report| culprit_core::facts::mssql::memory_clerks(&report.snapshot).is_none()
+            && report.memory_clerks.is_none())
     );
     let id = reports.requested.snapshot.id.clone();
     drop(captured);
@@ -187,7 +185,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                 .unwrap()
                 .into_operational_read()
                 .unwrap();
-            batch.requested.operations.memory_clerks = Some(Box::new(read));
+            culprit_core::facts::mssql::set_memory_clerks(&mut batch.requested, Some(Box::new(read)));
         } else {
             let TelemetryRecord::Operational(row) = &captured.rows[0] else { panic!() };
             let OperationalFact::CounterSet(set) = &row.fact else { panic!() };

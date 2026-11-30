@@ -923,7 +923,7 @@
         "table": "orders"
       }
     ],
-    "format": 58,
+    "format": 59,
     "histograms": null,
     "id": "20261016T210115.862Z",
     "identity": {
@@ -1071,29 +1071,6 @@
         }
       }
     ],
-    "operations": {
-      "change_capture": {
-        "cdc": [],
-        "change_feed": []
-      },
-      "cluster": null,
-      "counters": [],
-      "full_text_populations": [],
-      "galera": [],
-      "group_replication": [],
-      "index_configuration": [],
-      "indexed_view_originals": [],
-      "indexed_views": null,
-      "log_failures": [],
-      "multixacts": [],
-      "numa_nodes": [],
-      "process_cpu_originals": [],
-      "sequences": [],
-      "source_acquisitions": [],
-      "spaces": [],
-      "sqlite": null,
-      "table_memory": []
-    },
     "options": {
       "collect_memory_failures": false,
       "collect_native_failures": false,

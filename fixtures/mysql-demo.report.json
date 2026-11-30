@@ -2010,7 +2010,7 @@
         "table": "orders"
       }
     ],
-    "format": 58,
+    "format": 59,
     "histograms": [
       {
         "buckets": 4.0,
@@ -2409,30 +2409,16 @@
     ],
     "missing_indexes": [],
     "notes": [],
-    "operations": {
-      "change_capture": {
-        "cdc": [],
-        "change_feed": []
-      },
-      "cluster": null,
-      "counters": [],
-      "full_text_populations": [],
-      "galera": [],
-      "group_replication": [],
-      "index_configuration": [],
-      "index_usage_scope": "all-read-members",
-      "indexed_view_originals": [],
-      "indexed_views": null,
-      "log_failures": [],
-      "multixacts": [],
-      "numa_nodes": [],
-      "process_cpu_originals": [],
-      "sequences": [],
-      "source_acquisitions": [],
-      "spaces": [],
-      "sqlite": null,
-      "table_memory": []
-    },
+    "observations": [
+      {
+        "body": {
+          "data": "all-read-members",
+          "kind": "index-usage-scope"
+        },
+        "scope": "database",
+        "source": "indexes"
+      }
+    ],
     "options": {
       "collect_memory_failures": false,
       "collect_native_failures": false,

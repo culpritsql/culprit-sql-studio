@@ -41,7 +41,7 @@ pub(crate) async fn collect(
 ) {
     let pool = provider.pool.clone();
     let mut coverage = Coverage::default();
-    snapshot.operations.query_compilation = None;
+    culprit_core::facts::mssql::set_query_compilation(snapshot, None);
     if participants.iter().any(|participant| participant.kind == Some(WorkloadKind::QueryStore)) {
         compilation.apply(snapshot, &mut coverage);
         for participant in
@@ -134,7 +134,7 @@ pub(crate) struct CompilationRead {
 
 impl CompilationRead {
     pub(crate) fn apply(self, snapshot: &mut Snapshot, coverage: &mut Coverage) {
-        snapshot.operations.query_compilation = self.snapshot;
+        culprit_core::facts::mssql::set_query_compilation(snapshot, self.snapshot);
         snapshot.pressure.get_or_insert_with(Pressure::default).signals.extend(self.signals);
         coverage.merge(self.coverage);
     }

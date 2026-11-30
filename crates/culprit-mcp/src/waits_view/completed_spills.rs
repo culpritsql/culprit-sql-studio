@@ -37,7 +37,10 @@ fn unavailable(response: &mut Value, report: &Report) {
         .filter(|source| source.source == CACHED_RUNTIME_READ_SOURCE)
         .cloned()
         .collect::<Vec<_>>();
-    if report.snapshot.operations.cached_runtime.is_some() || report.completed_spills.is_some() || !gaps.is_empty() {
+    if culprit_core::facts::mssql::cached_runtime(&report.snapshot).is_some()
+        || report.completed_spills.is_some()
+        || !gaps.is_empty()
+    {
         response["completed_spills_unavailable"] = json!({
             "reason": culprit_core::t!("view.completed_spills.invalid"), "sources": sources(&gaps),
         });

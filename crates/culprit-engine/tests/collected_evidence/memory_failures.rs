@@ -15,7 +15,7 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
     let CollectionTarget::Shared(resource) = &source.target else { panic!("shared fixture") };
     let SourceObservation::Snapshot(native) = &source.observation else { panic!("snapshot fixture") };
     let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    scan.operations.memory_failures = Some(MemoryFailureSnapshot {
+    scan.set_memory_failures(Some(MemoryFailureSnapshot {
         source: native.sources[0].source.clone(),
         observed_from: native.observed_from.clone(),
         observed_until: native.observed_until.clone(),
@@ -33,7 +33,7 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
                 MemoryFailureRecord::MssqlOutOfMemory(failure.as_ref().clone())
             })
             .collect(),
-    });
+    }));
     scan.sources.retain(|coverage| coverage.source != native.sources[0].source);
     scan.sources.push(SourceOutcome {
         source: native.sources[0].source.clone(),

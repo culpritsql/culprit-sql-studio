@@ -24,7 +24,7 @@ pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &Sn
         coverage.delivered(Capability::ClickHouseQueryLog);
     }
     coverage.note(sources::WORKLOAD.name, message!("provider.clickhouse.scope"));
-    let mut operations = culprit_core::operations::OperationalStats::default();
+    let mut clickhouse_points = Vec::new();
     for &read in Read::ALL {
         let source = read.source();
         if let Some(capture) = coverage.read(source, read.capture(&client, &identity, &window, 128).await) {
@@ -32,12 +32,12 @@ pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &Sn
             if !capture.complete {
                 coverage.partial(source, message!("provider.clickhouse.truncated"));
             }
-            operations.clickhouse.extend(capture.rows);
+            clickhouse_points.extend(capture.rows);
         }
         provider.require_settled()?;
     }
-    operations.clickhouse.extend(culprit_core::telemetry::ClickHouseNodePressure::latest(
-        &operations.clickhouse,
+    clickhouse_points.extend(culprit_core::telemetry::ClickHouseNodePressure::latest(
+        &clickhouse_points,
         taken.timestamp(),
         identity.uptime_s,
     ));
@@ -55,7 +55,7 @@ pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &Sn
         server: identity.server(),
         options: Some(options.clone()),
         workload,
-        operations,
+        observations: Vec::new(),
         runtime_populations: None,
         tables,
         indexes: vec![],
@@ -82,6 +82,7 @@ pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &Sn
         sources: vec![],
         identity: None,
     };
+    culprit_core::facts::clickhouse::set_observations(&mut snapshot, clickhouse_points);
     coverage.append_to(&mut snapshot);
     snapshot.bind_identity(target);
     Ok(snapshot)

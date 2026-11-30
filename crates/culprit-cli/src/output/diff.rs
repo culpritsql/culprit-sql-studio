@@ -1,5 +1,6 @@
 use culprit_core::changes::{Period, short_time};
-use culprit_core::{ChangeKind, ChangeStatus, Changes, Drift, DriftKind, DriftPresence, PlanDiff, format, t};
+use culprit_core::{ChangeStatus, Changes, Drift, DriftKind, DriftPresence, format, t};
+use culprit_plans::{ChangeKind, PlanDiff};
 use serde_json::json;
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, environment_word};

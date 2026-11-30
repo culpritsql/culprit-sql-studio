@@ -23,7 +23,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         .await
         .unwrap();
         let Some(RecordedManagedInstanceResourceRead::Captured { read }) =
-            result.requested.snapshot.operations.managed_instance_resources.as_deref()
+            culprit_core::facts::mssql::managed_instance_resources(&result.requested.snapshot)
         else {
             panic!()
         };
@@ -32,7 +32,10 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(
-            result.populations.iter().all(|report| report.snapshot.operations.managed_instance_resources.is_none()
+            result.populations.iter().all(|report| culprit_core::facts::mssql::managed_instance_resources(
+                &report.snapshot
+            )
+            .is_none()
                 && report.managed_instance_resources.is_none())
         );
         let expected = serde_json::to_value(&result.requested.managed_instance_resources).unwrap();

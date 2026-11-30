@@ -77,7 +77,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     let analyzed = culprit_checks::analyze(snapshot.clone());
     assert_eq!(analyzed.managed_instance_resources.as_ref().unwrap().observed_rows, 1);
     assert_eq!(
-        snapshot.operations.managed_instance_resources.as_deref(),
+        culprit_core::facts::mssql::managed_instance_resources(&snapshot),
         Some(&RecordedManagedInstanceResourceRead::Captured { read: read.clone() })
     );
     let mut conflict = read;
@@ -85,7 +85,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     assert!(crate::scan::CapturedScanEvidence::managed_instance_resources(conflict).is_err());
     let shared = culprit_core::redact::redact_snapshot(&snapshot);
     assert!(matches!(
-        shared.operations.managed_instance_resources.as_deref(),
+        culprit_core::facts::mssql::managed_instance_resources(&shared),
         Some(RecordedManagedInstanceResourceRead::Unavailable { .. })
     ));
     let shared_report = culprit_checks::analyze(shared.clone());

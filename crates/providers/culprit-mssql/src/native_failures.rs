@@ -602,7 +602,7 @@ pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16, snapshot: &m
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = ReadSession::new(pool, budget);
     let (captured, coverage) = collect_from(&mut io, host, port).await;
-    snapshot.operations.native_failures = captured;
+    snapshot.set_native_failures(captured);
     coverage.append_to(snapshot);
 }
 

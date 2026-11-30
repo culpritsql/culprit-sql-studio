@@ -1546,7 +1546,7 @@
         "table": "ticket_events"
       }
     ],
-    "format": 58,
+    "format": 59,
     "histograms": null,
     "id": "20261011T121512.204Z",
     "identity": {
@@ -2062,30 +2062,16 @@
     ],
     "missing_indexes": [],
     "notes": [],
-    "operations": {
-      "change_capture": {
-        "cdc": [],
-        "change_feed": []
-      },
-      "cluster": null,
-      "counters": [],
-      "full_text_populations": [],
-      "galera": [],
-      "group_replication": [],
-      "index_configuration": [],
-      "index_usage_scope": "all-read-members",
-      "indexed_view_originals": [],
-      "indexed_views": null,
-      "log_failures": [],
-      "multixacts": [],
-      "numa_nodes": [],
-      "process_cpu_originals": [],
-      "sequences": [],
-      "source_acquisitions": [],
-      "spaces": [],
-      "sqlite": null,
-      "table_memory": []
-    },
+    "observations": [
+      {
+        "body": {
+          "data": "all-read-members",
+          "kind": "index-usage-scope"
+        },
+        "scope": "database",
+        "source": "indexes"
+      }
+    ],
     "options": {
       "collect_memory_failures": false,
       "collect_native_failures": false,

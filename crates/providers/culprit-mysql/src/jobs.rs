@@ -61,10 +61,10 @@ pub(crate) async fn collect(connector: Arc<Connector>, snapshot: &mut Snapshot) 
                     culprit_core::message!("provider.mysql.scheduled_events.coverage"),
                 );
             }
-            snapshot.operations.jobs = Some(Box::new(JobsSnapshot::MysqlEvents {
+            snapshot.set_jobs(Some(Box::new(JobsSnapshot::MysqlEvents {
                 snapshot: Box::new(captured.snapshot),
                 read_complete: true,
-            }));
+            })));
         }
         Err(error) => coverage.source_failed(&sources::SCHEDULED_EVENTS, &error),
     }

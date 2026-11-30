@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_core::{Engine, plan_diff};
+use culprit_core::Engine;
+use culprit_plans::plan_diff;
 
 #[path = "../examples/support/plan_samples.rs"]
 pub(crate) mod captured;

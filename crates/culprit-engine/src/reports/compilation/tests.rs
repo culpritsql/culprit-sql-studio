@@ -27,13 +27,16 @@ fn snapshot(point: usize) -> Snapshot {
         .collect();
     let source_name = source.observation.snapshot().unwrap().sources[0].source.clone();
     snapshot.sources.push(SourceOutcome { source: source_name.clone(), state: SourceState::Collected, reason: None });
-    snapshot.operations.query_compilation = Some(CompilationSnapshot {
-        source: source_name,
-        observed_from: source.observation.snapshot().unwrap().observed_from.clone(),
-        observed_until: source.observation.snapshot().unwrap().observed_until.clone(),
-        context: Some(context),
-        observations,
-    });
+    culprit_core::facts::mssql::set_query_compilation(
+        &mut snapshot,
+        Some(CompilationSnapshot {
+            source: source_name,
+            observed_from: source.observation.snapshot().unwrap().observed_from.clone(),
+            observed_until: source.observation.snapshot().unwrap().observed_until.clone(),
+            context: Some(context),
+            observations,
+        }),
+    );
     snapshot
 }
 
@@ -93,11 +96,11 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
 fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_older_counts() {
     let directory = tempfile::tempdir().unwrap();
     let mut previous = snapshot(0);
-    let mut context = previous.operations.query_compilation.as_ref().unwrap().context.clone().unwrap();
+    let mut context = culprit_core::facts::mssql::query_compilation(&previous).unwrap().context.clone().unwrap();
     let culprit_core::telemetry::CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.incarnation = Some("another-native-database".into());
     previous.identity = Some(database.clone());
-    previous.operations.query_compilation.as_mut().unwrap().context = Some(context);
+    culprit_core::facts::mssql::query_compilation_mut(&mut previous).unwrap().context = Some(context);
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&previous));
     let report = comparison(current);

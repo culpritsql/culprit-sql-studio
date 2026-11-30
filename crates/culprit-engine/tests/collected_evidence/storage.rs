@@ -110,7 +110,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     let mut snapshot: culprit_core::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    snapshot.operations.storage = Some(Box::new(
+    snapshot.set_storage_read(Some(Box::new(
         StorageRead::from_source(
             &source,
             rows.into_iter()
@@ -122,9 +122,9 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
             true,
         )
         .unwrap(),
-    ));
+    )));
     // The fixture attaches one independent original read, not a chart projection from the demo's old sources.
-    snapshot.operations.spaces.clear();
+    snapshot.clear_spaces();
     let raw = serde_json::to_vec(&snapshot).unwrap();
     let mut restored: culprit_core::Snapshot = serde_json::from_slice(&raw).unwrap();
     restored.server.database = "later-scan-database".into();
@@ -135,7 +135,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected.report).unwrap());
     assert_eq!(report.target, source.target);
     let shared = culprit_core::redact::redact_snapshot(&restored);
-    assert!(shared.operations.storage.is_none());
+    assert!(shared.storage_read().is_none());
     assert!(culprit_checks::analyze(shared.clone()).storage.is_none());
     assert!(
         shared.sources.iter().any(|source| source.source == culprit_core::source_id::FILE_CAPACITY

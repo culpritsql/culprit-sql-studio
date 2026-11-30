@@ -16,7 +16,7 @@ fn data() -> Report {
     let mut waiter = CompilerWaiterObservation { observed_at: "2026-11-16T10:00:00Z".into(), request };
     waiter.request.statement =
         DefinitionPayload::sql("SELECT private_value FROM compiler_raw_sql_body_canary", culprit_core::Engine::Mssql);
-    data.snapshot.operations.compiler_admission = Some(CompilerAdmissionSnapshot {
+    data.snapshot.set_compiler_admission(Some(CompilerAdmissionSnapshot {
         source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
         context: Some(NativeReadContext {
             target: culprit_core::DatabaseIdentity::server(
@@ -40,7 +40,7 @@ fn data() -> Report {
             key: waiter.key().unwrap(),
             fact: OperationalFact::CompilerWaiter(Box::new(waiter.clone())),
         }],
-    });
+    }));
     data.compiler_admission = Some(CompilerAdmissionReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("Synthetic partial native gateway read.".into()),

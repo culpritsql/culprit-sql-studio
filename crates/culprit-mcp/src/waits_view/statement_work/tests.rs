@@ -104,7 +104,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
         limitations: vec![culprit_core::t!("view.statement_work.limit.reset")],
         entries,
     }));
-    data.snapshot.operations.statement_work = Some(Box::new(native));
+    data.snapshot.set_statement_work(Some(Box::new(native)));
 }
 
 fn compact(data: &Report) -> Value {
@@ -116,7 +116,7 @@ fn compact(data: &Report) -> Value {
 #[test]
 fn compact_output_preserves_exact_counts_bounds_and_original_population_while_bounding_entries() {
     let data = data(ENTRY_LIMIT + 3);
-    let before = serde_json::to_value(data.snapshot.operations.statement_work.as_ref()).unwrap();
+    let before = serde_json::to_value(data.snapshot.statement_work()).unwrap();
     let value = super::super::report(&data);
     let evidence = &value["statement_work"];
     assert_eq!(evidence["database"], DATABASE);
@@ -134,7 +134,7 @@ fn compact_output_preserves_exact_counts_bounds_and_original_population_while_bo
     assert_eq!(evidence["entries"][0]["reset"]["kind"], "unknown");
     assert_eq!(evidence["read_bounds"]["observed_from"], "2020-01-01T12:00:00Z");
     assert_eq!(evidence["read_bounds"]["observed_until"], "2020-01-01T12:00:01Z");
-    assert_eq!(before, serde_json::to_value(data.snapshot.operations.statement_work.as_ref()).unwrap());
+    assert_eq!(before, serde_json::to_value(data.snapshot.statement_work()).unwrap());
     assert!(value["operations"].get("statement_work").is_none());
     assert!(!serde_json::to_string(&value["operations"]).unwrap().contains(SOURCE));
     let body = serde_json::to_string(evidence).unwrap();
@@ -160,7 +160,7 @@ fn opaque_point_references_remain_distinct_for_schema_and_capture_without_exposi
     data.snapshot.id = "another-capture".into();
     assert_ne!(compact(&data)["statement_work"]["entries"][0]["reference"], *left);
     data.snapshot.id = "private-snapshot-id-canary".into();
-    let mut native = *data.snapshot.operations.statement_work.take().unwrap();
+    let mut native = *data.snapshot.take_statement_work().unwrap();
     let OperationalFact::StatementCounters(point) = &mut native.observations[0].fact else { panic!() };
     point.identity.qualifiers.insert("schema".into(), "another_schema".into());
     native.observations[0].key = point.key().unwrap();
@@ -181,7 +181,7 @@ fn empty_partial_denied_and_unsupported_points_keep_unknowns_and_original_source
         StateSourceCoverage::not_applicable(SOURCE.into()),
     ] {
         let mut data = data(0);
-        let mut native = *data.snapshot.operations.statement_work.take().unwrap();
+        let mut native = *data.snapshot.take_statement_work().unwrap();
         native.coverage = coverage;
         if matches!(native.coverage.state, SourceState::Unavailable | SourceState::NotApplicable) {
             native.context = None;
@@ -200,7 +200,7 @@ fn empty_partial_denied_and_unsupported_points_keep_unknowns_and_original_source
         }
     }
     let mut data = data(1);
-    let mut native = *data.snapshot.operations.statement_work.take().unwrap();
+    let mut native = *data.snapshot.take_statement_work().unwrap();
     let OperationalFact::StatementCounters(point) = &mut native.observations[0].fact else { panic!() };
     point.totals.retain(|counter| counter.key != RuntimeMetricKey::Warnings);
     install(&mut data, native);
@@ -226,7 +226,7 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
         assert!(!serde_json::to_string(&value).unwrap().contains(SOURCE));
     }
     let mut data = data(1);
-    data.snapshot.operations.statement_work = None;
+    data.snapshot.set_statement_work(None);
     let value = compact(&data);
     assert!(value.get("statement_work").is_none() && value.get("statement_work_unavailable").is_none());
 }
@@ -234,7 +234,7 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
 #[test]
 fn local_member_epoch_and_uninterpreted_native_qualifiers_never_leak_into_compact_evidence() {
     let mut data = data(1);
-    let mut native = *data.snapshot.operations.statement_work.take().unwrap();
+    let mut native = *data.snapshot.take_statement_work().unwrap();
     let member = culprit_core::engines::ysql_node_member("0123456789abcdef0123456789abcdef").unwrap();
     let context = native.context.as_mut().unwrap();
     context.target =

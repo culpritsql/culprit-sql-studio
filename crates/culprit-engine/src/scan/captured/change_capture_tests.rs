@@ -54,8 +54,11 @@ async fn independent_original_families_replay_idempotently_after_current_databas
         .unwrap()
         .attach(&mut saved)
         .unwrap();
-    assert_eq!(saved.operations.change_capture.originals(MssqlChangeCaptureFamily::Cdc).len(), 1);
-    assert_eq!(saved.operations.change_capture.originals(MssqlChangeCaptureFamily::ChangeFeed).len(), 1);
+    assert_eq!(culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).len(), 1);
+    assert_eq!(
+        culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::ChangeFeed).len(),
+        1
+    );
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
     let report = culprit_checks::analyze(saved);
     let cdc_report = &report.change_capture.cdc.as_ref().unwrap()[0];
@@ -70,19 +73,18 @@ async fn independent_original_families_replay_idempotently_after_current_databas
     assert_eq!(feed_report.sources[2].records, 2);
     let displayed = serde_json::to_value(crate::reports::display(&report)).unwrap();
     assert!(displayed.get("cdc").is_none() && displayed.get("change_feed").is_none());
-    assert!(displayed["snapshot"]["operations"].get("cdc_history").is_none());
-    assert!(displayed["snapshot"]["operations"].get("change_feed_history").is_none());
+    assert!(displayed["snapshot"].get("operations").is_none());
     assert_eq!(displayed["change_capture"]["cdc"], serde_json::to_value(&report.change_capture.cdc).unwrap());
     assert_eq!(
         displayed["change_capture"]["change_feed"],
         serde_json::to_value(&report.change_capture.change_feed).unwrap()
     );
     assert_eq!(
-        report.snapshot.operations.change_capture.originals(MssqlChangeCaptureFamily::Cdc)[0],
+        culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc)[0],
         RecordedOperationalRead::Captured { read: cdc }
     );
     assert_eq!(
-        report.snapshot.operations.change_capture.originals(MssqlChangeCaptureFamily::ChangeFeed)[0],
+        culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::ChangeFeed)[0],
         RecordedOperationalRead::Captured { read: feed }
     );
 }
@@ -112,14 +114,22 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
     );
     // Imported raw histories remain inspectable even when a file bypasses the append owner.
     let mut imported = serde_json::to_value(&saved).unwrap();
-    imported["operations"]["change_capture"]["cdc"]
+    imported["observations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|obs| obs["body"]["kind"] == "engine" && obs["body"]["data"]["fact"]["kind"] == "change-capture")
+        .unwrap()["body"]["data"]["fact"]["data"]["cdc"]
         .as_array_mut()
         .unwrap()
         .push(serde_json::to_value(RecordedOperationalRead::Captured { read: changed }).unwrap());
     let saved: Snapshot = serde_json::from_value(imported).unwrap();
-    let raw = saved.operations.change_capture.originals(MssqlChangeCaptureFamily::Cdc).to_vec();
+    let raw = culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).to_vec();
     let report = culprit_checks::analyze(saved);
-    assert_eq!(report.snapshot.operations.change_capture.originals(MssqlChangeCaptureFamily::Cdc), raw);
+    assert_eq!(
+        culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
+        raw
+    );
     let cdc = &report.change_capture.cdc.as_ref().unwrap()[0];
     assert_eq!(cdc.source_state, SourceState::Unavailable);
     assert!(cdc.context.is_none() && cdc.entries.is_empty());
@@ -136,16 +146,16 @@ async fn sharing_withdraws_both_independent_histories_instead_of_masking_or_reis
     let shared = culprit_core::redact::redact_snapshot(&saved);
     let twice = culprit_core::redact::redact_snapshot(&shared);
     assert_eq!(
-        shared.operations.change_capture.originals(MssqlChangeCaptureFamily::Cdc),
-        twice.operations.change_capture.originals(MssqlChangeCaptureFamily::Cdc)
+        culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::Cdc),
+        culprit_core::facts::mssql::change_capture_originals(&twice, MssqlChangeCaptureFamily::Cdc)
     );
     assert_eq!(
-        shared.operations.change_capture.originals(MssqlChangeCaptureFamily::ChangeFeed),
-        twice.operations.change_capture.originals(MssqlChangeCaptureFamily::ChangeFeed)
+        culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::ChangeFeed),
+        culprit_core::facts::mssql::change_capture_originals(&twice, MssqlChangeCaptureFamily::ChangeFeed)
     );
     for originals in [
-        shared.operations.change_capture.originals(MssqlChangeCaptureFamily::Cdc),
-        shared.operations.change_capture.originals(MssqlChangeCaptureFamily::ChangeFeed),
+        culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::Cdc),
+        culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::ChangeFeed),
     ] {
         assert!(matches!(&originals[0], RecordedOperationalRead::Unavailable { .. }));
         assert!(!serde_json::to_string(originals).unwrap().contains("original-instance"));

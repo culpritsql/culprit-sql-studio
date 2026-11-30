@@ -33,7 +33,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     for original in [read.clone(), read.clone()] {
         CapturedScanEvidence::numa_nodes(original).unwrap().attach(&mut snapshot).unwrap();
     }
-    assert_eq!(snapshot.operations.numa_nodes.len(), 1);
+    assert_eq!(culprit_core::facts::mssql::numa_nodes(&snapshot).len(), 1);
     let original = culprit_checks::analyze(snapshot.clone());
     let client = serde_json::to_value(crate::reports::display(&original)).unwrap();
     assert_eq!(client["numa_nodes"], serde_json::to_value(&original.numa_nodes).unwrap());
@@ -53,10 +53,10 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     let mut changed = read;
     changed.read_complete = false;
     assert!(CapturedScanEvidence::numa_nodes(changed.clone()).unwrap().attach(&mut snapshot).is_err());
-    snapshot.operations.numa_nodes.push(RecordedOperationalRead::Captured { read: changed });
-    let raw = snapshot.operations.numa_nodes.clone();
+    culprit_core::facts::mssql::numa_nodes(&snapshot).push(RecordedOperationalRead::Captured { read: changed });
+    let raw = culprit_core::facts::mssql::numa_nodes(&snapshot).clone();
     let report = culprit_checks::analyze(snapshot);
-    assert_eq!(report.snapshot.operations.numa_nodes, raw);
+    assert_eq!(culprit_core::facts::mssql::numa_nodes(&report.snapshot), raw);
     let report = report.numa_nodes.as_ref().unwrap();
     assert_eq!(report[0].source_state, culprit_core::SourceState::Unavailable);
     assert!(report[0].numa_nodes.as_ref().unwrap().context.is_none());

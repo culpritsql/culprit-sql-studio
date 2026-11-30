@@ -165,13 +165,13 @@ impl Execution<'_> {
         name: &str,
         sql: &str,
         indexes: &[String],
-    ) -> Result<culprit_core::HypotheticalIndexVerification> {
+    ) -> Result<culprit_plans::HypotheticalIndexVerification> {
         if indexes.is_empty() {
             return Err(Error::invalid(t!("engine.execution.no_index")));
         }
         let hypothetical = self.explain_hypothetical(name, sql, indexes).await?;
         let baseline = self.explain(name, sql, ExplainMode::Estimated, false).await?;
-        Ok(culprit_core::verify_hypothetical_index(baseline, hypothetical))
+        Ok(culprit_plans::verify_hypothetical_index(baseline, hypothetical))
     }
 
     /// The actual plan of a query's last run as the engine kept it (SQL Server 2019+ with LAST_QUERY_PLAN_STATS).

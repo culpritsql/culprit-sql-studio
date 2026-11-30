@@ -31,10 +31,15 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
-    assert_eq!(result.requested.snapshot.operations.process_cpu_originals.len(), 2);
+    assert_eq!(culprit_core::facts::mssql::process_cpu_originals(&result.requested.snapshot).len(), 2);
     let report = result.requested.instance_resources.as_ref().unwrap();
     assert!(report.process_cpu_interval.as_ref().unwrap().available);
-    assert!(result.populations.iter().all(|report| report.snapshot.operations.process_cpu_originals.is_empty()));
+    assert!(
+        result
+            .populations
+            .iter()
+            .all(|report| culprit_core::facts::mssql::process_cpu_originals(&report.snapshot).is_empty())
+    );
     let expected = serde_json::to_value(report).unwrap();
     let id = result.requested.snapshot.id.clone();
     drop(first);
@@ -133,7 +138,7 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
     })
     .await
     .unwrap();
-    assert_eq!(result.snapshot.operations.process_cpu_originals.len(), 1);
+    assert_eq!(culprit_core::facts::mssql::process_cpu_originals(&result.snapshot).len(), 1);
     assert!(!result.instance_resources.as_ref().unwrap().process_cpu_interval.as_ref().unwrap().available);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);

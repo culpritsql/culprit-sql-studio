@@ -374,7 +374,7 @@ fn suspect_page_contracts() -> Vec<Value> {
         json!({"path":"crates/providers/culprit-mssql/src/telemetry/state/local_point.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../providers/culprit-mssql/src/telemetry/state/local_point.rs")))}),
         json!({"path":"crates/providers/culprit-mssql/src/telemetry/state.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../providers/culprit-mssql/src/telemetry/state.rs")))}),
         json!({"path":"crates/culprit-core/src/telemetry/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/suspect_pages.rs")))}),
-        json!({"path":"crates/culprit-checks/src/views/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-checks/src/views/suspect_pages.rs")))}),
+        json!({"path":"crates/culprit-checks/src/views/mssql/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-checks/src/views/mssql/suspect_pages.rs")))}),
         json!({"path":"crates/culprit-collector/src/analytical/test_support/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-evidence/src/analytical/test_support/suspect_pages.rs")))}),
     ]
 }
@@ -384,7 +384,7 @@ fn scheduler_contracts() -> Vec<Value> {
     vec![
         json!({"path":"crates/culprit-core/src/telemetry/counters/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/counters/schedulers.rs")))}),
         json!({"path":"crates/providers/culprit-mssql/src/schedulers/fields.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../providers/culprit-mssql/src/schedulers/fields.rs")))}),
-        json!({"path":"crates/culprit-checks/src/views/instance_resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-checks/src/views/instance_resources/schedulers.rs")))}),
+        json!({"path":"crates/culprit-checks/src/views/mssql/instance_resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-checks/src/views/mssql/instance_resources/schedulers.rs")))}),
         json!({"path":"crates/culprit-synthesis/src/collected_resources/instance_resources.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-synthesis/src/collected_resources/instance_resources.rs")))}),
         json!({"path":"crates/culprit-collector/src/analytical/test_support/instance_resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-evidence/src/analytical/test_support/instance_resources/schedulers.rs")))}),
     ]

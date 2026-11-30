@@ -437,10 +437,13 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     let mut snapshot: Box<culprit_core::Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    snapshot.operations.process_cpu_originals = vec![
-        RecordedOperationalRead::Captured { read: Box::new(a.clone()) },
-        RecordedOperationalRead::Captured { read: Box::new(b) },
-    ];
+    culprit_core::facts::mssql::set_process_cpu_originals(
+        &mut snapshot,
+        vec![
+            RecordedOperationalRead::Captured { read: Box::new(a.clone()) },
+            RecordedOperationalRead::Captured { read: Box::new(b) },
+        ],
+    );
     let report = replay_cpu_originals(&snapshot);
     assert!(report.process_cpu_interval.as_ref().unwrap().available);
     let mut conflict = a;
@@ -449,20 +452,17 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     conflict.read_complete = false;
     assert!(conflict.is_valid());
     for _ in 0..MAX_RECORDED_OPERATIONAL_READS {
-        snapshot
-            .operations
-            .process_cpu_originals
+        culprit_core::facts::mssql::process_cpu_originals(&snapshot)
             .push(RecordedOperationalRead::Unavailable { reason: culprit_core::message!("view.process_cpu.invalid") });
     }
-    snapshot.operations.process_cpu_originals.push(RecordedOperationalRead::Captured { read: Box::new(conflict) });
+    culprit_core::facts::mssql::process_cpu_originals(&snapshot)
+        .push(RecordedOperationalRead::Captured { read: Box::new(conflict) });
     let report = replay_cpu_originals(&snapshot);
     assert!(!report.process_cpu_interval.as_ref().unwrap().available);
-    assert_eq!(snapshot.operations.process_cpu_originals.len(), MAX_RECORDED_OPERATIONAL_READS + 3);
+    assert_eq!(culprit_core::facts::mssql::process_cpu_originals(&snapshot).len(), MAX_RECORDED_OPERATIONAL_READS + 3);
     let shared = culprit_core::redact::redact_snapshot(&snapshot);
     assert!(
-        shared
-            .operations
-            .process_cpu_originals
+        culprit_core::facts::mssql::process_cpu_originals(&shared)
             .iter()
             .all(|original| matches!(original, RecordedOperationalRead::Unavailable { .. }))
     );

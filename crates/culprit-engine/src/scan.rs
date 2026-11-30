@@ -220,13 +220,13 @@ impl CollectedPopulationScan {
         if !summary.is_valid() {
             return Err(culprit_core::telemetry::DeliveryProblem::Integrity.error());
         }
-        self.requested.snapshot.operations.provider_acquisition =
-            Some(Box::new(culprit_core::RecordedProviderAcquisition::Available { summary: Box::new(summary.clone()) }));
+        self.requested.snapshot.set_provider_acquisition(Some(Box::new(
+            culprit_core::RecordedProviderAcquisition::Available { summary: Box::new(summary.clone()) },
+        )));
         for population in &mut self.populations {
-            population.snapshot.operations.provider_acquisition =
-                Some(Box::new(culprit_core::RecordedProviderAcquisition::Available {
-                    summary: Box::new(summary.clone()),
-                }));
+            population.snapshot.set_provider_acquisition(Some(Box::new(
+                culprit_core::RecordedProviderAcquisition::Available { summary: Box::new(summary.clone()) },
+            )));
         }
         Ok(())
     }
@@ -262,15 +262,11 @@ fn record_unreported_optional_sources(snapshot: &mut Snapshot, options: &Snapsho
             snapshot.pressure.as_ref().is_some_and(|pressure| pressure.request_memory.is_some()),
             source_id::CURRENT_REQUEST_MEMORY,
         ),
-        (options.collect_session_memory, snapshot.operations.session_memory.is_some(), source_id::SESSION_MEMORY),
-        (options.collect_page_wait_targets, snapshot.operations.page_waits.is_some(), source_id::PAGE_WAIT_TARGETS),
-        (options.collect_task_space, snapshot.operations.task_space.is_some(), source_id::TASK_SPACE),
-        (options.collect_memory_failures, snapshot.operations.memory_failures.is_some(), source_id::MEMORY_FAILURES),
-        (
-            options.collect_native_failures,
-            snapshot.operations.native_failure_diagnostics_assessed(&snapshot.sources),
-            source_id::NATIVE_FAILURES,
-        ),
+        (options.collect_session_memory, snapshot.session_memory().is_some(), source_id::SESSION_MEMORY),
+        (options.collect_page_wait_targets, snapshot.page_waits().is_some(), source_id::PAGE_WAIT_TARGETS),
+        (options.collect_task_space, snapshot.task_space().is_some(), source_id::TASK_SPACE),
+        (options.collect_memory_failures, snapshot.memory_failures().is_some(), source_id::MEMORY_FAILURES),
+        (options.collect_native_failures, snapshot.native_failure_diagnostics_assessed(), source_id::NATIVE_FAILURES),
     ];
     for (requested, has_evidence, source) in requested_sources {
         if !requested || has_evidence || snapshot.sources.iter().any(|outcome| outcome.source == source) {
@@ -291,7 +287,7 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::Po
     match result {
         Ok(cloud_posture) => {
             if cloud_posture.has_any_observation() {
-                snapshot.operations.posture.get_or_insert_with(Default::default).merge(cloud_posture.clone());
+                snapshot.posture_or_insert_default().merge(cloud_posture.clone());
                 if let Some(existing) = snapshot.sources.iter_mut().find(|s| s.source == POSTURE_SOURCE) {
                     existing.state = SourceState::Collected;
                     existing.reason = None;
@@ -317,7 +313,7 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::Po
                 message: LocalizedText::raw(note.clone()),
                 table: None,
             });
-            if let Some(existing) = snapshot.operations.posture.as_mut()
+            if let Some(existing) = snapshot.posture_mut()
                 && existing.has_any_observation()
             {
                 if !existing.coverage_notes.contains(&note) {
@@ -497,13 +493,13 @@ mod tests {
             assert_eq!(snapshot.sources, original);
         }
         let mut snapshot = recorded();
-        snapshot.operations.native_failures = Some(NativeFailureSnapshot {
+        snapshot.set_native_failures(Some(NativeFailureSnapshot {
             source: "embedding-native-diagnostics".into(),
             observed_from: "2026-11-13T08:00:00Z".into(),
             observed_until: "2026-11-13T08:00:01Z".into(),
             resource: None,
             observations: vec![],
-        });
+        }));
         let original = snapshot.sources.clone();
         record_unreported_optional_sources(&mut snapshot, &options);
         assert_eq!(snapshot.sources, original, "an embedding provider owns its native source qualification");

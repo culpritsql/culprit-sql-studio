@@ -4,9 +4,10 @@ use super::{
     *,
 };
 use culprit_core::{
-    Plan, WarehouseArtifactQuery, WarehouseArtifactReport, WarehouseArtifactTextRead, plan_diff_named,
+    Plan, WarehouseArtifactQuery, WarehouseArtifactReport, WarehouseArtifactTextRead,
     telemetry::{DefinitionContentKind, DeliveryProblem, DiagnosticEvidenceRef},
 };
+use culprit_plans::plan_diff_named;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(crate) const WAREHOUSE_PLAN_INSIGHTS_TOOL: &str = "warehouse_plan_insights";

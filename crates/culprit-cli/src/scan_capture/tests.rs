@@ -171,7 +171,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(report.snapshot.options.as_ref().unwrap().window_minutes, 360);
     assert_eq!(report.snapshot.options.as_ref().unwrap().plans, 0);
-    let original = report.snapshot.operations.memory_clerks.as_deref().unwrap();
+    let original = culprit_core::facts::mssql::memory_clerks(&report.snapshot).unwrap();
     assert_eq!(original.description, source);
     assert_eq!(original.observations.len(), 3, "unrelated source body is retained too");
     assert_eq!(original.origin.capture.capture, fixture.manifest.capture);
@@ -197,7 +197,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
         .unwrap(),
     );
     let reopened = no_source.analyze_file(&path).unwrap();
-    assert_eq!(reopened.snapshot.operations.memory_clerks.as_deref(), Some(original));
+    assert_eq!(culprit_core::facts::mssql::memory_clerks(&reopened.snapshot), Some(original));
     assert_eq!(
         serde_json::to_value(&reopened.memory_clerks).unwrap(),
         serde_json::to_value(&report.memory_clerks).unwrap()

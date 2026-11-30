@@ -30,7 +30,7 @@ pub fn analyze_settings_original(
     if metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
         snapshot.server.platform = Some(culprit_core::Platform::AzureSqlManagedInstance);
     }
-    snapshot.operations.postgres_settings = projection.postgres;
+    culprit_core::facts::postgres::set_settings_read(&mut snapshot, projection.postgres);
     let empty = snapshot.settings.is_empty();
     let outcome =
         snapshot.sources.iter_mut().find(|outcome| outcome.source == source_id::SETTINGS).ok_or_else(invalid)?;

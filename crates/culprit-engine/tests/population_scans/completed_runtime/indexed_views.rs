@@ -22,17 +22,19 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
         })
         .await
         .unwrap();
-        let [RecordedOperationalRead::Captured { read }] =
-            result.requested.snapshot.operations.indexed_view_originals.as_slice()
-        else {
-            panic!()
-        };
+        let originals = culprit_core::facts::mssql::indexed_view_originals(&result.requested.snapshot);
+        let [RecordedOperationalRead::Captured { read }] = originals.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
         assert_eq!(result.requested.indexed_views.len(), 1);
         assert_eq!(result.requested.indexed_views[0].context.as_ref().unwrap(), &read.context().unwrap());
-        assert!(result.requested.snapshot.operations.indexed_views.is_none());
-        assert!(result.populations.iter().all(|report| report.snapshot.operations.indexed_view_originals.is_empty()));
+        assert!(culprit_core::facts::mssql::indexed_views(&result.requested.snapshot).is_none());
+        assert!(
+            result
+                .populations
+                .iter()
+                .all(|report| culprit_core::facts::mssql::indexed_view_originals(&report.snapshot).is_empty())
+        );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let expected = serde_json::to_value(&result.requested.indexed_views).unwrap();
@@ -66,7 +68,7 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
     .unwrap();
     let snapshot = culprit_core::redact::redact_snapshot(&report.snapshot);
     assert!(matches!(
-        snapshot.operations.indexed_view_originals.as_slice(),
+        culprit_core::facts::mssql::indexed_view_originals(&snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]
     ));
     let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap());
@@ -74,7 +76,7 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
     assert!(withdrawn.entries.is_empty() && withdrawn.context.is_none());
     assert_eq!(withdrawn.native_index_rows, None);
     assert_eq!(withdrawn.source.state, SourceState::Unavailable);
-    let raw = serde_json::to_string(&snapshot.operations.indexed_view_originals).unwrap();
+    let raw = serde_json::to_string(&culprit_core::facts::mssql::indexed_view_originals(&snapshot)).unwrap();
     for private in ["manifest_sha256", "source_sha256", "parent_object", "observation_key", "epoch"] {
         assert!(!raw.contains(private), "{private}");
     }

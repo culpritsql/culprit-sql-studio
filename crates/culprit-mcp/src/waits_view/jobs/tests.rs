@@ -121,8 +121,9 @@ fn report() -> Box<Report> {
         observations,
     };
     assert!(native.is_valid());
-    report.snapshot.operations.jobs =
-        Some(Box::new(JobsSnapshot::Timescale { snapshot: Box::new(native), read_complete: true }));
+    report
+        .snapshot
+        .set_jobs(Some(Box::new(JobsSnapshot::Timescale { snapshot: Box::new(native), read_complete: true })));
     report
         .snapshot
         .sources
@@ -196,9 +197,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
                 None,
             )),
             _ => {
-                let JobsSnapshot::Timescale { snapshot: native, .. } =
-                    report.snapshot.operations.jobs.as_mut().unwrap().as_mut()
-                else {
+                let JobsSnapshot::Timescale { snapshot: native, .. } = report.snapshot.jobs_mut().unwrap() else {
                     panic!()
                 };
                 let CollectionTarget::Database(database) = &mut native.context.target else { panic!() };
@@ -206,7 +205,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
                 report.snapshot.identity.as_mut().unwrap().incarnation = Some("other-native-db".into());
             }
         }
-        assert!(report.snapshot.operations.jobs.as_ref().unwrap().is_valid());
+        assert!(report.snapshot.jobs().unwrap().is_valid());
         assert!(report.jobs.is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
         attach(&mut output, &report);
@@ -232,7 +231,7 @@ fn unknown_outer_identity_retains_independent_native_points_with_the_shared_name
 #[test]
 fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect_missing_raw_points() {
     let mut report = report();
-    report.snapshot.operations.jobs = None;
+    report.snapshot.set_jobs(None);
     report
         .snapshot
         .sources
@@ -366,8 +365,9 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
         observations: rows,
     };
     assert!(read.is_valid_read(true));
-    report.snapshot.operations.jobs =
-        Some(Box::new(JobsSnapshot::MssqlAgent { snapshot: Box::new(read), read_complete: true }));
+    report
+        .snapshot
+        .set_jobs(Some(Box::new(JobsSnapshot::MssqlAgent { snapshot: Box::new(read), read_complete: true })));
     report.jobs.as_mut().unwrap().summary = "PRIVATE-AGENT-CACHED-PROSE".into();
     let mut output = json!({});
     attach(&mut output, &report);

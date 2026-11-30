@@ -172,12 +172,10 @@ pub async fn snapshot(
         contention_before: None,
         evictions_before: None,
         sizes_before: None,
-        operations: culprit_core::operations::OperationalStats {
-            statement_work: Some(statement_work),
-            index_usage_scope: Some(culprit_core::operations::IndexUsageScope::ConnectedMember),
-            ..Default::default()
-        },
+        observations: Vec::new(),
     };
+    snapshot.set_statement_work(Some(statement_work));
+    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
         Engine::Mysql,
         &snapshot.server.database,
@@ -188,12 +186,11 @@ pub async fn snapshot(
     let readings = crate::signals::collect(&mut reader, &probe, &mut snapshot).await;
     let ordinary_shutdown = reader.close().await;
     if ordinary_shutdown != culprit_core::telemetry::SourceShutdown::Quiescent {
-        snapshot.operations.statement_work =
-            Some(Box::new(culprit_core::telemetry::StatementCounterSnapshot::unavailable(
-                crate::native::statements::SOURCE,
-                culprit_core::ErrorCode::QueryFailed,
-                Some(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed),
-            )));
+        snapshot.set_statement_work(Some(Box::new(culprit_core::telemetry::StatementCounterSnapshot::unavailable(
+            crate::native::statements::SOURCE,
+            culprit_core::ErrorCode::QueryFailed,
+            Some(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed),
+        ))));
     }
     crate::signals::settle(&mut snapshot, readings, ordinary_shutdown);
     // The optional source has its own observation bounds and ownership. Never start a new native operation
@@ -201,14 +198,14 @@ pub async fn snapshot(
     if ordinary_shutdown == culprit_core::telemetry::SourceShutdown::Quiescent {
         let (native_failures, coverage) =
             crate::native_failures::collect(connector.clone(), options.collect_native_failures, &probe).await;
-        snapshot.operations.native_failures = native_failures;
+        snapshot.set_native_failures(native_failures);
         coverage.append_to(&mut snapshot);
         if options.collect_native_failures {
             crate::jobs::collect(connector.clone(), &mut snapshot).await;
         }
         let (session_memory, coverage) =
             crate::session_memory::collect(connector.clone(), options.collect_session_memory, &probe).await;
-        snapshot.operations.session_memory = session_memory;
+        snapshot.set_session_memory(session_memory);
         coverage.append_to(&mut snapshot);
     } else {
         let mut coverage = Coverage::default();

@@ -1,10 +1,11 @@
 //! The SDK compares existing supplied native bodies, without credentials, a recovery read or application execution.
 use super::*;
-use culprit_core::{CompareContext, t};
+use culprit_core::t;
 use culprit_engine::{
     Workspace,
     export::{ExportOptions, diff_html, diff_markdown},
 };
+use culprit_plans::CompareContext;
 use culprit_plans::compare_plans;
 
 fn pair() -> (Plan, Plan) {
@@ -14,7 +15,7 @@ fn pair() -> (Plan, Plan) {
     )
 }
 
-fn observed(diff: &culprit_core::PlanDiff) -> bool {
+fn observed(diff: &culprit_plans::PlanDiff) -> bool {
     diff.scenarios.iter().any(|scenario| {
         scenario.detail.as_deref().is_some_and(|detail| detail.contains(&t!("core.plan_compare.scalar_reuse.limit")))
     })
@@ -143,7 +144,7 @@ fn sdk_equal_compiled_inputs_preserve_only_measured_work_and_qualified_guidance_
     );
     assert_eq!(scenario.detail.as_deref(), Some(expected_detail.as_str()));
     let json = serde_json::to_string(&comparison).unwrap();
-    let restored: culprit_core::PlanDiff = serde_json::from_str(&json).unwrap();
+    let restored: culprit_plans::PlanDiff = serde_json::from_str(&json).unwrap();
     assert_eq!(serde_json::to_value(&restored).unwrap(), serde_json::to_value(&comparison).unwrap());
     assert_private_values_absent(&json);
     for text in [
@@ -186,7 +187,7 @@ fn estimated_and_other_engine_plans_keep_the_ordinary_comparison_without_a_scala
     other_a.engine = Engine::Postgres;
     other_b.engine = Engine::Postgres;
     let actual = compare_plans(&other_a, "A", &other_b, "B", &CompareContext::default());
-    let ordinary = culprit_core::plan_diff_in(&other_a, "A", &other_b, "B", &CompareContext::default());
+    let ordinary = culprit_plans::plan_diff_in(&other_a, "A", &other_b, "B", &CompareContext::default());
     assert!(!observed(&actual));
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(ordinary).unwrap());
 }

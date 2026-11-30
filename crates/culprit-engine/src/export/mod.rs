@@ -2,7 +2,8 @@
 mod html;
 mod markdown;
 pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
-use culprit_core::{Confidence, Environment, Finding, Plan, PlanDiff, Report, Severity, t};
+use culprit_core::{Confidence, Environment, Finding, Plan, Report, Severity, t};
+use culprit_plans::PlanDiff;
 pub use culprit_plans::export::{file_stem, format_plan_tree, native_extension, plan_native, shares_note};
 pub(crate) use culprit_plans::export::{node_label, prepared, rows_phrase, sql_text};
 pub use html::{finding_html, report_html};

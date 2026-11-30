@@ -205,7 +205,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
     snapshot.taken_at = "2026-11-15T12:01:00Z".into();
-    snapshot.operations.jobs = Some(Box::new(read));
+    snapshot.set_jobs(Some(Box::new(read)));
     let expected = culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap();
     assert_eq!(expected.len(), 1);
     let actual = crate::history::diff(None, &snapshot, vec![]);
@@ -217,7 +217,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     let mut unknown = snapshot.clone();
     unknown.identity = None;
     assert!(culprit_checks::jobs::execution_events_snapshot(&unknown).unwrap().is_empty());
-    let original_scope = serde_json::to_value(&unknown.operations.jobs).unwrap();
+    let original_scope = serde_json::to_value(unknown.jobs()).unwrap();
     assert!(
         culprit_checks::jobs::explain_snapshot(&unknown)
             .unwrap()
@@ -225,10 +225,10 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
             .limitations
             .contains(&culprit_core::t!("view.observations.limit.namespace"))
     );
-    assert_eq!(serde_json::to_value(&unknown.operations.jobs).unwrap(), original_scope);
+    assert_eq!(serde_json::to_value(unknown.jobs()).unwrap(), original_scope);
     let shared = read_case(Case::AgentSummaryAndRetries).await;
     let original = shared.verified_original().unwrap();
-    snapshot.operations.jobs = Some(Box::new(crate::collected_resources::jobs::from_original(&original).unwrap()));
+    snapshot.set_jobs(Some(Box::new(crate::collected_resources::jobs::from_original(&original).unwrap())));
     assert!(culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap().is_empty());
 }
 

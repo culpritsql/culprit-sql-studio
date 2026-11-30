@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    let Some(native) = report.snapshot.operations.statement_work.as_deref() else { return };
+    let Some(native) = report.snapshot.statement_work() else { return };
     let Some(explained) =
         report.statement_work.as_deref().filter(|view| view.source == native.source && view.context == native.context)
     else {

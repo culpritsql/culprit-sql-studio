@@ -30,13 +30,13 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     let coverage = &native.sources[0];
     scan.sources.retain(|source| source.source != coverage.source);
     scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
-    scan.operations.session_memory = Some(SessionMemorySnapshot {
+    scan.set_session_memory(Some(SessionMemorySnapshot {
         source: coverage.source.clone(),
         observed_from: native.observed_from.clone(),
         observed_until: native.observed_until.clone(),
         resource: resource.clone(),
         observations: observations(rows).into_iter().cloned().collect(),
-    });
+    }));
     scan
 }
 

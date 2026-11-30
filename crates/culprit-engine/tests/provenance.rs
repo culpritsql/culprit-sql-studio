@@ -233,8 +233,8 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
     current.id = "20261012T000000.456Z".into();
     current.taken_at = "2026-10-12T00:00:00Z".into();
     current.evictions_before = None;
-    current.operations.counters.clear();
-    current.operations.sqlite = None;
+    current.clear_counters();
+    culprit_core::facts::sqlite::set_file_health(&mut current, None);
     current.workload.as_mut().unwrap().history_inputs.clear();
     current.escalations_before = Some(EscalationBaseline::from_scan(&previous, &current).unwrap());
     current.contention_before = Some(ContentionBaseline::from_scan(&previous, &current).unwrap());
@@ -341,7 +341,7 @@ fn eviction_and_operational_comparisons_retain_their_actual_source_point() {
         default_value: None,
         scope: "database".into(),
     });
-    previous.operations.counters = vec![OperationalCounter {
+    previous.set_counters(vec![OperationalCounter {
         kind: OperationalCounterKind::StandbyConflicts,
         subject: "standby".into(),
         scope: FileScope::Database,
@@ -349,7 +349,7 @@ fn eviction_and_operational_comparisons_retain_their_actual_source_point() {
         since: Some("2026-10-01T00:00:00Z".into()),
         last_event_at: None,
         before: None,
-    }];
+    }]);
     let mut current = point("first.invalid", "2026-10-11T00:00:00Z", "20261011T000000.456Z", 3.0);
     current.settings.retain(|s| s.name != "pg_stat_statements.dealloc");
     current.settings.push(Setting {
@@ -358,8 +358,8 @@ fn eviction_and_operational_comparisons_retain_their_actual_source_point() {
         default_value: None,
         scope: "database".into(),
     });
-    current.operations.counters = previous.operations.counters.clone();
-    current.operations.counters[0].count = 2.0;
+    current.set_counters(previous.counters().cloned().collect());
+    current.counters_mut().next().unwrap().count = 2.0;
     current.evictions_before =
         Some(CountBaseline::from_setting(&previous, &current, "pg_stat_statements.dealloc").unwrap());
     culprit_core::operations::compare(&previous, &mut current);

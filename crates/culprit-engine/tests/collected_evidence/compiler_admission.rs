@@ -27,11 +27,11 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
         .collect::<Vec<_>>();
     let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     scan.server.database = source.observation.focus().unwrap().target.database().unwrap().database.clone();
-    scan.operations.compiler_admission = Some(CompilerAdmissionSnapshot {
+    scan.set_compiler_admission(Some(CompilerAdmissionSnapshot {
         source: coverage.source.clone(),
         context: Some(NativeReadContext::from_snapshot(&source).unwrap()),
         observations,
-    });
+    }));
     scan.sources.retain(|source| source.source != coverage.source);
     scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
     let expected = culprit_checks::analyze(scan).operational.compiler_admission.unwrap();

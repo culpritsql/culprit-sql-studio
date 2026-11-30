@@ -85,11 +85,11 @@ fn print_snapshot(name: &str, report: &culprit_core::Report, out: &Out) {
     let waits = culprit_engine::explain_waits(snapshot);
     match out.format() {
         Format::Json => {
-            let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.operations.counters_only() });
-            if let Some(resources) = &snapshot.operations.node_resources {
+            let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
+            if let Some(resources) = snapshot.node_resources() {
                 value["node_resources"] = json!(resources);
             }
-            if let Some(history) = &snapshot.operations.termination_history {
+            if let Some(history) = snapshot.termination_history() {
                 value["terminations"] = json!(history);
             }
             if let Some(view) = &report.query_compilation {
@@ -235,7 +235,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
     if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::SESSIONS]) {
         println!("\n{}", t!("cli.note", note = reason));
     }
-    if let Some(history) = &snapshot.operations.termination_history {
+    if let Some(history) = snapshot.termination_history() {
         let n = history.events.len();
         println!("\n{}", t!("cli.waits.terminations", source = &history.source, n = n, count = n.to_string()));
         println!(
@@ -269,7 +269,7 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
         print_storage(&p.files);
         print_replicas(&p.replicas);
     }
-    if let Some(resources) = &snapshot.operations.node_resources {
+    if let Some(resources) = snapshot.node_resources() {
         println!(
             "\n{}",
             t!(
@@ -326,8 +326,8 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>) {
     } else if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_NODE_RESOURCES]) {
         println!("{}", t!("cli.waits.resources_unavailable", reason = reason));
     }
-    let o = &snapshot.operations;
-    for space in &o.spaces {
+    let o = snapshot.counters_summary();
+    for space in o.spaces {
         let growth = match space.growth_enabled {
             Some(true) => t!("cli.waits.growth.configured"),
             Some(false) => t!("cli.waits.growth.unavailable"),

@@ -19,7 +19,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     .unwrap();
     let report = observed_scan(&workspace, &parsed).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let original = &report.snapshot.operations.numa_nodes[0];
+    let original = &culprit_core::facts::mssql::numa_nodes(&report.snapshot)[0];
     let view = &report.numa_nodes.as_ref().unwrap()[0];
     let nodes = view.numa_nodes.as_ref().unwrap();
     assert_eq!(nodes.populations.len(), 2);
@@ -37,7 +37,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
         .unwrap(),
     );
     let saved = offline.analyze_file(&path).unwrap();
-    assert_eq!(&saved.snapshot.operations.numa_nodes[0], original);
+    assert_eq!(&culprit_core::facts::mssql::numa_nodes(&saved.snapshot)[0], original);
     assert_eq!(serde_json::to_value(&saved.numa_nodes).unwrap(), serde_json::to_value(&report.numa_nodes).unwrap());
     let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
     let shared = culprit_checks::analyze(shared);

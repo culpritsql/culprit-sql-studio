@@ -44,11 +44,8 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
         .await
         .unwrap();
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        let [RecordedOperationalRead::Captured { read }] =
-            result.requested.snapshot.operations.full_text_populations.as_slice()
-        else {
-            panic!()
-        };
+        let populations = culprit_core::facts::mssql::full_text_populations(&result.requested.snapshot);
+        let [RecordedOperationalRead::Captured { read }] = populations.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
         let reports = result.requested.full_text_populations.as_ref().unwrap();
@@ -56,8 +53,13 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
         assert_eq!(reports[0].original.as_ref().unwrap().context, read.context().unwrap());
         assert_eq!(reports[0].source.state, source.observation.snapshot().unwrap().sources[0].state);
         assert_eq!(result.populations.len(), 2);
-        assert!(result.populations.iter().all(|report| report.snapshot.operations.full_text_populations.is_empty()
-            && report.full_text_populations.is_none()));
+        assert!(
+            result
+                .populations
+                .iter()
+                .all(|report| culprit_core::facts::mssql::full_text_populations(&report.snapshot).is_empty()
+                    && report.full_text_populations.is_none())
+        );
         let expected = serde_json::to_value(&result.requested.full_text_populations).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
@@ -79,21 +81,27 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let first = analysis.original().read().clone();
     let original = RecordedOperationalRead::Captured { read: Box::new(first.clone()) };
     let mut snapshot = snapshots().requested;
-    snapshot.operations.full_text_populations = vec![original.clone(), original.clone()];
+    culprit_core::facts::mssql::set_full_text_populations(&mut snapshot, vec![original.clone(), original.clone()]);
     let restored = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let replay = culprit_checks::analyze(restored);
     assert_eq!(replay.full_text_populations.as_ref().unwrap().len(), 1);
-    assert_eq!(replay.snapshot.operations.full_text_populations.len(), 2, "raw repeated originals remain untouched");
+    assert_eq!(
+        culprit_core::facts::mssql::full_text_populations(&replay.snapshot).len(),
+        2,
+        "raw repeated originals remain untouched"
+    );
     let mut contradictory = first;
     contradictory.origin.capture.manifest_sha256 = digest(b"different-original-manifest");
     assert!(contradictory.is_valid(), "untrusted saved structural validity is not collection consistency");
     let marker = RecordedOperationalRead::Unavailable {
         reason: culprit_core::message!("view.full_text_populations.sharing_withheld"),
     };
-    snapshot.operations.full_text_populations = vec![original];
-    snapshot.operations.full_text_populations.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
-    snapshot.operations.full_text_populations.push(RecordedOperationalRead::Captured { read: Box::new(contradictory) });
-    let before = serde_json::to_value(&snapshot.operations.full_text_populations).unwrap();
+    culprit_core::facts::mssql::set_full_text_populations(&mut snapshot, vec![original]);
+    culprit_core::facts::mssql::full_text_populations(&snapshot)
+        .extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
+    culprit_core::facts::mssql::full_text_populations(&snapshot)
+        .push(RecordedOperationalRead::Captured { read: Box::new(contradictory) });
+    let before = serde_json::to_value(culprit_core::facts::mssql::full_text_populations(&snapshot)).unwrap();
     let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap());
     let reports = replay.full_text_populations.as_ref().unwrap();
     assert_eq!(reports.len(), MAX_RECORDED_OPERATIONAL_READS + 1);
@@ -102,7 +110,10 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
             .iter()
             .all(|report| report.original.is_none() && report.native_rows.is_none() && report.entries.is_empty())
     );
-    assert_eq!(serde_json::to_value(&replay.snapshot.operations.full_text_populations).unwrap(), before);
+    assert_eq!(
+        serde_json::to_value(culprit_core::facts::mssql::full_text_populations(&replay.snapshot)).unwrap(),
+        before
+    );
 }
 #[tokio::test]
 async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_native_work() {
@@ -131,7 +142,7 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     assert!(report.native_rows.is_none());
     assert!(report.entries.is_empty());
     assert_eq!(report.source.state, SourceState::Unavailable);
-    let raw = serde_json::to_string(&replay.snapshot.operations.full_text_populations).unwrap();
+    let raw = serde_json::to_string(&culprit_core::facts::mssql::full_text_populations(&replay.snapshot)).unwrap();
     for private in ["native-machine", "native-member", "original-process-and-db", "manifest_sha256", "original.invalid"]
     {
         assert!(!raw.contains(private));

@@ -795,8 +795,10 @@ impl Provider for DbPostureReplay {
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
         let mut s = Replay.snapshot(connection, options).await?;
         s.environment = Environment::Production;
-        s.operations.posture =
-            Some(Box::new(culprit_core::PostureSnapshot { unencrypted_sessions: Some(3), ..Default::default() }));
+        s.set_posture(Some(Box::new(culprit_core::PostureSnapshot {
+            unencrypted_sessions: Some(3),
+            ..Default::default()
+        })));
         Ok(s)
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {

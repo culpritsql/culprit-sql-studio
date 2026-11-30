@@ -296,7 +296,7 @@ fn snapshot_with_sessions_issue(directory: &Path, also_docdb: bool) -> PathBuf {
         serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.workload = None;
     snapshot.pressure = None;
-    snapshot.operations = Default::default();
+    snapshot.observations.clear();
     snapshot.sources.clear();
     snapshot.notes.clear();
     snapshot.record_unavailable_evidence(

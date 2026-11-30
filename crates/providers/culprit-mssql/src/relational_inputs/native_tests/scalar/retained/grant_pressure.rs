@@ -2,7 +2,8 @@
 //! have the held-output actor. The source, completed work and retained history remain independent evidence.
 use super::*;
 use crate::activity::memory::native_tests::{CONTROL_TIMEOUT, fixture::Fixture};
-use culprit_core::{MemoryParticipantMechanism, SourceOutcome, plan_compare::NativeRuntimeInputRelation};
+use culprit_core::{MemoryParticipantMechanism, SourceOutcome};
+use culprit_plans::plan_compare::NativeRuntimeInputRelation;
 use futures_util::future::LocalBoxFuture;
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -589,10 +590,14 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
         assert_eq!(insight.fix, culprit_core::t!("insight.parameter_context.fix"));
         assert!(insight.fix_sql.is_none());
     }
-    let compared =
-        culprit_core::plan_compare::compare_native_pair(pair, "Original queue", "Holder released", &Default::default());
+    let compared = culprit_plans::plan_compare::compare_native_pair(
+        pair,
+        "Original queue",
+        "Holder released",
+        &Default::default(),
+    );
     assert!(
-        compared.scenarios.iter().all(|scenario| scenario.kind != culprit_core::ScenarioKind::Parameters),
+        compared.scenarios.iter().all(|scenario| scenario.kind != culprit_plans::ScenarioKind::Parameters),
         "equal native inputs with the same lookup work must not invent a lookup-to-scan/reuse intervention"
     );
 }

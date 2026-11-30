@@ -42,10 +42,7 @@ async fn disposable_http_source() {
         snapshot.notes
     );
     assert!(
-        snapshot
-            .operations
-            .clickhouse
-            .iter()
+        culprit_core::facts::clickhouse::observations(&snapshot)
             .any(|f| matches!(f,ClickHouseObservation::Failure(row) if row.exception_name=="TOO_MANY_PARTS")),
         "{:?}",
         snapshot.notes
@@ -69,7 +66,10 @@ async fn disposable_http_source() {
         ClickHouseIncident::ExternalJoin,
         ClickHouseIncident::ExternalSort,
     ] {
-        assert!(snapshot.operations.clickhouse.iter().any(|point| point.incident() == Some(incident)), "{incident:?}");
+        assert!(
+            culprit_core::facts::clickhouse::observations(&snapshot).any(|point| point.incident() == Some(incident)),
+            "{incident:?}"
+        );
     }
     let workload = snapshot.workload.as_ref().unwrap();
     let period = culprit_core::changes::Period {
@@ -228,10 +228,7 @@ async fn disposable_http_source() {
     );
     reader.finish().await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let failure = snapshot
-        .operations
-        .clickhouse
-        .iter()
+    let failure = culprit_core::facts::clickhouse::observations(&snapshot)
         .find_map(|f| match f {
             ClickHouseObservation::Failure(row) if row.exception_code == 252 => Some(row),
             _ => None,

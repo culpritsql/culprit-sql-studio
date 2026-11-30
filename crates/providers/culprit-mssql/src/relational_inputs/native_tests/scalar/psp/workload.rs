@@ -131,7 +131,7 @@ fn assert_family_populations(
 }
 fn snapshot(server: ServerInfo, workload: culprit_core::Workload) -> Box<Snapshot> {
     Box::new(Snapshot {
-        operations: Default::default(),
+        observations: Vec::new(),
         format: culprit_core::SNAPSHOT_FORMAT,
         id: "owned-psp-native".into(),
         connection: "owned-psp-native".into(),

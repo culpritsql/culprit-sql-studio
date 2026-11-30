@@ -146,8 +146,8 @@ fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapsh
         for coverage in &storage.sources {
             set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
         }
-        snapshot.operations.spaces = spaces;
-        snapshot.operations.storage = Some(Box::new(storage));
+        snapshot.set_spaces(spaces);
+        snapshot.set_storage_read(Some(Box::new(storage)));
     }
     apply_mssql_cleanup_facts(&read.observations, snapshot);
     if original.is_read_complete() {
@@ -158,7 +158,7 @@ fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapsh
             }
             _ => None,
         }) {
-            snapshot.operations.posture.get_or_insert_with(Default::default).last_integrity_check_days = Some(days);
+            snapshot.posture_or_insert_default().last_integrity_check_days = Some(days);
             record_posture_collected(snapshot);
         }
     }
@@ -213,7 +213,7 @@ fn populate_backup_history(original: &dyn OriginalProjection, snapshot: &mut Sna
     });
 
     if let Some(days) = last_full_backup_days {
-        snapshot.operations.posture.get_or_insert_with(Default::default).last_full_backup_days = Some(days);
+        snapshot.posture_or_insert_default().last_full_backup_days = Some(days);
         record_posture_collected(snapshot);
     }
     Ok(())

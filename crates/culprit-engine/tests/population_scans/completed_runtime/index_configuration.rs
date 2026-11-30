@@ -24,11 +24,8 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         })
         .await
         .unwrap();
-        let [RecordedOperationalRead::Captured { read }] =
-            result.requested.snapshot.operations.index_configuration.as_slice()
-        else {
-            panic!()
-        };
+        let configs = culprit_core::facts::mssql::index_configurations(&result.requested.snapshot);
+        let [RecordedOperationalRead::Captured { read }] = configs.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
         let expected_context = read.context().unwrap();
@@ -38,7 +35,12 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         assert_eq!(original.context.as_ref().unwrap(), &expected_context);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
-        assert!(result.populations.iter().all(|report| report.snapshot.operations.index_configuration.is_empty()));
+        assert!(
+            result
+                .populations
+                .iter()
+                .all(|report| culprit_core::facts::mssql::index_configurations(&report.snapshot).is_empty())
+        );
         let expected = serde_json::to_value(&result.requested.index_configuration).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
@@ -73,7 +75,7 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
     .unwrap();
     let snapshot = culprit_core::redact::redact_snapshot(&report.snapshot);
     assert!(matches!(
-        snapshot.operations.index_configuration.as_slice(),
+        culprit_core::facts::mssql::index_configurations(&snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]
     ));
     let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap());
@@ -81,7 +83,7 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
     assert!(withdrawn.entries.is_empty() && withdrawn.context.is_none());
     assert_eq!(withdrawn.native_rows, None);
     assert_eq!(withdrawn.source_state, Some(SourceState::Unavailable));
-    let raw = serde_json::to_string(&snapshot.operations.index_configuration).unwrap();
+    let raw = serde_json::to_string(&culprit_core::facts::mssql::index_configurations(&snapshot)).unwrap();
     for key in ["manifest_sha256", "source_sha256", "observation_key", "9007199254740994", "epoch"] {
         assert!(!raw.contains(key), "{key}");
     }

@@ -28,7 +28,7 @@ heavy-query       Queries that dominate database time
 internal-retries  Internal statement retries
                   YugabyteDB · Finds statement populations with frequent database-internal retry attempts across recorded calls.
 chatty-query      Chatty queries
-                  ClickHouse, SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB · Tiny queries executed so often that the round trips cost more than the work, typically a loop in application code.
+                  SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, ClickHouse · Tiny queries executed so often that the round trips cost more than the work, typically a loop in application code.
 plan-warnings     Plan warnings
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB · Implicit conversions, spills, missing join predicates and missing statistics in the plans of heavy queries.
 plan-insights     Plan insights
@@ -38,7 +38,7 @@ plan-regression   Plan regressions
 regression        Queries that got slower
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB · Queries whose runs became much slower at some point in the window, with when it started and whether a plan change coincides. Needs Query Store history or a few earlier scans.
 unstable-query    Unstable queries
-                  ClickHouse, SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite · Queries whose duration swings wildly between runs with the same plan, a sign of parameter sensitivity or blocking.
+                  SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Queries whose duration swings wildly between runs with the same plan, a sign of parameter sensitivity or blocking.
 parameter-sensitive  Recorded query runtime differences
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Different plan averages or a long runtime tail identify statements worth investigating. They do not establish input-dependent plan reuse; the cause requires further evidence.
 parallel-worker-shortfall  Parallel workers available to a query
@@ -104,7 +104,7 @@ log-reuse-blocked  Transaction log reuse held back near capacity
 sequence-capacity  Identity and sequence allocation limits
                   SQL Server, PostgreSQL, MySQL/MariaDB · Non-cycling identities, sequences and auto-increment columns approaching their numeric bounds; cache allocation is not a forecast of remaining requests.
 operational-errors  Archive, replication and redo failures
-                  PostgreSQL, MySQL/MariaDB, SQL Server · WAL archive failures, logical subscription errors, standby recovery cancellations, InnoDB redo buffer waits, connection handshake failures, and storage page checksum or I/O corruption errors. Counter history is kept separate from newly observed errors.
+                  SQL Server, PostgreSQL, MySQL/MariaDB · WAL archive failures, logical subscription errors, standby recovery cancellations, InnoDB redo buffer waits, connection handshake failures, and storage page checksum or I/O corruption errors. Counter history is kept separate from newly observed errors.
 cluster-health    Galera node readiness and flow control
                   MySQL/MariaDB · The current readiness, connectivity and primary-component verdict reported by a Galera node; its historical flow-control fraction is context, not database-specific pressure.
 sqlite-wal        SQLite WAL file size and growth

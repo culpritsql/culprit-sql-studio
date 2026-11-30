@@ -66,7 +66,7 @@ fn an_output_limit_preserves_every_selector_but_never_leaves_omitted_catalog_dat
         if snapshot.tables.is_empty() {
             assert!(snapshot.server.capabilities.is_empty());
             assert!(snapshot.sources.iter().all(|source| source.state == culprit_core::SourceState::Unavailable));
-            assert!(snapshot.operations.index_usage_scope.is_none());
+            assert!(snapshot.index_usage_scope().is_none());
             assert!(!serde_json::to_string(snapshot).unwrap().contains(&shared_name));
         }
     }

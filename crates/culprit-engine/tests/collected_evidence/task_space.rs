@@ -73,12 +73,12 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         scan.sources.retain(|source| source.source != coverage.source);
         scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
         let bounds = source.observation.snapshot().unwrap();
-        scan.operations.task_space = Some(TaskSpaceSnapshot {
+        scan.set_task_space(Some(TaskSpaceSnapshot {
             source: coverage.source.clone(),
             observed_from: bounds.observed_from.clone(),
             observed_until: bounds.observed_until.clone(),
             observations: observations(&rows).into_iter().cloned().collect(),
-        });
+        }));
         assert_eq!(culprit_checks::analyze(scan).operational.task_space.unwrap(), expected);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

@@ -3,10 +3,8 @@ use super::*;
 use crate::MssqlProvider;
 use culprit_collector::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
-use culprit_core::{
-    Environment, Provider, QueryStoreScope, ScenarioKind, SourceOutcome, SourceState,
-    plan_compare::NativeRuntimeInputRelation,
-};
+use culprit_core::{Environment, Provider, QueryStoreScope, SourceOutcome, SourceState};
+use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -219,7 +217,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     assert_eq!(lookup.facts().table_alias, scan.facts().table_alias);
     assert_eq!(lookup.act_executions, Some(original.result as f64));
     assert_eq!(scan.act_rows, Some(counterpart.result as f64));
-    let comparison = culprit_core::plan_compare::compare_native_pair(
+    let comparison = culprit_plans::plan_compare::compare_native_pair(
         pair,
         "Recorded forcing context",
         "After unforce and explicit recompile",

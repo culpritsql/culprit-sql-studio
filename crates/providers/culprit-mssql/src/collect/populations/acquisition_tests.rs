@@ -124,7 +124,7 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
             }
         );
         if outcome == "quiet" {
-            let raw = snapshot.operations.query_compilation.unwrap();
+            let raw = culprit_core::facts::mssql::query_compilation(&snapshot).unwrap();
             let native_context = raw.context.as_ref().unwrap();
             assert_eq!(native_context.partition, culprit_core::telemetry::SourcePartition::Target);
             assert_eq!(native_context.observed_from, crate::read::text(&window(), "window_clock").unwrap());
@@ -146,7 +146,7 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
                 part.workload.as_ref().unwrap().queries[0].costs.as_ref().unwrap().compile_history.is_some()
             }));
         } else {
-            assert!(snapshot.operations.query_compilation.is_none(), "{outcome}");
+            assert!(culprit_core::facts::mssql::query_compilation(&snapshot).is_none(), "{outcome}");
             assert!(workloads.participants().iter().all(|participant| {
                 participant.query.costs.as_ref().is_none_or(|costs| costs.compile_history.is_none())
             }));
@@ -179,7 +179,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     snapshot.bind_identity(identity.clone());
     let mut coverage = Coverage::default();
     workloads.take_compilation().apply(&mut snapshot, &mut coverage);
-    let raw = snapshot.operations.query_compilation.as_ref().unwrap();
+    let raw = culprit_core::facts::mssql::query_compilation(&snapshot).unwrap();
     assert_eq!(raw.context, context);
     let context = raw.context.clone().unwrap();
     assert_eq!(context.observed_from, crate::read::text(&azure_window(), "window_clock").unwrap());
@@ -197,7 +197,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
             query.native_identity.as_ref(),
             Some(&crate::query_store::decode::query_identity(&summary_row()).unwrap())
         );
-        assert_eq!(snapshot.operations.query_compilation.as_ref().unwrap().context.as_ref(), Some(&context));
+        assert_eq!(culprit_core::facts::mssql::query_compilation(snapshot).unwrap().context.as_ref(), Some(&context));
     }
     assert_eq!(reader.queries(), 14, "logical identity brackets the same two compiler reads within the held owner");
 }
@@ -363,7 +363,7 @@ async fn empty_duplicate_or_malformed_final_authority_keeps_its_original_failure
             serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
         let mut coverage = Coverage::default();
         workloads.take_compilation().apply(&mut snapshot, &mut coverage);
-        assert!(snapshot.operations.query_compilation.is_none());
+        assert!(culprit_core::facts::mssql::query_compilation(&snapshot).is_none());
         let outcomes = coverage.outcomes();
         let compiler = outcomes.iter().find(|source| source.source == sources::QUERY_COMPILATION.name).unwrap();
         assert_eq!(compiler.state, culprit_core::SourceState::Unavailable);

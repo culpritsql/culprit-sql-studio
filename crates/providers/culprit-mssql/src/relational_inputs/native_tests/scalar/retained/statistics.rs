@@ -1,7 +1,8 @@
 //! One owned alternative-context control over the same original scalar episode. A native statistics
 //! refresh is observed separately; it never turns same-input work differences into an exclusive cause.
 use super::*;
-use culprit_core::{plan_compare::NativeRuntimeInputRelation, telemetry::MssqlStatisticsSnapshot};
+use culprit_core::telemetry::MssqlStatisticsSnapshot;
+use culprit_plans::plan_compare::NativeRuntimeInputRelation;
 use serde_json::json;
 
 // The owned table has two indexed columns and one other column: at most three native statistics.
@@ -112,13 +113,13 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
     let counterpart_name = "After statistics and explicit recompile";
     let comparison =
-        culprit_core::plan_compare::compare_native_pair(pair, "Original", counterpart_name, &Default::default());
+        culprit_plans::plan_compare::compare_native_pair(pair, "Original", counterpart_name, &Default::default());
     let limit = culprit_core::t!("core.plan_compare.scalar_reuse.limit");
     let scenario = comparison
         .scenarios
         .iter()
         .find(|scenario| {
-            scenario.kind == culprit_core::ScenarioKind::Parameters
+            scenario.kind == culprit_plans::ScenarioKind::Parameters
                 && scenario.a == Some(lookup.id)
                 && scenario.b == Some(scan.id)
         })

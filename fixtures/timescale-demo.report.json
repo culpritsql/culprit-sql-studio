@@ -715,7 +715,7 @@
     "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [],
-    "format": 58,
+    "format": 59,
     "histograms": null,
     "id": "20261023T213241Z",
     "identity": {
@@ -834,107 +834,171 @@
         }
       }
     ],
-    "operations": {
-      "change_capture": {
-        "cdc": [],
-        "change_feed": []
+    "observations": [
+      {
+        "body": {
+          "data": "all-read-members",
+          "kind": "index-usage-scope"
+        },
+        "scope": "database",
+        "source": "indexes"
       },
-      "cluster": null,
-      "counters": [
-        {
-          "before": null,
-          "count": 0.0,
-          "kind": "archive-failures",
-          "last_event_at": null,
-          "scope": "server",
-          "since": "2026-10-23T20:58:49Z",
-          "subject": "WAL archive (whole server)"
-        }
-      ],
-      "full_text_populations": [],
-      "galera": [],
-      "group_replication": [],
-      "index_configuration": [],
-      "index_usage_scope": "all-read-members",
-      "indexed_view_originals": [],
-      "indexed_views": null,
-      "log_failures": [],
-      "multixacts": [
-        {
-          "age": 0.0,
-          "freeze_max_age": 400000000.0,
-          "subject": "culprit_timescale"
+      {
+        "body": {
+          "data": {
+            "before": null,
+            "count": 0.0,
+            "kind": "archive-failures",
+            "last_event_at": null,
+            "scope": "server",
+            "since": "2026-10-23T20:58:49Z",
+            "subject": "WAL archive (whole server)"
+          },
+          "kind": "counter"
         },
-        {
-          "age": 0.0,
-          "freeze_max_age": 400000000.0,
-          "subject": "public.sensor_readings"
+        "scope": "server",
+        "source": "signals"
+      },
+      {
+        "body": {
+          "data": {
+            "allocated": true,
+            "current": "3",
+            "cycles": false,
+            "increment": "1",
+            "maximum": "2147483647",
+            "minimum": "1",
+            "name": "_timescaledb_catalog.hypertable_id_seq",
+            "table": "_timescaledb_catalog.hypertable"
+          },
+          "kind": "sequence"
         },
-        {
-          "age": 0.0,
-          "freeze_max_age": 400000000.0,
-          "subject": "public.devices"
-        }
-      ],
-      "numa_nodes": [],
-      "process_cpu_originals": [],
-      "sequences": [
-        {
-          "allocated": true,
-          "current": "3",
-          "cycles": false,
-          "increment": "1",
-          "maximum": "2147483647",
-          "minimum": "1",
-          "name": "_timescaledb_catalog.hypertable_id_seq",
-          "table": "_timescaledb_catalog.hypertable"
+        "scope": "database",
+        "source": "sequence_capacity"
+      },
+      {
+        "body": {
+          "data": {
+            "allocated": true,
+            "current": "3",
+            "cycles": false,
+            "increment": "1",
+            "maximum": "2147483647",
+            "minimum": "1",
+            "name": "_timescaledb_catalog.dimension_id_seq",
+            "table": "_timescaledb_catalog.dimension"
+          },
+          "kind": "sequence"
         },
-        {
-          "allocated": true,
-          "current": "3",
-          "cycles": false,
-          "increment": "1",
-          "maximum": "2147483647",
-          "minimum": "1",
-          "name": "_timescaledb_catalog.dimension_id_seq",
-          "table": "_timescaledb_catalog.dimension"
+        "scope": "database",
+        "source": "sequence_capacity"
+      },
+      {
+        "body": {
+          "data": {
+            "allocated": true,
+            "current": "19",
+            "cycles": false,
+            "increment": "1",
+            "maximum": "2147483647",
+            "minimum": "1",
+            "name": "_timescaledb_catalog.chunk_id_seq",
+            "table": "_timescaledb_catalog.chunk"
+          },
+          "kind": "sequence"
         },
-        {
-          "allocated": true,
-          "current": "19",
-          "cycles": false,
-          "increment": "1",
-          "maximum": "2147483647",
-          "minimum": "1",
-          "name": "_timescaledb_catalog.chunk_id_seq",
-          "table": "_timescaledb_catalog.chunk"
+        "scope": "database",
+        "source": "sequence_capacity"
+      },
+      {
+        "body": {
+          "data": {
+            "allocated": true,
+            "current": "19",
+            "cycles": false,
+            "increment": "1",
+            "maximum": "2147483647",
+            "minimum": "1",
+            "name": "_timescaledb_catalog.dimension_slice_id_seq",
+            "table": "_timescaledb_catalog.dimension_slice"
+          },
+          "kind": "sequence"
         },
-        {
-          "allocated": true,
-          "current": "19",
-          "cycles": false,
-          "increment": "1",
-          "maximum": "2147483647",
-          "minimum": "1",
-          "name": "_timescaledb_catalog.dimension_slice_id_seq",
-          "table": "_timescaledb_catalog.dimension_slice"
+        "scope": "database",
+        "source": "sequence_capacity"
+      },
+      {
+        "body": {
+          "data": {
+            "allocated": true,
+            "current": "1",
+            "cycles": false,
+            "increment": "1",
+            "maximum": "9223372036854775807",
+            "minimum": "1",
+            "name": "_timescaledb_internal.bgw_job_stat_history_id_seq",
+            "table": "_timescaledb_internal.bgw_job_stat_history"
+          },
+          "kind": "sequence"
         },
-        {
-          "allocated": true,
-          "current": "1",
-          "cycles": false,
-          "increment": "1",
-          "maximum": "9223372036854775807",
-          "minimum": "1",
-          "name": "_timescaledb_internal.bgw_job_stat_history_id_seq",
-          "table": "_timescaledb_internal.bgw_job_stat_history"
-        }
-      ],
-      "source_acquisitions": [],
-      "spaces": [],
-      "sqlite": null,
-      "table_memory": []
-    },
+        "scope": "database",
+        "source": "sequence_capacity"
+      },
+      {
+        "body": {
+          "data": {
+            "engine": "postgres",
+            "fact": {
+              "data": {
+                "age": 0.0,
+                "freeze_max_age": 400000000.0,
+                "subject": "culprit_timescale"
+              },
+              "kind": "multixact-freeze-age"
+            }
+          },
+          "kind": "engine"
+        },
+        "scope": "database",
+        "source": "multixacts"
+      },
+      {
+        "body": {
+          "data": {
+            "engine": "postgres",
+            "fact": {
+              "data": {
+                "age": 0.0,
+                "freeze_max_age": 400000000.0,
+                "subject": "public.sensor_readings"
+              },
+              "kind": "multixact-freeze-age"
+            }
+          },
+          "kind": "engine"
+        },
+        "scope": "database",
+        "source": "multixacts"
+      },
+      {
+        "body": {
+          "data": {
+            "engine": "postgres",
+            "fact": {
+              "data": {
+                "age": 0.0,
+                "freeze_max_age": 400000000.0,
+                "subject": "public.devices"
+              },
+              "kind": "multixact-freeze-age"
+            }
+          },
+          "kind": "engine"
+        },
+        "scope": "database",
+        "source": "multixacts"
+      }
+    ],
     "options": {
       "collect_memory_failures": false,
       "collect_native_failures": false,

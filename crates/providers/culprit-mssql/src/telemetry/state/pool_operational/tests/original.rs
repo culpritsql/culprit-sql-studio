@@ -48,7 +48,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
             .is_err()
     );
     let mut scan = empty_scan();
-    scan.operations.memory_clerks = Some(Box::new(original.clone()));
+    culprit_core::facts::mssql::set_memory_clerks(&mut scan, Some(Box::new(original.clone())));
     let scan_report = culprit_checks::memory_clerks::explain_snapshot(&scan).unwrap().unwrap();
     assert_eq!(scan_report.entries.len(), clerks.entries.len());
     let coverage = original.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
@@ -69,7 +69,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     assert!(storage.entries[0].fields.iter().any(|field| field.key == "internal_bytes" && field.value.is_some()));
     assert!(storage.entries[0].fields.iter().any(|field| field.key == "version_bytes" && field.value.is_some()));
     let public = culprit_core::redact::redact_snapshot(&scan);
-    assert!(public.operations.memory_clerks.is_none());
+    assert!(culprit_core::facts::mssql::memory_clerks(&public).is_none());
     assert!(!serde_json::to_string(&public).unwrap().contains(PHYSICAL));
     assert!(factory.0.lock().unwrap().is_none()); // no reopened native source for any consumer.
     let mut tampered = original.clone();
@@ -149,7 +149,7 @@ async fn unconfirmed_native_shutdown_keeps_failed_bytes_sealed_and_never_publish
 fn empty_scan() -> culprit_core::Snapshot {
     use culprit_core::{Environment, SNAPSHOT_FORMAT, ServerInfo, Snapshot};
     Snapshot {
-        operations: Default::default(),
+        observations: Vec::new(),
         format: SNAPSHOT_FORMAT,
         id: "scripted-current-scan".into(),
         connection: "pool-anchor".into(),

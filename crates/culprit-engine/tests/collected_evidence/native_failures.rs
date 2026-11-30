@@ -14,7 +14,7 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
         _ => panic!("native fixture engine"),
     };
     let mut snapshot = serde_json::from_str::<culprit_core::Report>(json).unwrap().snapshot;
-    snapshot.operations.native_failures = Some(NativeFailureSnapshot {
+    snapshot.set_native_failures(Some(NativeFailureSnapshot {
         source: native.sources[0].source.clone(),
         observed_from: native.observed_from.clone(),
         observed_until: native.observed_until.clone(),
@@ -37,7 +37,7 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
                 }
             })
             .collect(),
-    });
+    }));
     snapshot.sources.retain(|source| source.source != native.sources[0].source);
     snapshot.sources.push(SourceOutcome {
         source: native.sources[0].source.clone(),

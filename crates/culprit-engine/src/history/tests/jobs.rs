@@ -20,11 +20,11 @@ fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_s
     current.identity = source.target.database().cloned();
     current.server.engine = source.target.engine();
     current.server.database = source.target.database().unwrap().database.clone();
-    current.operations.jobs = Some(Box::new(read));
+    current.set_jobs(Some(Box::new(read)));
     assert_eq!(culprit_checks::jobs::execution_events_snapshot(&current).unwrap(), vec![expected.clone()]);
     current.taken_at = (ended + chrono::Duration::hours(2)).to_rfc3339();
     let mut previous = current.clone();
-    previous.operations.jobs = None;
+    previous.set_jobs(None);
     previous.taken_at = (ended + chrono::Duration::hours(1)).to_rfc3339();
 
     let old_mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "older-mark", &expected.at, "Earlier mark");

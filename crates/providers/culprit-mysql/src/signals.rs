@@ -60,7 +60,7 @@ pub(crate) async fn collect(
     if probe.performance_schema
         && let Some(unencrypted_sessions) = unencrypted_tcp_sessions(conn, &probe.database).await
     {
-        snapshot.operations.posture.get_or_insert_with(Default::default).merge(culprit_core::PostureSnapshot {
+        snapshot.posture_or_insert_default().merge(culprit_core::PostureSnapshot {
             unencrypted_sessions: Some(unencrypted_sessions),
             ..Default::default()
         });

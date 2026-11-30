@@ -4,8 +4,9 @@
 //!
 //!     cargo run -p culprit-engine --example share_sample
 
-use culprit_core::{Report, plan_diff_named};
+use culprit_core::Report;
 use culprit_engine::export::{self, ExportOptions};
+use culprit_plans::plan_diff_named;
 #[path = "support/plan_samples.rs"]
 mod plan_samples;
 use serde_json::{Value, json};

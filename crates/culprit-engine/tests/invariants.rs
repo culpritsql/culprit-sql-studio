@@ -144,7 +144,7 @@ fn browser_demo_outputs_match_current_analysis() {
             .filter_map(|q| Some((q.id.clone(), serde_json::json!(q.plan.as_ref()?.insights))))
             .collect();
         assert_browser_json(&insights[connection], &serde_json::Value::Object(by_query), &context);
-        if current.snapshot.operations.activity_history.is_some() {
+        if current.snapshot.activity_history().is_some() {
             activity_seen += 1;
             assert_browser_json(
                 &waits["reports"][connection],

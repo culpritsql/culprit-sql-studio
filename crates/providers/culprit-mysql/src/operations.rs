@@ -9,7 +9,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
         // A counter's subject is part of its finding's id (`<check>:<subject>`), so it reads the same in every
         // language.
         if let Some(count) = status.get("Innodb_log_waits") {
-            snapshot.operations.counters.push(OperationalCounter {
+            snapshot.push_counter(OperationalCounter {
                 kind: OperationalCounterKind::RedoLogWaits,
                 subject: "InnoDB redo buffer (whole server)".into(),
                 scope: FileScope::Server,
@@ -41,7 +41,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
                 current,
                 increment,
             ) {
-                snapshot.operations.sequences.push(seq);
+                snapshot.push_sequence(seq);
             }
         }
     }
@@ -60,7 +60,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
         if enabled
             && let Some(cluster) = coverage.read(&sources::CLUSTER_HEALTH, crate::native::galera::scan(conn).await)
         {
-            snapshot.operations.cluster = Some(cluster);
+            culprit_core::facts::mysql::set_cluster_health(snapshot, Some(cluster));
         }
     } else {
         coverage.not_applicable(
