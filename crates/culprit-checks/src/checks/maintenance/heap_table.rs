@@ -75,6 +75,7 @@ fn heap_table_finding(snapshot: &Snapshot, heap: HeapTable<'_>) -> Finding {
     let t = heap.table;
     let table = t.qualified();
     let mut f = finding("heap-table", &table, Category::Maintenance, subject(SubjectKind::Table, &table));
+    f.facts.refine_role = Some(culprit_core::FindingRole::HeapTable);
     f.title = match heap.title_forwarded {
         Some((total, days)) => t!(
             "check.heap_table.title.forwarded",

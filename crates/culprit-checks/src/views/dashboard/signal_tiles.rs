@@ -29,16 +29,7 @@ pub(super) fn collector_note(s: &Snapshot, names: &[&str]) -> Option<String> {
 }
 
 pub(super) fn file_name(s: &Snapshot, f: &FileIo) -> String {
-    match (s.server.engine, f.kind, f.database.as_deref()) {
-        (Engine::Mssql, FileKind::Log, Some(db)) => t!("view.dashboard.storage.file.log", database = db),
-        (Engine::Mssql, _, Some(db)) if db.eq_ignore_ascii_case("tempdb") => "tempdb".into(),
-        (Engine::Postgres, FileKind::Log, _) => t!("view.dashboard.storage.file.wal"),
-        (Engine::Postgres, FileKind::Temp, _) => t!("view.dashboard.storage.file.temp"),
-        (Engine::Postgres, _, _) => t!("view.dashboard.storage.file.data"),
-        (Engine::Mssql | Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite, _, _) => {
-            f.name.clone()
-        }
-    }
+    s.server.engine.spec().storage_file_label(f.kind, f.database.as_deref(), &f.name)
 }
 
 /// What a file is waited on for: reads of data, writes or flushes of the log.
@@ -164,20 +155,11 @@ pub(super) fn storage(report: &Report) -> Tile {
     if files.is_empty() {
         // An engine fact only when the scan proves it; otherwise just what this scan lacks (a login that can't read
         // the views, a source that failed).
-        let why = match s.server.engine {
-            Engine::Postgres if is_off(setting(s, "track_io_timing")) => t!("view.dashboard.storage.postgres_untimed"),
-            Engine::Mysql if !s.server.has(Capability::PerformanceSchema) => {
-                t!("view.dashboard.storage.no_performance_schema", family = family)
-            }
-            Engine::Mssql
-            | Engine::Postgres
-            | Engine::Yugabyte
-            | Engine::Mysql
-            | Engine::Clickhouse
-            | Engine::Sqlite => {
-                t!("view.dashboard.storage.none")
-            }
-        };
+        let why = s.server.engine.spec().missing_storage_latency_reason(
+            is_off(setting(s, "track_io_timing")),
+            s.server.has(Capability::PerformanceSchema),
+            family,
+        );
         let mut t = Tile::new(TileKey::Storage, TileStatus::Unavailable, why);
         t.detail = collector_note(s, &[culprit_core::source_id::FILE_LATENCY, "storage", "files", "signals"]);
         return t;
@@ -262,29 +244,7 @@ pub(super) fn connections(report: &Report) -> Tile {
     let rate = p.and_then(|p| p.signal(culprit_core::signal_id::NEW_CONNECTIONS));
     let used = p.and_then(|p| p.signal(culprit_core::signal_id::CONNECTIONS));
     if rate.is_none() && used.is_none() {
-        let why = match s.server.engine {
-            Engine::Postgres if !culprit_core::version_at_least(&s.server.version, [14, 0, 0]) => {
-                t!("view.dashboard.connections.postgres_old")
-            }
-            engine @ (Engine::Mssql
-            | Engine::Postgres
-            | Engine::Yugabyte
-            | Engine::Mysql
-            | Engine::Clickhouse
-            | Engine::Sqlite)
-                if !engine.has_server() =>
-            {
-                t!("view.dashboard.connections.serverless", engine = engine.to_string())
-            }
-            Engine::Mssql
-            | Engine::Postgres
-            | Engine::Yugabyte
-            | Engine::Mysql
-            | Engine::Clickhouse
-            | Engine::Sqlite => {
-                t!("view.dashboard.connections.none")
-            }
-        };
+        let why = s.server.engine.spec().missing_connection_signal_reason(&s.server.version);
         let mut t = Tile::new(TileKey::Connections, TileStatus::Unavailable, why);
         t.detail = collector_note(
             s,
@@ -515,22 +475,11 @@ pub(super) fn failures(report: &Report) -> Tile {
     let counted: Vec<(&QueryStat, f64)> =
         app_queries(s).filter_map(|q| q.costs.as_ref()?.unfinished().map(|u| (q, u))).collect();
     if counted.is_empty() {
-        let why = match s.server.engine {
-            Engine::Postgres => t!("view.dashboard.failures.postgres"),
-            Engine::Mssql | Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite
-                if w.kind() == Some(culprit_core::WorkloadKind::SlowLog) =>
-            {
-                t!("view.dashboard.failures.slow_log", family = family)
-            }
-            Engine::Mssql | Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite
-                if w.log.is_some() =>
-            {
-                t!("view.dashboard.failures.app_log", log = w.log.as_deref().unwrap_or_default())
-            }
-            Engine::Mssql | Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite => {
-                t!("view.dashboard.failures.none_reported", family = family)
-            }
-        };
+        let why = s.server.engine.spec().missing_unfinished_runs_reason(
+            w.kind() == Some(culprit_core::WorkloadKind::SlowLog),
+            w.log.as_deref(),
+            family,
+        );
         return Tile::new(TileKey::Failures, TileStatus::Unavailable, why);
     }
     let mut failing: Vec<(&QueryStat, f64, f64)> = counted

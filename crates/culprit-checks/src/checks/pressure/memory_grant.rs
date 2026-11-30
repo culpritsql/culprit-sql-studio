@@ -91,6 +91,7 @@ fn memory_grant_finding(snapshot: &Snapshot, case: RecordedImbalance<'_>) -> Fin
     finding.verify = vec![entry.verify.render()];
     finding.verification_basis = VerificationBasis::CounterChange;
     finding.caveats = caveats.iter().map(culprit_core::i18n::Message::render).collect();
+    finding.facts.focuses_plan_view = true;
     finding.facts.workload_dependency = Some(WorkloadDependency::Independent);
     finding.facts.statement_grant = Some(reference);
     finding

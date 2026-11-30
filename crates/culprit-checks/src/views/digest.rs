@@ -119,11 +119,10 @@ fn build(
 }
 
 fn absence_assessed(report: &Report, finding: &DigestFinding) -> bool {
-    let check = finding.check.as_str();
     report
         .finding_absence_problem_with_baseline(
             &finding.id,
-            check,
+            &finding.check,
             &finding.queries.iter().map(String::as_str).collect::<Vec<_>>(),
             finding.plan_baseline.as_ref(),
         )
@@ -477,8 +476,8 @@ fn environment_name(environment: Environment) -> &'static str {
 
 /// The original retained total, independent of whether its native population can be compared across captures.
 fn event_count(f: &Finding) -> Option<f64> {
-    let metric = match f.check.as_str() {
-        "lock-escalations" => crate::signals::ESCALATIONS_METRIC,
+    let metric = match f.facts.refine_role {
+        Some(culprit_core::FindingRole::LockEscalations) => crate::signals::ESCALATIONS_METRIC,
         _ => return None,
     };
     f.metrics.iter().find(|m| m.is(metric)).map(|m| m.value)
@@ -487,7 +486,10 @@ fn event_count(f: &Finding) -> Option<f64> {
 /// Reuse the native per-index comparison only for the exact prior scan selected by this digest. A digest has no
 /// native counter proof or scan id, and cannot replace that authority with its table total or server uptime.
 fn event_count_since(report: &Report, finding: &Finding, previous: &culprit_core::ScanReference) -> Option<f64> {
-    if finding.check != "lock-escalations" || previous.id.is_none() || previous.database.is_none() {
+    if finding.facts.refine_role != Some(culprit_core::FindingRole::LockEscalations)
+        || previous.id.is_none()
+        || previous.database.is_none()
+    {
         return None;
     }
     let baseline = report.snapshot.escalations_before.as_ref()?;
@@ -667,6 +669,7 @@ mod tests {
             culprit_core::Category::Indexes,
             crate::support::subject(SubjectKind::Table, "dbo.orders"),
         );
+        f.facts.refine_role = Some(culprit_core::FindingRole::LockEscalations);
         f.title = "Row locks on orders escalated to a lock on the whole table".into();
         f.metrics =
             vec![culprit_core::Metric::said(crate::signals::ESCALATIONS_METRIC, count, culprit_core::Unit::Count)];

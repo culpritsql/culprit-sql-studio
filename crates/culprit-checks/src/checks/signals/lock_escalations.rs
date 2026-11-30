@@ -359,6 +359,7 @@ fn lock_escalations_finding(snapshot: &Snapshot, e: EscalatedTable<'_>) -> Findi
     let EscalatedTable { schema, table, counts: t, new, historical, .. } = e;
     let name = format!("{schema}.{table}");
     let mut f = finding("lock-escalations", &name, Category::Indexes, subject(SubjectKind::Table, &name));
+    f.facts.refine_role = Some(culprit_core::FindingRole::LockEscalations);
     let started = t.reset.as_ref().and_then(|reset| reset.at());
     let azure = snapshot.server.on(culprit_core::Platform::AzureSqlDatabase);
     let since_start = match started {

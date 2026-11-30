@@ -164,6 +164,7 @@ fn plan_regressions(snapshot: &Snapshot) -> Vec<PlanRegression<'_>> {
 fn plan_regression_finding(snapshot: &Snapshot, regression: PlanRegression<'_>) -> Finding {
     let PlanRegression { query: q, best, latest, .. } = regression;
     let mut f = finding("plan-regression", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
+    f.facts.focuses_plan_view = true;
     f.facts.plan_change = Some(culprit_core::FindingPlanChange { from: best.id.clone(), to: latest.id.clone() });
     f.facts.plan_baseline = latest.last_seen.as_ref().map(|last| culprit_core::PlanBaseline {
         query: q.id.clone(),

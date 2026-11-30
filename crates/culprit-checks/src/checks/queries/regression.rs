@@ -209,6 +209,7 @@ fn regression_finding(snapshot: &Snapshot, regression: Regression<'_>) -> Findin
     let (q, since, after_hours) = (*q, *since, *after_hours);
     let when = when_phrase(since);
     let mut f = finding("regression", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
+    f.facts.focuses_plan_view = true;
     if let Some(impact) = &regression.impact {
         apply_impact(snapshot, &mut f, impact);
     }

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::i18n::Arg;
 use culprit_core::{
-    ColumnInfo, Drift, DriftItem, DriftKind, DriftPresence, DriftSide, Engine, IndexStat, Report, Snapshot, format,
+    ColumnInfo, Drift, DriftItem, DriftKind, DriftPresence, DriftSide, IndexStat, Report, Snapshot, format,
     server_label, t,
 };
 
@@ -436,7 +436,7 @@ fn create_sql(target: &Snapshot, index: &IndexStat) -> Option<String> {
     if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
         return None;
     }
-    if target.server.engine == Engine::Yugabyte {
+    if target.server.engine.spec().requires_native_index_definition() {
         // Native definitions preserve composite HASH groups, ordered keys, collations and operator classes.
         // Rebuilding one from column names alone changes its distribution and may create a write hotspot.
         return index

@@ -343,6 +343,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,

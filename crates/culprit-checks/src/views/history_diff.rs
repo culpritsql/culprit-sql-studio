@@ -2,8 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::changes::epoch;
 use culprit_core::{
-    Capability, ChangeEvent, Engine, EventAction, EventKind, EventSource, IndexStat, Snapshot, message, server_label,
-    sql,
+    Capability, ChangeEvent, EventAction, EventKind, EventSource, IndexStat, Snapshot, message, server_label, sql,
 };
 
 use culprit_core::i18n::Message;
@@ -870,7 +869,11 @@ fn usage_reset(p: &Snapshot, c: &Snapshot, (after, at): (&str, &str), out: &mut 
 
 /// pg_stat_statements says when it was last reset; other sources' windows are inferred and would raise false alarms.
 fn stats_reset(p: Option<&Snapshot>, c: &Snapshot, since: f64, out: &mut Vec<ChangeEvent>) {
-    let Some(w) = c.workload.as_ref().filter(|w| !w.is_windowed() && c.server.engine == Engine::Postgres) else {
+    let Some(w) = c
+        .workload
+        .as_ref()
+        .filter(|w| !w.is_windowed() && c.server.engine.spec().workload_window_start_is_exact_reset())
+    else {
         return;
     };
     let Some(reset) = w.window_start.as_deref() else { return };

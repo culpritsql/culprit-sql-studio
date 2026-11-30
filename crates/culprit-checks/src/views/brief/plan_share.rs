@@ -12,7 +12,7 @@ pub fn finding_step<'a>(finding: &Finding, r: &QueryRef, plan: &'a Plan) -> Opti
     if let Some(named) = r.plan_node.and_then(|id| plan.nodes().into_iter().find(|n| n.id == id)) {
         return Some(named);
     }
-    if !culprit_core::plan_view::PLAN_FOCUS_CHECKS.contains(&finding.check.as_str()) {
+    if !finding.facts.focuses_plan_view {
         return None;
     }
     culprit_core::insights::working_step(plan).filter(|n| plan.step_share(n).is_some())

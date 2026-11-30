@@ -159,6 +159,7 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
     let engine = engine_name(snapshot);
     let name = format!("{schema}.{table}");
     let mut f = finding("missing-histogram", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
+    f.facts.focuses_plan_view = true;
     let list = format::list(&columns);
     f.title = if mariadb {
         t!("check.missing_histogram.title.mariadb", engine = engine, table = &table, columns = &list)

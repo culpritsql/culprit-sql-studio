@@ -1,8 +1,7 @@
 //! Index DDL, maintenance, `DROP`/`TRUNCATE`, and active workload reference checks.
 
-use culprit_core::{
-    Actionability, Category, Confidence, Engine, Finding, Fix, Severity, Snapshot, SubjectKind, TableStat, t,
-};
+use culprit_core::engines::OnlineIndexDdlKind;
+use culprit_core::{Actionability, Category, Confidence, Finding, Fix, Severity, Snapshot, SubjectKind, TableStat, t};
 
 use crate::support::{base_score, finding, subject, supports_online_index};
 
@@ -23,7 +22,7 @@ pub(super) fn check_concurrent_in_tx(
     in_transaction: bool,
     findings: &mut Vec<Finding>,
 ) {
-    if !in_transaction || snapshot.server.engine != Engine::Postgres {
+    if !in_transaction || snapshot.server.engine.spec().online_index_ddl() != OnlineIndexDdlKind::PostgresConcurrently {
         return;
     }
     let Some(conc_pos) = upper.iter().position(|t| t == "CONCURRENTLY") else {
@@ -112,12 +111,13 @@ pub(super) fn check_drop_or_truncate(
                 return;
             };
             let engine = snapshot.server.engine;
-            let is_blocking = match engine {
-                Engine::Postgres => {
+            let online_ddl = engine.spec().online_index_ddl();
+            let is_blocking = match online_ddl {
+                OnlineIndexDdlKind::PostgresConcurrently => {
                     supports_concurrent_index(snapshot, Some(table)) && !upper.iter().any(|t| t == "CONCURRENTLY")
                 }
-                Engine::Mysql => !has_mysql_online_ddl(upper),
-                Engine::Mssql | Engine::Yugabyte | Engine::Clickhouse | Engine::Sqlite => false,
+                OnlineIndexDdlKind::MysqlInplaceLockNone => !has_mysql_online_ddl(upper),
+                OnlineIndexDdlKind::MssqlOnlineOn | OnlineIndexDdlKind::None => false,
             };
             if !is_blocking {
                 return;
@@ -138,7 +138,7 @@ pub(super) fn check_drop_or_truncate(
             let size = table_size_label(rows, bytes);
             f.impact.set_label(size.clone());
             let sql = compact_sql(stmt);
-            if engine == Engine::Mysql {
+            if online_ddl == OnlineIndexDdlKind::MysqlInplaceLockNone {
                 f.title =
                     t!("view.sql_lint.drop_index.mysql.title", index = &ix.name, table = &table.name, size = &size);
                 f.summary = t!(
@@ -150,7 +150,7 @@ pub(super) fn check_drop_or_truncate(
                 );
                 f.fix = Some(Fix {
                     summary: t!("view.sql_lint.drop_index.mysql.fix"),
-                    sql: Some(Engine::Mysql.dialect().drop_index(&ix.schema, &ix.table, &ix.name)),
+                    sql: Some(engine.dialect().drop_index(&ix.schema, &ix.table, &ix.name)),
                     cost: None,
                 });
                 f.verify = vec![t!("view.sql_lint.drop_index.mysql.verify")];
@@ -291,7 +291,7 @@ pub(super) fn check_maintenance(
     in_transaction: bool,
     findings: &mut Vec<Finding>,
 ) {
-    if snapshot.server.engine != Engine::Postgres {
+    if !snapshot.server.engine.spec().supports_vacuum_and_not_valid_constraints() {
         return;
     }
     match upper.first().map(String::as_str) {
@@ -534,12 +534,14 @@ pub(super) fn check_create_index(
     if !is_large_table(table) {
         return;
     }
-    let engine = snapshot.server.engine;
-    let is_blocking = match engine {
-        Engine::Postgres => supports_concurrent_index(snapshot, Some(table)) && !has_concurrently,
-        Engine::Mssql => supports_online_index(snapshot) && !has_mssql_online_on(&upper),
-        Engine::Mysql => !has_mysql_online_ddl(&upper),
-        Engine::Yugabyte | Engine::Clickhouse | Engine::Sqlite => false,
+    let online_ddl = snapshot.server.engine.spec().online_index_ddl();
+    let is_blocking = match online_ddl {
+        OnlineIndexDdlKind::PostgresConcurrently => {
+            supports_concurrent_index(snapshot, Some(table)) && !has_concurrently
+        }
+        OnlineIndexDdlKind::MssqlOnlineOn => supports_online_index(snapshot) && !has_mssql_online_on(&upper),
+        OnlineIndexDdlKind::MysqlInplaceLockNone => !has_mysql_online_ddl(&upper),
+        OnlineIndexDdlKind::None => false,
     };
     if !is_blocking {
         return;
@@ -556,8 +558,8 @@ pub(super) fn check_create_index(
     let size = table_size_label(rows, bytes);
     f.impact.set_label(size.clone());
     let sql = compact_sql(stmt);
-    match engine {
-        Engine::Postgres => {
+    match online_ddl {
+        OnlineIndexDdlKind::PostgresConcurrently => {
             f.title = t!("view.sql_lint.create_index.postgres.title", table = &table.name, size = &size);
             f.summary = t!("view.sql_lint.create_index.postgres.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
@@ -566,7 +568,7 @@ pub(super) fn check_create_index(
                 cost: Some(t!("view.sql_lint.create_index.postgres.cost")),
             });
         }
-        Engine::Mssql => {
+        OnlineIndexDdlKind::MssqlOnlineOn => {
             f.title = t!("view.sql_lint.create_index.mssql.title", table = &table.name, size = &size);
             f.summary = t!("view.sql_lint.create_index.mssql.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
@@ -575,7 +577,7 @@ pub(super) fn check_create_index(
                 cost: Some(t!("view.sql_lint.create_index.mssql.cost")),
             });
         }
-        Engine::Mysql => {
+        OnlineIndexDdlKind::MysqlInplaceLockNone => {
             f.title = t!("view.sql_lint.create_index.mysql.title", table = &table.name, size = &size);
             f.summary = t!("view.sql_lint.create_index.mysql.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
@@ -584,7 +586,7 @@ pub(super) fn check_create_index(
                 cost: Some(t!("view.sql_lint.create_index.mysql.cost")),
             });
         }
-        Engine::Yugabyte | Engine::Clickhouse | Engine::Sqlite => {}
+        OnlineIndexDdlKind::None => {}
     }
     push_table_metrics(&mut f, rows, bytes);
     f.verify = vec![t!("view.sql_lint.create_index.verify")];

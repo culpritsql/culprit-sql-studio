@@ -318,6 +318,7 @@ fn parameter_sensitive_finding(snapshot: &Snapshot, case: ParameterSensitive<'_>
     let query = case.query;
     let mut finding =
         finding("parameter-sensitive", &query.id, Category::Queries, subject(SubjectKind::Query, &query.id));
+    finding.facts.focuses_plan_view = true;
     if let Some(impact) = &case.impact {
         apply_impact(snapshot, &mut finding, impact);
     }

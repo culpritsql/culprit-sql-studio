@@ -92,6 +92,10 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub signal_slot: Option<DashboardSignalSlot>,
+    /// Whether this finding concerns where a query's plan spends its work (so brief/export views may fall back to the
+    /// plan's working step when no explicit `plan_node` is pinned).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub focuses_plan_view: bool,
 }
 
 /// How a finding's `impact.db_time_share` explains query elapsed time for `heavy-query` coverage.
@@ -130,6 +134,10 @@ pub enum FindingRole {
     TableBloat,
     LogVolume,
     TierLimit,
+    ScanHeavy,
+    HeapTable,
+    OverIndexed,
+    LockEscalations,
 }
 
 /// Typed action class of a finding's `fix.sql`.

@@ -3,11 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::i18n::Arg;
 use culprit_core::waits::{category_info, category_key};
 use culprit_core::{
-    ActivityCategory, ActivityQuery, ActivityReport, Capability, Engine, QueryStat, Snapshot, SpanLength, WaitCategory,
-    WaitQuery, WaitScope, WaitsReport, format, key, last_span, since_reset_span, span_length, t,
+    ActivityCategory, ActivityQuery, ActivityReport, QueryStat, Snapshot, WaitCategory, WaitQuery, WaitScope,
+    WaitsReport, format, t,
 };
 
 use crate::support::{app_queries, setting_change};
@@ -108,41 +107,12 @@ pub fn explain(snapshot: &Snapshot) -> Option<WaitsReport> {
     }) {
         notes.push(t!("view.waits.note.observed_attribution"));
     }
-    match engine {
-        Engine::Yugabyte => {
-            notes.push(t!("view.waits.note.yugabyte"));
-        }
-        Engine::Postgres => {
-            notes.push(t!("view.waits.note.postgres", now = culprit_core::t!("core.dashboard.tile.now")));
-            // The setting says whether disk time is measured; a cached database reads nothing from disk with it on.
-            // Without the setting in the scan, no disk time at all is the hint.
-            let timing_off = match snapshot.setting("track_io_timing") {
-                Some(s) => !matches!(s.value.trim().to_ascii_lowercase().as_str(), "on" | "true" | "1"),
-                None => !snapshot.waits.iter().any(|w| category_key(&w.category) == "io"),
-            };
-            if timing_off {
-                let change = setting_change(&snapshot.server, "track_io_timing", "on");
-                notes.push(match change.sql {
-                    Some(sql) => {
-                        t!("view.waits.note.track_io_timing_sql", how = &change.how, sql = sql.replace('\n', " "))
-                    }
-                    None => t!("view.waits.note.track_io_timing", how = &change.how),
-                });
-            }
-        }
-        Engine::Mysql if !snapshot.server.has(Capability::PerformanceSchema) => {
-            notes.push(t!(
-                "view.waits.note.mysql_no_performance_schema",
-                server = snapshot.server.name(),
-                now = culprit_core::t!("core.dashboard.tile.now")
-            ));
-        }
-        Engine::Mysql => {
-            notes.push(t!("view.waits.note.mysql", server = snapshot.server.name()));
-        }
-        Engine::Mssql if scope == WaitScope::SinceStartup => notes.push(waits_capture_note(snapshot)),
-        Engine::Mssql | Engine::Clickhouse | Engine::Sqlite => {}
-    }
+    let timing_off = match snapshot.setting("track_io_timing") {
+        Some(s) => !matches!(s.value.trim().to_ascii_lowercase().as_str(), "on" | "true" | "1"),
+        None => !snapshot.waits.iter().any(|w| category_key(&w.category) == "io"),
+    };
+    let io_timing_change = timing_off.then(|| setting_change(&snapshot.server, "track_io_timing", "on"));
+    notes.extend(engine.spec().wait_report_notes(snapshot, scope, io_timing_change.as_ref()));
     Some(WaitsReport { engine, scope, source, total_ms: Some(total_ms), categories, notes, activity })
 }
 
@@ -264,128 +234,9 @@ fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
     Some(ActivityReport { period, categories })
 }
 
-/// Why SQL Server's waits aren't tied to queries, and what would tie them. Query Store captures waits per query from
-/// SQL Server 2017 (and on Azure SQL); it has to be on for that, and on 2016 it can't.
-fn waits_capture_note(snapshot: &Snapshot) -> String {
-    let totals = if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
-        t!("view.waits.query_store.database_totals")
-    } else {
-        t!("view.waits.query_store.totals")
-    };
-    let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
-    let mode = state.as_deref().and_then(culprit_core::engines::QueryStoreReadMode::from_native);
-    let on = mode.is_some();
-    let azure = snapshot.server.platform().is_some_and(|p| p.is_azure_sql());
-    let major: u32 = snapshot.server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let sentences = if !azure && major > 0 && major < 14 {
-        vec![totals, t!("view.waits.query_store.old_version", product = &snapshot.server.product)]
-    } else if !on {
-        let sql =
-            "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, WAIT_STATS_CAPTURE_MODE = ON);";
-        vec![totals, t!("view.waits.query_store.off", sql = sql)]
-    } else if snapshot
-        .setting("query_store_options.wait_stats_capture_mode_desc")
-        .is_some_and(|s| s.value.eq_ignore_ascii_case("ON"))
-    {
-        vec![t!("view.waits.query_store.no_waits"), totals]
-    } else if mode == Some(culprit_core::engines::QueryStoreReadMode::ReadCaptureSecondary) {
-        vec![totals, t!("common.query_store.primary_configuration")]
-    } else {
-        let sql = "ALTER DATABASE CURRENT SET QUERY_STORE (WAIT_STATS_CAPTURE_MODE = ON);";
-        vec![t!("view.waits.query_store.not_capturing"), totals, t!("view.waits.query_store.turn_on", sql = sql)]
-    };
-    sentences.join(" ")
-}
-
 fn scope_and_source(snapshot: &Snapshot) -> (WaitScope, String) {
-    let engine = snapshot.server.engine;
-    // The workload's period, in hours; none without a workload (waits a statement carries come with one).
-    let hours = snapshot.workload.as_ref().map(|w| w.measurement_hours());
-    let uptime = snapshot.pressure.as_ref().and_then(|p| p.uptime_hours);
     let attributed = app_queries(snapshot).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
-    match engine {
-        Engine::Yugabyte => (WaitScope::Statements, t!("view.waits.source.yugabyte")),
-        Engine::Clickhouse => (WaitScope::Statements, t!("core.engines.clickhouse.waits")),
-        Engine::Sqlite => (WaitScope::SinceStartup, t!("view.waits.source.sqlite")),
-        Engine::Mssql if attributed => {
-            let keys = [
-                key!("view.waits.source.query_store_days"),
-                key!("view.waits.source.query_store_hours"),
-                key!("view.waits.source.query_store_minutes"),
-            ];
-            (WaitScope::Window, per_unit(hours.unwrap_or_default(), keys, &[]))
-        }
-        Engine::Mssql if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) => (
-            WaitScope::SinceStartup,
-            match uptime {
-                Some(uptime) => {
-                    let keys = [
-                        key!("view.waits.source.database_totals_days_ago"),
-                        key!("view.waits.source.database_totals_hours_ago"),
-                        key!("view.waits.source.database_totals_minutes_ago"),
-                    ];
-                    per_unit(uptime, keys, &[])
-                }
-                None => t!("view.waits.source.database_totals"),
-            },
-        ),
-        Engine::Mssql => (
-            WaitScope::SinceStartup,
-            match uptime {
-                Some(uptime) => {
-                    let keys = [
-                        key!("view.waits.source.server_totals_days_ago"),
-                        key!("view.waits.source.server_totals_hours_ago"),
-                        key!("view.waits.source.server_totals_minutes_ago"),
-                    ];
-                    per_unit(uptime, keys, &[])
-                }
-                None => t!("view.waits.source.server_totals"),
-            },
-        ),
-        Engine::Postgres => (
-            WaitScope::Statements,
-            match hours {
-                Some(hours) => t!("view.waits.source.pg_stat_statements_since_reset", window = since_reset_span(hours)),
-                None => t!("view.waits.source.pg_stat_statements"),
-            },
-        ),
-        Engine::Mysql if !snapshot.server.has(Capability::PerformanceSchema) => (
-            WaitScope::Statements,
-            t!("view.waits.source.slow_log_last", window = last_span(hours.unwrap_or_default())),
-        ),
-        Engine::Mysql => {
-            let name = snapshot.server.name();
-            (
-                WaitScope::SinceStartup,
-                match uptime {
-                    Some(uptime) => {
-                        let keys = [
-                            key!("view.waits.source.performance_schema_days_ago"),
-                            key!("view.waits.source.performance_schema_hours_ago"),
-                            key!("view.waits.source.performance_schema_minutes_ago"),
-                        ];
-                        per_unit(uptime, keys, &[("server", Arg::from(name))])
-                    }
-                    None => t!("view.waits.source.performance_schema", server = name),
-                },
-            )
-        }
-    }
-}
-
-/// A sentence about a period of `hours`, worded whole per unit as [`culprit_core::span_words`] rounds it: `keys` are
-/// its messages for days, hours and minutes, each given the number as `n` (for its plural) and `count` (as written),
-/// beside `args`.
-fn per_unit(hours: f64, keys: [&str; 3], args: &[(&str, Arg)]) -> String {
-    let (key, n) = match span_length(hours) {
-        SpanLength::Days(n) => (keys[0], n),
-        SpanLength::Hours(n) => (keys[1], n),
-        SpanLength::Minutes(n) => (keys[2], n),
-    };
-    let mut all = vec![("n", Arg::Number(n)), ("count", Arg::Text(format::digits(format!("{n}"))))];
-    all.extend(args.iter().cloned());
-    culprit_core::i18n::t(key, &all)
+    snapshot.server.engine.spec().wait_report_scope_and_source(snapshot, attributed)
 }
 
 /// Each query's wait time per shared category key.
@@ -518,30 +369,32 @@ fn one_line(text: &str, max: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// Fixture snapshots for tests, one per engine.
 #[cfg(test)]
-pub(crate) fn snapshot_with(engine: Engine) -> Snapshot {
-    let text = match engine {
-        Engine::Mssql => include_str!("../../../../fixtures/mssql-demo.json"),
-        Engine::Postgres => include_str!("../../../../fixtures/postgres-demo.json"),
-        Engine::Mysql => include_str!("../../../../fixtures/mysql-demo.json"),
-        Engine::Sqlite | Engine::Clickhouse => panic!("no sampled waits fixture for {engine:?}"),
-        Engine::Yugabyte => include_str!("../../../../fixtures/yugabyte-demo.json"),
-    };
-    let mut snapshot: Snapshot = serde_json::from_str(text).expect("fixture is a snapshot");
-    if let Some(w) = snapshot.workload.as_mut() {
-        for query in &mut w.queries {
-            query.waits.clear();
-            query.waits_coverage = None;
-        }
-    }
-    snapshot
-}
+pub(crate) use tests::snapshot_with;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::WaitStat;
+    use culprit_core::{Engine, WaitStat};
+
+    /// Fixture snapshots for tests, one per engine.
+    pub(crate) fn snapshot_with(engine: Engine) -> Snapshot {
+        let text = match engine {
+            Engine::Mssql => include_str!("../../../../fixtures/mssql-demo.json"),
+            Engine::Postgres => include_str!("../../../../fixtures/postgres-demo.json"),
+            Engine::Mysql => include_str!("../../../../fixtures/mysql-demo.json"),
+            Engine::Sqlite | Engine::Clickhouse => panic!("no sampled waits fixture for {engine:?}"),
+            Engine::Yugabyte => include_str!("../../../../fixtures/yugabyte-demo.json"),
+        };
+        let mut snapshot: Snapshot = serde_json::from_str(text).expect("fixture is a snapshot");
+        if let Some(w) = snapshot.workload.as_mut() {
+            for query in &mut w.queries {
+                query.waits.clear();
+                query.waits_coverage = None;
+            }
+        }
+        snapshot
+    }
 
     fn wait(category: &str, wait_type: &str, ms: f64) -> WaitStat {
         WaitStat {
@@ -878,7 +731,7 @@ mod tests {
 #[cfg(test)]
 mod log_governance_tests {
     use super::*;
-    use culprit_core::WaitStat;
+    use culprit_core::{Engine, WaitStat};
 
     #[test]
     fn historical_reasons_remain_independent_from_current_components_and_generic_log_storage() {

@@ -583,7 +583,7 @@ fn prune_and_rank_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<Inde
         table_known && !all_stopped
     });
     let skipped = before - candidates.len();
-    if s.server.engine == Engine::Mssql {
+    if s.server.engine.spec().advisor_strips_database_prefix() {
         for c in candidates.iter_mut() {
             c.reason = crate::without_database(&c.reason, &s.server.database);
         }
@@ -680,12 +680,12 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
     // By table and name: MySQL and SQL Server index names are unique only within a table.
     let listed: Vec<(String, String, String)> =
         cleanups.iter().map(|c| (c.schema.clone(), c.table.clone(), c.index.clone())).collect();
-    let mysql = engine == Engine::Mysql;
+    let requires_fk_index = engine.spec().foreign_key_requires_backing_index();
     for i in s
         .indexes
         .iter()
         .filter(|i| is_unused(s, i) && !listed.contains(&(i.schema.clone(), i.table.clone(), i.name.clone())))
-        .filter(|i| !(mysql && backs_foreign_key(s, i).is_some()))
+        .filter(|i| !(requires_fk_index && backs_foreign_key(s, i).is_some()))
     {
         let table_name = format!("{}.{}", i.schema, i.table);
         let fk = backs_foreign_key(s, i);
@@ -766,11 +766,11 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
         let table_name = t.qualified();
         // Listed where the scan-heavy check found it worth a finding (its bars, and full reads that aren't all from
         // statements that read every row on purpose), with the statements that finding lists, so the two agree.
-        if let Some(f) = report
-            .findings
-            .iter()
-            .find(|f| f.check == "scan-heavy" && f.subject.kind == SubjectKind::Table && f.subject.name == table_name)
-            && let Some((scans_total, read_total, days)) = crate::index_health::full_scans_measured(s, t)
+        if let Some(f) = report.findings.iter().find(|f| {
+            f.facts.refine_role == Some(culprit_core::FindingRole::ScanHeavy)
+                && f.subject.kind == SubjectKind::Table
+                && f.subject.name == table_name
+        }) && let Some((scans_total, read_total, days)) = crate::index_health::full_scans_measured(s, t)
         {
             let (scans, rows_read) = (scans_total / days, read_total / days);
             let listed: Vec<&QueryStat> = f.queries.iter().filter_map(|r| s.workload.as_ref()?.query(&r.id)).collect();
@@ -805,8 +805,10 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
         // Listed where the heap-table check found it worth a finding (its size and rate bars), so the two agree.
         if t.is_heap == Some(true)
             && let Some(forwarded) = t.forwarded_fetches.filter(|f| *f > 0.0)
-            && report.findings.iter().any(|f| {
-                f.check == "heap-table" && f.subject.kind == SubjectKind::Table && f.subject.name == table_name
+            && let Some(f) = report.findings.iter().find(|f| {
+                f.facts.refine_role == Some(culprit_core::FindingRole::HeapTable)
+                    && f.subject.kind == SubjectKind::Table
+                    && f.subject.name == table_name
             })
         {
             // A per-day rate only from a day's worth of counters (20 hours): less would be an extrapolation.
@@ -824,7 +826,7 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
                 forwarded_per_day: per_day,
                 sql: None,
                 queries: Vec::new(),
-                finding_id: scope.link(format!("heap-table:{table_name}")),
+                finding_id: Some(f.id.clone()),
             });
         }
         let secondary = s
@@ -836,8 +838,10 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
         if secondary >= crate::index_health::MANY_INDEXES
             && let Some(w) = crate::index_health::index_writes(s, t)
             && w.total / w.days >= crate::index_health::MANY_WRITES_A_DAY
-            && report.findings.iter().any(|f| {
-                f.check == "over-indexed" && f.subject.kind == SubjectKind::Table && f.subject.name == table_name
+            && let Some(f) = report.findings.iter().find(|f| {
+                f.facts.refine_role == Some(culprit_core::FindingRole::OverIndexed)
+                    && f.subject.kind == SubjectKind::Table
+                    && f.subject.name == table_name
             })
         {
             let writes = w.total / w.days;
@@ -859,7 +863,7 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
                 forwarded_per_day: None,
                 sql: None,
                 queries: Vec::new(),
-                finding_id: scope.link(format!("over-indexed:{table_name}")),
+                finding_id: Some(f.id.clone()),
             });
         }
     }
@@ -905,9 +909,10 @@ fn collect_advisor_notes(scope: &AdvisorScope<'_>, skipped: usize) -> Vec<String
             count = partition_copies.to_string()
         ));
     }
-    if let Some(f) =
-        report.findings.iter().find(|f| f.check == "unindexed-fk" && f.subject.kind == SubjectKind::Database)
-    {
+    if let Some(f) = report.findings.iter().find(|f| {
+        f.facts.refine_role == Some(culprit_core::FindingRole::UnindexedForeignKey)
+            && f.subject.kind == SubjectKind::Database
+    }) {
         let threshold = crate::indexes::FK_OWN_FINDING_ROWS;
         let small = crate::indexes::unindexed_foreign_keys(s)
             .iter()

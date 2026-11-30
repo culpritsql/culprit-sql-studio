@@ -469,6 +469,7 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
     // Named by no finding, the scan isn't "the most expensive step" of a plan that doesn't cost its other steps.
     let mut unnamed = about(&mysql, "04cd7be9c366fadc", None);
     unnamed.check = "heavy-query".into();
+    unnamed.facts.focuses_plan_view = true;
     let brief = agent_brief(&mysql, &unnamed);
     assert!(!brief.lines().any(|l| l.starts_with("Plan:")), "{brief}");
     let scan = plan_line(&agent_brief(&mysql, &about(&mysql, "19bd4ff468839ea3", Some(2))));
@@ -520,8 +521,10 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
 fn a_finding_about_no_step_names_none() {
     // A result's size isn't about where the plan does its work: no costliest step is named for it.
     let postgres = report("postgres-demo.json");
+    assert!(!finding(&postgres, "big-result:").facts.focuses_plan_view);
     let mut result = about(&postgres, "9065391607317686058", None);
     result.check = "big-result".into();
+    result.facts.focuses_plan_view = false;
     let big = agent_brief(&postgres, &result);
     assert!(!big.lines().any(|l| l.starts_with("Plan:")), "{big}");
 
@@ -531,8 +534,10 @@ fn a_finding_about_no_step_names_none() {
             .expect("fixture"),
     )
     .expect("report");
+    assert!(!finding(&mssql, "plan-insights:").facts.focuses_plan_view);
     let mut whole = about(&mssql, "263", None);
     whole.check = "plan-insights".into();
+    whole.facts.focuses_plan_view = false;
     let brief = agent_brief(&mssql, &whole);
     assert!(!brief.lines().any(|l| l.starts_with("Plan:")), "{brief}");
 }
@@ -544,6 +549,7 @@ fn a_cheap_plan_puts_no_share_on_its_step() {
     let postgres = report("postgres-demo.json");
     let mut cheap = about(&postgres, "2885972271926804069", Some(2));
     cheap.check = "heavy-query".into();
+    cheap.facts.focuses_plan_view = true;
     let line = plan_line(&agent_brief(&postgres, &cheap));
     assert!(line.contains("the step this finding is about is `Index Scan` on `public.events`"), "{line}");
     assert!(!line.contains("of estimated cost"), "{line}");

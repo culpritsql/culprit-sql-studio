@@ -44,7 +44,7 @@ NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_c
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO |
-                      {"culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-engine", "culprit-checks"})
+                      {"culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-engine", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error"}
 
@@ -84,17 +84,19 @@ def verify_read_features(package, features=None):
 
 
 def default_rules():
-    lower_than_synthesis = {"culprit-engine", "culprit-synthesis"}
+    lower_than_synthesis = {"culprit-engine", "culprit-warehouse", "culprit-synthesis"}
+    archive_host_forbidden = {"culprit-engine", "culprit-collector", "culprit-querylog", "keyring", "dirs", "toml"}
     rules = {
-        "culprit-mcp": FLEET | NOTIFICATIONS,
+        "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
         "culprit-app": {"culprit-collector"} | NOTIFICATIONS,
-        "culprit-archive-web": {"culprit-collector"} | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
+        "culprit-archive-web": archive_host_forbidden | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
+        "culprit-warehouse": archive_host_forbidden | {"process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
         "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
         "culprit-synthesis": (
             FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
             DATABASE_DRIVERS | {"reqwest", "hyper", "object_store", "azure_core", "aws-config", "aws-sdk-s3",
                                 "ssh2", "openssh", "libssh2-sys", "keyring", "process-wrap", "ureq",
-                                "culprit-auth", "culprit-engine"}
+                                "culprit-auth", "culprit-warehouse", "culprit-engine"}
         ),
     }
     for package in SOURCES:
@@ -144,12 +146,23 @@ def verify(package, features, forbidden, *, target=None, allowed_workspace=None)
     print(f"{package} [{selection}]: normal/build dependency boundary verified")
 
 
+def verify_no_telemetry_feature(package, features=None, target=None):
+    for line in tree_output(package, features, "{p}|{f}", target):
+        identity, _, enabled = line.partition("|")
+        if identity.split() and identity.split()[0] in {"culprit-core", "culprit-plans", "culprit-read", "culprit-wasm"}:
+            if "telemetry" in feature_names(enabled):
+                selection = "default" if features is None else features or "no-default-features"
+                raise RuntimeError(f"{package} [{selection}] enables telemetry feature on {identity.split()[0]}: {enabled}")
+
+
 def verify_english_wasm(features, target=None):
     for line in tree_output("culprit-wasm", features, "{p}|{f}", target):
         identity, _, enabled = line.partition("|")
         if identity.split() and identity.split()[0] in {"culprit-core", "culprit-plans", "culprit-wasm"}:
             if "locales" in feature_names(enabled):
                 raise RuntimeError("standalone culprit-wasm enables non-English catalogs")
+            if "telemetry" in feature_names(enabled):
+                raise RuntimeError(f"standalone culprit-wasm enables telemetry feature on {identity.split()[0]}")
 
 
 def verify_wasm_build_selection(root=ROOT):
@@ -178,6 +191,7 @@ def verify_portable_graphs():
     for package, allowed in PORTABLE_OWNERS.items():
         verify(package, None, PORTABLE_FORBIDDEN, allowed_workspace=allowed)
         verify(package, "", PORTABLE_FORBIDDEN, target=WASM_TARGET, allowed_workspace=allowed)
+    verify_no_telemetry_feature("culprit-plans", "", WASM_TARGET)
     verify_english_wasm(None)
     verify_english_wasm("", WASM_TARGET)
     verify_wasm_build_selection()
@@ -335,23 +349,17 @@ FRONTEND_ENGINE_SWITCH_CEILINGS = {
 }
 
 CHECKS_VIEW_ENGINE_CEILINGS = {
-    "crates/culprit-checks/src/views/advisor.rs": 2,
     "crates/culprit-checks/src/views/cache_entry_memory.rs": 1,
     "crates/culprit-checks/src/views/change_capture.rs": 3,
     "crates/culprit-checks/src/views/compilation.rs": 1,
     "crates/culprit-checks/src/views/compilation/policy.rs": 1,
     "crates/culprit-checks/src/views/completed_spills/validation.rs": 1,
-    "crates/culprit-checks/src/views/dashboard/signal_tiles.rs": 31,
-    "crates/culprit-checks/src/views/drift.rs": 1,
-    "crates/culprit-checks/src/views/history_diff.rs": 1,
     "crates/culprit-checks/src/views/index_configuration.rs": 2,
     "crates/culprit-checks/src/views/indexed_views.rs": 1,
     "crates/culprit-checks/src/views/instance_resources/process_cpu.rs": 2,
     "crates/culprit-checks/src/views/instance_resources/schedulers.rs": 2,
     "crates/culprit-checks/src/views/jobs/continuous_aggregates.rs": 1,
     "crates/culprit-checks/src/views/query_store_definitions.rs": 1,
-    "crates/culprit-checks/src/views/sql_lint/alter_table.rs": 7,
-    "crates/culprit-checks/src/views/sql_lint/index_ddl.rs": 15,
     "crates/culprit-checks/src/views/storage/file_summary.rs": 1,
     "crates/culprit-checks/src/views/suspect_pages.rs": 1,
     "crates/culprit-checks/src/views/table_catalog.rs": 1,
@@ -359,7 +367,6 @@ CHECKS_VIEW_ENGINE_CEILINGS = {
     "crates/culprit-checks/src/views/table_temporal.rs": 1,
     "crates/culprit-checks/src/views/task_space/request_context.rs": 1,
     "crates/culprit-checks/src/views/wait_counters.rs": 1,
-    "crates/culprit-checks/src/views/waits.rs": 20,
 }
 
 
@@ -377,9 +384,9 @@ def _iter_non_test_rust(directory: Path):
 
 
 def verify_semantic_boundaries(root=ROOT):
-    # 1. Forbid check-ID string comparisons in refine/ and views/dashboard/ (must use FindingFacts).
+    # 1. Forbid check-ID string comparisons in refine/ and views/ (must use FindingFacts).
     check_id_switch = re.compile(r"\.check\s*(?:==|!=|\.as_str\(\))")
-    for rel_dir in ("crates/culprit-checks/src/refine", "crates/culprit-checks/src/views/dashboard"):
+    for rel_dir in ("crates/culprit-checks/src/refine", "crates/culprit-checks/src/views"):
         for path, body in _iter_non_test_rust(root / rel_dir):
             for lineno, line in enumerate(body.splitlines(), 1):
                 if check_id_switch.search(line.split("//")[0]):
@@ -468,8 +475,16 @@ def main():
         verify_read_features(package, "")
     verify_read_features("culprit-app")
     verify_read_features("culprit-archive-web")
-    verify("culprit-archive-web", "", {"culprit-collector"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS)
+    verify(
+        "culprit-archive-web",
+        "",
+        {"culprit-engine", "culprit-collector", "culprit-querylog", "keyring", "process-wrap", "dirs", "toml"}
+        | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS,
+    )
     verify_read_features("culprit-archive-web", "")
+    verify_no_telemetry_feature("culprit-read", "")
+    for package in sorted({"culprit-auth"} | AUTHENTICATION | NOTIFICATIONS):
+        verify_no_telemetry_feature(package)
     verify_portable_graphs()
 
 

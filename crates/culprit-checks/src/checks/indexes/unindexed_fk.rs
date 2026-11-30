@@ -967,6 +967,7 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
     let (total, unindexed) = (p.total.to_string(), p.unindexed.to_string());
     let mut f =
         finding("unindexed-fk", "schema", Category::Indexes, subject(SubjectKind::Database, &snapshot.server.database));
+    f.facts.refine_role = Some(culprit_core::FindingRole::UnindexedForeignKey);
     for (fk, _) in &p.small {
         f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::ForeignKey {
             schema: fk.schema.clone(),

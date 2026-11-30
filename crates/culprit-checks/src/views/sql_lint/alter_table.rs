@@ -1,5 +1,6 @@
 //! `ALTER TABLE` rewrites, foreign-key additions, constraint validation, and type-change checks.
 
+use culprit_core::engines::OnlineIndexDdlKind;
 use culprit_core::{
     Actionability, Category, Confidence, Engine, Finding, FindingCause, Fix, Severity, Snapshot, SubjectKind,
     TableStat, t,
@@ -92,7 +93,7 @@ pub(super) fn check_alter_table(
         check_alter_table_action(&scope, clause_tokens, clause_upper, findings);
     }
     let adds_fk = upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]);
-    if snapshot.server.engine == Engine::Mysql
+    if snapshot.server.engine.spec().online_index_ddl() == OnlineIndexDdlKind::MysqlInplaceLockNone
         && is_large_table(table)
         && !has_mysql_online_ddl(&upper)
         && !adds_fk
@@ -353,7 +354,9 @@ fn check_postgres_constraint_additions(
     upper: &[String],
     findings: &mut Vec<Finding>,
 ) {
-    if scope.snapshot.server.engine != Engine::Postgres || upper.first().map(String::as_str) != Some("ADD") {
+    if !scope.snapshot.server.engine.spec().supports_vacuum_and_not_valid_constraints()
+        || upper.first().map(String::as_str) != Some("ADD")
+    {
         return;
     }
     let table = scope.table;
@@ -607,7 +610,7 @@ fn check_column_type_or_set_not_null(
         f.verify = vec![t!("view.sql_lint.verify.lock_timeout")];
         findings.push(f);
     } else if has_set_not_null
-        && scope.snapshot.server.engine == Engine::Postgres
+        && scope.snapshot.server.engine.spec().supports_vacuum_and_not_valid_constraints()
         && !table_validated
         && !findings[scope.before_count..]
             .iter()
@@ -706,7 +709,8 @@ fn check_foreign_key_addition(
             parent = raw_parent,
             name = &child_table.name
         );
-        let pg_in_tx = ctx.in_transaction && snapshot.server.engine == Engine::Postgres;
+        let pg_in_tx = ctx.in_transaction
+            && snapshot.server.engine.spec().online_index_ddl() == OnlineIndexDdlKind::PostgresConcurrently;
         f.fix = Some(Fix {
             summary: t!("view.sql_lint.unindexed_fk.fix", table = &child_qual, columns = &cols_label),
             sql: (!pg_in_tx)
@@ -913,39 +917,5 @@ fn parse_type_spec(raw: &str) -> (String, Option<(u32, Option<u32>)>) {
 fn is_metadata_only_type_change(engine: Engine, old_type: &str, new_type: &str) -> bool {
     let (old_base, old_params) = parse_type_spec(old_type);
     let (new_base, new_params) = parse_type_spec(new_type);
-    match engine {
-        Engine::Postgres | Engine::Yugabyte => match (old_base.as_str(), new_base.as_str()) {
-            ("varchar", "varchar") => match (old_params, new_params) {
-                (Some((old_len, None)), Some((new_len, None))) => new_len >= old_len,
-                (_, None) => true,
-                _ => false,
-            },
-            ("varchar" | "text", "text") => new_params.is_none(),
-            ("numeric", "numeric") => match (old_params, new_params) {
-                (Some((old_p, old_s)), Some((new_p, new_s))) => {
-                    new_p >= old_p && old_s.unwrap_or(0) == new_s.unwrap_or(0)
-                }
-                (_, None) => true,
-                _ => false,
-            },
-            ("varbit", "varbit") => match (old_params, new_params) {
-                (Some((old_len, None)), Some((new_len, None))) => new_len >= old_len,
-                (_, None) => true,
-                _ => false,
-            },
-            _ => false,
-        },
-        Engine::Mssql => match (old_base.as_str(), new_base.as_str()) {
-            ("varchar", "varchar") => matches!(
-                (old_params, new_params),
-                (Some((old_len, None)), Some((new_len, None))) if new_len >= old_len && new_len <= 8000
-            ),
-            ("nvarchar", "nvarchar") => matches!(
-                (old_params, new_params),
-                (Some((old_len, None)), Some((new_len, None))) if new_len >= old_len && new_len <= 4000
-            ),
-            _ => false,
-        },
-        Engine::Mysql | Engine::Clickhouse | Engine::Sqlite => false,
-    }
+    engine.spec().metadata_only_type_widening(&old_base, old_params, &new_base, new_params)
 }

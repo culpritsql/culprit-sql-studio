@@ -146,6 +146,7 @@ fn over_indexed_finding(snapshot: &Snapshot, o: OverIndexed<'_>) -> Finding {
     let count = o.secondary.to_string();
     let table_name = t.qualified();
     let mut f = finding("over-indexed", &table_name, Category::Indexes, subject(SubjectKind::Table, &table_name));
+    f.facts.refine_role = Some(culprit_core::FindingRole::OverIndexed);
     f.title = t!(
         "check.over_indexed.title",
         table = &t.name,

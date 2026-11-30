@@ -493,6 +493,7 @@
         },
         "bloat": null,
         "explains_elapsed_time": "direct",
+        "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [
           "customer_id"
@@ -840,6 +841,7 @@
         },
         "bloat": null,
         "explains_elapsed_time": "direct",
+        "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [
           "product_id"
@@ -1559,6 +1561,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -1649,6 +1652,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,

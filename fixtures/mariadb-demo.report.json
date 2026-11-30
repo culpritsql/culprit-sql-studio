@@ -271,6 +271,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -436,6 +437,7 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -526,6 +528,7 @@
         },
         "bloat": null,
         "explains_elapsed_time": "direct",
+        "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -533,6 +536,7 @@
         "log_write": null,
         "plan_change": null,
         "recommended_plan": null,
+        "refine_role": "scan-heavy",
         "workload_dependency": "current-statements"
       },
       "fix": {

@@ -191,10 +191,12 @@ fn decide<'s>(snapshot: &'s Snapshot, queries: &'s [QueryStat], mut c: Candidate
 }
 
 fn missing_index_finding(snapshot: &Snapshot, case: IndexRequest<'_>) -> Finding {
-    match case {
+    let mut f = match case {
         IndexRequest::Literal(l) => literal_filter_finding(snapshot, l),
         IndexRequest::Request(r) => request_finding(snapshot, r),
-    }
+    };
+    f.facts.focuses_plan_view = true;
+    f
 }
 
 /// The finding every request starts from: its id, subject and keys.

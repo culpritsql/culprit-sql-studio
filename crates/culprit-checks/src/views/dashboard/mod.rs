@@ -6,11 +6,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+#[cfg(test)]
+use culprit_core::Engine;
 use culprit_core::signals::{FileIo, FileKind, Replica, ReplicaRole};
 use culprit_core::{
-    Capability, Dashboard, DashboardSignalSlot, Engine, Finding, ItemKind, LiveState, QueryStat, Report, ServerInfo,
-    Severity, Signal, SignalStatus, SignalUnit, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope,
-    Workload, format, t,
+    Capability, Dashboard, DashboardSignalSlot, Finding, ItemKind, LiveState, QueryStat, Report, ServerInfo, Severity,
+    Signal, SignalStatus, SignalUnit, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope, Workload,
+    format, t,
 };
 
 use crate::support::{app_queries, query_handle, statement_handle, top_findings_share, window_phrase};

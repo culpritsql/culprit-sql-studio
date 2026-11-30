@@ -3,4 +3,4 @@
 /**
  * Typed refinement role of a finding inside the cross-finding `refine` pipeline.
  */
-export type FindingRole = "heavy-query" | "chatty-query" | "unstable-query" | "parameter-sensitive" | "lock-time" | "filtered-scan" | "missing-index" | "unindexed-foreign-key" | "plan-regression" | "regression" | "missing-histogram" | "stale-stats" | "tuning-advice" | "plan-insights" | "compile-pressure" | "held-cleanup" | "replica-lag" | "table-bloat" | "log-volume" | "tier-limit";
+export type FindingRole = "heavy-query" | "chatty-query" | "unstable-query" | "parameter-sensitive" | "lock-time" | "filtered-scan" | "missing-index" | "unindexed-foreign-key" | "plan-regression" | "regression" | "missing-histogram" | "stale-stats" | "tuning-advice" | "plan-insights" | "compile-pressure" | "held-cleanup" | "replica-lag" | "table-bloat" | "log-volume" | "tier-limit" | "scan-heavy" | "heap-table" | "over-indexed" | "lock-escalations";

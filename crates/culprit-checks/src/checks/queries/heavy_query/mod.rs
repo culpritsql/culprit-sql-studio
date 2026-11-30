@@ -370,6 +370,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
     let handle = capitalize(&query_handle(q));
     let time = time_noun(snapshot);
     let mut f = finding("heavy-query", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
+    f.facts.focuses_plan_view = true;
     apply_impact(snapshot, &mut f, &case.impact);
     f.severity = case.severity;
     if case.ranked_low {

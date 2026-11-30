@@ -250,6 +250,7 @@ fn tuning_finding(snapshot: &Snapshot, case: TuningCase<'_>) -> Finding {
         TuningFinding::CorrectionNotRunning(plan) => correction_not_running_finding(snapshot, plan),
         TuningFinding::CorrectionOff(waiting) => correction_off_finding(snapshot, waiting),
     };
+    finding.facts.focuses_plan_view = true;
     match case.permission {
         TuningPermission::UnknownPlanScope => {
             finding.caveats.push(t!("check.tuning_advice.plan_scope.unqualified"));

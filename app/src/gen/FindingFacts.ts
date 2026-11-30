@@ -83,4 +83,9 @@ fix_kind?: FixActionKind,
 /**
  * Dashboard tile signal slot this finding headlines, eliminating check-ID string switches in `views/dashboard/`.
  */
-signal_slot?: DashboardSignalSlot, };
+signal_slot?: DashboardSignalSlot, 
+/**
+ * Whether this finding concerns where a query's plan spends its work (so brief/export views may fall back to the
+ * plan's working step when no explicit `plan_node` is pinned).
+ */
+focuses_plan_view?: boolean, };
