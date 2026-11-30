@@ -13,7 +13,11 @@ pub fn current_execution_profile_result_with_input_context(
         return (source, rows);
     }
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let OperationalFact::MssqlCurrentExecutionProfile(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     let Some(work) = &point.work else { return (source, rows) };
     let MssqlCurrentRequestPlan::Observed { context, plan: DefinitionPayload::Available { text: plan, .. }, .. } =
         &work.current_plan

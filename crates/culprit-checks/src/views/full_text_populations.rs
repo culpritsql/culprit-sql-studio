@@ -22,7 +22,13 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<FullTextPopula
 }
 pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopulationReport> {
     let context = full_text_population_context(evidence.source)?;
-    let SourceObservation::FullTextPopulations { snapshot, target, metadata, .. } = &evidence.source.observation else {
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
+        snapshot,
+        target,
+        metadata,
+        ..
+    }) = &evidence.source.observation
+    else {
         return Err(invalid());
     };
     let [coverage] = snapshot.sources.as_slice() else {
@@ -32,7 +38,9 @@ pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopul
     let mut positions = BTreeSet::new();
     let mut points = Vec::new();
     for row in evidence.observations {
-        let OperationalFact::MssqlFullTextPopulation(point) = &row.fact else {
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)) =
+            &row.fact
+        else {
             return Err(invalid());
         };
         if !row.is_valid()

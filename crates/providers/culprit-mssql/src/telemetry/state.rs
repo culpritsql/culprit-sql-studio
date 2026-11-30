@@ -749,7 +749,11 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         let mut description = description;
         if let Some(authority) = pool_authority {
             let snapshot = description.observation.snapshot().ok_or_else(invalid_data)?.clone();
-            description.observation = SourceObservation::MssqlPoolCurrent { snapshot, authority: Box::new(authority) };
+            description.observation =
+                SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
+                    snapshot,
+                    authority: Box::new(authority),
+                });
             mssql_pool_current_authority(&description)?;
         }
         if !description.matches_request(&self.request) {

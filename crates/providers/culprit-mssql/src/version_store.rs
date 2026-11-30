@@ -62,7 +62,7 @@ impl StoreContext {
     }
 
     pub fn persistent_signal(&self) -> Option<culprit_core::Signal> {
-        let OperationalFact::MssqlPersistentVersionStore(sample) =
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(sample)) =
             &self.persistent.as_ref()?.observations.first()?.fact
         else {
             return None;

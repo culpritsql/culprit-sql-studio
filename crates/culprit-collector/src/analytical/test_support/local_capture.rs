@@ -323,18 +323,24 @@ impl LocalCaptureFixture {
 
 fn selection(source: &CollectionDescription) -> CollectionSelection {
     match &source.observation {
-        SourceObservation::MssqlManagedInstanceResources(history) => {
-            CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() }
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+            history,
+        )) => CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings { .. }) => {
+            CollectionSelection::ResourcePoolSettings
         }
-        SourceObservation::MssqlPoolSettings { .. } => CollectionSelection::ResourcePoolSettings,
         SourceObservation::Activity(_) => CollectionSelection::Activity,
-        SourceObservation::TableMemory { target, .. } => CollectionSelection::TableMemory { target: target.clone() },
-        SourceObservation::FullTextPopulations { target, .. } => {
-            CollectionSelection::FullTextPopulations { target: target.clone() }
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { target, .. }) => {
+            CollectionSelection::TableMemory { target: target.clone() }
         }
-        SourceObservation::ColumnstoreRowgroups { target, .. } => {
-            CollectionSelection::ColumnstoreRowgroups { target: target.clone() }
-        }
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
+            target,
+            ..
+        }) => CollectionSelection::FullTextPopulations { target: target.clone() },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+            target,
+            ..
+        }) => CollectionSelection::ColumnstoreRowgroups { target: target.clone() },
         SourceObservation::FocusedBlocking { result, .. } => {
             CollectionSelection::FocusedBlocking { focus: Box::new(result.focus.clone()) }
         }

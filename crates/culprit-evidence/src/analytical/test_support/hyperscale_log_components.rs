@@ -34,7 +34,9 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
                 TelemetryRecord::Operational(OperationalObservation {
                     source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
                     key: point.key().unwrap(),
-                    fact: OperationalFact::HyperscaleLogComponent(Box::new(point)),
+                    fact: OperationalFact::Mssql(
+                        culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(Box::new(point)),
+                    ),
                 })
             })
             .collect::<Vec<_>>();

@@ -1,19 +1,54 @@
 //! One interpretation for plan renderers: Rust's timings, estimates, cost shares and explanations.
-use culprit_core::{NodeKind, Plan, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView, QueryStat};
+#[cfg(feature = "telemetry")]
+use culprit_core::QueryStat;
+use culprit_core::{NodeKind, Plan, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView};
 use std::collections::BTreeMap;
 
 mod current_type_schema;
 mod page_server_io;
 pub use current_type_schema::explain as plan_type_schema;
 
+pub fn plan_view_standalone(plan: &Plan) -> PlanView {
+    build_plan_view(
+        plan,
+        None,
+        plan.insights.as_ref(),
+        |n| crate::export::no_share_reason_standalone(plan, n),
+        |n| crate::export::finding_no_share_reason_standalone(plan, n),
+        || crate::export::shares_note_standalone(plan),
+    )
+}
+
+#[cfg(feature = "telemetry")]
 pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> PlanView {
     with_insights(plan, query, plan.insights.as_ref())
 }
 
+#[cfg(feature = "telemetry")]
 pub fn with_insights(
     plan: &Plan,
     query: Option<&QueryStat>,
     insights: Option<&culprit_core::insights::PlanInsights>,
+) -> PlanView {
+    let query_ref = query
+        .map(|q| culprit_core::plan_view::PlanMeasurementRef { query_id: q.id.clone(), plan_id: q.plan_id.clone() });
+    build_plan_view(
+        plan,
+        query_ref,
+        insights,
+        |n| crate::export::no_share_reason(plan, n, query),
+        |n| crate::export::finding_no_share_reason(plan, n, query),
+        || crate::export::shares_note(plan, query),
+    )
+}
+
+fn build_plan_view(
+    plan: &Plan,
+    query: Option<culprit_core::plan_view::PlanMeasurementRef>,
+    insights: Option<&culprit_core::insights::PlanInsights>,
+    no_share: impl Fn(&PlanNode) -> Option<String>,
+    finding_no_share: impl Fn(&PlanNode) -> Option<String>,
+    cost_note: impl FnOnce() -> Option<String>,
 ) -> PlanView {
     let nodes = plan.nodes();
     let weighed = plan.weighed();
@@ -85,18 +120,15 @@ pub fn with_insights(
                     .filter(|(_, complete)| *complete)
                     .zip(timed_total_ms)
                     .map(|((ms, _), total)| ms / total),
-                no_share_reason: crate::export::no_share_reason(plan, n, query),
-                finding_no_share_reason: crate::export::finding_no_share_reason(plan, n, query),
+                no_share_reason: no_share(n),
+                finding_no_share_reason: finding_no_share(n),
             }
         })
         .collect();
     PlanView {
         current_type_schema: plan_type_schema(plan),
         kind: plan.kind,
-        query: query.map(|q| culprit_core::plan_view::PlanMeasurementRef {
-            query_id: q.id.clone(),
-            plan_id: q.plan_id.clone(),
-        }),
+        query,
         focus_checks: culprit_core::plan_view::PLAN_FOCUS_CHECKS.iter().map(|id| (*id).into()).collect(),
         cost_basis,
         weighed,
@@ -105,7 +137,7 @@ pub fn with_insights(
         hottest_cost,
         hottest_time,
         timed_total_ms,
-        cost_note: crate::export::shares_note(plan, query),
+        cost_note: cost_note(),
         time_note: (times.is_some() && nodes.iter().any(|n| n.act_time_ms.is_none()))
             .then(|| culprit_core::t!("view.plan_view.time_note")),
         actual,
@@ -122,6 +154,11 @@ pub fn with_insights(
     }
 }
 
+pub fn present_plan_standalone(plan: &mut Plan) {
+    plan.view = Some(plan_view_standalone(plan));
+}
+
+#[cfg(feature = "telemetry")]
 pub fn present_plan(plan: &mut Plan, query: Option<&QueryStat>) {
     plan.view = Some(plan_view(plan, query));
 }
@@ -131,10 +168,10 @@ pub fn present_progress_plan(plan: &mut Plan) {
     let mut estimated = plan.clone();
     estimated.kind = PlanKind::Estimated;
     estimated.view = None;
-    plan.view = Some(plan_view(&estimated, None));
+    plan.view = Some(plan_view_standalone(&estimated));
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 fn fixture_plan() -> Plan {
     let snapshot: culprit_core::Snapshot =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

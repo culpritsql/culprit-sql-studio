@@ -53,7 +53,8 @@ impl<'a> Subjects<'a> {
     fn observe(&mut self, record: &'a TelemetryRecord) -> bool {
         match record {
             TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MssqlTable(table), ..
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)),
+                ..
             }) => {
                 self.tables.insert((table.identity.database_id, table.identity.object_id))
                     && self.insert(Subject {
@@ -65,7 +66,8 @@ impl<'a> Subjects<'a> {
                     })
             }
             TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MssqlIndex(index), ..
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)),
+                ..
             }) => self.insert(Subject {
                 identity: &index.parent_object,
                 schema: &index.parent_schema,
@@ -77,7 +79,7 @@ impl<'a> Subjects<'a> {
                 },
             }),
             TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MssqlStatistics(statistic),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(statistic)),
                 ..
             }) => self.insert(Subject {
                 identity: &statistic.table,
@@ -234,7 +236,8 @@ impl<'a> Subjects<'a> {
     fn columns_match(&self, record: &TelemetryRecord) -> bool {
         match record {
             TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MssqlIndex(index), ..
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)),
+                ..
             }) => {
                 index.parent_kind == MssqlIndexParentKind::IndexedView
                     || index

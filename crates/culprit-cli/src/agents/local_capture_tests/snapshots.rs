@@ -171,7 +171,11 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
     let rows = (0..7)
         .map(|index| {
             let mut row = template.clone();
-            let OperationalFact::MssqlQueryCompilation(native) = &mut row.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+                &mut row.fact
+            else {
+                panic!()
+            };
             native.identity.query_id = (index + 1).to_string();
             row.key = native.key().unwrap();
             TelemetryRecord::Operational(row)
@@ -209,7 +213,11 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
         }
         let namespace = query_store_database_namespace(&source.target, &source.partition);
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-        let OperationalFact::MssqlQueryCompilation(native) = &mut row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+            &mut row.fact
+        else {
+            panic!()
+        };
         native.origin = StatementOrigin::Application;
         native.statement = if payload == "restricted" {
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
@@ -289,7 +297,11 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
         let coverage = native.sources[0].clone();
         let last_started = rows.first().map(|row| {
             let TelemetryRecord::Operational(row) = row else { panic!() };
-            let OperationalFact::MysqlScheduledEvent(event) = &row.fact else { panic!() };
+            let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
+                &row.fact
+            else {
+                panic!()
+            };
             assert_eq!(row.source, MYSQL_SCHEDULED_EVENTS_SOURCE);
             event.last_started_without_offset.clone()
         });

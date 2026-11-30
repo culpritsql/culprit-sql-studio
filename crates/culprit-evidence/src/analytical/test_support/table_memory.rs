@@ -72,7 +72,9 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
         vec![TelemetryRecord::Operational(OperationalObservation {
             source: MSSQL_TABLE_MEMORY_SOURCE.into(),
             key: point.key().unwrap(),
-            fact: OperationalFact::MssqlTableMemory(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(Box::new(
+                point,
+            ))),
         })]
     } else {
         vec![]
@@ -110,7 +112,7 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
         },
         source: MSSQL_TABLE_MEMORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::TableMemory {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
             target: Box::new(target),
             metadata: Box::new(metadata),
             database_writable: case != TableMemoryCase::ReadOnly,
@@ -121,7 +123,7 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-        },
+        }),
     };
     assert!(source.partition_is_consistent());
     for record in &records {

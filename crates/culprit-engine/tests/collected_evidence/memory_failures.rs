@@ -25,7 +25,11 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
             .iter()
             .map(|record| {
                 let TelemetryRecord::Operational(observation) = record else { panic!("native fixture") };
-                let OperationalFact::MssqlOutOfMemory(failure) = &observation.fact else { panic!("OOM fixture") };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
+                    &observation.fact
+                else {
+                    panic!("OOM fixture")
+                };
                 MemoryFailureRecord::MssqlOutOfMemory(failure.as_ref().clone())
             })
             .collect(),
@@ -70,7 +74,11 @@ async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing
 async fn physical_batch_order_does_not_change_capture_positions_or_compare_native_clock_with_utc() {
     let (source, mut records) = memory_failure_evidence();
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
-    let OperationalFact::MssqlOutOfMemory(failure) = &mut observation.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
+        &mut observation.fact
+    else {
+        panic!()
+    };
     failure.event_time_without_offset = "2099-01-01T00:00:00.003".into();
     records.reverse();
     let fixture = Fixture::new(source, records).await;
@@ -79,7 +87,7 @@ async fn physical_batch_order_does_not_change_capture_positions_or_compare_nativ
     assert_eq!(analysis.report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [0, 1]);
     assert!(analysis.context.records.iter().any(|record| {
         matches!(&record.row.record, TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlOutOfMemory(failure), ..
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)), ..
         }) if failure.event_time_without_offset == "2099-01-01T00:00:00.003")
     }));
 }

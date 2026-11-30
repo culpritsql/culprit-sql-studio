@@ -33,7 +33,10 @@ pub fn table_temporal_evidence(case: TableTemporalCase) -> (CollectionDescriptio
     });
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        let OperationalFact::MssqlTable(table) = &mut row.fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &mut row.fact
+        else {
+            unreachable!()
+        };
         table.temporal_configuration = configuration(case);
         assert!(table.is_valid());
     }

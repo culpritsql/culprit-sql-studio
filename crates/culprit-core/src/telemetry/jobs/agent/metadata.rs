@@ -191,24 +191,24 @@ impl MssqlAgentJobsMetadata {
             return false;
         };
         match &row.fact {
-            OperationalFact::MssqlAgentJob(point) => {
+            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
                 row.source == MSSQL_AGENT_JOBS_SOURCE
                     && self.available(MssqlAgentObject::Jobs)
                     && bounds.contains(&point.observed_at)
                     && (point.activity.is_none()
                         || self.available(MssqlAgentObject::Activity) && self.available(MssqlAgentObject::Sessions))
             }
-            OperationalFact::MssqlAgentStep(point) => {
+            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentStep(point)) => {
                 row.source == MSSQL_AGENT_STEPS_SOURCE
                     && self.available(MssqlAgentObject::Steps)
                     && bounds.contains(&point.observed_at)
             }
-            OperationalFact::MssqlAgentHistory(point) => {
+            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) => {
                 row.source == MSSQL_AGENT_HISTORY_SOURCE
                     && self.available(MssqlAgentObject::History)
                     && bounds.contains(&point.observed_at)
             }
-            OperationalFact::MssqlAgentContext(point) => {
+            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => {
                 row.source == MSSQL_AGENT_CONTEXT_SOURCE
                     && bounds.contains(&point.observed_at)
                     && (point.session.is_none() || self.available(MssqlAgentObject::Sessions))

@@ -48,10 +48,12 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         TelemetryRecord::Operational(OperationalObservation {
             source: "native-cleanup-horizon".into(),
             key: "native-oldest-boundary".into(),
-            fact: OperationalFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
-                oldest_confirmed: Some(Box::new(transaction)),
-                oldest_unattributed_versioning: None,
-            }),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
+                MssqlCleanupHorizon {
+                    oldest_confirmed: Some(Box::new(transaction)),
+                    oldest_unattributed_versioning: None,
+                },
+            )),
         }),
     )
     .unwrap();
@@ -411,7 +413,7 @@ fn observed_boundary(
     snapshot.observed_until = at.into();
     let mut record = seed.original.record.clone();
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlCleanupHorizon(horizon),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
         ..
     }) = &mut record
     else {

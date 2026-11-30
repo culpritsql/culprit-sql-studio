@@ -43,7 +43,10 @@ pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<TableTemporalReport
         .observations
         .iter()
         .map(|row| {
-            let OperationalFact::MssqlTable(table) = &row.fact else { return Err(invalid()) };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &row.fact
+            else {
+                return Err(invalid());
+            };
             entry(&table.schema, &table.name, Some(row.key.clone()), &table.temporal_configuration)
         })
         .collect::<Result<Vec<_>>>()?;

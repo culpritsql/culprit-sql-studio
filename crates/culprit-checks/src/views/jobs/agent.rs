@@ -74,41 +74,41 @@ pub(super) fn explain(
 }
 fn priority(fact: &OperationalFact) -> u8 {
     match fact {
-        OperationalFact::MssqlAgentHistory(point)
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point))
             if executions::agent_status(point.run_status) == culprit_core::JobExecutionStatus::Failed =>
         {
             0
         }
-        OperationalFact::MssqlAgentHistory(_) => 1,
-        OperationalFact::MssqlAgentJob(_) => 2,
-        OperationalFact::MssqlAgentStep(_) => 3,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(_)) => 1,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(_)) => 2,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(_)) => 3,
         _ => 4,
     }
 }
 fn entry(row: &OperationalObservation) -> Result<JobEntry> {
     let (job_id, kind, title, explanation, metrics) = match &row.fact {
-        OperationalFact::MssqlAgentJob(point) => (
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => (
             Some(point.job_id.clone()),
             JobEntryKind::State,
             t!("view.mssql_agent_jobs.job.title"),
             job_explanation(point),
             job_metrics(point),
         ),
-        OperationalFact::MssqlAgentStep(point) => (
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(point)) => (
             Some(point.job_id.clone()),
             JobEntryKind::State,
             t!("view.mssql_agent_jobs.step.title"),
             t!("view.mssql_agent_jobs.step.explanation"),
             step_metrics(point),
         ),
-        OperationalFact::MssqlAgentHistory(point) => (
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) => (
             Some(point.job_id.clone()),
             if point.step_id == "0" { JobEntryKind::RetainedRun } else { JobEntryKind::RetainedStep },
             t!("view.mssql_agent_jobs.history.title"),
             history_explanation(point.run_status),
             history_metrics(point),
         ),
-        OperationalFact::MssqlAgentContext(point) => (
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => (
             None,
             JobEntryKind::AgentContext,
             t!("view.mssql_agent_jobs.context.title"),

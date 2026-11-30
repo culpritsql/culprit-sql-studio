@@ -22,7 +22,10 @@ pub fn table_cdc_evidence(case: TableCdcCase) -> (CollectionDescription, Vec<Tel
     let (source, mut records) = table_full_text_evidence(source_case);
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        let OperationalFact::MssqlTable(table) = &mut row.fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &mut row.fact
+        else {
+            unreachable!()
+        };
         table.tracked_by_cdc = match case {
             TableCdcCase::Tracked | TableCdcCase::Partial => Some(true),
             TableCdcCase::Untracked => Some(false),

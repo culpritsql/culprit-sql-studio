@@ -111,7 +111,9 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     assert_eq!(result.disabled_native.execute_at, result.enabled_native.execute_at);
     assert_eq!(result.scan.observations.len(), 1);
     assert!(result.scan.is_valid_read(true));
-    let OperationalFact::MysqlScheduledEvent(scanned) = &result.scan.observations[0].fact else {
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(scanned)) =
+        &result.scan.observations[0].fact
+    else {
         panic!("same native buffered event acquisition");
     };
     result.disabled_native.assert_event(scanned, MysqlEventStatus::Disabled);
@@ -214,7 +216,11 @@ fn assert_event(captured: &capture::Capture, expected: &NativeEvent, status: Mys
     let read = snapshot(captured);
     assert_eq!(read.observations.len(), 1);
     assert_eq!(read.sources[0].records, 1);
-    let OperationalFact::MysqlScheduledEvent(event) = &read.observations[0].fact else { panic!("native event") };
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
+        &read.observations[0].fact
+    else {
+        panic!("native event")
+    };
     expected.assert_event(event, status);
 }
 fn assert_limited(original: &original::Original) {

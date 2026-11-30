@@ -9,17 +9,6 @@ pub use indexed_views::*;
 pub const MAX_MSSQL_INDEX_COLUMNS: usize = 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct MssqlCatalogIndexColumn {
-    pub index_column_id: u32,
-    pub column_id: u32,
-    pub name: String,
-    pub key_ordinal: u32,
-    pub descending: bool,
-    pub included: bool,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct MssqlIndexUsageCounters {
     pub row_present: bool,

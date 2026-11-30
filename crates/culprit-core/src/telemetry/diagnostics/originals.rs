@@ -238,7 +238,11 @@ impl DiagnosticOriginalCondition {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
-                let OperationalFact::ClickHouse(point) = &row.fact else { return None };
+                let OperationalFact::ClickHouse(crate::telemetry::ClickHouseOperationalFact::ClickHouse(point)) =
+                    &row.fact
+                else {
+                    return None;
+                };
                 if !point.fits_source(source)
                     || row.source != point.source_name()
                     || row.key != point.identity().key().ok()?
@@ -262,23 +266,28 @@ impl DiagnosticOriginalCondition {
             (
                 DiagnosticSourceKind::MemoryFailures,
                 TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MssqlOutOfMemory(_), ..
+                    fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(_)),
+                    ..
                 }),
             ) if source.target.engine() == crate::Engine::Mssql => Self::MssqlOutOfMemory,
             (
                 DiagnosticSourceKind::NativeFailures,
                 TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MysqlErrorLog(row), ..
+                    fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlErrorLog(row)),
+                    ..
                 }),
             ) if source.target.engine() == crate::Engine::Mysql && row.priority == "Error" => Self::MysqlError,
             (
                 DiagnosticSourceKind::NativeFailures,
-                TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PostgresLog(_), .. }),
+                TelemetryRecord::Operational(OperationalObservation {
+                    fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresLog(_)),
+                    ..
+                }),
             ) if source.target.engine() == crate::Engine::Postgres => Self::PostgresFailure,
             (
                 DiagnosticSourceKind::NativeFailures,
                 TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MssqlExtendedEvent(row),
+                    fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)),
                     ..
                 }),
             ) if source.target.engine() == crate::Engine::Mssql && mssql_event_is_incident_condition(row) => {
@@ -287,7 +296,7 @@ impl DiagnosticOriginalCondition {
             (
                 DiagnosticSourceKind::Cleanup,
                 TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MssqlCleanupHorizon(row),
+                    fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(row)),
                     ..
                 }),
             ) if source.target.engine() == crate::Engine::Mssql => {

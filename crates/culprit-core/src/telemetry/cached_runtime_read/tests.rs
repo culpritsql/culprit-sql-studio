@@ -62,7 +62,7 @@ fn read() -> CachedRuntimeRead {
         observations: vec![OperationalObservation {
             source: "native-plan-cache".into(),
             key: runtime.context.identity.key().unwrap(),
-            fact: OperationalFact::MssqlCachedRuntime(Box::new(runtime)),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(Box::new(runtime))),
         }],
     }
 }
@@ -73,7 +73,11 @@ fn exact_cache_entry_values_and_native_context_survive_without_an_archive_receip
     assert!(read.is_valid());
     let decoded: CachedRuntimeRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     assert_eq!(decoded, read);
-    let OperationalFact::MssqlCachedRuntime(runtime) = &decoded.observations[0].fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
+        &decoded.observations[0].fact
+    else {
+        panic!()
+    };
     assert_eq!(runtime.counters[&CachedRuntimeMetric::SpilledPages].total, "9007199254740993");
     assert_ne!(
         decoded.description.source, decoded.observations[0].source,
@@ -102,7 +106,10 @@ fn missing_body_is_a_read_gap_and_never_rewrites_the_original_native_count() {
 fn a_query_hash_never_collapses_distinct_entries_or_repairs_a_duplicate_native_key() {
     let mut read = read();
     let mut next = read.observations[0].clone();
-    let OperationalFact::MssqlCachedRuntime(runtime) = &mut next.fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) = &mut next.fact
+    else {
+        panic!()
+    };
     runtime.context.identity.plan_generation = "2".into();
     next.key = runtime.context.identity.key().unwrap();
     read.observations.push(next);
@@ -162,7 +169,11 @@ fn read_reference_changes_with_native_scope_and_clock_but_is_not_counter_continu
     let original = read();
     let key = original.read_key().unwrap();
     let mut changed = original.clone();
-    let OperationalFact::MssqlCachedRuntime(runtime) = &mut changed.observations[0].fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
+        &mut changed.observations[0].fact
+    else {
+        panic!()
+    };
     runtime.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = "9007199254740994".into();
     assert_eq!(
         changed.read_key().unwrap(),
@@ -205,7 +216,11 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     let SourceObservation::Snapshot(header) = &mut read.description.observation else { panic!() };
     header.sources[0].source = "private-cache-native-label".into();
     read.observations[0].source = "private-cache-native-label".into();
-    let OperationalFact::MssqlCachedRuntime(runtime) = &mut read.observations[0].fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
+        &mut read.observations[0].fact
+    else {
+        panic!()
+    };
     runtime.reset = crate::ResetMarker::Generation("private-cache-counter-generation".into());
     assert!(read.is_valid());
     let original = snapshot(read);
@@ -231,16 +246,18 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         if malformed_key {
             read.observations[0].key = digest(b"changed-original-key");
         } else {
-            read.observations[0].fact = OperationalFact::SuspectPages(Box::new(MssqlSuspectPageHistory {
-                database: "shop".into(),
-                native_database_id: "7".into(),
-                observed_at: "2020-01-01T00:00:00Z".into(),
-                database_writable: Some(true),
-                count: "1".into(),
-                retained_rows: "1".into(),
-                last_reported_time_without_offset: None,
-                reset: crate::ResetMarker::Generation("private-foreign-cache-fact".into()),
-            }));
+            read.observations[0].fact = OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::SuspectPages(
+                Box::new(MssqlSuspectPageHistory {
+                    database: "shop".into(),
+                    native_database_id: "7".into(),
+                    observed_at: "2020-01-01T00:00:00Z".into(),
+                    database_writable: Some(true),
+                    count: "1".into(),
+                    retained_rows: "1".into(),
+                    last_reported_time_without_offset: None,
+                    reset: crate::ResetMarker::Generation("private-foreign-cache-fact".into()),
+                }),
+            ));
         }
         assert!(!read.is_valid());
         let original = snapshot(read);

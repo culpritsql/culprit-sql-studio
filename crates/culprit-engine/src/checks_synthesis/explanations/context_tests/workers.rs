@@ -53,7 +53,11 @@ async fn answered(
             .unwrap();
     let (source, mut records) = worker_starvation_result(&focus, &execution);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::MssqlWorkerStarvation(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     mutate(point);
     row.key = point.key().unwrap();
     let result = retained(source, records, sequence + 1).await;
@@ -242,7 +246,7 @@ async fn query_detail_cap_is_explicit_while_the_full_bounded_worker_point_remain
     )));
     let raw = result.verified_original().unwrap();
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlWorkerStarvation(point),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
         ..
     }) = &raw.records()[0].row().record
     else {

@@ -1,17 +1,23 @@
 //! Source identity is separate from payload availability and redacted representation.
-use super::{CollectionDescription, CollectionStop, digest, valid_digest};
-use crate::{Engine, Result};
+#[cfg(feature = "telemetry")]
+use super::{CollectionDescription, CollectionStop};
+use super::{digest, valid_digest};
+use crate::Engine;
+#[cfg(feature = "telemetry")]
+use crate::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 #[path = "definitions/source_tests.rs"]
 mod source_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 #[path = "definitions/variant_tests.rs"]
 mod variant_tests;
 
+#[cfg(feature = "telemetry")]
 mod query_store;
+#[cfg(feature = "telemetry")]
 pub use query_store::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
@@ -25,12 +31,14 @@ pub struct NativeQueryIdentity {
     pub qualifiers: std::collections::BTreeMap<String, String>,
 }
 impl NativeQueryIdentity {
+    #[cfg(feature = "telemetry")]
     pub(crate) fn statement_counter_key(&self) -> Result<String> {
         serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
     }
     pub fn native(&self) -> super::NativeIdentity {
         super::NativeIdentity { id: self.query_id.clone(), qualifiers: self.qualifiers.clone() }
     }
+    #[cfg(feature = "telemetry")]
     pub fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
             return Err(CollectionStop::InvalidPage.error());
@@ -53,6 +61,7 @@ impl NativePlanIdentity {
     pub fn native(&self) -> super::NativeIdentity {
         super::NativeIdentity { id: self.plan_id.clone(), qualifiers: self.qualifiers.clone() }
     }
+    #[cfg(feature = "telemetry")]
     pub fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
             return Err(CollectionStop::InvalidPage.error());
@@ -163,6 +172,7 @@ impl StatementOrigin {
     }
 }
 
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct QueryDefinition {
@@ -181,6 +191,7 @@ pub struct QueryDefinition {
     pub sql: DefinitionPayload,
 }
 
+#[cfg(feature = "telemetry")]
 impl QueryDefinition {
     /// Exact native definition namespace only. Payload availability and wrapper hashes cannot repair a foreign ID.
     pub(super) fn matches_source(&self, source: &CollectionDescription) -> Result<bool> {
@@ -199,6 +210,7 @@ impl QueryDefinition {
     }
 }
 
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct PlanDefinition {
@@ -212,6 +224,7 @@ pub struct PlanDefinition {
     pub plan: DefinitionPayload,
 }
 
+#[cfg(feature = "telemetry")]
 impl PlanDefinition {
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.id)
@@ -223,6 +236,7 @@ impl PlanDefinition {
     }
 }
 
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
 pub struct ReferenceCoverage {
@@ -236,6 +250,7 @@ pub struct ReferenceCoverage {
     pub complete: bool,
     pub activity: Option<super::ActivityReferenceCoverage>,
 }
+#[cfg(feature = "telemetry")]
 impl ReferenceCoverage {
     pub fn is_valid(&self) -> bool {
         self.queries.is_valid()
@@ -246,6 +261,7 @@ impl ReferenceCoverage {
 }
 
 /// Counts definition references; an unresolved query with no native identity is counted per native measurement.
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
 pub struct DefinitionCoverage {
@@ -253,6 +269,7 @@ pub struct DefinitionCoverage {
     pub resolved: u32,
     pub unresolved: u32,
 }
+#[cfg(feature = "telemetry")]
 impl DefinitionCoverage {
     pub fn is_valid(&self) -> bool {
         self.resolved.checked_add(self.unresolved) == Some(self.required)
@@ -262,7 +279,7 @@ impl DefinitionCoverage {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod coverage_tests {
     use super::*;
 

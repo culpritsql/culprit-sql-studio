@@ -39,7 +39,11 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
     let catalog = LogicalCatalog::new().unwrap();
     let (source, mut records) = test_support::statement_grant_evidence(test_support::StatementGrantCase::Complete);
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
-    let OperationalFact::MssqlStatementGrants(grant) = &mut observation.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grant)) =
+        &mut observation.fact
+    else {
+        panic!()
+    };
     let text = "SELECT value FROM dbo.grant_input WHERE id=9264".to_string();
     grant.statement =
         DefinitionPayload::Available { sha256: digest(text.as_bytes()), text, redaction_version: REDACTION_VERSION };

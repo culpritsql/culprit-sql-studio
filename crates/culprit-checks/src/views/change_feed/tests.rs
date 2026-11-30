@@ -20,7 +20,9 @@ fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
             OperationalObservation {
                 source: p.source().into(),
                 key: p.key().unwrap(),
-                fact: OperationalFact::MssqlChangeFeed(Box::new(p)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(Box::new(
+                    p,
+                ))),
             }
         })
         .collect::<Vec<_>>();
@@ -64,7 +66,10 @@ fn native_aggregate_unknown_task_and_snapshot_nulls_keep_meaning_without_event_o
 fn retained_errors_are_not_deduplicated_into_unique_events_and_incomplete_body_preserves_native_counts() {
     let (mut source, mut rows) = original();
     let mut duplicate = rows[2].clone();
-    let OperationalFact::MssqlChangeFeed(p) = &mut duplicate.fact else { unreachable!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(p)) = &mut duplicate.fact
+    else {
+        unreachable!()
+    };
     p.position = 2;
     duplicate.key = p.key().unwrap();
     rows.push(duplicate);
@@ -118,11 +123,19 @@ fn changed_family_vendor_owner_point_or_duplicate_position_refuses_the_whole_ori
                 member.engine = culprit_core::Engine::Postgres;
             }
             "owner" => {
-                let OperationalFact::MssqlChangeFeed(p) = &mut rows[2].fact else { unreachable!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(p)) =
+                    &mut rows[2].fact
+                else {
+                    unreachable!()
+                };
                 p.context.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
             }
             "point" => {
-                let OperationalFact::MssqlChangeFeed(p) = &mut rows[2].fact else { unreachable!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(p)) =
+                    &mut rows[2].fact
+                else {
+                    unreachable!()
+                };
                 p.observed_at = "2020-01-01T00:00:02Z".into();
             }
             _ => rows.push(rows[2].clone()),

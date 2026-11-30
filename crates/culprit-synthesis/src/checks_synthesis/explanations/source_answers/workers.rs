@@ -13,7 +13,7 @@ pub fn append(
         return Err(invalid());
     }
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlWorkerStarvation(point),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
         ..
     }) = &original.records()[position].row().record
     else {

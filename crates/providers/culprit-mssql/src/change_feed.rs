@@ -29,7 +29,9 @@ impl Point {
         Ok(OperationalObservation {
             source: point.source().into(),
             key: point.key()?,
-            fact: OperationalFact::MssqlChangeFeed(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(Box::new(
+                point,
+            ))),
         })
     }
 }

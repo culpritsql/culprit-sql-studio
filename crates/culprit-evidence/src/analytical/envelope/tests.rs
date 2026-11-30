@@ -134,8 +134,11 @@ fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_cur
         if cause == "generic" {
             manifest.source.observation = SourceObservation::Snapshot(source.observation.snapshot().unwrap().clone());
         } else {
-            let SourceObservation::SuspectPages { native_database, database_writable, .. } =
-                &mut manifest.source.observation
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::SuspectPages {
+                native_database,
+                database_writable,
+                ..
+            }) = &mut manifest.source.observation
             else {
                 panic!()
             };

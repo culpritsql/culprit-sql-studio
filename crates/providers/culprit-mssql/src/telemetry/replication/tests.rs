@@ -142,7 +142,12 @@ async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or
     row.source = "another-native-family".into();
     assert!(ExportedRecord::new(&description, &capture, wrong_source).is_err());
     let mut wrong_dataset = description.clone();
-    let SourceObservation::MssqlReplication { snapshot, .. } = &mut wrong_dataset.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReplication {
+        snapshot, ..
+    }) = &mut wrong_dataset.observation
+    else {
+        panic!()
+    };
     snapshot.dataset = SnapshotDataset::WaitCounters;
     assert!(ExportedRecord::new(&wrong_dataset, &capture, rows[0].clone()).is_err());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -323,7 +328,14 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
         ReplicationSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     assert_eq!(source.query_count(), 0);
     let original = source.describe().await.unwrap();
-    let SourceObservation::MssqlReplication { scope, database_writable, .. } = &original.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReplication {
+        scope,
+        database_writable,
+        ..
+    }) = &original.observation
+    else {
+        panic!()
+    };
     assert_eq!(scope.database_id, 7);
     assert!(*database_writable);
     let rows = drain(&mut source).await;

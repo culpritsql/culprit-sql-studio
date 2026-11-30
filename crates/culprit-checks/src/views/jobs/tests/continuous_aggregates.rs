@@ -17,7 +17,9 @@ fn configured() -> TimescaleJobsSnapshot {
     read.observations.push(OperationalObservation {
         source: TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleContinuousAggregate(Box::new(point)),
+        fact: OperationalFact::Postgres(
+            culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(Box::new(point)),
+        ),
     });
     read.sources[2] = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 1);
     assert!(read.is_valid());
@@ -66,7 +68,12 @@ fn missing_configured_rows_remain_a_read_gap_without_an_empty_catalog_or_refresh
 #[test]
 fn native_boolean_modes_are_localized_and_denied_catalogs_cannot_borrow_positive_points() {
     let mut read = configured();
-    let OperationalFact::TimescaleContinuousAggregate(point) = &mut read.observations[1].fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+        point,
+    )) = &mut read.observations[1].fact
+    else {
+        panic!()
+    };
     point.materialized_only = true;
     point.granular_refresh_enabled = Some(false);
     let report = explain_native(&read, true).unwrap();

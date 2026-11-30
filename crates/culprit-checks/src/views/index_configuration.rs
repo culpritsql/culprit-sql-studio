@@ -85,9 +85,15 @@ pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexConfigurationR
     let mut missing = 0;
     for row in evidence.observations {
         let configuration = match &row.fact {
-            OperationalFact::MssqlIndex(index) => index.configuration.as_deref(),
-            OperationalFact::MssqlTable(table) if table.is_heap != Some(false) => table.heap_configuration.as_deref(),
-            OperationalFact::MssqlTable(_) => continue,
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) => {
+                index.configuration.as_deref()
+            }
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table))
+                if table.is_heap != Some(false) =>
+            {
+                table.heap_configuration.as_deref()
+            }
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(_)) => continue,
             _ => return Err(invalid()),
         };
         if let Some(configuration) = configuration {

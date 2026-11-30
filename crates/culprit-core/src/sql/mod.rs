@@ -9,26 +9,29 @@ use ts_rs::TS;
 mod defaults;
 mod inspect;
 mod lexer;
+#[cfg(feature = "telemetry")]
 mod maintenance;
 mod preview;
 mod procedure_parameters;
 mod relational_inputs;
 mod safety;
 pub(crate) mod scanner;
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;
 
 pub use defaults::{DefaultGenerator, mssql_default_generator};
+#[cfg(feature = "telemetry")]
+pub use inspect::resolve_write_targets;
 pub use inspect::{
     creates_index, creates_unfiltered_index, cte_write_target, extract_call_site, has_limit, has_mssql_recompile_hint,
-    isolated_counter_update, limit_count, mssql_statistics_target, offset_count, resolve_write_targets, table_aliases,
-    tables_in,
+    isolated_counter_update, limit_count, mssql_statistics_target, offset_count, table_aliases, tables_in,
 };
 pub(crate) use lexer::{DoubleQuote, balanced_parens, split_top_level_and, strip_outer_parens};
 pub use lexer::{
     LexError, block_comment_end, block_comments, block_comments_in_prefix, clean_identifier, dollar_quoted_end,
     dollar_tag, identifier_parts, line_end, quoted_end, skip_quoted_bytes, unquote_identifier,
 };
+#[cfg(feature = "telemetry")]
 pub use maintenance::maintenance_statement;
 pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql};
 pub use procedure_parameters::mssql_procedure_table_parameters;

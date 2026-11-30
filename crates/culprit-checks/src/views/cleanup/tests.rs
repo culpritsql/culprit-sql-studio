@@ -29,12 +29,18 @@ fn persistent() -> OperationalObservation {
     OperationalObservation {
         source: "native pvs".into(),
         key: "persistent-version-store".into(),
-        fact: OperationalFact::MssqlPersistentVersionStore(Box::new(store)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
+            Box::new(store),
+        )),
     }
 }
 
 fn pvs(row: &mut OperationalObservation) -> &mut MssqlPersistentVersionStore {
-    let OperationalFact::MssqlPersistentVersionStore(store) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(store)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     store
 }
 
@@ -126,10 +132,9 @@ fn horizon() -> OperationalObservation {
     OperationalObservation {
         source: "native transactions".into(),
         key: "oldest-cleanup-transaction".into(),
-        fact: OperationalFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
-            oldest_confirmed: None,
-            oldest_unattributed_versioning: None,
-        }),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
+            MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None },
+        )),
     }
 }
 
@@ -143,7 +148,11 @@ fn empty_qualifying_horizon_accepts_both_native_semantic_and_warehouse_row_cover
         assert!(report.entries[0].mechanisms.is_empty());
         assert_eq!(report.entries[0].explanation, t!("view.cleanup.transaction.empty"));
     }
-    let OperationalFact::MssqlCleanupHorizon(native) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     native.oldest_unattributed_versioning = Some(Box::new(transaction(false)));
     assert!(row.is_valid());
     assert!(!native_source_is_consistent(Some(&source(&row.source, SourceState::Empty)), &[&row]));
@@ -155,7 +164,11 @@ fn empty_qualifying_horizon_accepts_both_native_semantic_and_warehouse_row_cover
 #[test]
 fn matching_transaction_numbers_in_independent_native_reads_never_authorize_a_query_owner_join() {
     let mut row = horizon();
-    let OperationalFact::MssqlCleanupHorizon(native) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     native.oldest_confirmed = Some(Box::new(transaction(true)));
     native.oldest_unattributed_versioning = Some(Box::new(transaction(false)));
     let store = persistent();
@@ -328,7 +341,11 @@ fn confirmed_transaction(
         transaction.versioning_age_seconds = None;
     }
     let mut row = horizon();
-    let OperationalFact::MssqlCleanupHorizon(native) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     native.oldest_confirmed = Some(Box::new(transaction));
     assert!(row.is_valid());
     row
@@ -414,7 +431,11 @@ fn zero_logged_work_and_unavailable_logged_work_remain_different_native_facts() 
 #[test]
 fn unattributed_versioning_cannot_borrow_database_qualification_from_a_matching_pvs_number() {
     let mut row = horizon();
-    let OperationalFact::MssqlCleanupHorizon(native) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     native.oldest_unattributed_versioning = Some(Box::new(transaction(false)));
     let mut store = persistent();
     pvs(&mut store).pages_skipped_for_oldest_active_transaction = Some("9007199254740993".into());
@@ -456,7 +477,11 @@ fn independent_pvs_causes_and_capture_order_cannot_change_a_transactions_recorde
 #[test]
 fn positive_native_transaction_context_survives_partial_or_unknown_coverage_without_completeness() {
     let mut row = confirmed_transaction(Some(true), Some("3"), true);
-    let OperationalFact::MssqlCleanupHorizon(native) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     native.oldest_confirmed.as_mut().unwrap().program = Some("private-program-and-query-canary".into());
     for sources in [vec![source(&row.source, SourceState::Partial)], vec![]] {
         let report = native_report(&[&row], &sources);
@@ -484,7 +509,11 @@ fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mecha
     }
     for logs in [None, Some("0")] {
         let mut unqualified = row.clone();
-        let OperationalFact::MssqlCleanupHorizon(native) = &mut unqualified.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
+            &mut unqualified.fact
+        else {
+            panic!()
+        };
         let transaction = native.oldest_confirmed.as_mut().unwrap();
         transaction.snapshot_isolation = Some(false);
         transaction.log_record_count = logs.map(str::to_owned);
@@ -497,7 +526,11 @@ fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mecha
             .is_err()
         );
     }
-    let OperationalFact::MssqlCleanupHorizon(native) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(native)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     native.oldest_confirmed.as_mut().unwrap().session.generation.clear();
     assert!(!row.is_valid());
     assert!(

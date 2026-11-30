@@ -119,7 +119,9 @@ impl MssqlPoolSettingsMembership {
 }
 
 pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<Option<&MssqlPoolSettingsMembership>> {
-    let SourceObservation::MssqlPoolSettings { snapshot, membership } = &source.observation else {
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { snapshot, membership }) =
+        &source.observation
+    else {
         return Ok(None);
     };
     if source.partition != SourcePartition::Target

@@ -154,7 +154,9 @@ impl MssqlPoolCurrentAuthority {
     }
 }
 pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Option<&MssqlPoolCurrentAuthority>> {
-    let SourceObservation::MssqlPoolCurrent { snapshot, authority } = &source.observation else {
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { snapshot, authority }) =
+        &source.observation
+    else {
         if mssql_pool_operational_candidate(source) {
             return Err(CollectionStop::InvalidPage.error());
         }

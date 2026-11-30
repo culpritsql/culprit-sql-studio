@@ -81,7 +81,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
         partition: SourcePartition::Target,
         source: MSSQL_POOL_SETTINGS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlPoolSettings {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
             membership: Box::new(MssqlPoolSettingsMembership {
                 database: {
                     let mut database = member_database("pool-logical-server");
@@ -110,7 +110,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-        },
+        }),
     };
     if matches!(
         case,
@@ -119,7 +119,13 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
             | PoolSettingsCase::MembershipDenied
             | PoolSettingsCase::MembershipUnavailable
     ) {
-        let SourceObservation::MssqlPoolSettings { membership, .. } = &mut source.observation else { unreachable!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+            membership,
+            ..
+        }) = &mut source.observation
+        else {
+            unreachable!()
+        };
         if case != PoolSettingsCase::PooledDatabase {
             membership.elastic_pool = None;
         }

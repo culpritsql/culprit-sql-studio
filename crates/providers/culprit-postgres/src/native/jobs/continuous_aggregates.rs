@@ -71,7 +71,9 @@ pub(super) async fn read<R: QueryRead>(
             Ok(OperationalObservation {
                 source: TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
                 key: point.key()?,
-                fact: OperationalFact::TimescaleContinuousAggregate(Box::new(point)),
+                fact: OperationalFact::Postgres(
+                    culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(Box::new(point)),
+                ),
             })
         })
         .collect::<Result<Vec<_>>>()?;

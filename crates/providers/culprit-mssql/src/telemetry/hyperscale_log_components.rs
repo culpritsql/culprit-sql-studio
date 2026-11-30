@@ -129,7 +129,9 @@ impl SnapshotRecipe for HyperscaleLogComponents {
         Ok(TelemetryRecord::Operational(OperationalObservation {
             source: Self::SOURCE.name.into(),
             key: point.key()?,
-            fact: OperationalFact::HyperscaleLogComponent(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(
+                Box::new(point),
+            )),
         }))
     }
     async fn recheck<R: NativeRead>(&self, reader: &mut R, layout: &Layout) -> Result<()> {

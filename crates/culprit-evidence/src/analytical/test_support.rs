@@ -836,7 +836,9 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
     let record = TelemetryRecord::Operational(OperationalObservation {
         source: source.into(),
         key: compilation.key().unwrap(),
-        fact: OperationalFact::MssqlQueryCompilation(Box::new(compilation)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(
+            compilation,
+        ))),
     });
     (manifest.source, vec![record])
 }
@@ -845,7 +847,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
 pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = query_compilation_evidence();
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlQueryCompilation(native),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
         ..
     }) = &mut records[0]
     else {

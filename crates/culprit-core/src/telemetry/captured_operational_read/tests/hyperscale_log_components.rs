@@ -21,7 +21,7 @@ fn component_read() -> CapturedOperationalRead {
     let row = OperationalObservation {
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::HyperscaleLogComponent(Box::new(point)),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(Box::new(point))),
     };
     bind(source, vec![row], true)
 }
@@ -71,19 +71,25 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
                 header.observed_until = "2026-11-18T12:00:00.000000010Z".into();
             }
             "native-clock" => {
-                let OperationalFact::HyperscaleLogComponent(point) = &mut changed.observations[0].fact else {
+                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
+                    &mut changed.observations[0].fact
+                else {
                     panic!()
                 };
                 point.last_reported_time_without_offset = None;
             }
             "role" => {
-                let OperationalFact::HyperscaleLogComponent(point) = &mut changed.observations[0].fact else {
+                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
+                    &mut changed.observations[0].fact
+                else {
                     panic!()
                 };
                 point.role = 255;
             }
             "body" => {
-                let OperationalFact::HyperscaleLogComponent(point) = &mut changed.observations[0].fact else {
+                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
+                    &mut changed.observations[0].fact
+                else {
                     panic!()
                 };
                 point.catchup_distance_bytes = "1".into();

@@ -65,7 +65,7 @@ pub(crate) fn source(point: &MssqlBackupHistoryObservation) -> CollectionDescrip
         partition: point.context.partition.clone(),
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::BackupHistory {
+        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: point.context.observed_from.clone(),
@@ -75,14 +75,14 @@ pub(crate) fn source(point: &MssqlBackupHistoryObservation) -> CollectionDescrip
             },
             scope: Box::new(point.scope.clone()),
             database_writable: point.context.database_writable.unwrap(),
-        },
+        }),
     }
 }
 fn row(point: MssqlBackupHistoryObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(OperationalObservation {
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlBackupHistory(Box::new(point)),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(point))),
     })
 }
 fn exported(source: &CollectionDescription, point: MssqlBackupHistoryObservation) -> Result<ExportedRecord> {
@@ -123,7 +123,11 @@ fn raw_history_rows_require_exact_original_source_database_role_member_and_nativ
                 *epoch = Some("other-process".into());
             }
             _ => {
-                let SourceObservation::BackupHistory { snapshot, scope, database_writable } = &mut changed.observation
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
+                    snapshot,
+                    scope,
+                    database_writable,
+                }) = &mut changed.observation
                 else {
                     unreachable!()
                 };
@@ -177,7 +181,11 @@ fn empty_or_unavailable_header_still_requires_original_database_epoch_and_refuse
     let point = point();
     for state in [SourceState::Partial, SourceState::Unavailable] {
         let mut source = source(&point);
-        let SourceObservation::BackupHistory { snapshot, .. } = &mut source.observation else { unreachable!() };
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. }) =
+            &mut source.observation
+        else {
+            unreachable!()
+        };
         snapshot.records = 0;
         snapshot.sources = vec![if state == SourceState::Partial {
             StateSourceCoverage::observed(MSSQL_BACKUP_HISTORY_SOURCE.into(), 0, false)
@@ -187,7 +195,12 @@ fn empty_or_unavailable_header_still_requires_original_database_epoch_and_refuse
         assert!(backup_history_context(&source).is_ok());
         for change in ["guid", "fork", "epoch", "complete", "bare"] {
             let mut wrong = source.clone();
-            let SourceObservation::BackupHistory { snapshot, scope, .. } = &mut wrong.observation else {
+            let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
+                snapshot,
+                scope,
+                ..
+            }) = &mut wrong.observation
+            else {
                 unreachable!()
             };
             match change {
@@ -238,7 +251,11 @@ fn azure_requires_native_logical_guid_and_known_conventional_deployment_for_ever
         unknown.scope.hyperscale = hyperscale;
         assert!(!unknown.is_valid());
         let mut unavailable = source(&unknown);
-        let SourceObservation::BackupHistory { snapshot, .. } = &mut unavailable.observation else { unreachable!() };
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. }) =
+            &mut unavailable.observation
+        else {
+            unreachable!()
+        };
         snapshot.records = 0;
         snapshot.sources =
             vec![StateSourceCoverage::unavailable(MSSQL_BACKUP_HISTORY_SOURCE.into(), ErrorCode::Unsupported, None)];
@@ -295,13 +312,21 @@ fn specialized_backup_header_matches_only_its_declared_snapshot_request_and_orig
     };
     assert!(!original.matches_request(&wrong));
     let mut too_many = original.clone();
-    let SourceObservation::BackupHistory { snapshot, .. } = &mut too_many.observation else { unreachable!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. }) =
+        &mut too_many.observation
+    else {
+        unreachable!()
+    };
     snapshot.records = 2;
     snapshot.sources[0].records = 2;
     assert!(too_many.partition_is_consistent());
     assert!(!too_many.matches_request(&request));
     let mut bare = original;
-    let SourceObservation::BackupHistory { snapshot, .. } = bare.observation else { unreachable!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. }) =
+        bare.observation
+    else {
+        unreachable!()
+    };
     bare.observation = SourceObservation::Snapshot(snapshot);
     assert!(!bare.matches_request(&request), "a generic header cannot establish the original backup scope");
 }

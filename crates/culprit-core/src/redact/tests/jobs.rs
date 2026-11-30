@@ -30,14 +30,20 @@ fn continuous_aggregate_sharing_withholds_paths_and_owner_but_preserves_logical_
     native.observations.push(OperationalObservation {
         source: TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleContinuousAggregate(Box::new(point)),
+        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+            Box::new(point),
+        )),
     });
     native.sources[2] = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 1);
     assert!(native.is_valid());
     let shared = redact_jobs(native).unwrap();
     assert!(shared.is_valid());
     assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
-    let OperationalFact::TimescaleContinuousAggregate(point) = &shared.observations[2].fact else { panic!() };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point)) =
+        &shared.observations[2].fact
+    else {
+        panic!()
+    };
     assert!(!point.materialized_only && point.compression_enabled && point.granular_refresh_enabled.is_none());
     assert_eq!(point.source_hypertable.name, "safe_readings");
 }
@@ -124,12 +130,14 @@ fn read() -> Box<TimescaleJobsSnapshot> {
         OperationalObservation {
             source: TIMESCALE_JOBS_SOURCE.into(),
             key: state.key().unwrap(),
-            fact: OperationalFact::TimescaleJobState(Box::new(state)),
+            fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(Box::new(
+                state,
+            ))),
         },
         OperationalObservation {
             source: TIMESCALE_JOB_RUNS_SOURCE.into(),
             key: run.key().unwrap(),
-            fact: OperationalFact::TimescaleJobRun(Box::new(run)),
+            fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(Box::new(run))),
         },
     ];
     let source = CollectionDescription {
@@ -144,7 +152,7 @@ fn read() -> Box<TimescaleJobsSnapshot> {
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Jobs {
+        observation: SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs {
             metadata: Box::new(metadata()),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
@@ -157,7 +165,7 @@ fn read() -> Box<TimescaleJobsSnapshot> {
                     StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 0, true),
                 ],
             },
-        },
+        }),
     };
     let read = TimescaleJobsSnapshot::from_source(&source, rows).unwrap();
     assert!(read.is_valid(), "fixture must be authentic typed state and run evidence");
@@ -228,7 +236,11 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
     assert_eq!(shared.metadata, original.metadata);
     assert_eq!(shared.context.observed_from, FROM);
     assert_eq!(shared.context.observed_until, UNTIL);
-    let OperationalFact::TimescaleJobState(state) = &shared.observations[0].fact else { panic!() };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(state)) =
+        &shared.observations[0].fact
+    else {
+        panic!()
+    };
     assert_eq!(state.statistics.as_ref().unwrap().total_runs.as_deref(), Some("9007199254740993"));
     assert_eq!(state.statistics.as_ref().unwrap().reported_job_state, Some(TimescaleReportedJobState::Running));
     assert_eq!(state.statistics.as_ref().unwrap().last_run_status, Some(TimescaleJobLastRun::Failed));
@@ -239,7 +251,8 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
     assert_ne!(
         state.configuration_check,
         match &original.observations[0].fact {
-            OperationalFact::TimescaleJobState(point) => point.configuration_check.clone(),
+            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(point)) =>
+                point.configuration_check.clone(),
             _ => panic!(),
         }
     );
@@ -248,7 +261,11 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
         "masked procedure labels require the matching new native row key"
     );
     assert_eq!(shared.observations[0].key, state.key().unwrap());
-    let OperationalFact::TimescaleJobRun(run) = &shared.observations[1].fact else { panic!() };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(run)) =
+        &shared.observations[1].fact
+    else {
+        panic!()
+    };
     assert_eq!(run.native_run_id.as_deref(), Some("9007199254740994"));
     assert_eq!(run.sql_state.as_deref(), Some("53200"));
     assert_eq!(run.succeeded, Some(false));
@@ -260,7 +277,11 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
 #[test]
 fn malformed_original_owner_or_contradictory_native_key_cannot_be_repaired_by_masking() {
     let mut missing_owner = read();
-    let OperationalFact::TimescaleJobState(state) = &mut missing_owner.observations[0].fact else { panic!() };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(state)) =
+        &mut missing_owner.observations[0].fact
+    else {
+        panic!()
+    };
     state.owner.clear();
     assert_rejected_before_masking(missing_owner);
     let mut wrong_key = read();
@@ -317,7 +338,11 @@ fn unknown_status_text_is_masked_without_changing_classification_counts_or_sourc
     let credential = "postgres://reader:JOBS-REDACTION-PRIVATE@private-host.invalid/jobs";
     let path = "/srv/tenants/JOBS-REDACTION-PRIVATE/job-status";
     let mut original = read();
-    let OperationalFact::TimescaleJobState(point) = &mut original.observations[0].fact else { panic!() };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(point)) =
+        &mut original.observations[0].fact
+    else {
+        panic!()
+    };
     let statistics = point.statistics.as_mut().unwrap();
     statistics.reported_job_state = Some(TimescaleReportedJobState::Unknown { native: credential.into() });
     statistics.last_run_status = Some(TimescaleJobLastRun::Unknown { native: path.into() });
@@ -325,7 +350,11 @@ fn unknown_status_text_is_masked_without_changing_classification_counts_or_sourc
     assert!(original.is_valid(), "unknown native status values are valid retained context");
     let before = serde_json::to_value(&original).unwrap();
     let shared = redact_jobs(original.clone()).unwrap();
-    let OperationalFact::TimescaleJobState(point) = &shared.observations[0].fact else { panic!() };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(point)) =
+        &shared.observations[0].fact
+    else {
+        panic!()
+    };
     let statistics = point.statistics.as_ref().unwrap();
     let Some(TimescaleReportedJobState::Unknown { native: state }) = &statistics.reported_job_state else {
         panic!("redaction must preserve unknown scheduler classification")
@@ -368,7 +397,11 @@ fn invalid_unknown_status_text_is_rejected_before_masking_could_make_it_valid() 
     for reported_state in [true, false] {
         for native in [String::new(), "x".repeat(129)] {
             let mut original = read();
-            let OperationalFact::TimescaleJobState(point) = &mut original.observations[0].fact else { panic!() };
+            let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(point)) =
+                &mut original.observations[0].fact
+            else {
+                panic!()
+            };
             let statistics = point.statistics.as_mut().unwrap();
             if reported_state {
                 statistics.reported_job_state = Some(TimescaleReportedJobState::Unknown { native });

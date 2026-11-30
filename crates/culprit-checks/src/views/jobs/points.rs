@@ -1,12 +1,12 @@
 use super::*;
 pub(super) fn priority(fact: &OperationalFact) -> u8 {
     match fact {
-        OperationalFact::TimescaleJobRun(point)
+        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point))
             if executions::timescale_status(point) == culprit_core::JobExecutionStatus::Failed =>
         {
             0
         }
-        OperationalFact::TimescaleJobState(point)
+        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point))
             if point
                 .statistics
                 .as_ref()
@@ -14,7 +14,7 @@ pub(super) fn priority(fact: &OperationalFact) -> u8 {
         {
             1
         }
-        OperationalFact::TimescaleJobRun(_) => 2,
+        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(_)) => 2,
         _ => 3,
     }
 }

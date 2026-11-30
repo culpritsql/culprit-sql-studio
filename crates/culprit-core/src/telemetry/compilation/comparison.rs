@@ -30,7 +30,8 @@ impl CompilationCounterPoint {
         if !row.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        let OperationalFact::MssqlQueryCompilation(native) = &row.fact else {
+        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) = &row.fact
+        else {
             return Err(CollectionStop::InvalidPage.error());
         };
         Ok(Self {

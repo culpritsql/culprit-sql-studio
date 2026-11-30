@@ -227,12 +227,16 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
         },
         SourceObservation::QueryHistory(value) => PublicObservation::QueryHistory(value),
         SourceObservation::RetainedSamples(value) => PublicObservation::RetainedSamples(value),
-        SourceObservation::MssqlReadableResources(value) => PublicObservation::MssqlReadableResourcesContext {
-            history: &value.history,
-            observed_role: value.observed_role,
-            limitations: value.limitations(),
-        },
-        SourceObservation::MssqlManagedInstanceResources(history) => PublicObservation::MssqlManagedInstanceResources {
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReadableResources(value)) => {
+            PublicObservation::MssqlReadableResourcesContext {
+                history: &value.history,
+                observed_role: value.observed_role,
+                limitations: value.limitations(),
+            }
+        }
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+            history,
+        )) => PublicObservation::MssqlManagedInstanceResources {
             from: &history.from,
             until: &history.until,
             observed_at: &history.observed_at,
@@ -297,64 +301,96 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
                 original_activity_key: original_activity.as_ref().map(DiagnosticCaptureRef::key).transpose()?,
             }
         }
-        SourceObservation::Jobs { snapshot, metadata } => PublicObservation::Jobs { snapshot, metadata },
-        SourceObservation::MysqlEvents { snapshot, metadata } => PublicObservation::MysqlEvents { snapshot, metadata },
+        SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs {
+            snapshot,
+            metadata,
+        }) => PublicObservation::Jobs { snapshot, metadata },
+        SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::MysqlEvents {
+            snapshot,
+            metadata,
+        }) => PublicObservation::MysqlEvents { snapshot, metadata },
         SourceObservation::DatabasePerformanceCounters { snapshot, database_writable, .. } => {
             PublicObservation::DatabasePerformanceCountersContext(LocalPointContext::new(snapshot, *database_writable))
         }
-        SourceObservation::SuspectPages { snapshot, database_writable, .. } => {
-            PublicObservation::SuspectPagesContext(LocalPointContext::new(snapshot, *database_writable))
-        }
-        SourceObservation::BackupHistory { snapshot, scope, database_writable } => {
-            PublicObservation::BackupHistory { snapshot, scope, database_writable: *database_writable }
-        }
-        SourceObservation::MssqlAgentJobs { snapshot, metadata } => {
-            PublicObservation::MssqlAgentJobs { snapshot, metadata }
-        }
-        SourceObservation::MssqlPoolCurrent { snapshot, .. } => PublicObservation::MssqlPoolCurrentContext { snapshot },
-        SourceObservation::MssqlPoolSettings { snapshot, .. } => {
-            PublicObservation::MssqlPoolSettingsContext { snapshot }
-        }
-        SourceObservation::MssqlReplication { snapshot, database_writable, .. } => {
-            PublicObservation::MssqlReplicationContext { snapshot, database_writable: *database_writable }
-        }
-        SourceObservation::GroupReplication { snapshot, metadata } => PublicObservation::GroupReplicationContext {
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::SuspectPages {
+            snapshot,
+            database_writable,
+            ..
+        }) => PublicObservation::SuspectPagesContext(LocalPointContext::new(snapshot, *database_writable)),
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+            snapshot,
+            scope,
+            database_writable,
+        }) => PublicObservation::BackupHistory { snapshot, scope, database_writable: *database_writable },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+            snapshot,
+            metadata,
+        }) => PublicObservation::MssqlAgentJobs { snapshot, metadata },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
+            snapshot,
+            ..
+        }) => PublicObservation::MssqlPoolCurrentContext { snapshot },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+            snapshot,
+            ..
+        }) => PublicObservation::MssqlPoolSettingsContext { snapshot },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReplication {
+            snapshot,
+            database_writable,
+            ..
+        }) => PublicObservation::MssqlReplicationContext { snapshot, database_writable: *database_writable },
+        SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
+            snapshot,
+            metadata,
+        }) => PublicObservation::GroupReplicationContext {
             snapshot,
             plugin_status: metadata.plugin_status.as_deref(),
             members_layout: metadata.members_layout,
             statistics_layout: metadata.statistics_layout,
         },
-        SourceObservation::Galera { snapshot, metadata } => PublicObservation::GaleraContext { snapshot, metadata },
-        SourceObservation::ClickHouseInvestigation { snapshot, focus } => {
-            PublicObservation::ClickHouseInvestigation { snapshot, focus_key: focus.key()? }
+        SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) => {
+            PublicObservation::GaleraContext { snapshot, metadata }
         }
-        SourceObservation::TableMemory { snapshot, target, metadata, database_writable } => {
-            PublicObservation::TableMemoryContext {
-                snapshot,
-                target_key: target.key()?,
-                metadata,
-                database_writable: *database_writable,
-            }
-        }
-        SourceObservation::ColumnstoreRowgroups { snapshot, target, index_type, database_writable } => {
-            PublicObservation::ColumnstoreRowgroupsContext {
-                snapshot,
-                target_key: target.key()?,
-                index_type: *index_type,
-                database_writable: *database_writable,
-            }
-        }
-        SourceObservation::FullTextPopulations { snapshot, target, metadata, database_writable } => {
-            PublicObservation::FullTextPopulationsContext {
-                snapshot,
-                metadata,
-                target_key: target.key()?,
-                database_writable: *database_writable,
-            }
-        }
-        SourceObservation::CacheEntryMemory { snapshot, focus } => {
-            PublicObservation::CacheEntryMemoryContext { snapshot, focus_key: focus.key()? }
-        }
+        SourceObservation::ClickHouse(
+            culprit_core::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { snapshot, focus },
+        ) => PublicObservation::ClickHouseInvestigation { snapshot, focus_key: focus.key()? },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+            snapshot,
+            target,
+            metadata,
+            database_writable,
+        }) => PublicObservation::TableMemoryContext {
+            snapshot,
+            target_key: target.key()?,
+            metadata,
+            database_writable: *database_writable,
+        },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+            snapshot,
+            target,
+            index_type,
+            database_writable,
+        }) => PublicObservation::ColumnstoreRowgroupsContext {
+            snapshot,
+            target_key: target.key()?,
+            index_type: *index_type,
+            database_writable: *database_writable,
+        },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
+            snapshot,
+            target,
+            metadata,
+            database_writable,
+        }) => PublicObservation::FullTextPopulationsContext {
+            snapshot,
+            metadata,
+            target_key: target.key()?,
+            database_writable: *database_writable,
+        },
+        SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
+            snapshot,
+            focus,
+        }) => PublicObservation::CacheEntryMemoryContext { snapshot, focus_key: focus.key()? },
         SourceObservation::PageWaitWriters { snapshot, focus, database_writable } => {
             PublicObservation::PageWaitWritersContext {
                 snapshot,
@@ -510,7 +546,12 @@ mod table_memory_tests {
     fn public_selected_table_context_keeps_exact_target_digest_not_private_member_epoch_proof() {
         for case in TableMemoryCase::ALL {
             let (source, _) = table_memory_evidence(case);
-            let SourceObservation::TableMemory { target, metadata, snapshot, database_writable } = &source.observation
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+                target,
+                metadata,
+                snapshot,
+                database_writable,
+            }) = &source.observation
             else {
                 panic!()
             };
@@ -640,25 +681,27 @@ mod readable_resource_tests {
         let mut database =
             culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "shop", "fixture.invalid", 1433, None);
         database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
-        let native = SourceObservation::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
-            history: SampleHistoryDescription {
-                from: "2020-01-01T06:00:00Z".into(),
-                until: "2020-01-01T06:01:00Z".into(),
-                observed_at: "2020-01-01T06:02:00Z".into(),
-                available_from: None,
-                available_until: None,
-                expected_samples: 0,
-                nominal_period_ms: Some(15000),
-            },
-            current_reader: Box::new(NativeReadContext {
-                target: database.into(),
-                partition: SourcePartition::InstanceLocal { member: None, epoch: Some("a".repeat(64)) },
-                observed_from: "2020-01-01T06:02:00Z".into(),
-                observed_until: "2020-01-01T06:02:00Z".into(),
-                database_writable: Some(false),
+        let native = SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReadableResources(
+            Box::new(MssqlReadableResourceHistory {
+                history: SampleHistoryDescription {
+                    from: "2020-01-01T06:00:00Z".into(),
+                    until: "2020-01-01T06:01:00Z".into(),
+                    observed_at: "2020-01-01T06:02:00Z".into(),
+                    available_from: None,
+                    available_until: None,
+                    expected_samples: 0,
+                    nominal_period_ms: Some(15000),
+                },
+                current_reader: Box::new(NativeReadContext {
+                    target: database.into(),
+                    partition: SourcePartition::InstanceLocal { member: None, epoch: Some("a".repeat(64)) },
+                    observed_from: "2020-01-01T06:02:00Z".into(),
+                    observed_until: "2020-01-01T06:02:00Z".into(),
+                    database_writable: Some(false),
+                }),
+                observed_role: None,
             }),
-            observed_role: None,
-        }));
+        ));
         let public = observation(&native).unwrap();
         assert_eq!(public["kind"], "mssql-readable-resources-context");
         assert!(public["data"]["observed_role"].is_null());

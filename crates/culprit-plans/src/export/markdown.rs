@@ -1,7 +1,7 @@
 //! Markdown plan/diff rendering and escaped text primitives with an explicit caller-owned footer time.
 use super::{
-    ExportNote, ExportOptions, estimated_cost, kind_inline, plan_engine_label, prepared, rows_text, share, shares_note,
-    top_costs, where_,
+    ExportNote, ExportOptions, estimated_cost, kind_inline, plan_engine_label, prepared, rows_text, share,
+    shares_note_standalone, top_costs, where_,
 };
 use culprit_core::{ChangeKind, Plan, PlanDiff, PlanNode, format, t};
 use std::fmt::Write;
@@ -136,7 +136,7 @@ fn plan_body(out: &mut String, plan: &Plan, notes: &[ExportNote]) {
         let _ = writeln!(out, "\n_{}_", t!("engine.export.md.more_operators", n = more, count = more.to_string()));
     }
     let _ = writeln!(out);
-    if let Some(note) = shares_note(plan, None) {
+    if let Some(note) = shares_note_standalone(plan) {
         let _ = writeln!(out, "_{}_\n", text(&note.replace('`', "")));
     }
     let predicates: Vec<String> = rows

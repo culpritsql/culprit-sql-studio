@@ -59,6 +59,7 @@ impl SourcePartition {
     }
 }
 
+#[cfg(feature = "telemetry")]
 impl CollectionDescription {
     /// Structural native-instance census ownership; storage authenticity and selected-source admission stay separate.
     pub fn has_qualified_instance_activity(&self) -> bool {
@@ -100,7 +101,10 @@ impl CollectionDescription {
         if self.observation.activity().is_some_and(|frame| frame.scope == crate::MeasurementScope::Server) {
             return self.has_qualified_instance_activity();
         }
-        if matches!(self.observation, SourceObservation::MssqlPoolCurrent { .. }) {
+        if matches!(
+            self.observation,
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { .. })
+        ) {
             return mssql_pool_current_authority(self).is_ok_and(|authority| authority.is_some());
         }
         if mssql_pool_operational_candidate(self) {
@@ -117,13 +121,18 @@ impl CollectionDescription {
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NumaNodes) {
             return numa_node_header_is_valid(self);
         }
-        if let SourceObservation::MssqlReadableResources(history) = &self.observation {
+        if let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(history)) =
+            &self.observation
+        {
             return history.matches_source(self);
         }
         if self.source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE {
             return false;
         }
-        if let SourceObservation::MssqlManagedInstanceResources(history) = &self.observation {
+        if let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+            history,
+        )) = &self.observation
+        {
             return history.matches_source(self);
         }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::SuspectPages) {
@@ -134,11 +143,17 @@ impl CollectionDescription {
             return database_performance_context(self).is_ok();
         }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::BackupHistory)
-            && !matches!(self.observation, SourceObservation::BackupHistory { .. })
+            && !matches!(
+                self.observation,
+                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { .. })
+            )
         {
             return false;
         }
-        if matches!(self.observation, SourceObservation::BackupHistory { .. }) {
+        if matches!(
+            self.observation,
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { .. })
+        ) {
             return backup_history_context(self).is_ok();
         }
         if matches!(&self.observation, SourceObservation::Snapshot(snapshot) if snapshot.dataset == SnapshotDataset::PageWaitTargets)
@@ -197,13 +212,21 @@ impl CollectionDescription {
         {
             return false;
         }
-        if let SourceObservation::Jobs { snapshot, metadata } = &self.observation {
+        if let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }) =
+            &self.observation
+        {
             return metadata.matches_source(self, snapshot);
         }
-        if let SourceObservation::MysqlEvents { snapshot, metadata } = &self.observation {
+        if let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents { snapshot, metadata }) =
+            &self.observation
+        {
             return metadata.matches_source(self, snapshot);
         }
-        if let SourceObservation::MssqlAgentJobs { snapshot, metadata } = &self.observation {
+        if let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+            snapshot,
+            metadata,
+        }) = &self.observation
+        {
             return metadata.matches_source(self, snapshot);
         }
         if let SourceObservation::FocusedBlocking { snapshot, result } = &self.observation {
@@ -239,40 +262,58 @@ impl CollectionDescription {
                 && matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) });
         }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication)
-            && (!matches!(self.observation, SourceObservation::GroupReplication { .. })
-                || group_replication_context(self).is_err())
+            && (!matches!(
+                self.observation,
+                SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { .. })
+            ) || group_replication_context(self).is_err())
         {
             return false;
         }
-        if matches!(self.observation, SourceObservation::MssqlPoolSettings { .. })
-            && mssql_pool_settings_membership(self).is_err()
+        if matches!(
+            self.observation,
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { .. })
+        ) && mssql_pool_settings_membership(self).is_err()
         {
             return false;
         }
-        if matches!(self.observation, SourceObservation::MssqlReplication { .. })
-            && mssql_replication_scope(self).is_err()
+        if matches!(
+            self.observation,
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication { .. })
+        ) && mssql_replication_scope(self).is_err()
         {
             return false;
         }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::Galera)
-            && (!matches!(self.observation, SourceObservation::Galera { .. }) || galera_context(self).is_err())
+            && (!matches!(
+                self.observation,
+                SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { .. })
+            ) || galera_context(self).is_err())
         {
             return false;
         }
-        if matches!(self.observation, SourceObservation::TableMemory { .. }) && table_memory_context(self).is_err() {
-            return false;
-        }
-        if matches!(self.observation, SourceObservation::ColumnstoreRowgroups { .. })
-            && columnstore_rowgroup_context(self).is_err()
+        if matches!(
+            self.observation,
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory { .. })
+        ) && table_memory_context(self).is_err()
         {
             return false;
         }
-        if matches!(self.observation, SourceObservation::FullTextPopulations { .. })
-            && full_text_population_context(self).is_err()
+        if matches!(
+            self.observation,
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups { .. })
+        ) && columnstore_rowgroup_context(self).is_err()
         {
             return false;
         }
-        if let SourceObservation::CacheEntryMemory { snapshot, focus } = &self.observation
+        if matches!(
+            self.observation,
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations { .. })
+        ) && full_text_population_context(self).is_err()
+        {
+            return false;
+        }
+        if let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::CacheEntryMemory { snapshot, focus }) =
+            &self.observation
             && (!focus.is_valid()
                 || focus.context.target != self.target
                 || focus.context.partition != self.partition
@@ -334,5 +375,5 @@ impl CollectionDescription {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;

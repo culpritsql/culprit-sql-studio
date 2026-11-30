@@ -1,7 +1,9 @@
 //! SQL Server and Azure SQL.
 
 use super::*;
+#[cfg(feature = "telemetry")]
 mod execution_profile;
+#[cfg(feature = "telemetry")]
 mod performance_counters;
 use crate::dialect::{NewIndex, Online, included, keys, unique};
 use crate::model::Capability;
@@ -22,9 +24,11 @@ impl EngineSpec for Mssql {
         Some(EDITOR_CATALOG)
     }
 
+    #[cfg(feature = "telemetry")]
     fn execution_task_wait(&self, native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
         execution_profile::wait_kind(native_type)
     }
+    #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
         source: &str,
@@ -33,6 +37,7 @@ impl EngineSpec for Mssql {
     ) -> Option<crate::CommitPipelineCounterKind> {
         commit_pipeline::counter_kind(source, set, counter)
     }
+    #[cfg(feature = "telemetry")]
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
             Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
@@ -62,12 +67,14 @@ impl EngineSpec for Mssql {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" })
     }
+    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
             empty_message: key!("view.dashboard.replication.none_mssql"),
         }
     }
+    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::WaitCounters
     }
@@ -81,6 +88,7 @@ impl EngineSpec for Mssql {
         Some(1433)
     }
 
+    #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
@@ -103,6 +111,7 @@ impl EngineSpec for Mssql {
         }
     }
 
+    #[cfg(feature = "telemetry")]
     fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
         Some(&performance_counters::PROFILE)
     }
@@ -186,6 +195,7 @@ impl EngineSpec for Mssql {
         if shared { crate::MeasurementScope::Server } else { crate::MeasurementScope::Database }
     }
 
+    #[cfg(feature = "telemetry")]
     fn scoped_signal_label(&self, signal: &crate::Signal) -> Option<crate::i18n::Message> {
         let whole = if signal.scope == crate::SignalScope::Sampled { "instance" } else { "server" };
         Some(match signal.key.as_str() {
@@ -201,6 +211,7 @@ impl EngineSpec for Mssql {
         })
     }
 
+    #[cfg(feature = "telemetry")]
     fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
         use crate::telemetry::{LogRateGovernanceReason as Reason, WaitMechanism};
         // This wait reports result transfer, not whether client processing or transport caused the delay.
@@ -223,6 +234,7 @@ impl EngineSpec for Mssql {
         Some(WaitMechanism::LogRateGovernance(reason))
     }
 
+    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         use crate::telemetry::WaitClass;
         if let Some(mechanism) = self.native_wait_mechanism(native_type) {
@@ -331,6 +343,7 @@ impl EngineSpec for Mssql {
         }
     }
 
+    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         let existing = change.index;
         let target = self.qualified(&[&existing.schema, &existing.table]);
@@ -405,6 +418,126 @@ impl EngineSpec for Mssql {
 
     fn index_advice_sources(&self, server: &ServerInfo, _has_workload: bool) -> Option<String> {
         (!server.has(Capability::MissingIndexes)).then(|| t!("core.engines.mssql.index_advice_sources"))
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn storage_file_label(&self, kind: crate::FileKind, database: Option<&str>, name: &str) -> String {
+        match (kind, database) {
+            (crate::FileKind::Log, Some(db)) => t!("view.dashboard.storage.file.log", database = db),
+            (_, Some(db)) if db.eq_ignore_ascii_case("tempdb") => "tempdb".into(),
+            _ => name.to_owned(),
+        }
+    }
+
+    fn advisor_strips_database_prefix(&self) -> bool {
+        true
+    }
+
+    fn online_index_ddl(&self) -> super::OnlineIndexDdlKind {
+        super::OnlineIndexDdlKind::MssqlOnlineOn
+    }
+
+    fn metadata_only_type_widening(
+        &self,
+        old_base: &str,
+        old_params: Option<(u32, Option<u32>)>,
+        new_base: &str,
+        new_params: Option<(u32, Option<u32>)>,
+    ) -> bool {
+        match (old_base, new_base) {
+            ("varchar", "varchar") => matches!(
+                (old_params, new_params),
+                (Some((old_len, None)), Some((new_len, None))) if new_len >= old_len && new_len <= 8000
+            ),
+            ("nvarchar", "nvarchar") => matches!(
+                (old_params, new_params),
+                (Some((old_len, None)), Some((new_len, None))) if new_len >= old_len && new_len <= 4000
+            ),
+            _ => false,
+        }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_scope_and_source(&self, snapshot: &crate::Snapshot, attributed: bool) -> (crate::WaitScope, String) {
+        let hours = snapshot.workload.as_ref().map(|w| w.measurement_hours());
+        let uptime = snapshot.pressure.as_ref().and_then(|p| p.uptime_hours);
+        if attributed {
+            let keys = [
+                key!("view.waits.source.query_store_days"),
+                key!("view.waits.source.query_store_hours"),
+                key!("view.waits.source.query_store_minutes"),
+            ];
+            return (crate::WaitScope::Window, super::wait_per_unit(hours.unwrap_or_default(), keys, &[]));
+        }
+        if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
+            return (
+                crate::WaitScope::SinceStartup,
+                match uptime {
+                    Some(uptime) => {
+                        let keys = [
+                            key!("view.waits.source.database_totals_days_ago"),
+                            key!("view.waits.source.database_totals_hours_ago"),
+                            key!("view.waits.source.database_totals_minutes_ago"),
+                        ];
+                        super::wait_per_unit(uptime, keys, &[])
+                    }
+                    None => t!("view.waits.source.database_totals"),
+                },
+            );
+        }
+        (
+            crate::WaitScope::SinceStartup,
+            match uptime {
+                Some(uptime) => {
+                    let keys = [
+                        key!("view.waits.source.server_totals_days_ago"),
+                        key!("view.waits.source.server_totals_hours_ago"),
+                        key!("view.waits.source.server_totals_minutes_ago"),
+                    ];
+                    super::wait_per_unit(uptime, keys, &[])
+                }
+                None => t!("view.waits.source.server_totals"),
+            },
+        )
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        snapshot: &crate::Snapshot,
+        scope: crate::WaitScope,
+        _io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        if scope != crate::WaitScope::SinceStartup {
+            return Vec::new();
+        }
+        let totals = if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
+            t!("view.waits.query_store.database_totals")
+        } else {
+            t!("view.waits.query_store.totals")
+        };
+        let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
+        let mode = state.as_deref().and_then(super::QueryStoreReadMode::from_native);
+        let on = mode.is_some();
+        let azure = snapshot.server.platform().is_some_and(|p| p.is_azure_sql());
+        let major: u32 = snapshot.server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let sentences = if !azure && major > 0 && major < 14 {
+            vec![totals, t!("view.waits.query_store.old_version", product = &snapshot.server.product)]
+        } else if !on {
+            let sql = "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, WAIT_STATS_CAPTURE_MODE = ON);";
+            vec![totals, t!("view.waits.query_store.off", sql = sql)]
+        } else if snapshot
+            .setting("query_store_options.wait_stats_capture_mode_desc")
+            .is_some_and(|s| s.value.eq_ignore_ascii_case("ON"))
+        {
+            vec![t!("view.waits.query_store.no_waits"), totals]
+        } else if mode == Some(super::QueryStoreReadMode::ReadCaptureSecondary) {
+            vec![totals, t!("common.query_store.primary_configuration")]
+        } else {
+            let sql = "ALTER DATABASE CURRENT SET QUERY_STORE (WAIT_STATS_CAPTURE_MODE = ON);";
+            vec![t!("view.waits.query_store.not_capturing"), totals, t!("view.waits.query_store.turn_on", sql = sql)]
+        };
+        vec![sentences.join(" ")]
     }
 }
 
@@ -511,4 +644,5 @@ impl QueryStoreReadMode {
     }
 }
 
+#[cfg(feature = "telemetry")]
 mod commit_pipeline;

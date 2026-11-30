@@ -27,7 +27,7 @@ impl NativeIdentity {
         valid_key(&self.id) && native_properties_valid(&self.qualifiers)
     }
 }
-pub(super) fn native_properties_valid(properties: &BTreeMap<String, String>) -> bool {
+pub(crate) fn native_properties_valid(properties: &BTreeMap<String, String>) -> bool {
     properties.len() <= MAX_NATIVE_QUALIFIERS
         && properties.iter().all(|(key, value)| valid_key(key) && valid_key(value))
 }
@@ -71,6 +71,7 @@ impl StatementReferences {
     }
 }
 
+#[cfg(feature = "telemetry")]
 impl StatementReferences {
     /// One pure source-scoped definition binding, reused by workload joins and archive detail links.
     /// A numerically equal identifier in another incarnation/namespace is never a fallback.

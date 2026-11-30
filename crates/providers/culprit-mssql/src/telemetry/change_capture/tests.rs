@@ -130,7 +130,9 @@ async fn original_owner_keeps_exact_twelve_dispatches_unknown_reset_and_three_in
     assert_eq!(description.target.database().unwrap().incarnation, None);
     for row in rows {
         let TelemetryRecord::Operational(row) = row else { unreachable!() };
-        let OperationalFact::MssqlCdc(point) = row.fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = row.fact else {
+            unreachable!()
+        };
         assert!(point.fits_source(&description));
         assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
     }
@@ -213,7 +215,9 @@ async fn error_lookahead_keeps_duplicate_original_positions_and_explicit_partial
         .iter()
         .filter_map(|row| match row {
             TelemetryRecord::Operational(row) => match &row.fact {
-                OperationalFact::MssqlCdc(point) if matches!(point.data, MssqlCdcData::Error(_)) => {
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point))
+                    if matches!(point.data, MssqlCdcData::Error(_)) =>
+                {
                     Some(point.position)
                 }
                 _ => None,
@@ -303,7 +307,7 @@ async fn native_2019_status_requires_database_state_without_the_2022_permission_
     let calls = trace.calls.lock().unwrap();
     let status = calls.iter().find(|(sql, _)| sql.contains("AS scan_layout")).unwrap();
     assert_eq!(status.1, ["VIEW DATABASE STATE"]);
-    assert!(rows.iter().any(|row|matches!(row,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::MssqlCdc(point) if matches!(&point.data,MssqlCdcData::Status(status) if status.native_major==15 && status.permission==MssqlCdcPermission::ViewDatabaseState)))));
+    assert!(rows.iter().any(|row|matches!(row,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) if matches!(&point.data,MssqlCdcData::Status(status) if status.native_major==15 && status.permission==MssqlCdcPermission::ViewDatabaseState)))));
 }
 
 #[tokio::test]
@@ -318,7 +322,7 @@ async fn one_row_budget_preserves_original_status_and_records_each_unread_popula
     let records = drain(&mut source).await;
     assert_eq!(records.len(), 1);
     assert!(
-        matches!(&records[0],TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::MssqlCdc(point) if matches!(&point.data,MssqlCdcData::Status(status) if status.enabled==Some(true))))
+        matches!(&records[0],TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) if matches!(&point.data,MssqlCdcData::Status(status) if status.enabled==Some(true))))
     );
     let header = description.observation.snapshot().unwrap();
     assert_eq!(header.records, 1);

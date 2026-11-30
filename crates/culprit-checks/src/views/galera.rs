@@ -21,7 +21,11 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GaleraReport> 
 }
 pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
     let context = galera_context(evidence.source)?;
-    let SourceObservation::Galera { snapshot, metadata } = &evidence.source.observation else { return Err(invalid()) };
+    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
+        &evidence.source.observation
+    else {
+        return Err(invalid());
+    };
     if evidence.observations.len() > snapshot.records as usize
         || evidence.read_complete && evidence.observations.len() != snapshot.records as usize
     {
@@ -29,7 +33,10 @@ pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
     }
     let mut entries = Vec::new();
     for row in evidence.observations {
-        let OperationalFact::MariadbGalera(point) = &row.fact else { return Err(invalid()) };
+        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &row.fact
+        else {
+            return Err(invalid());
+        };
         if !row.is_valid() || !point.fits_source(evidence.source) {
             return Err(invalid());
         }

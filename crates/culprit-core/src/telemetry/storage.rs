@@ -208,7 +208,7 @@ impl StorageRead {
                     }
                     (&space.observed_at, space.database.as_deref())
                 }
-                OperationalFact::MssqlDatabaseFile(file) => {
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => {
                     if !file.fits_target(&self.target) {
                         return false;
                     }

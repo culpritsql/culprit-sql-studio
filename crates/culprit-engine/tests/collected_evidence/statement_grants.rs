@@ -17,7 +17,11 @@ fn original_wrapper(capture: &culprit_evidence::analytical::evidence::EvidenceCa
             .iter()
             .map(|record| {
                 let TelemetryRecord::Operational(row) = &record.row().record else { panic!() };
-                let OperationalFact::MssqlStatementGrants(grant) = &row.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grant)) =
+                    &row.fact
+                else {
+                    panic!()
+                };
                 grant.as_ref().clone()
             })
             .collect(),

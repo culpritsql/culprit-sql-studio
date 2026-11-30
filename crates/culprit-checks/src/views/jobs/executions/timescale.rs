@@ -3,7 +3,8 @@ pub(super) fn entry(
     row: &OperationalObservation,
     acquisition: &JobAcquisitionReference,
 ) -> Result<Option<JobExecution>> {
-    let OperationalFact::TimescaleJobRun(point) = &row.fact else {
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) = &row.fact
+    else {
         return Ok(None);
     };
     let native = match &point.native_run_id {

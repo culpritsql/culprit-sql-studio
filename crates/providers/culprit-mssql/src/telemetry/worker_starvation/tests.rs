@@ -134,7 +134,7 @@ async fn shared_question_retains_the_native_member_and_readonly_database_executi
         let description = source.describe().await.unwrap();
         let rows = drain(&mut source).await;
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlWorkerStarvation(point),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
             ..
         }) = &rows[0]
         else {
@@ -206,7 +206,7 @@ async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_fi
     );
     let records = drain(&mut source).await;
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlWorkerStarvation(point),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
         ..
     }) = &records[0]
     else {

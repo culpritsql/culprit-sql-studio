@@ -141,7 +141,9 @@ pub(super) fn point(
     let row = TelemetryRecord::Operational(OperationalObservation {
         source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::PostgresTransactionMetadata(Box::new(point)),
+        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
+            Box::new(point),
+        )),
     });
     let (row, reference) = exported(&source, row, sequence);
     (source, row, reference)
@@ -172,7 +174,7 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
     let (point_source, mut point, _) =
         point(&focus, &source, &actor, "2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z", "2020-01-01T12:00:04Z", 2);
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::PostgresTransactionMetadata(native),
+        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(native)),
         ..
     }) = &mut point.record
     else {

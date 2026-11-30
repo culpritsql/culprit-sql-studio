@@ -205,7 +205,9 @@ pub(crate) async fn capture<R: QueryRead>(
             Ok(OperationalObservation {
                 source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
                 key: event.key()?,
-                fact: OperationalFact::MysqlScheduledEvent(Box::new(event)),
+                fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(
+                    Box::new(event),
+                )),
             })
         })
         .collect::<Result<Vec<_>>>()?;

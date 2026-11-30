@@ -53,7 +53,7 @@ impl MssqlExtendedEventObservation {
             .filter(|at| DateTime::parse_from_rfc3339(at).is_ok_and(|at| at.timestamp_subsec_nanos() < 1_000_000_000))
     }
     pub fn key(&self) -> Result<String> {
-        super::position_key("mssql-extended-event-position-v1", self.position)
+        position_key("mssql-extended-event-position-v1", self.position)
     }
     pub fn is_valid(&self) -> bool {
         (self.position as usize) < MAX_NATIVE_FAILURE_OBSERVATIONS
@@ -84,6 +84,7 @@ impl MssqlExtendedEventObservation {
                 MssqlExtendedEventKind::DeadlockReport { graphs } => (1..=4096).contains(graphs),
             }
     }
+    #[cfg(feature = "telemetry")]
     pub(crate) fn redact(&mut self) {
         if let DefinitionPayload::Available { text, .. } = &self.statement {
             self.statement = DefinitionPayload::sql(text, crate::Engine::Mssql);

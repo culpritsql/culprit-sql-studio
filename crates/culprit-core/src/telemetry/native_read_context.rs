@@ -16,6 +16,7 @@ pub struct NativeReadContext {
 impl NativeReadContext {
     /// Native Activity header bounds and source ownership only. The caller authenticates the original capture
     /// and its rows independently; this does not grant native admission or a request generation.
+    #[cfg(feature = "telemetry")]
     pub fn from_activity(source: &CollectionDescription) -> Result<Self> {
         let native = source.observation.activity().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         if !source.partition_is_consistent() || !native.is_valid() || native.coverage.source != source.source {
@@ -43,6 +44,7 @@ impl NativeReadContext {
 
     /// Confirm one already-acquired read owner while preserving its original start. This is neither data
     /// namespace qualification nor permission to run a source question on that member.
+    #[cfg(feature = "telemetry")]
     pub fn completes_read(&self, original: &Self) -> bool {
         self.same_qualified_owner(original)
             && same_time(&self.observed_from, &original.observed_from)
@@ -58,6 +60,7 @@ impl NativeReadContext {
             && self.database_writable == original.database_writable
     }
 
+    #[cfg(feature = "telemetry")]
     pub fn from_snapshot(source: &CollectionDescription) -> Result<Self> {
         let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         if !source.partition_is_consistent() || !snapshot.is_valid() {
@@ -69,18 +72,46 @@ impl NativeReadContext {
             observed_from: snapshot.observed_from.clone(),
             observed_until: snapshot.observed_until.clone(),
             database_writable: match &source.observation {
-                SourceObservation::MssqlPoolCurrent { authority, .. } => Some(authority.before.database_writable),
-                SourceObservation::MssqlPoolSettings { membership, .. } => Some(membership.database_writable),
+                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
+                    authority,
+                    ..
+                }) => Some(authority.before.database_writable),
+                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+                    membership,
+                    ..
+                }) => Some(membership.database_writable),
                 SourceObservation::LocalResource { database_writable, .. }
-                | SourceObservation::MssqlReplication { database_writable, .. }
-                | SourceObservation::SuspectPages { database_writable, .. }
+                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication {
+                    database_writable,
+                    ..
+                })
+                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
+                    database_writable,
+                    ..
+                })
                 | SourceObservation::DatabasePerformanceCounters { database_writable, .. }
-                | SourceObservation::BackupHistory { database_writable, .. }
-                | SourceObservation::ColumnstoreRowgroups { database_writable, .. }
-                | SourceObservation::FullTextPopulations { database_writable, .. }
-                | SourceObservation::TableMemory { database_writable, .. } => Some(*database_writable),
-                SourceObservation::Jobs { metadata, .. } => metadata.database_writable,
-                SourceObservation::MysqlEvents { metadata, .. } => Some(metadata.database_writable),
+                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
+                    database_writable,
+                    ..
+                })
+                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+                    database_writable,
+                    ..
+                })
+                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations {
+                    database_writable,
+                    ..
+                })
+                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
+                    database_writable,
+                    ..
+                }) => Some(*database_writable),
+                SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) => {
+                    metadata.database_writable
+                }
+                SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
+                    metadata, ..
+                }) => Some(metadata.database_writable),
                 SourceObservation::MaintenanceProgress { result, .. }
                 | SourceObservation::CurrentRequestWork { result, .. } => result.database_writable,
                 SourceObservation::PageWaitTargets { database_writable, .. }
@@ -95,6 +126,7 @@ impl NativeReadContext {
         Ok(context)
     }
 
+    #[cfg(feature = "telemetry")]
     pub fn from_investigation_description(source: &CollectionDescription) -> Result<Self> {
         match &source.observation {
             SourceObservation::SourceRead { execution, .. } | SourceObservation::PagedSourceRead { execution, .. } => {
@@ -125,7 +157,7 @@ impl NativeReadContext {
                 context.database_writable = result.focus.database_writable;
                 Ok(context)
             }
-            SourceObservation::CacheEntryMemory { .. } => {
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::CacheEntryMemory { .. }) => {
                 let mut context = Self::from_snapshot(source)?;
                 context.database_writable = Some(true);
                 Ok(context)
@@ -187,6 +219,7 @@ impl NativeReadContext {
     }
 
     /// Cache identity for one observed native request; it grants neither admission nor incident attribution.
+    #[cfg(feature = "telemetry")]
     pub fn request_key(&self, actor: &ActivityKey, statement: &NativeIdentity) -> Option<String> {
         if !self.has_qualified_local_owner() || !actor.is_valid() || actor.request.is_none() || !statement.is_valid() {
             return None;
@@ -203,5 +236,5 @@ impl NativeReadContext {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 pub(super) mod tests;

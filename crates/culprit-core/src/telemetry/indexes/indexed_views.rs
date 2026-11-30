@@ -1,5 +1,6 @@
 //! Current native parent classification is separate from historical originals and table-only index advice.
 use super::*;
+#[cfg(feature = "telemetry")]
 use std::collections::BTreeSet;
 
 pub const MAX_CURRENT_MSSQL_INDEX_ROWS: usize = 10_000;
@@ -12,6 +13,7 @@ pub enum MssqlIndexParentKind {
     IndexedView,
 }
 
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -25,6 +27,7 @@ pub struct MssqlIndexedViewCatalog {
     pub parent_prefix_complete: bool,
     pub indexes: Vec<MssqlIndexSnapshot>,
 }
+#[cfg(feature = "telemetry")]
 impl MssqlIndexedViewCatalog {
     pub fn is_valid(&self) -> bool {
         self.source.source == crate::source_id::INDEXES
@@ -47,6 +50,7 @@ impl MssqlIndexedViewCatalog {
 
 /// One acquired catalog population cannot contain two keys for one index or contradict its native parent row.
 /// This is a point-consistency guard, not a cross-capture incarnation or continuity assertion.
+#[cfg(feature = "telemetry")]
 pub fn mssql_index_rows_are_consistent<'a>(indexes: impl IntoIterator<Item = &'a MssqlIndexSnapshot>) -> bool {
     let mut keys = BTreeSet::new();
     let mut database = None;
@@ -69,5 +73,5 @@ pub fn mssql_index_rows_are_consistent<'a>(indexes: impl IntoIterator<Item = &'a
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;

@@ -43,12 +43,18 @@ fn observation(plan: &str, options: Option<&str>) -> OperationalObservation {
     OperationalObservation {
         source: "selected-cache-memory".into(),
         key: entry.key().unwrap(),
-        fact: OperationalFact::MssqlCacheEntryMemory(Box::new(entry)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(Box::new(
+            entry,
+        ))),
     }
 }
 
 fn native(row: &mut OperationalObservation) -> &mut MssqlCacheEntryMemory {
-    let OperationalFact::MssqlCacheEntryMemory(entry) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     entry
 }
 

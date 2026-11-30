@@ -168,12 +168,18 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
         records.push(TelemetryRecord::Operational(OperationalObservation {
             source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
             key: point.key().unwrap(),
-            fact: OperationalFact::MssqlBackupHistory(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(
+                point,
+            ))),
         }));
     }
     if case == BackupHistoryCase::MultipleRecords {
         let TelemetryRecord::Operational(first) = &records[0] else { unreachable!() };
-        let OperationalFact::MssqlBackupHistory(first) = &first.fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(first)) =
+            &first.fact
+        else {
+            unreachable!()
+        };
         let mut next = first.as_ref().clone();
         next.position = 2;
         let MssqlBackupRecord::Msdb(backup) = &mut next.record else { unreachable!() };
@@ -184,7 +190,9 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
         records.push(TelemetryRecord::Operational(OperationalObservation {
             source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
             key: next.key().unwrap(),
-            fact: OperationalFact::MssqlBackupHistory(Box::new(next)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(
+                next,
+            ))),
         }));
     }
     let mut coverage = if let Some(code) = unavailable {
@@ -200,7 +208,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
         partition: context.partition,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::BackupHistory {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: context.observed_from,
@@ -210,7 +218,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
             },
             scope: Box::new(scope),
             database_writable: true,
-        },
+        }),
     };
     assert!(backup_history_context(&source).is_ok());
     (source, records)
@@ -225,13 +233,19 @@ pub fn assert_backup_history_capture(
     assert!(capture.source().observation.snapshot().unwrap().sources.iter().all(|source| !source.complete_scope));
     for row in capture.records() {
         let TelemetryRecord::Operational(observation) = &row.row().record else { panic!("native backup record") };
-        let OperationalFact::MssqlBackupHistory(point) = &observation.fact else { panic!("native backup point") };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(point)) =
+            &observation.fact
+        else {
+            panic!("native backup point")
+        };
         assert!(point.fits_source(source));
         assert_eq!(
             point.record,
             match &rows[point.position as usize - 1] {
                 TelemetryRecord::Operational(row) => match &row.fact {
-                    OperationalFact::MssqlBackupHistory(point) => point.record.clone(),
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(
+                        point,
+                    )) => point.record.clone(),
                     _ => unreachable!(),
                 },
                 _ => unreachable!(),

@@ -182,7 +182,7 @@ impl Fixture {
         assert_eq!(status(&enabled).permission, MssqlCdcPermission::ViewDatabasePerformanceState);
         assert_eq!(status(&enabled).has_permission, Some(true));
         assert!(status(&enabled).scan_layout_available && status(&enabled).error_layout_available);
-        assert!(enabled.records.iter().any(|row|matches!(&row.record,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::MssqlCdc(point) if matches!(&point.data,MssqlCdcData::ScanSession(_))))),"require genuine native scan rows, not enabled metadata alone");
+        assert!(enabled.records.iter().any(|row|matches!(&row.record,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) if matches!(&point.data,MssqlCdcData::ScanSession(_))))),"require genuine native scan rows, not enabled metadata alone");
         assert!(
             has_processed_scan(&enabled),
             "require genuine native processed transaction/log work after the exact owned insert"
@@ -228,10 +228,12 @@ impl Fixture {
             .iter()
             .filter_map(|row| match &row.record {
                 TelemetryRecord::Operational(row) => match &row.fact {
-                    OperationalFact::MssqlCdc(point) => match &point.data {
-                        MssqlCdcData::Error(error) => Some(error),
-                        _ => None,
-                    },
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) => {
+                        match &point.data {
+                            MssqlCdcData::Error(error) => Some(error),
+                            _ => None,
+                        }
+                    }
                     _ => None,
                 },
                 _ => None,
@@ -306,7 +308,8 @@ impl Fixture {
                 let TelemetryRecord::Operational(row) = &row.record else {
                     return Err(invalid_data());
                 };
-                let OperationalFact::MssqlCdc(point) = &row.fact else {
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &row.fact
+                else {
                     return Err(invalid_data());
                 };
                 assert!(point.fits_source(captured.source()?));
@@ -350,7 +353,7 @@ fn scan_sessions(captured: &Captured) -> impl Iterator<Item = &MssqlCdcScanSessi
         let TelemetryRecord::Operational(row) = &row.record else {
             return None;
         };
-        let OperationalFact::MssqlCdc(point) = &row.fact else {
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &row.fact else {
             return None;
         };
         let MssqlCdcData::ScanSession(scan) = &point.data else {
@@ -378,10 +381,12 @@ fn status(captured: &Captured) -> &MssqlCdcStatus {
         .iter()
         .find_map(|row| match &row.record {
             TelemetryRecord::Operational(row) => match &row.fact {
-                OperationalFact::MssqlCdc(point) => match &point.data {
-                    MssqlCdcData::Status(status) => Some(status),
-                    _ => None,
-                },
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) => {
+                    match &point.data {
+                        MssqlCdcData::Status(status) => Some(status),
+                        _ => None,
+                    }
+                }
                 _ => None,
             },
             _ => None,

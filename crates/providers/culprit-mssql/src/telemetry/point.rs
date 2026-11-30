@@ -247,7 +247,9 @@ impl Family {
                         Ok(TelemetryRecord::Operational(OperationalObservation {
                             source: self.source().name.into(),
                             key: fact.key()?,
-                            fact: OperationalFact::MssqlOutOfMemory(Box::new(fact)),
+                            fact: OperationalFact::Mssql(
+                                culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(Box::new(fact)),
+                            ),
                         }))
                     })
                     .collect::<Result<Vec<_>>>()?
@@ -264,7 +266,9 @@ impl Family {
                 let row = OperationalObservation {
                     source: self.source().name.into(),
                     key: point.key()?,
-                    fact: OperationalFact::MssqlInstanceResources(Box::new(point)),
+                    fact: OperationalFact::Mssql(
+                        culprit_core::telemetry::MssqlOperationalFact::MssqlInstanceResources(Box::new(point)),
+                    ),
                 };
                 return Ok(ReadOutcome::Observed(Records {
                     values: vec![TelemetryRecord::Operational(row)],
@@ -324,7 +328,9 @@ impl Family {
                         Ok(TelemetryRecord::Operational(OperationalObservation {
                             source: self.source().name.into(),
                             key: index.key()?,
-                            fact: OperationalFact::MssqlMissingIndex(Box::new(index)),
+                            fact: OperationalFact::Mssql(
+                                culprit_core::telemetry::MssqlOperationalFact::MssqlMissingIndex(Box::new(index)),
+                            ),
                         }))
                     })
                     .collect::<Result<Vec<_>>>()?;

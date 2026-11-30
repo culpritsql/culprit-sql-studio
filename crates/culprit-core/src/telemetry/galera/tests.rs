@@ -35,7 +35,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::InstanceLocal { member: Some(instance), epoch: Some("original-process".into()) },
         source: MARIADB_GALERA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Galera {
+        observation: SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera {
             metadata: Box::new(MariadbGaleraMetadata {
                 observed_at: "2020-01-01T00:00:00Z".into(),
                 enabled: Some(true),
@@ -47,14 +47,14 @@ fn source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MARIADB_GALERA_SOURCE.into(), 1)],
             },
-        },
+        }),
     }
 }
 fn record(point: MariadbGaleraPoint) -> TelemetryRecord {
     TelemetryRecord::Operational(OperationalObservation {
         source: MARIADB_GALERA_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MariadbGalera(Box::new(point)),
+        fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(Box::new(point))),
     })
 }
 #[test]
@@ -137,7 +137,11 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
             }
             "source" => source.source = "status".into(),
             _ => {
-                let SourceObservation::Galera { metadata, snapshot } = &mut source.observation else { panic!() };
+                let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { metadata, snapshot }) =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 match change {
                     "clock" => snapshot.observed_until = snapshot.observed_from.clone(),
                     "disabled" => metadata.enabled = Some(false),
@@ -178,7 +182,11 @@ fn galera_requires_explicit_shared_instance_selection_and_stays_an_unverified_sn
 #[test]
 fn enabled_missing_status_cannot_be_sealed_as_an_empty_or_complete_healthy_population() {
     let mut description = source();
-    let SourceObservation::Galera { snapshot, .. } = &mut description.observation else { panic!() };
+    let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { snapshot, .. }) =
+        &mut description.observation
+    else {
+        panic!()
+    };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::observed(MARIADB_GALERA_SOURCE.into(), 0, true);
     assert!(galera_context(&description).is_err());
@@ -199,7 +207,11 @@ fn incident_verdict_requires_an_enabled_member_in_a_non_primary_component() {
         DiagnosticOriginalCondition::from_record(&header, &record(p.clone())),
         Some(DiagnosticOriginalCondition::Provider { incident: ProviderIncident::GaleraNonPrimary })
     );
-    let SourceObservation::Galera { metadata, .. } = &mut header.observation else { panic!() };
+    let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { metadata, .. }) =
+        &mut header.observation
+    else {
+        panic!()
+    };
     metadata.enabled = Some(false);
     assert!(DiagnosticOriginalCondition::from_record(&header, &record(p)).is_none());
 }

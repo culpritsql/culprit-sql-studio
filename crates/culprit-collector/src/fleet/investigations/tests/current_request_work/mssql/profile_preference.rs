@@ -202,7 +202,8 @@ async fn admitted_live_profile_runs_first_and_unknown_type_reuses_input_context_
         let (source, row) = runtime.fixture.outbox.diagnostic_evidence(reused).await.unwrap();
         assert!(reused.validate_canonical_record(&source, &row.record).is_ok());
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlCurrentExecutionProfile(point),
+            fact:
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
             ..
         }) = &row.record
         else {

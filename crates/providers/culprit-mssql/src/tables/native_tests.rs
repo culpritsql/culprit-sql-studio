@@ -214,7 +214,9 @@ async fn stream_tables(
         let record = TelemetryRecord::Operational(OperationalObservation {
             source: crate::sources::TABLES.name.into(),
             key: table.identity.key()?,
-            fact: OperationalFact::MssqlTable(Box::new(table.clone())),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(Box::new(
+                table.clone(),
+            ))),
         });
         assert_eq!(serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&record).unwrap()).unwrap(), record);
         retained.push((table.name, table.full_text));

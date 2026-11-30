@@ -1,9 +1,15 @@
 //! Original scalar facts are content-bound to one selected retained statement, never to a cache execution count.
-use super::{binding::*, *};
-use crate::plan_facts::{PlanParameterContext, PlanParameterIssue};
+#[cfg(feature = "telemetry")]
+use super::binding::*;
+use super::*;
+use crate::plan_facts::PlanParameterContext;
+#[cfg(feature = "telemetry")]
+use crate::plan_facts::PlanParameterIssue;
 
 pub const MAX_MSSQL_PARAMETER_CONTEXT_BYTES: usize = 16 * 1024;
+#[cfg(feature = "telemetry")]
 const MAX_PARAMETER_FACT_BYTES: usize = 8 * 1024;
+#[cfg(feature = "telemetry")]
 const SCOPE_DOMAIN: &str = "mssql-parameter-context-scope-v1";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -17,11 +23,13 @@ pub struct MssqlParameterContextProof {
 }
 
 impl MssqlParameterContextProof {
+    #[cfg(feature = "telemetry")]
     pub fn supports_source(source: &CollectionDescription) -> bool {
         definition_dataset(source) == Some(SnapshotDataset::RetainedPlans)
             && definition_scope(source, SCOPE_DOMAIN).is_ok()
     }
 
+    #[cfg(feature = "telemetry")]
     pub fn for_retained(
         source: &CollectionDescription,
         definition: &MssqlRetainedPlanDefinition,
@@ -59,12 +67,14 @@ impl MssqlParameterContextProof {
             }
     }
 
+    #[cfg(feature = "telemetry")]
     pub fn matches_retained(&self, source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) -> bool {
         Self::supports_source(source)
             && definition_scope(source, SCOPE_DOMAIN).is_ok_and(|scope| scope == self.source_scope)
             && self.matches_retained_contents(definition)
     }
 
+    #[cfg(feature = "telemetry")]
     pub(super) fn matches_retained_contents(&self, definition: &MssqlRetainedPlanDefinition) -> bool {
         self.is_valid()
             && definition.batch_plan.is_valid()
@@ -74,6 +84,7 @@ impl MssqlParameterContextProof {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn input(scope: &str, value: &MssqlRetainedPlanDefinition, context: &PlanParameterContext) -> Result<String> {
     serde_json::to_vec(&(
         "mssql-retained-parameter-context-v1",
@@ -88,9 +99,10 @@ fn input(scope: &str, value: &MssqlRetainedPlanDefinition, context: &PlanParamet
     .map_err(|_| invalid())
 }
 
+#[cfg(feature = "telemetry")]
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;

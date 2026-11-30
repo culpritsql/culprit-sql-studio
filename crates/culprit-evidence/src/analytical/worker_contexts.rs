@@ -93,7 +93,8 @@ mod tests {
         for shared in [false, true] {
             let (source, records) = crate::analytical::test_support::worker_starvation_evidence(shared);
             let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MssqlWorkerStarvation(point),
+                fact:
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
                 ..
             }) = &records[0]
             else {

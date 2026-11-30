@@ -141,7 +141,9 @@ pub fn instance_resource_evidence(case: InstanceResourceCase) -> (CollectionDesc
         rows.push(TelemetryRecord::Operational(OperationalObservation {
             source: INSTANCE_RESOURCES_SOURCE.into(),
             key: point.key().unwrap(),
-            fact: OperationalFact::MssqlInstanceResources(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlInstanceResources(
+                Box::new(point),
+            )),
         }));
         StateSourceCoverage::observed(INSTANCE_RESOURCES_SOURCE.into(), 1, complete)
     };

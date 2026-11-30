@@ -30,7 +30,11 @@ pub fn query_compilation_followup_result(
         .expect("original failed native Query Store query");
     let (_, mut rows) = query_compilation_evidence();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::MssqlQueryCompilation(point) = &mut row.fact else { unreachable!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(point)) =
+        &mut row.fact
+    else {
+        unreachable!()
+    };
     point.identity = NativeQueryIdentity { query_id: query.id, qualifiers: query.qualifiers };
     if case == QueryCompilationFollowupCase::Changed {
         let at = chrono::DateTime::parse_from_rfc3339(&point.identity.qualifiers["initial_compile_at"]).unwrap()
@@ -49,7 +53,11 @@ pub fn query_compilation_followup_result(
         for query in 10000..10040 {
             let mut record = selected.clone();
             let TelemetryRecord::Operational(native) = &mut record else { unreachable!() };
-            let OperationalFact::MssqlQueryCompilation(point) = &mut native.fact else { unreachable!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(point)) =
+                &mut native.fact
+            else {
+                unreachable!()
+            };
             point.identity.query_id = query.to_string();
             point.statement = DefinitionPayload::sql(&sql, culprit_core::Engine::Mssql);
             native.key = point.key().unwrap();

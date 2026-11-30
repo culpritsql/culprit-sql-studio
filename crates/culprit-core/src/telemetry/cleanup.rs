@@ -24,7 +24,10 @@ impl CleanupSnapshot {
                     && row.is_valid()
                     && matches!(
                         &row.fact,
-                        OperationalFact::MssqlCleanupHorizon(_) | OperationalFact::MssqlPersistentVersionStore(_)
+                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
+                            | OperationalFact::Mssql(
+                                crate::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)
+                            )
                     )
                     && keys.insert(&row.key)
             })

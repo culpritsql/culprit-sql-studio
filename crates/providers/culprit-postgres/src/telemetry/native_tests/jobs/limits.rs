@@ -11,7 +11,10 @@ async fn strict_row_cap_retains_partial_job_states_and_withholds_unread_run_hist
     let captured = capture(&fixture.admin, selected).await;
     let read = &captured.snapshot;
     assert_eq!(read.observations.len(), 1);
-    assert!(matches!(read.observations[0].fact, OperationalFact::TimescaleJobState(_)));
+    assert!(matches!(
+        read.observations[0].fact,
+        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(_))
+    ));
     let states = coverage(read, TIMESCALE_JOBS_SOURCE);
     assert_eq!(states.state, SourceState::Partial);
     assert_eq!(states.records, 1);

@@ -1,6 +1,8 @@
+#[cfg(feature = "telemetry")]
 use super::*;
 
 /// Distributions and examples belong to the terminal requests in one exact family window.
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 pub struct ClickHouseQueryResources {
@@ -13,6 +15,7 @@ pub struct ClickHouseQueryResources {
     pub examples: Vec<ClickHouseExecution>,
 }
 
+#[cfg(feature = "telemetry")]
 impl ClickHouseQueryResources {
     pub fn cpu_ms(&self, executions: u64) -> Option<f64> {
         (executions > 0 && self.cpu_samples == executions).then_some(self.total_cpu_us as f64 / 1000.0)
@@ -53,6 +56,7 @@ pub fn valid_clickhouse_endpoint(label: &str) -> bool {
     (1..=64).contains(&label.len())
         && label.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
 }
+#[cfg(feature = "telemetry")]
 impl ClickHouseExecution {
     pub fn is_valid(&self) -> bool {
         self.tables.len() <= 32

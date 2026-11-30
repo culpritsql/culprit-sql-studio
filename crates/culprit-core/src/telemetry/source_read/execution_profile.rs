@@ -42,7 +42,7 @@ impl CurrentExecutionProfileAnswer {
         let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
         let [(reference, row)] = rows else { return Err(invalid()) };
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlCurrentExecutionProfile(point),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
             ..
         }) = &row.record
         else {

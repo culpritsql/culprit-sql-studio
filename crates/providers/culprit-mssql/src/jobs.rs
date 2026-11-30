@@ -101,7 +101,7 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
         partition: read.context.partition.clone(),
         source: MSSQL_AGENT_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlAgentJobs {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs {
             metadata: Box::new(read.metadata.clone()),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
@@ -110,7 +110,7 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
                 records: read.observations.len() as u32,
                 sources: read.sources.clone(),
             },
-        },
+        }),
     }
 }
 

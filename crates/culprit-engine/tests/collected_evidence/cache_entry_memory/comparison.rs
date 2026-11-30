@@ -44,10 +44,22 @@ async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_l
         if gap == "process" {
             let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
             *epoch = Some(digest(b"another-native-process"));
-            let SourceObservation::CacheEntryMemory { focus, .. } = &mut source.observation else { panic!() };
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
+                focus,
+                ..
+            }) = &mut source.observation
+            else {
+                panic!()
+            };
             focus.context.partition = source.partition.clone();
         } else if gap == "role" {
-            let SourceObservation::CacheEntryMemory { focus, .. } = &mut source.observation else { panic!() };
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
+                focus,
+                ..
+            }) = &mut source.observation
+            else {
+                panic!()
+            };
             focus.context.database_writable = None;
         }
         let sequence = 100_210 + index as u64 * 2;

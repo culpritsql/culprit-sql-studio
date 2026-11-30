@@ -48,7 +48,9 @@ async fn a_native_server_grant_admits_services_with_null_object_select_without_e
             .observations
             .iter()
             .filter_map(|row| match &row.fact {
-                OperationalFact::MssqlAgentContext(point) => Some(point),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => {
+                    Some(point)
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();

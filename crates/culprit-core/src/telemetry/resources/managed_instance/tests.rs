@@ -63,29 +63,35 @@ fn source() -> CollectionDescription {
         source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlManagedInstanceResources(Box::new(MssqlManagedInstanceResourceHistory {
-            from: "2020-01-01T06:00:00Z".into(),
-            until: "2020-01-01T06:01:00Z".into(),
-            native_engine_edition: 8,
-            observed_at: "2020-01-01T06:10:00Z".into(),
-            current_reader: Some(Box::new(NativeReadContext {
-                target,
-                partition: SourcePartition::InstanceLocal {
-                    member: Some(owner),
-                    epoch: Some("current-reader-process".into()),
-                },
-                observed_from: "2020-01-01T06:10:00Z".into(),
-                observed_until: "2020-01-01T06:10:00Z".into(),
-                database_writable: None,
-            })),
-            coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
-            native_rows: 1,
-            layout: layout(),
-        })),
+        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+            Box::new(MssqlManagedInstanceResourceHistory {
+                from: "2020-01-01T06:00:00Z".into(),
+                until: "2020-01-01T06:01:00Z".into(),
+                native_engine_edition: 8,
+                observed_at: "2020-01-01T06:10:00Z".into(),
+                current_reader: Some(Box::new(NativeReadContext {
+                    target,
+                    partition: SourcePartition::InstanceLocal {
+                        member: Some(owner),
+                        epoch: Some("current-reader-process".into()),
+                    },
+                    observed_from: "2020-01-01T06:10:00Z".into(),
+                    observed_until: "2020-01-01T06:10:00Z".into(),
+                    database_writable: None,
+                })),
+                coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
+                native_rows: 1,
+                layout: layout(),
+            }),
+        )),
     }
 }
 fn header(source: &mut CollectionDescription) -> &mut MssqlManagedInstanceResourceHistory {
-    let SourceObservation::MssqlManagedInstanceResources(history) = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(history)) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     history
 }
 #[test]
@@ -135,7 +141,11 @@ fn optional_layout_and_native_null_do_not_supply_an_observed_zero_or_a_denominat
 fn historical_intervals_never_inherit_current_observer_member_role_or_process() {
     let source = source();
     assert!(source.partition_is_consistent());
-    let SourceObservation::MssqlManagedInstanceResources(history) = &source.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(history)) =
+        &source.observation
+    else {
+        panic!()
+    };
     let row = measurement();
     assert!(history.accepts(&row));
     assert_ne!(history.current_reader.as_ref().unwrap().observed_from, row.at);
@@ -294,7 +304,9 @@ fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and
             "value" => changed.observations[0].mssql_managed_instance.as_mut().unwrap().io_request = Some("1".into()),
             "scope" => changed.description.source = "resources".into(),
             "count" => {
-                let SourceObservation::MssqlManagedInstanceResources(history) = &mut changed.description.observation
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+                    history,
+                )) = &mut changed.description.observation
                 else {
                     panic!()
                 };
@@ -315,7 +327,11 @@ fn partial_body_keeps_original_metadata_and_no_unauthenticated_native_values() {
     read.origin.positions.clear();
     read.read_complete = false;
     assert!(read.is_valid());
-    let SourceObservation::MssqlManagedInstanceResources(history) = &read.description.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(history)) =
+        &read.description.observation
+    else {
+        panic!()
+    };
     assert_eq!(history.coverage.records, 1);
     read.read_complete = true;
     assert!(!read.is_valid());

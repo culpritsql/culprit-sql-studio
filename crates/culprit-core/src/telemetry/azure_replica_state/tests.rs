@@ -2,7 +2,11 @@ use super::*;
 use crate::SourceState;
 fn source() -> CollectionDescription {
     let mut source = super::super::hyperscale_replicas::tests::source();
-    let SourceObservation::MssqlReplication { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication { snapshot, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.sources[0] = StateSourceCoverage::observed(MSSQL_AZURE_REPLICA_STATE_SOURCE.into(), 1, false);
     source
 }

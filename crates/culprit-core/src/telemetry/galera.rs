@@ -160,7 +160,11 @@ impl MariadbGaleraPoint {
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let Ok(context) = galera_context(source) else { return false };
-        let SourceObservation::Galera { snapshot, metadata } = &source.observation else { return false };
+        let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
+            &source.observation
+        else {
+            return false;
+        };
         self.is_valid()
             && self.observed_from == snapshot.observed_from
             && self.observed_until == snapshot.observed_until
@@ -180,7 +184,11 @@ pub fn galera_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
         && matches!(snapshot.sources.as_slice(), [source] if source.source == MARIADB_GALERA_SOURCE && source.records == snapshot.records)
 }
 pub fn galera_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::Galera { snapshot, metadata } = &source.observation else { return Err(invalid()) };
+    let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
+        &source.observation
+    else {
+        return Err(invalid());
+    };
     let context = NativeReadContext {
         target: source.target.clone(),
         partition: source.partition.clone(),

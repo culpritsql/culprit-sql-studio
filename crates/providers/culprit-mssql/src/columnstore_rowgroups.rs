@@ -93,7 +93,9 @@ impl Point {
         Ok(TelemetryRecord::Operational(OperationalObservation {
             source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
             key: point.key()?,
-            fact: OperationalFact::MssqlColumnstoreRowgroup(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(
+                Box::new(point),
+            )),
         }))
     }
 }

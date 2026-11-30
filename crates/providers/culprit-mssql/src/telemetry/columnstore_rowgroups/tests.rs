@@ -107,7 +107,11 @@ async fn actual_selected_owner_known_updateability_and_eleven_dispatches_remain_
         let records = drain(&mut source).await;
         assert_eq!(records.len(), 1);
         let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-        let OperationalFact::MssqlColumnstoreRowgroup(point) = &row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)) =
+            &row.fact
+        else {
+            panic!()
+        };
         assert!(point.fits_source(&description));
         assert_eq!(point.context.database_writable, Some(writable));
         assert_eq!(point.size_bytes.as_deref(), Some("9007199254740993"));

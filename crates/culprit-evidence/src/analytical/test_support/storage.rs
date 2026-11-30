@@ -97,7 +97,9 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
             TelemetryRecord::Operational(OperationalObservation {
                 source: culprit_core::source_id::FILE_CAPACITY.into(),
                 key: file.key().unwrap(),
-                fact: OperationalFact::MssqlDatabaseFile(Box::new(file)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(
+                    Box::new(file),
+                )),
             }),
         ]
     };

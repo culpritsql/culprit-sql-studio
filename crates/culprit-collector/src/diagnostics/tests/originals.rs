@@ -508,7 +508,11 @@ fn a_shared_process_reset_or_changed_retained_slot_never_establishes_event_conti
     );
     let mut rolled = rows;
     let TelemetryRecord::Operational(row) = &mut rolled[0] else { unreachable!() };
-    let OperationalFact::MssqlOutOfMemory(failure) = &mut row.fact else { unreachable!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
+        &mut row.fact
+    else {
+        unreachable!()
+    };
     failure.position = 2;
     row.key = failure.key().unwrap();
     source_at(&mut source, 4);
@@ -605,7 +609,9 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
         TelemetryRecord::Operational(OperationalObservation {
             key: point.key().unwrap(),
             source: YB_TERMINATED_QUERIES_SOURCE.into(),
-            fact: OperationalFact::YsqlTermination(Box::new(point)),
+            fact: OperationalFact::Yugabyte(culprit_core::telemetry::YugabyteOperationalFact::YsqlTermination(
+                Box::new(point),
+            )),
         })
     };
     for reason in [reason, culprit_core::TerminationReason::Sigkill, culprit_core::TerminationReason::Sigsegv] {
@@ -755,13 +761,24 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
     use culprit_evidence::analytical::test_support::{JobsCase, jobs_evidence};
     let sample = |second: u32, boundary: &str, mat_id: u32, minutes: u32| {
         let (mut source, mut rows) = jobs_evidence(JobsCase::AggregateConfiguration);
-        let SourceObservation::Jobs { snapshot, metadata } = &mut source.observation else { panic!() };
+        let SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs {
+            snapshot,
+            metadata,
+        }) = &mut source.observation
+        else {
+            panic!()
+        };
         snapshot.observed_from = format!("2020-01-01T12:00:{second:02}Z");
         snapshot.observed_until = format!("2020-01-01T12:00:{:02}Z", second + 1);
         metadata.run_window.from = "2019-12-31T12:00:00Z".into();
         metadata.run_window.until = snapshot.observed_from.clone();
         let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { panic!() };
-        let OperationalFact::TimescaleContinuousAggregate(point) = &mut row.fact else { panic!() };
+        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+            point,
+        )) = &mut row.fact
+        else {
+            panic!()
+        };
         point.observed_at = snapshot.observed_from.clone();
         point.materialized_only = true;
         point.materialization = Some(TimescaleMaterialization {

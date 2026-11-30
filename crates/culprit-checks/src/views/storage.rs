@@ -156,7 +156,7 @@ fn entry(row: &OperationalObservation) -> Result<StorageEntry> {
             },
             allocation_fields(space),
         ),
-        OperationalFact::MssqlDatabaseFile(file) => (
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => (
             culprit_core::FileScope::Database,
             file.logical_name.clone(),
             basis(file.size_basis),

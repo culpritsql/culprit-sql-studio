@@ -67,7 +67,9 @@ fn state(index: u32) -> OperationalObservation {
     OperationalObservation {
         source: TIMESCALE_JOBS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleJobState(Box::new(point)),
+        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(Box::new(
+            point,
+        ))),
     }
 }
 fn report() -> Box<Report> {
@@ -98,7 +100,9 @@ fn report() -> Box<Report> {
     observations.push(OperationalObservation {
         source: TIMESCALE_JOB_RUNS_SOURCE.into(),
         key: run.key().unwrap(),
-        fact: OperationalFact::TimescaleJobRun(Box::new(run)),
+        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(Box::new(
+            run,
+        ))),
     });
     let native = TimescaleJobsSnapshot {
         context: NativeReadContext {
@@ -296,17 +300,21 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
         OperationalObservation {
             source: MSSQL_AGENT_JOBS_SOURCE.into(),
             key: job.key().unwrap(),
-            fact: OperationalFact::MssqlAgentJob(Box::new(job)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(Box::new(job))),
         },
         OperationalObservation {
             source: MSSQL_AGENT_HISTORY_SOURCE.into(),
             key: history.key().unwrap(),
-            fact: OperationalFact::MssqlAgentHistory(Box::new(history)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
+                history,
+            ))),
         },
         OperationalObservation {
             source: MSSQL_AGENT_HISTORY_SOURCE.into(),
             key: other_history.key().unwrap(),
-            fact: OperationalFact::MssqlAgentHistory(Box::new(other_history)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
+                other_history,
+            ))),
         },
     ];
     let read = MssqlAgentJobsSnapshot {

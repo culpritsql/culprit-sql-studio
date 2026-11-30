@@ -228,11 +228,12 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             epoch: Some("original-native-process".into()),
         };
         let SourceObservation::Snapshot(snapshot) = source.observation else { unreachable!() };
-        source.observation = SourceObservation::MssqlReplication {
-            snapshot,
-            scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: HS_OBSERVER.into() }),
-            database_writable: true,
-        };
+        source.observation =
+            SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReplication {
+                snapshot,
+                scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: HS_OBSERVER.into() }),
+                database_writable: true,
+            });
     }
     assert!(source.partition_is_consistent(), "{case:?}");
     let input = ReplicationSnapshot::from_source(&source, rows.clone()).unwrap();

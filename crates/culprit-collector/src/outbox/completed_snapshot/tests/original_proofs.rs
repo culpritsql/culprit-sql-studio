@@ -3,7 +3,11 @@ use super::*;
 
 fn change_counter(snapshot: &mut CompletedSnapshot) {
     let TelemetryRecord::Operational(row) = &mut snapshot.records[0].record else { panic!() };
-    let OperationalFact::MssqlCachedRuntime(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     point.executions = Some("9007199254740994".into());
     assert!(point.is_valid(), "the replacement is valid native-shaped data, not malformed noise");
 }
@@ -56,7 +60,11 @@ async fn opaque_completed_original_survives_later_file_rewrite_but_the_next_read
     assert_eq!(completed.bytes_read(), bytes);
     let read = completed.into_cached_runtime_read().unwrap();
     assert_eq!(read.captured_references().unwrap(), Some(vec![reference]));
-    let OperationalFact::MssqlCachedRuntime(point) = &read.observations[0].fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(point)) =
+        &read.observations[0].fact
+    else {
+        panic!()
+    };
     assert_eq!(point.executions.as_deref(), Some("9007199254740993"));
     assert!(fixture.read(CompletedCaptureBudget::default()).await.is_err());
     assert_eq!(fixture.state().await, OutboxCaptureState::Quarantined);

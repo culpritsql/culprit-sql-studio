@@ -20,14 +20,16 @@ impl SnapshotRecipe for Grants {
         select_sql(layout, 0)
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::MssqlStatementGrants(grants),..}) if grants.context.identity.has_plan_handle())
+        matches!(record,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grants)),..}) if grants.context.identity.has_plan_handle())
     }
     fn decode(&self, row: &Rec, layout: &Layout, _source: &CollectionDescription) -> Result<TelemetryRecord> {
         let grants = decode(row, layout)?;
         Ok(TelemetryRecord::Operational(OperationalObservation {
             source: Self::SOURCE.name.into(),
             key: grants.context.identity.key()?,
-            fact: OperationalFact::MssqlStatementGrants(Box::new(grants)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(
+                Box::new(grants),
+            )),
         }))
     }
 }

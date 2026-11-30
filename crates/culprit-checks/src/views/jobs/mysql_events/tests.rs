@@ -19,7 +19,9 @@ fn read() -> MysqlEventsSnapshot {
     let row = OperationalObservation {
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MysqlScheduledEvent(Box::new(point)),
+        fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(Box::new(
+            point,
+        ))),
     };
     MysqlEventsSnapshot {
         context: NativeReadContext {
@@ -134,7 +136,11 @@ fn current_configured_on_and_replica_disabled_or_unknown_state_never_claim_an_ex
         read.metadata.scheduler_setting = Some(MysqlEventSchedulerSetting::On);
         read.sources[0].complete_scope = false;
         read.sources[0].state = SourceState::Partial;
-        let OperationalFact::MysqlScheduledEvent(event) = &mut read.observations[0].fact else { unreachable!() };
+        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
+            &mut read.observations[0].fact
+        else {
+            unreachable!()
+        };
         event.status = status;
         let report = report(read);
         assert!(report.summary.contains("ON"));

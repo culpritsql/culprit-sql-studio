@@ -116,7 +116,7 @@ impl PostgresLogFailureObservation {
     }
 
     pub fn key(&self) -> Result<String> {
-        super::position_key("postgres-structured-log-position-v1", self.position)
+        position_key("postgres-structured-log-position-v1", self.position)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -151,6 +151,7 @@ impl PostgresLogFailureObservation {
             })
     }
 
+    #[cfg(feature = "telemetry")]
     pub(crate) fn redact(&mut self) {
         redact_statement(&mut self.statement);
         if let Some(graph) = &mut self.deadlock {
@@ -337,13 +338,14 @@ fn valid_statement(payload: &DefinitionPayload) -> bool {
             DefinitionPayload::Unavailable { .. } => true,
         }
 }
+#[cfg(feature = "telemetry")]
 fn redact_statement(payload: &mut DefinitionPayload) {
     if let DefinitionPayload::Available { text, .. } = payload {
         *payload = DefinitionPayload::sql(text, crate::Engine::Postgres);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
 

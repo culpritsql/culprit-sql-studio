@@ -1,4 +1,5 @@
 use super::*;
+use crate::Engine;
 
 fn observation(connections: Option<ReadConnectionWork>) -> CollectorConnectionObservation {
     CollectorConnectionObservation {

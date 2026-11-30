@@ -136,7 +136,9 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
                 Ok(TelemetryRecord::Operational(OperationalObservation {
                     source: MSSQL_TABLE_MEMORY_SOURCE.into(),
                     key: point.key()?,
-                    fact: OperationalFact::MssqlTableMemory(Box::new(point)),
+                    fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(
+                        Box::new(point),
+                    )),
                 }))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -149,7 +151,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
             partition: context.partition,
             source: MSSQL_TABLE_MEMORY_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::TableMemory {
+            observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
                 target: Box::new(self.target.clone()),
                 metadata: Box::new(selected.metadata.clone()),
                 database_writable: context.database_writable.ok_or_else(invalid_data)?,
@@ -160,7 +162,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
                     records: records.len() as u32,
                     sources: vec![outcome],
                 },
-            },
+            }),
         };
         json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),

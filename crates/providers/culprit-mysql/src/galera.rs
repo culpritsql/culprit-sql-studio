@@ -91,7 +91,9 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
                 let row = OperationalObservation {
                     source: MARIADB_GALERA_SOURCE.into(),
                     key: point.key()?,
-                    fact: OperationalFact::MariadbGalera(Box::new(point)),
+                    fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(
+                        Box::new(point),
+                    )),
                 };
                 (
                     vec![TelemetryRecord::Operational(row)],
@@ -107,7 +109,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             },
             source: MARIADB_GALERA_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Galera {
+            observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::Galera,
                     observed_from: from,
@@ -116,10 +118,10 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
                     sources: vec![coverage],
                 },
                 metadata: Box::new(context.metadata.clone()),
-            },
+            }),
         };
         galera_context(&description)?;
-        if records.iter().any(|row| !matches!(row, TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::MariadbGalera(point), .. }) if point.fits_source(&description))) {
+        if records.iter().any(|row| !matches!(row, TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)), .. }) if point.fits_source(&description))) {
             return Err(native::invalid());
         }
         self.context = Some(context);

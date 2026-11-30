@@ -48,14 +48,16 @@ fn original() -> (CollectionDescription, OperationalObservation) {
     let row = OperationalObservation {
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlColumnstoreRowgroup(Box::new(point)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(
+            Box::new(point),
+        )),
     };
     let source = CollectionDescription {
         target: context.target,
         partition: context.partition,
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::ColumnstoreRowgroups {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
             target: Box::new(target),
             index_type: 5,
             database_writable: true,
@@ -66,7 +68,7 @@ fn original() -> (CollectionDescription, OperationalObservation) {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), 1)],
             },
-        },
+        }),
     };
     (source, row)
 }
@@ -95,7 +97,11 @@ fn original_catalog_rows_keep_exact_native_state_quantities_and_configuration_on
 #[test]
 fn native_null_is_not_zero_and_a_partial_retained_body_cannot_be_an_empty_health_assessment() {
     let (source, mut row) = original();
-    let OperationalFact::MssqlColumnstoreRowgroup(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     point.size_bytes = None;
     let read = report(&source, &[&row], true).unwrap();
     assert_eq!(read.entries[0].metrics[3].text.as_deref(), Some(t!("view.columnstore_rowgroups.unknown").as_str()));
@@ -108,14 +114,26 @@ fn native_null_is_not_zero_and_a_partial_retained_body_cannot_be_an_empty_health
 #[test]
 fn genuine_empty_and_denied_catalogs_are_distinct_without_index_maintenance_or_health_verdicts() {
     let (mut source, _) = original();
-    let SourceObservation::ColumnstoreRowgroups { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+        snapshot,
+        ..
+    }) = &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::collected(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), 0);
     let empty = report(&source, &[], true).unwrap();
     assert_eq!(empty.native_rows, 0);
     assert_eq!(empty.summary, t!("view.columnstore_rowgroups.summary", count = "0"));
     assert!(empty.limitations.contains(&t!("view.columnstore_rowgroups.limit.point")));
-    let SourceObservation::ColumnstoreRowgroups { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+        snapshot,
+        ..
+    }) = &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.sources[0] = StateSourceCoverage::unavailable(
         MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         culprit_core::ErrorCode::PermissionDenied,
@@ -134,7 +152,12 @@ fn same_ids_from_another_native_owner_target_kind_or_clock_never_attach() {
             let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut other.partition else { panic!() };
             member.native.id = "foreign".into();
         } else {
-            let SourceObservation::ColumnstoreRowgroups { snapshot, target, index_type, .. } = &mut other.observation
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+                snapshot,
+                target,
+                index_type,
+                ..
+            }) = &mut other.observation
             else {
                 panic!()
             };

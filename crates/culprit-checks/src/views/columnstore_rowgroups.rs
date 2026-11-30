@@ -22,14 +22,23 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ColumnstoreRow
 }
 pub fn explain(evidence: ColumnstoreRowgroupEvidence<'_>) -> Result<ColumnstoreRowgroupReport> {
     let context = columnstore_rowgroup_context(evidence.source)?;
-    let SourceObservation::ColumnstoreRowgroups { snapshot, target, .. } = &evidence.source.observation else {
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+        snapshot,
+        target,
+        ..
+    }) = &evidence.source.observation
+    else {
         return Err(invalid());
     };
     let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
     let mut keys = BTreeSet::new();
     let mut points = Vec::new();
     for row in evidence.observations {
-        let OperationalFact::MssqlColumnstoreRowgroup(point) = &row.fact else { return Err(invalid()) };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)) =
+            &row.fact
+        else {
+            return Err(invalid());
+        };
         if !row.is_valid()
             || !point.fits_source(evidence.source)
             || !keys.insert(&row.key)

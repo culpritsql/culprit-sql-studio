@@ -12,7 +12,7 @@ pub mod changes;
 pub mod cloud;
 #[cfg(any(test, feature = "auth-azure", feature = "auth-aws"))]
 mod cloud_process;
-#[cfg(feature = "evidence")]
+#[cfg(all(test, feature = "evidence"))]
 pub(crate) use culprit_synthesis::collected_context;
 #[cfg(feature = "evidence")]
 pub mod collected_evidence;
@@ -1054,13 +1054,13 @@ pub use provider_reads::{explain_provider_acquisition, project_probe_attempt, pr
 
 #[cfg(feature = "evidence")]
 pub mod evidence;
-pub mod recovery_config;
+pub use culprit_read::{
+    recovery_config,
+    warehouse_fleet::{WarehouseFleetReader, WarehouseFleetTask},
+    warehouse_incidents::{
+        WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask,
+        WarehouseWindowTask,
+    },
+};
 #[cfg(feature = "evidence")]
 mod warehouse_connections;
-
-mod warehouse_fleet;
-pub use warehouse_fleet::{WarehouseFleetReader, WarehouseFleetTask};
-mod warehouse_incidents;
-pub use warehouse_incidents::{
-    WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
-};

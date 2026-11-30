@@ -164,7 +164,7 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
     let context = match &mut record {
         TelemetryRecord::Operational(OperationalObservation {
             source,
-            fact: OperationalFact::MssqlCachedRuntime(runtime),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)),
             ..
         }) => {
             *source = "plan-cache".into();
@@ -210,7 +210,11 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
     context.source_text_complete = true;
     match record {
         TelemetryRecord::Operational(mut row) => {
-            let OperationalFact::MssqlCachedRuntime(runtime) = &row.fact else { unreachable!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
+                &row.fact
+            else {
+                unreachable!()
+            };
             row.key = runtime.context.identity.key().unwrap();
             TelemetryRecord::Operational(row)
         }

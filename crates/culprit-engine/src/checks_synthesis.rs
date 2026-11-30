@@ -9,6 +9,7 @@ use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::sync::Arc;
 
+#[cfg(any(feature = "collector", test))]
 pub use culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION;
 #[cfg(test)]
 pub(super) use culprit_synthesis::checks_synthesis::{evaluation, incidents, queries};
@@ -51,10 +52,6 @@ impl ChecksSynthesizer {
     #[cfg(test)]
     pub(super) fn pipeline(&self) -> &Arc<culprit_checks::Pipeline> {
         self.0.pipeline()
-    }
-
-    pub(crate) fn builtin_analyzer() -> ComponentVersion {
-        culprit_synthesis::ChecksSynthesizer::builtin_analyzer()
     }
 }
 

@@ -93,7 +93,11 @@ fn another_native_row_or_matching_transaction_number_cannot_supply_a_pvs_skip_re
     pvs(&mut online).pages_skipped_for_online_index_rebuild = Some("3".into());
     let unrelated = persistent();
     let mut active = horizon();
-    let OperationalFact::MssqlCleanupHorizon(transaction_horizon) = &mut active.fact else { unreachable!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(transaction_horizon)) =
+        &mut active.fact
+    else {
+        unreachable!()
+    };
     transaction_horizon.oldest_confirmed = Some(Box::new(transaction(true)));
     assert_eq!(pvs(&mut online).oldest_active_transaction_id.as_deref(), Some("42"));
     assert_eq!(transaction_horizon.oldest_confirmed.as_ref().unwrap().transaction.id, "42");

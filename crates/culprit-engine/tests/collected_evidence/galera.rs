@@ -41,7 +41,13 @@ async fn galera_raw_original_rejects_foreign_group_member_scope_clock_and_async_
             let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut altered.partition else { panic!() };
             member.native.id = "foreign".into();
         } else {
-            let SourceObservation::Galera { metadata, snapshot } = &mut altered.observation else { panic!() };
+            let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera {
+                metadata,
+                snapshot,
+            }) = &mut altered.observation
+            else {
+                panic!()
+            };
             match change {
                 "disabled" => metadata.enabled = Some(false),
                 "clock" => snapshot.observed_until = snapshot.observed_from.clone(),

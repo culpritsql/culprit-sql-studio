@@ -45,7 +45,11 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
                     _ => None,
                 })
                 .unwrap();
-            let OperationalFact::MssqlTable(table) = &original.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) =
+                &original.fact
+            else {
+                panic!()
+            };
             assert_eq!(table.schema, entry.schema);
             assert_eq!(table.name, entry.table);
             let mut scan: culprit_core::Snapshot = serde_json::from_str(include_str!(concat!(
@@ -106,7 +110,10 @@ async fn original_table_storage_configuration_replays_exactly_without_current_me
         assert_eq!(fixture.recovery_object_reads(), opened);
         for row in capture.records() {
             let TelemetryRecord::Operational(row) = &row.row().record else { panic!() };
-            let OperationalFact::MssqlTable(table) = &row.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &row.fact
+            else {
+                panic!()
+            };
             assert!(table.is_valid());
             assert!(table.estimated_rows.is_none());
             assert!(table.reserved_bytes.is_none());
@@ -139,7 +146,10 @@ async fn original_temporal_configuration_keeps_exact_native_fields_and_source_co
         assert_eq!(fixture.recovery_object_reads(), opened);
         for (entry, record) in analysis.report.entries.iter().zip(&records) {
             let TelemetryRecord::Operational(row) = record else { panic!() };
-            let OperationalFact::MssqlTable(table) = &row.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &row.fact
+            else {
+                panic!()
+            };
             assert_eq!(entry.observation_key.as_deref(), Some(row.key.as_str()));
             assert_eq!(entry.fields[0].availability, table.temporal_configuration.temporal_type_availability);
             assert_eq!(entry.fields.len(), 6);

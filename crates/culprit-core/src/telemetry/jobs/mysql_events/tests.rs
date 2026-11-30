@@ -19,7 +19,7 @@ fn read() -> MysqlEventsSnapshot {
     let row = OperationalObservation {
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MysqlScheduledEvent(Box::new(point)),
+        fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(Box::new(point))),
     };
     MysqlEventsSnapshot {
         context: NativeReadContext {
@@ -56,7 +56,7 @@ fn source(read: &MysqlEventsSnapshot) -> CollectionDescription {
         partition: read.context.partition.clone(),
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MysqlEvents {
+        observation: SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
             metadata: Box::new(read.metadata.clone()),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
@@ -65,7 +65,7 @@ fn source(read: &MysqlEventsSnapshot) -> CollectionDescription {
                 records: read.sources.iter().map(|coverage| coverage.records).sum(),
                 sources: read.sources.clone(),
             },
-        },
+        }),
     }
 }
 
@@ -112,15 +112,29 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
             "source" => {
                 source.source = "foreign".into();
                 row.source = "foreign".into();
-                let SourceObservation::MysqlEvents { snapshot, .. } = &mut source.observation else { unreachable!() };
+                let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
+                    snapshot, ..
+                }) = &mut source.observation
+                else {
+                    unreachable!()
+                };
                 snapshot.sources[0].source = "foreign".into();
             }
             "dataset" => {
-                let SourceObservation::MysqlEvents { snapshot, .. } = &mut source.observation else { unreachable!() };
+                let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
+                    snapshot, ..
+                }) = &mut source.observation
+                else {
+                    unreachable!()
+                };
                 snapshot.dataset = SnapshotDataset::Operational;
             }
             "schema" | "clock" => {
-                let OperationalFact::MysqlScheduledEvent(point) = &mut row.fact else { unreachable!() };
+                let OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(point)) =
+                    &mut row.fact
+                else {
+                    unreachable!()
+                };
                 if wrong == "schema" {
                     point.schema = "another".into()
                 } else {
@@ -174,7 +188,11 @@ fn unproven_visibility_unknown_native_states_and_denial_remain_distinct_from_kno
 #[test]
 fn local_catalog_timestamps_never_accept_utc_offsets_and_native_nulls_are_not_zero_dates() {
     let mut read = read();
-    let OperationalFact::MysqlScheduledEvent(event) = &mut read.observations[0].fact else { unreachable!() };
+    let OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
+        &mut read.observations[0].fact
+    else {
+        unreachable!()
+    };
     assert!(event.last_started_without_offset.is_none());
     event.last_started_without_offset = Some("2026-11-20T12:00:00Z".into());
     assert!(!event.is_valid());

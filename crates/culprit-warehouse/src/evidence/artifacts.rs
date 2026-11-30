@@ -115,7 +115,7 @@ async fn read(session: &mut EvidenceSession<'_>, query: &WarehouseArtifactQuery)
         records: records.into_values().collect(),
         gaps,
         qualifications: vec![t!("artifact.reader.original_scope")],
-        archive_work: crate::collected_context::read_metrics(session.completed_metrics()),
+        archive_work: culprit_synthesis::collected_context::read_metrics(session.completed_metrics()),
     };
     if !query.full_payloads {
         report.qualifications.push(t!("artifact.reader.projection_only"));

@@ -27,7 +27,7 @@ impl CatalogContext {
                 (
                     SnapshotDataset::Tables,
                     TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::MssqlTable(table),
+                        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)),
                         ..
                     }),
                 ) => {
@@ -51,7 +51,7 @@ impl CatalogContext {
                 (
                     SnapshotDataset::Indexes,
                     TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::MssqlIndex(index),
+                        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)),
                         ..
                     }),
                 ) => {
@@ -126,7 +126,10 @@ impl CatalogContext {
                 (
                     SnapshotDataset::Statistics,
                     TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::MssqlStatistics(statistic),
+                        fact:
+                            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(
+                                statistic,
+                            )),
                         ..
                     }),
                 ) => {

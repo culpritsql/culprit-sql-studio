@@ -134,7 +134,9 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
                 "boxed endpoint metadata cannot invent a logical incarnation"
             );
             assert_ne!(native_context.observed_from, raw.observed_from, "client acquisition clocks remain independent");
-            let culprit_core::telemetry::OperationalFact::MssqlQueryCompilation(fact) = &raw.observations[0].fact
+            let culprit_core::telemetry::OperationalFact::Mssql(
+                culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(fact),
+            ) = &raw.observations[0].fact
             else {
                 panic!()
             };

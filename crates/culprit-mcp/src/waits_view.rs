@@ -465,14 +465,21 @@ mod tests {
                 OperationalObservation {
                     source: source.into(),
                     key: native.key().unwrap(),
-                    fact: OperationalFact::MssqlQueryCompilation(Box::new(native)),
+                    fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
+                        Box::new(native),
+                    )),
                 }
             })
             .collect::<Vec<_>>();
         let explained = observations
             .iter()
             .map(|row| {
-                let OperationalFact::MssqlQueryCompilation(native) = &row.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
+                    native,
+                )) = &row.fact
+                else {
+                    panic!()
+                };
                 CompilationExplanation {
                     statement: None,
                     observation_key: row.key.clone(),
@@ -684,30 +691,32 @@ mod tests {
             observations: vec![OperationalObservation {
                 source: "private-cleanup-body-source-canary".into(),
                 key: "oldest-cleanup-transaction".into(),
-                fact: OperationalFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
-                    oldest_confirmed: Some(Box::new(MssqlCleanupTransaction {
-                        session: NativeActivityIdentity {
-                            id: "62".into(),
-                            generation: "private-session-generation-canary".into(),
-                        },
-                        transaction: NativeActivityIdentity {
-                            id: "42".into(),
-                            generation: "2026-11-13T09:00:00.003".into(),
-                        },
-                        observed_time_without_offset: "2026-11-13T10:00:00.003".into(),
-                        age_seconds: Some("3600".into()),
-                        program: Some("private-cleanup-program-canary".into()),
-                        native_status: None,
-                        log_record_count: Some("1".into()),
-                        log_bytes_used: None,
-                        begin_lsn: None,
-                        row_version_participant: false,
-                        snapshot_isolation: None,
-                        transaction_sequence_number: None,
-                        versioning_age_seconds: None,
-                    })),
-                    oldest_unattributed_versioning: None,
-                }),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
+                    MssqlCleanupHorizon {
+                        oldest_confirmed: Some(Box::new(MssqlCleanupTransaction {
+                            session: NativeActivityIdentity {
+                                id: "62".into(),
+                                generation: "private-session-generation-canary".into(),
+                            },
+                            transaction: NativeActivityIdentity {
+                                id: "42".into(),
+                                generation: "2026-11-13T09:00:00.003".into(),
+                            },
+                            observed_time_without_offset: "2026-11-13T10:00:00.003".into(),
+                            age_seconds: Some("3600".into()),
+                            program: Some("private-cleanup-program-canary".into()),
+                            native_status: None,
+                            log_record_count: Some("1".into()),
+                            log_bytes_used: None,
+                            begin_lsn: None,
+                            row_version_participant: false,
+                            snapshot_isolation: None,
+                            transaction_sequence_number: None,
+                            versioning_age_seconds: None,
+                        })),
+                        oldest_unattributed_versioning: None,
+                    },
+                )),
             }],
         }];
         assert!(data.snapshot.operations.cleanup[0].is_valid());

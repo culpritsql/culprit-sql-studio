@@ -77,7 +77,11 @@ pub fn current_execution_profile_relational_result(
         return (source, rows);
     }
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let OperationalFact::MssqlCurrentExecutionProfile(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     assert_eq!(point.statement, DefinitionPayload::sql(SQL, Engine::Mssql));
     let local = matches!(case, ExecutionRelationalCase::LocalTableVariable);
     let unknown =
@@ -231,7 +235,10 @@ mod tests {
             assert!(fixture.episode.is_valid());
             assert!(fixture.answer.is_valid());
             let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MssqlCurrentExecutionProfile(point),
+                fact:
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(
+                        point,
+                    )),
                 ..
             }) = &fixture.row.record
             else {

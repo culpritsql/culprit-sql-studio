@@ -11,9 +11,10 @@ autotests = false
 doctest = false
 
 [features]
-default = ["locales"]
+default = ["locales", "telemetry"]
 locales = ["culprit-core/locales"]
-test-support = []
+telemetry = ["culprit-core/telemetry"]
+test-support = ["telemetry"]
 
 [dependencies]
 # Standalone consumers can select English only without changing native workspace defaults.

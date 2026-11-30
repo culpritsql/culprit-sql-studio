@@ -25,7 +25,13 @@ fn reader(fixture: &LocalCaptureFixture) -> OutboxCaptureReader {
 async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_outcome_in_one_local_read() {
     for case in ColumnstoreRowgroupCase::ALL {
         let (source, rows) = columnstore_rowgroup_evidence(case);
-        let SourceObservation::ColumnstoreRowgroups { target, .. } = &source.observation else { unreachable!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+            target,
+            ..
+        }) = &source.observation
+        else {
+            unreachable!()
+        };
         let target = target.clone();
         let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
         assert_eq!(

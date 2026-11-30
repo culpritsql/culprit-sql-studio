@@ -106,7 +106,7 @@ async fn matched_original_reads_replay_approximate_elapsed_work_without_borrowin
             DefinitionPayload::Unavailable { .. } => assert!(statement.preview.is_none()),
         }
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlQueryCompilation(recorded),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(recorded)),
             ..
         }) = &analysis.context.records[0].row.record
         else {

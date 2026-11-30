@@ -334,14 +334,14 @@ async fn injected_incident_capability_uses_the_same_canonical_assembler_and_defa
     let scenario = scenario().await;
     let database = scenario.gold.manifest().source.target.database().unwrap();
     let recovery = culprit_evidence::delivery::object_store::ObjectRecoveryReader::open(
-        scenario.fixture.service.recovery.clone(),
-        scenario.fixture.service.contract.clone(),
+        scenario.fixture.objects.clone(),
+        scenario.fixture.service.contract().clone(),
     )
     .await
     .unwrap();
     let resource = PublishedResourceSelector {
         namespace_id: resource_namespace_id(
-            &scenario.fixture.service.contract,
+            scenario.fixture.service.contract(),
             culprit_evidence::delivery::recovery::RecoveryRead::id(&recovery),
         )
         .unwrap(),

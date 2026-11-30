@@ -1,12 +1,12 @@
 //! Database/time is candidate discovery only. Every relationship comes from an authenticated immutable receipt.
 use super::{EvidenceService, EvidenceSession};
-use crate::collected_resources::references;
 use culprit_checks::incident_history::{HistoryRevision, explain};
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_synthesis::collected_resources::references;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -234,7 +234,7 @@ impl<'a> Assembly<'a> {
             history,
             relationships,
             gaps: std::mem::take(&mut self.gaps),
-            archive_work: crate::collected_context::read_metrics(self.session.completed_metrics()),
+            archive_work: culprit_synthesis::collected_context::read_metrics(self.session.completed_metrics()),
             candidate_rows: self.candidate_rows,
         })
     }
@@ -386,7 +386,7 @@ impl<'a> Assembly<'a> {
         let source = selected.source(&original)?.ok_or_else(invalid)?;
         // Only this exact row is selected. The existing source/row validator retains partial-roster semantics;
         // it does not fabricate a complete diagnostic capture from one authenticated revision.
-        let canonical = crate::incident_history::from_original(
+        let canonical = culprit_synthesis::incident_history::from_original(
             source,
             &original.capture_ref(),
             &[(row.row(), original.row_ordinal)],

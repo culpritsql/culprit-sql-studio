@@ -705,7 +705,9 @@ fn to_operational_records(observations: Vec<MssqlExtendedEventObservation>) -> R
             Ok(TelemetryRecord::Operational(OperationalObservation {
                 source: sources::NATIVE_FAILURES.name.into(),
                 key: observation.key()?,
-                fact: OperationalFact::MssqlExtendedEvent(Box::new(observation)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(
+                    Box::new(observation),
+                )),
             }))
         })
         .collect()

@@ -51,7 +51,7 @@ fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
         partition: point.context.partition.clone(),
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::ColumnstoreRowgroups {
+        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
             target: Box::new(point.target.clone()),
             index_type: 5,
             database_writable: true,
@@ -62,7 +62,7 @@ fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), 1)],
             },
-        },
+        }),
     }
 }
 #[test]
@@ -72,7 +72,9 @@ fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_co
     let record = TelemetryRecord::Operational(OperationalObservation {
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlColumnstoreRowgroup(Box::new(point.clone())),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(Box::new(
+            point.clone(),
+        ))),
     });
     let first = ExportedRecord::new(
         &source,
@@ -108,8 +110,12 @@ fn native_scope_target_role_source_family_and_clock_contradictions_are_refused()
             "epoch" => source.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
             "source" => source.source = "other".into(),
             _ => {
-                let SourceObservation::ColumnstoreRowgroups { snapshot, target, database_writable, .. } =
-                    &mut source.observation
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+                    snapshot,
+                    target,
+                    database_writable,
+                    ..
+                }) = &mut source.observation
                 else {
                     panic!()
                 };

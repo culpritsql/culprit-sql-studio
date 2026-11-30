@@ -13,7 +13,12 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let backend = Backend::new();
     let cancellation = CollectionCancellation::default();
-    let SourceObservation::MssqlManagedInstanceResources(history) = &mut original.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+        history,
+    )) = &mut original.observation
+    else {
+        panic!()
+    };
     history.coverage = StateSourceCoverage::observed(history.coverage.source.clone(), 1, false);
     history.coverage.stopped = Some(CollectionStop::RowLimit);
     history.native_rows = 2;
@@ -38,7 +43,12 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     assert!(checkpoint.last_until.is_none());
     assert!(checkpoint.pending.is_some());
 
-    let SourceObservation::MssqlManagedInstanceResources(history) = &mut original.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+        history,
+    )) = &mut original.observation
+    else {
+        panic!()
+    };
     history.coverage = StateSourceCoverage::collected(history.coverage.source.clone(), 1);
     history.native_rows = 1;
     *backend.description_override.lock().unwrap() = Some(original);

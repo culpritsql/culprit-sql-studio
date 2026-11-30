@@ -52,7 +52,11 @@ fn captured_origin_reconstructs_the_exact_original_receipt_without_a_native_posi
 #[test]
 fn canonical_counter_byte_changes_cannot_be_attached_to_an_original_manifest_receipt() {
     let mut changed = captured();
-    let OperationalFact::MssqlCachedRuntime(runtime) = &mut changed.observations[0].fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
+        &mut changed.observations[0].fact
+    else {
+        panic!()
+    };
     runtime.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = "9007199254740994".into();
     assert!(changed.observations[0].is_valid(), "a valid changed counter still is a different original body");
     assert!(!changed.is_valid());
@@ -114,7 +118,10 @@ fn a_missing_captured_body_preserves_original_counts_and_an_explicit_read_gap() 
 fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
     let mut changed = captured();
     let mut next = changed.observations[0].clone();
-    let OperationalFact::MssqlCachedRuntime(runtime) = &mut next.fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) = &mut next.fact
+    else {
+        panic!()
+    };
     runtime.context.identity.plan_generation = "2".into();
     next.key = runtime.context.identity.key().unwrap();
     changed.observations.push(next);

@@ -21,7 +21,7 @@ impl ReplicationMemberReading {
     pub(super) fn from_row(source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> Option<Self> {
         let TelemetryRecord::Operational(observation) = row.record else { return None };
         let (from, until, member, counters) = match &observation.fact {
-            OperationalFact::MariadbGalera(point) => {
+            OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point)) => {
                 let (node, cluster) = membership::galera_member(source, observation, point)?;
                 (
                     point.observed_from.clone(),
@@ -34,7 +34,7 @@ impl ReplicationMemberReading {
                     },
                 )
             }
-            OperationalFact::MysqlGroupReplication(point) => {
+            OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) => {
                 let stats = membership::group_statistics(source, observation, point)?;
                 let CollectionTarget::Shared(observer) = &source.target else { return None };
                 if observer.native.id != stats.member_id

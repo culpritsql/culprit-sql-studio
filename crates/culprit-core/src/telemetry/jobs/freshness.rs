@@ -1,8 +1,6 @@
 //! Compare an operator's materialization objective with the database's own observation clock.
 use super::*;
 
-pub const TIMESCALE_FRESHNESS_OPTION: &str = "culprit_aggregate_freshness";
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -26,8 +24,16 @@ impl TimescaleContinuousAggregate {
         source: &CollectionDescription,
         row: &'a OperationalObservation,
     ) -> Option<&'a Self> {
-        let SourceObservation::Jobs { snapshot, metadata } = &source.observation else { return None };
-        let OperationalFact::TimescaleContinuousAggregate(point) = &row.fact else { return None };
+        let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }) =
+            &source.observation
+        else {
+            return None;
+        };
+        let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point)) =
+            &row.fact
+        else {
+            return None;
+        };
         (metadata.matches_source(source, snapshot)
             && metadata.accepts(snapshot, row)
             && row.key == point.key().ok()?

@@ -1,40 +1,9 @@
 //! Collector-owned outcomes of existing configured-route attempts. These are never native availability samples.
 use super::*;
-use crate::{Engine, ErrorCode};
+use crate::ErrorCode;
 
 pub const COLLECTOR_CONNECTION_SOURCE: &str = "collector-connection-control";
 pub const MAX_CONNECTION_CONTROL_BYTES: usize = 64 * 1024;
-
-/// Frozen saved metadata only. This target establishes no database, replica, session or native member identity.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct ConfiguredConnectionIdentity {
-    pub id: String,
-    pub route_revision: String,
-    pub name: String,
-    pub engine: Engine,
-}
-impl ConfiguredConnectionIdentity {
-    pub fn new(namespace: &str, route_revision: &str, name: &str, engine: Engine) -> Result<Self> {
-        let id = digest(
-            &serde_json::to_vec(&("configured-collector-connection-v1", namespace, name, engine))
-                .map_err(|_| invalid())?,
-        );
-        let target = Self { id, route_revision: route_revision.into(), name: name.into(), engine };
-        if namespace.is_empty() || namespace.len() > 128 || !target.is_valid() {
-            return Err(invalid());
-        }
-        Ok(target)
-    }
-    pub fn is_valid(&self) -> bool {
-        valid_digest(&self.id)
-            && valid_digest(&self.route_revision)
-            && !self.name.trim().is_empty()
-            && self.name.len() <= 256
-            && !self.name.chars().any(char::is_control)
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

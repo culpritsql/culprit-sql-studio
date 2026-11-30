@@ -41,7 +41,9 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
     let record = TelemetryRecord::Operational(OperationalObservation {
         source: source_name.into(),
         key: failure.identity().key().unwrap(),
-        fact: OperationalFact::ClickHouse(Box::new(failure)),
+        fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(Box::new(
+            failure,
+        ))),
     });
     (source, record)
 }
@@ -102,7 +104,9 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
     let record = TelemetryRecord::Operational(OperationalObservation {
         source: source_name.into(),
         key: family.identity().key().unwrap(),
-        fact: OperationalFact::ClickHouse(Box::new(family)),
+        fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(Box::new(
+            family,
+        ))),
     });
     (source, vec![failure, record])
 }
@@ -129,7 +133,9 @@ pub fn clickhouse_incident_capture() -> (CollectionDescription, Vec<TelemetryRec
     records.push(TelemetryRecord::Operational(OperationalObservation {
         source: sibling.source_name().into(),
         key: sibling.identity().key().unwrap(),
-        fact: OperationalFact::ClickHouse(Box::new(sibling)),
+        fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(Box::new(
+            sibling,
+        ))),
     }));
     (source, records)
 }
@@ -159,7 +165,9 @@ pub fn clickhouse_archive_capture() -> (CollectionDescription, Vec<TelemetryReco
         records.push(TelemetryRecord::Operational(OperationalObservation {
             source: point.source_name().into(),
             key: point.identity().key().unwrap(),
-            fact: OperationalFact::ClickHouse(Box::new(point)),
+            fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(
+                Box::new(point),
+            )),
         }));
     }
     (source, records)

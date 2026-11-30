@@ -1,0 +1,45 @@
+[package]
+name = "culprit-warehouse"
+description = "Source-free read-only warehouse and recovery evidence composition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+default = []
+auth-azure = ["dep:culprit-auth-azure"]
+auth-aws = ["dep:culprit-auth-aws"]
+warehouse-adx = ["dep:culprit-store-adx"]
+warehouse-clickhouse = ["dep:culprit-store-clickhouse"]
+evidence-azure = ["dep:culprit-blob-azure"]
+evidence-s3 = ["dep:culprit-blob-s3"]
+
+[dependencies]
+culprit-core.workspace = true
+culprit-plans.workspace = true
+culprit-read.workspace = true
+culprit-evidence.workspace = true
+culprit-synthesis.workspace = true
+culprit-checks.workspace = true
+culprit-auth.workspace = true
+culprit-auth-azure = { workspace = true, optional = true }
+culprit-auth-aws = { workspace = true, optional = true }
+culprit-store-adx = { workspace = true, optional = true, default-features = false }
+culprit-store-clickhouse = { workspace = true, optional = true, default-features = false }
+culprit-blob-azure = { workspace = true, optional = true, default-features = false }
+culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+culprit-evidence = { workspace = true, features = ["test-support"] }
+culprit-synthesis = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

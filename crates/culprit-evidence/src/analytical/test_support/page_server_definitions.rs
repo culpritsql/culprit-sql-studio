@@ -15,7 +15,9 @@ pub fn query_store_statement_evidence_cases() -> Vec<QueryStoreStatementCase> {
     super::compilation_definition_evidence_cases()
         .into_iter()
         .map(|case| {
-            let OperationalFact::MssqlQueryCompilation(native) = &operational(&case.current.1[0]).fact else {
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+                &operational(&case.current.1[0]).fact
+            else {
                 panic!()
             };
             let mut original = super::page_server_reads::page_server_read_evidence_cases()

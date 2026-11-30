@@ -226,7 +226,9 @@ pub fn worker_starvation_result(
     let row = OperationalObservation {
         source: culprit_core::source_id::WORKER_QUEUE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlWorkerStarvation(Box::new(point)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(Box::new(
+            point,
+        ))),
     };
     let source = CollectionDescription {
         target: context.target.clone(),
@@ -283,7 +285,7 @@ pub fn assert_worker_starvation_capture(
     assert_eq!(original.records().len(), 1);
     assert_eq!(&original.records()[0].row().record, &records[0]);
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlWorkerStarvation(point),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
         ..
     }) = &records[0]
     else {

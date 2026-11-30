@@ -28,7 +28,9 @@ pub(super) fn read() -> StorageRead {
             OperationalObservation {
                 source: culprit_core::source_id::FILE_CAPACITY.into(),
                 key: file.key().unwrap(),
-                fact: OperationalFact::MssqlDatabaseFile(Box::new(file)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(
+                    Box::new(file),
+                )),
             },
         ],
         read_complete: true,
@@ -37,7 +39,11 @@ pub(super) fn read() -> StorageRead {
 #[test]
 fn exact_quantities_zero_unknown_and_native_size_populations_are_not_summed_or_graded() {
     let mut read = read();
-    let OperationalFact::MssqlDatabaseFile(file) = &mut read.observations[1].fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
+        &mut read.observations[1].fact
+    else {
+        panic!()
+    };
     file.used_pages = None;
     file.native_type = "2".into();
     file.kind = culprit_core::FileKind::Other;
@@ -60,7 +66,11 @@ fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let mut read = read();
-    let OperationalFact::MssqlDatabaseFile(file) = &mut read.observations[1].fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
+        &mut read.observations[1].fact
+    else {
+        panic!()
+    };
     file.file_guid = Some("private-native-file-guid-canary".into());
     snapshot.operations.storage = Some(Box::new(read));
     let original = explain_snapshot(&snapshot).unwrap().unwrap();
@@ -94,7 +104,11 @@ fn original_native_count_partial_bodies_and_oversized_declared_counts_remain_dis
 fn a_saved_file_cannot_advertise_a_size_meaning_or_usage_its_native_fields_do_not_support() {
     for change in ["filestream", "snapshot", "unavailable_snapshot", "offline_usage"] {
         let mut read = read();
-        let OperationalFact::MssqlDatabaseFile(file) = &mut read.observations[1].fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
+            &mut read.observations[1].fact
+        else {
+            panic!()
+        };
         match change {
             "filestream" => {
                 file.native_type = "2".into();

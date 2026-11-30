@@ -22,7 +22,12 @@ pub async fn selected_cache_objects_round_trip_once_with_exact_statements_counts
         test_support::assert_cache_entry_memory_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
-        let SourceObservation::CacheEntryMemory { focus, .. } = &source.observation else { panic!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
+            focus, ..
+        }) = &source.observation
+        else {
+            panic!()
+        };
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
         let focus_column = schema.columns().iter().position(|column| column.name == "FocusKey").unwrap();
         for row in &fixture.rows {

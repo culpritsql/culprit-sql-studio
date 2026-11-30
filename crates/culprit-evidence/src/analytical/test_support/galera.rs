@@ -97,7 +97,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         vec![TelemetryRecord::Operational(OperationalObservation {
             source: MARIADB_GALERA_SOURCE.into(),
             key: point.key().unwrap(),
-            fact: OperationalFact::MariadbGalera(Box::new(point)),
+            fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(Box::new(point))),
         })]
     };
     let coverage = if case == GaleraCase::Disabled {
@@ -130,7 +130,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         },
         source: MARIADB_GALERA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Galera {
+        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera {
             metadata: Box::new(MariadbGaleraMetadata { observed_at: "2020-01-01T00:00:00Z".into(), enabled }),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Galera,
@@ -139,7 +139,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-        },
+        }),
     };
     assert!(galera_context(&description).is_ok());
     for record in &records {

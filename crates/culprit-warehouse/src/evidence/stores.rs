@@ -16,7 +16,7 @@ pub trait EvidenceStoreProvider: Send + Sync {
 }
 
 #[derive(Default)]
-pub(super) struct StoreRegistry(BTreeMap<String, Arc<dyn EvidenceStoreProvider>>);
+pub struct StoreRegistry(BTreeMap<String, Arc<dyn EvidenceStoreProvider>>);
 impl StoreRegistry {
     pub fn builtins() -> Self {
         let providers: Vec<Arc<dyn EvidenceStoreProvider>> = vec![

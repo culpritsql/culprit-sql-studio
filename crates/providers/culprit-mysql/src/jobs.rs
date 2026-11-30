@@ -30,7 +30,7 @@ fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
         partition: snapshot.context.partition.clone(),
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MysqlEvents {
+        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::MysqlEvents {
             metadata: Box::new(snapshot.metadata.clone()),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
@@ -39,7 +39,7 @@ fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
                 records: snapshot.observations.len() as u32,
                 sources: snapshot.sources.clone(),
             },
-        },
+        }),
     }
 }
 

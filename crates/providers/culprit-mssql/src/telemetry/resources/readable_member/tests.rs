@@ -84,7 +84,11 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
         assert_eq!(description.source, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE);
         assert_eq!(description.partition, SourcePartition::Target);
         assert_eq!(description.continuity, SourceContinuity::Unverified);
-        let SourceObservation::MssqlReadableResources(history) = &description.observation else { panic!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReadableResources(history)) =
+            &description.observation
+        else {
+            panic!()
+        };
         assert!(history.is_valid() && history.current_reader.has_qualified_local_owner());
         assert!(history.limitations().contains(&MssqlReadableResourceLimitation::HistoricalMemberUnknown));
         let records = page(&mut source).await.unwrap();
@@ -138,7 +142,11 @@ async fn non_hyperscale_readers_keep_current_member_unknown_and_never_turn_pid_o
     }
     let mut source = scripted_source(data);
     let description = source.describe().await.unwrap();
-    let SourceObservation::MssqlReadableResources(history) = &description.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReadableResources(history)) =
+        &description.observation
+    else {
+        panic!()
+    };
     assert!(history.limitations().contains(&MssqlReadableResourceLimitation::CurrentMemberUnknown));
     assert!(matches!(
         history.current_reader.partition,

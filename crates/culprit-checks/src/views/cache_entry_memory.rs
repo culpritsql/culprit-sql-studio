@@ -82,7 +82,11 @@ fn validate<'a>(
     let mut point = None;
     let mut entries = Vec::new();
     for observation in observations {
-        let OperationalFact::MssqlCacheEntryMemory(entry) = &observation.fact else { return Err(invalid()) };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+            &observation.fact
+        else {
+            return Err(invalid());
+        };
         let at = canonical_time(&entry.observed_at)?;
         if !observation.is_valid()
             || !bounds.contains(&entry.observed_at)

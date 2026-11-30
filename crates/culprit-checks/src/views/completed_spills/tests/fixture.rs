@@ -29,7 +29,9 @@ impl Evidence {
         let row = TelemetryRecord::Operational(OperationalObservation {
             source: "native-cache".into(),
             key: point.context.identity.key().unwrap(),
-            fact: OperationalFact::MssqlCachedRuntime(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(Box::new(
+                point,
+            ))),
         });
         Self::new(SnapshotDataset::CachedRuntime, vec![row])
     }

@@ -108,7 +108,7 @@ fn revision(row: &ExportedRecord) -> Result<&DiagnosticRevision> {
 }
 
 /// This checks canonical source/row binding; the caller must already own authenticated original bytes.
-#[cfg(any(feature = "collector", feature = "evidence"))]
+#[cfg(feature = "collector")]
 pub(crate) use culprit_synthesis::incident_history::from_original;
 fn check(operation: &OperationHandle) -> Result<()> {
     if operation.is_cancelled() {

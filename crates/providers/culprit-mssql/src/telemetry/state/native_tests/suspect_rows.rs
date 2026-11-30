@@ -194,8 +194,10 @@ fn validate(captured: &Captured, fixture: &OwnedSourceFixture, seed: &Seeded) ->
     }
     let record = &captured.records[0].record;
     captured.reference(0)?.validate_canonical_record(source, record)?;
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::SuspectPages(point), .. }) =
-        record
+    let TelemetryRecord::Operational(OperationalObservation {
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(point)),
+        ..
+    }) = record
     else {
         return Err(invalid_data());
     };

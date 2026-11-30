@@ -43,7 +43,11 @@ pub fn parallel_operator_result(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::MssqlCurrentExecutionProfile(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     let after = point.workers_after.as_mut().unwrap();
     after.tasks[0].wait = None;
     let MssqlExecutionProfiles::Observed { rows, operators, limited, .. } = &mut point.profiles else { panic!() };

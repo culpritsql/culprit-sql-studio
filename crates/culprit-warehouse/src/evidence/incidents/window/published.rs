@@ -119,12 +119,14 @@ pub(super) async fn read(
             copies: vec![analysis],
             native_clock,
             native_window_qualified: qualified && complete,
-            rules: if description.rules_version == crate::checks_synthesis::BUILTIN_RULES_VERSION
-                && description.analyzer == crate::ChecksSynthesizer::builtin_analyzer()
+            rules: if description.rules_version == culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION
+                && description.analyzer == culprit_synthesis::ChecksSynthesizer::builtin_analyzer()
             {
                 WindowPublishedRules::MatchesCurrentBuiltin
             } else {
-                WindowPublishedRules::OtherRules { expected: crate::checks_synthesis::BUILTIN_RULES_VERSION.into() }
+                WindowPublishedRules::OtherRules {
+                    expected: culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION.into(),
+                }
             },
             findings,
             changes,

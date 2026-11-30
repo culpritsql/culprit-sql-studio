@@ -42,7 +42,12 @@ async fn selected_rowgroup_analysis_refuses_foreign_target_and_source_clock_inst
         if change == "scope" {
             altered.partition = SourcePartition::Target;
         } else {
-            let SourceObservation::ColumnstoreRowgroups { target, snapshot, .. } = &mut altered.observation else {
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+                target,
+                snapshot,
+                ..
+            }) = &mut altered.observation
+            else {
                 panic!()
             };
             if change == "target" {

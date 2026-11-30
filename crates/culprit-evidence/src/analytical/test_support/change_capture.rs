@@ -40,11 +40,11 @@ pub fn multiple_errors(family: MssqlChangeCaptureFamily, count: u32) -> (Collect
         let mut row = template.clone();
         let TelemetryRecord::Operational(record) = &mut row else { unreachable!() };
         match &mut record.fact {
-            OperationalFact::MssqlCdc(point) => {
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) => {
                 point.position = position;
                 record.key = point.key().unwrap();
             }
-            OperationalFact::MssqlChangeFeed(point) => {
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(point)) => {
                 point.position = position;
                 record.key = point.key().unwrap();
             }

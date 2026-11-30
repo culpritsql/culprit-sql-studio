@@ -159,7 +159,8 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
             }
             "monitoring" => {
                 let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MssqlCachedRuntime(native),
+                    fact:
+                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(native)),
                     ..
                 }) = &mut runtime.1[0]
                 else {
@@ -218,7 +219,8 @@ fn definition(
     runtime: &(CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlCachedRuntime(sample), ..
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)),
+        ..
     }) = &runtime.1[0]
     else {
         panic!("runtime")

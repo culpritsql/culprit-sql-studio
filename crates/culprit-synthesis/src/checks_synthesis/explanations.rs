@@ -636,7 +636,7 @@ fn deadlock_observation(original: &dyn OriginalProjection, position: usize) -> R
 }
 
 fn memory_failure_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let OperationalFact::MssqlOutOfMemory(failure) =
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
         &match &original.records().get(position).ok_or_else(invalid)?.row().record {
             TelemetryRecord::Operational(point) => point,
             _ => return Err(invalid()),
@@ -661,11 +661,15 @@ fn native_failure_observation(original: &dyn OriginalProjection, position: usize
         _ => return Err(invalid()),
     };
     let (row_position, candidate_sql, candidate_client) = match &point.fact {
-        OperationalFact::MysqlErrorLog(row) => {
+        OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)) => {
             (row.position, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, None)
         }
-        OperationalFact::PostgresLog(row) => (row.position, row.statement.clone(), None),
-        OperationalFact::MssqlExtendedEvent(row) => (row.position, row.statement.clone(), row.client.clone()),
+        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresLog(row)) => {
+            (row.position, row.statement.clone(), None)
+        }
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)) => {
+            (row.position, row.statement.clone(), row.client.clone())
+        }
         _ => return Err(invalid()),
     };
     let report = crate::collected_resources::native_failures_from_original(original)?;
@@ -712,7 +716,14 @@ fn task_space_observation(original: &dyn OriginalProjection, position: usize) ->
 
 fn cleanup_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
     let point = match &original.records().get(position).ok_or_else(invalid)?.row().record {
-        TelemetryRecord::Operational(point) if matches!(point.fact, OperationalFact::MssqlCleanupHorizon(_)) => point,
+        TelemetryRecord::Operational(point)
+            if matches!(
+                point.fact,
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
+            ) =>
+        {
+            point
+        }
         _ => return Err(invalid()),
     };
     let report = crate::collected_resources::cleanup::from_original(original)?;

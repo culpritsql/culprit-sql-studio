@@ -68,7 +68,9 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
             TelemetryRecord::Operational(OperationalObservation {
                 source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
                 key: point.key().unwrap(),
-                fact: OperationalFact::MssqlColumnstoreRowgroup(Box::new(point)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(
+                    Box::new(point),
+                )),
             })
         })
         .collect::<Vec<_>>();
@@ -89,7 +91,7 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
         partition: context.partition,
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::ColumnstoreRowgroups {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
             target: Box::new(target),
             index_type: if case == ColumnstoreRowgroupCase::Nonclustered { 6 } else { 5 },
             database_writable: context.database_writable.unwrap(),
@@ -100,7 +102,7 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-        },
+        }),
     };
     assert!(source.partition_is_consistent());
     (source, records)

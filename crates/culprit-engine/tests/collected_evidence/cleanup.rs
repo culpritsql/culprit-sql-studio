@@ -250,7 +250,9 @@ async fn pvs_precision_opaque_clocks_and_native_skip_reasons_never_turn_into_an_
         .iter()
         .find_map(|row| match &row.row.record {
             TelemetryRecord::Operational(row) => match &row.fact {
-                OperationalFact::MssqlPersistentVersionStore(native) => Some(native),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
+                    native,
+                )) => Some(native),
                 _ => None,
             },
             _ => None,
@@ -307,7 +309,9 @@ async fn native_null_missing_columns_and_zero_keep_different_meanings_and_failur
             .iter()
             .find_map(|row| match &row.row.record {
                 TelemetryRecord::Operational(row) => match &row.fact {
-                    OperationalFact::MssqlPersistentVersionStore(native) => Some(native),
+                    OperationalFact::Mssql(
+                        culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(native),
+                    ) => Some(native),
                     _ => None,
                 },
                 _ => None,

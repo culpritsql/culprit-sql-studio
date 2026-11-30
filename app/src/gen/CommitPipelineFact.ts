@@ -3,11 +3,9 @@ import type { CommitPipelineCounter } from "./CommitPipelineCounter";
 import type { CommitPipelineOriginal } from "./CommitPipelineOriginal";
 import type { ConfiguredLogRateLimits } from "./ConfiguredLogRateLimits";
 import type { FileIoCounters } from "./FileIoCounters";
-import type { HyperscaleLogComponent } from "./HyperscaleLogComponent";
 import type { MaintenanceProgressObservation } from "./MaintenanceProgressObservation";
-import type { MssqlCleanupTransaction } from "./MssqlCleanupTransaction";
-import type { MssqlDatabaseFile } from "./MssqlDatabaseFile";
+import type { MssqlCommitPipelineFact } from "./MssqlCommitPipelineFact";
 import type { OperationalSpace } from "./OperationalSpace";
 import type { ReplicationEntry } from "./ReplicationEntry";
 
-export type CommitPipelineFact = { "kind": "counters", original: CommitPipelineOriginal, values: Array<CommitPipelineCounter>, } | { "kind": "file-io", original: CommitPipelineOriginal, point: FileIoCounters, } | { "kind": "allocation", original: CommitPipelineOriginal, point: OperationalSpace, } | { "kind": "catalog-log-file", original: CommitPipelineOriginal, point: MssqlDatabaseFile, } | { "kind": "transaction", original: CommitPipelineOriginal, point: MssqlCleanupTransaction, } | { "kind": "replica", original: CommitPipelineOriginal, entry: ReplicationEntry, } | { "kind": "maintenance", original: CommitPipelineOriginal, point: MaintenanceProgressObservation, } | { "kind": "configured-rates", original: CommitPipelineOriginal, point: ConfiguredLogRateLimits, } | { "kind": "hyperscale-component", original: CommitPipelineOriginal, point: HyperscaleLogComponent, };
+export type CommitPipelineFact = { "kind": "counters", original: CommitPipelineOriginal, values: Array<CommitPipelineCounter>, } | { "kind": "file-io", original: CommitPipelineOriginal, point: FileIoCounters, } | { "kind": "allocation", original: CommitPipelineOriginal, point: OperationalSpace, } | { "kind": "replica", original: CommitPipelineOriginal, entry: ReplicationEntry, } | { "kind": "maintenance", original: CommitPipelineOriginal, point: MaintenanceProgressObservation, } | { "kind": "configured-rates", original: CommitPipelineOriginal, point: ConfiguredLogRateLimits, } | MssqlCommitPipelineFact;

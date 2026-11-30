@@ -54,7 +54,8 @@ impl TransactionMetadataAnswer {
         if let Some((reference, row)) = rows.first() {
             reference.validate_canonical_record(source, &row.record)?;
             let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::PostgresTransactionMetadata(point),
+                fact:
+                    OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)),
                 ..
             }) = &row.record
             else {

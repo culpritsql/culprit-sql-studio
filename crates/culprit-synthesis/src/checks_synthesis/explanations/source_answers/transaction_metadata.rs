@@ -87,7 +87,7 @@ fn slru_inputs<'a>(
     let mut inputs = Vec::new();
     for original in originals.iter().copied().filter(|original|matches!(&original.source().observation,SourceObservation::SourceRead{snapshot,..} if snapshot.dataset==SnapshotDataset::TransactionMetadata)) {
         for (position,row) in original.records().iter().enumerate() {
-            if !matches!(row.row().record,TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::PostgresTransactionMetadata(_),..})) {return Err(invalid());}
+            if !matches!(row.row().record,TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(_)),..})) {return Err(invalid());}
             inputs.push(culprit_checks::transaction_metadata::SlruOriginal{
                 source:original.source(),reference:original.reference(position)?,record:&row.row().record,read_complete:original.is_read_complete(),
             });
@@ -109,7 +109,10 @@ fn resolved_point<'a>(
                 return Err(invalid());
             }
             let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::PostgresTransactionMetadata(point),
+                fact:
+                    OperationalFact::Postgres(
+                        culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point),
+                    ),
                 ..
             }) = &original.records()[position].row().record
             else {

@@ -91,7 +91,7 @@ pub(crate) fn observation(horizon: MssqlCleanupHorizon) -> OperationalObservatio
     OperationalObservation {
         source: crate::sources::OPEN_TRANSACTIONS.name.into(),
         key: "oldest-cleanup-transaction".into(),
-        fact: OperationalFact::MssqlCleanupHorizon(horizon),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
     }
 }
 fn application(horizon: &MssqlCleanupHorizon, version_store_bytes: Option<f64>) -> Option<OpenTransaction> {

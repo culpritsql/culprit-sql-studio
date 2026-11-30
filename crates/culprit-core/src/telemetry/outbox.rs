@@ -69,20 +69,7 @@ pub enum SourceWorkState {
     Unconfirmed,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum OutboxProblem {
-    Locked,
-    Capacity,
-    RecoveryRequired,
-    SourceUnconfirmed,
-    Integrity,
-    UnsupportedFormat,
-    MissingCapture,
-    Storage,
-    InvalidLimits,
-}
+pub use super::OutboxProblem;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

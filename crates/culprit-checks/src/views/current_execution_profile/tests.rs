@@ -4,7 +4,7 @@ fn point(
     fixture: &culprit_evidence::analytical::test_support::ExecutionProfileFixture,
 ) -> &MssqlCurrentExecutionProfilePoint {
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlCurrentExecutionProfile(point),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
         ..
     }) = &fixture.row.record
     else {

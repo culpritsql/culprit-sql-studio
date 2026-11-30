@@ -380,7 +380,9 @@ impl WindowNativeClock {
             (Some((&history.interval.from, &history.interval.until)), true)
         } else if let Some(history) = source.observation.sample_history() {
             (Some((&history.from, &history.until)), true)
-        } else if let crate::telemetry::SourceObservation::MssqlManagedInstanceResources(history) = &source.observation
+        } else if let crate::telemetry::SourceObservation::Mssql(
+            crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(history),
+        ) = &source.observation
         {
             (Some((&history.from, &history.until)), true)
         } else if let crate::telemetry::SourceObservation::RetainedEvents(history) = &source.observation {

@@ -163,7 +163,14 @@ async fn hyperscale_and_unknown_deployment_never_query_a_false_empty_population(
         }
         let (mut source, trace) = source(rows, &request());
         let description = source.describe().await.unwrap();
-        let SourceObservation::BackupHistory { scope, snapshot, .. } = &description.observation else { unreachable!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+            scope,
+            snapshot,
+            ..
+        }) = &description.observation
+        else {
+            unreachable!()
+        };
         assert_eq!(scope.hyperscale, if tier == Some("Hyperscale") { Some(true) } else { None });
         assert_eq!(snapshot.sources[0].state, SourceState::Unavailable);
         assert!(drain(&mut source).await.is_empty());

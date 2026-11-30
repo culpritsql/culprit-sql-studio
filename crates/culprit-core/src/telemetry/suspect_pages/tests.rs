@@ -23,7 +23,7 @@ fn fixture_source() -> CollectionDescription {
         },
         source: "suspect-page-history-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SuspectPages {
+        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
             native_database: Box::new(native),
             database_writable: true,
             snapshot: StateSnapshotDescription {
@@ -33,7 +33,7 @@ fn fixture_source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(crate::source_id::SUSPECT_PAGES.into(), 1)],
             },
-        },
+        }),
     }
 }
 fn point() -> MssqlSuspectPageHistory {
@@ -52,7 +52,7 @@ fn row(point: MssqlSuspectPageHistory) -> OperationalObservation {
     OperationalObservation {
         source: crate::source_id::SUSPECT_PAGES.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::SuspectPages(Box::new(point)),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::SuspectPages(Box::new(point))),
     }
 }
 #[test]
@@ -94,7 +94,12 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
                 }
             }
             "dataset" => {
-                let SourceObservation::SuspectPages { snapshot, .. } = &mut source.observation else { unreachable!() };
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
+                    snapshot, ..
+                }) = &mut source.observation
+                else {
+                    unreachable!()
+                };
                 snapshot.dataset = SnapshotDataset::Operational;
             }
             _ => {}
@@ -117,7 +122,11 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
 #[test]
 fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_rejected() {
     let mut source = fixture_source();
-    let SourceObservation::SuspectPages { snapshot, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages { snapshot, .. }) =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
         crate::source_id::SUSPECT_PAGES.into(),

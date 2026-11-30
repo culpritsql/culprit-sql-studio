@@ -107,7 +107,9 @@ impl Captured {
             self.records.push(TelemetryRecord::Operational(OperationalObservation {
                 source: source.into(),
                 key: point.identity().key()?,
-                fact: OperationalFact::ClickHouse(Box::new(point)),
+                fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(
+                    Box::new(point),
+                )),
             }));
         }
         Ok(())
@@ -193,9 +195,12 @@ impl ObservationReader for Reader {
             sources,
         };
         let observation = match &request.selection {
-            CollectionSelection::ClickHouseInvestigation { focus } => {
-                SourceObservation::ClickHouseInvestigation { snapshot, focus: focus.clone() }
-            }
+            CollectionSelection::ClickHouseInvestigation { focus } => SourceObservation::ClickHouse(
+                culprit_core::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation {
+                    snapshot,
+                    focus: focus.clone(),
+                },
+            ),
             _ => SourceObservation::Snapshot(snapshot),
         };
         Ok(FrozenObservation {

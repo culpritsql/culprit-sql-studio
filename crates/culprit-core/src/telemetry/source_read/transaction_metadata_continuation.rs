@@ -68,7 +68,9 @@ impl TransactionMetadataContinuation {
         let Some((reference, row)) = rows.next() else {
             return false;
         };
-        let OperationalFact::PostgresTransactionMetadata(point) = &row.fact else {
+        let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)) =
+            &row.fact
+        else {
             return false;
         };
         let Ok(context) = SourceReadExecutionScope::context_from_source(source) else {

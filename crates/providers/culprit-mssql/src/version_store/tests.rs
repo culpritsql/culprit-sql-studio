@@ -91,7 +91,11 @@ async fn scan_retains_original_pvs_facts_and_its_own_read_bounds_after_confirmed
     let start = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_from).unwrap();
     let end = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until).unwrap();
     assert!(before <= start && start <= end && end <= after);
-    let OperationalFact::MssqlPersistentVersionStore(sample) = &snapshot.observations[0].fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(sample)) =
+        &snapshot.observations[0].fact
+    else {
+        panic!()
+    };
     assert_eq!(sample.off_row_kibibytes.as_deref(), Some("9007199254740993"));
     assert_eq!(sample.minimum_transaction_timestamp.as_deref(), Some("-1"));
     assert_eq!(sample.off_row_cleanup.started_without_offset.as_deref(), Some("2020-01-01T07:58:30.1533333"));

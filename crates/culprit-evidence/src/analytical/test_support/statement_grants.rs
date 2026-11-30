@@ -69,7 +69,9 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
                 TelemetryRecord::Operational(OperationalObservation {
                     source: source_id::GRANTS.into(),
                     key: row.context.identity.key().unwrap(),
-                    fact: OperationalFact::MssqlStatementGrants(Box::new(row)),
+                    fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(
+                        Box::new(row),
+                    )),
                 })
             })
             .collect::<Vec<_>>()

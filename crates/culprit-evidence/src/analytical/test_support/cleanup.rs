@@ -160,12 +160,14 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         TelemetryRecord::Operational(OperationalObservation {
             source: source_id::PERSISTENT_VERSION_STORE.into(),
             key: "persistent-version-store".into(),
-            fact: OperationalFact::MssqlPersistentVersionStore(Box::new(persistent)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
+                Box::new(persistent),
+            )),
         }),
         TelemetryRecord::Operational(OperationalObservation {
             source: source_id::OPEN_TRANSACTIONS.into(),
             key: "oldest-cleanup-transaction".into(),
-            fact: OperationalFact::MssqlCleanupHorizon(horizon),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
         }),
     ];
     let mut sources = vec![
@@ -224,7 +226,11 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
     database.incarnation = None;
     source.source = "mssql-cleanup".into();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::MssqlCleanupHorizon(horizon) = &mut row.fact else { unreachable!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) =
+        &mut row.fact
+    else {
+        unreachable!()
+    };
     match case {
         CleanupCase::LocalLoggedGenerator
         | CleanupCase::LocalSnapshotProtector

@@ -6,17 +6,29 @@ use test_support::{JobsCase, jobs_evidence};
 async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> explanations::Explanation {
     let (mut source, mut records) = jobs_evidence(case);
     let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
-    let OperationalFact::TimescaleJobState(current) = &mut row.fact else { unreachable!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(current)) =
+        &mut row.fact
+    else {
+        unreachable!()
+    };
     current.procedure = TimescaleJobProcedure { schema: schema.into(), name: "policy_retention".into() };
     row.key = current.key().unwrap();
     if duplicate {
         let mut duplicate = records[0].clone();
         let TelemetryRecord::Operational(row) = &mut duplicate else { unreachable!() };
-        let OperationalFact::TimescaleJobState(state) = &mut row.fact else { unreachable!() };
+        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(state)) =
+            &mut row.fact
+        else {
+            unreachable!()
+        };
         state.position += 1;
         row.key = state.key().unwrap();
         records.push(duplicate);
-        let SourceObservation::Jobs { snapshot, .. } = &mut source.observation else { unreachable!() };
+        let SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
+            &mut source.observation
+        else {
+            unreachable!()
+        };
         snapshot.records += 1;
         snapshot.sources.iter_mut().find(|source| source.source == TIMESCALE_JOBS_SOURCE).unwrap().records += 1;
     }
@@ -50,7 +62,7 @@ async fn archived_explanation(
         let reference = evidence.reference.as_ref().unwrap();
         let (resolved, position) = incidents::resolve(originals, reference).unwrap().unwrap();
         assert!(matches!(&resolved.records()[position].row().record,
-            TelemetryRecord::Operational(row) if matches!(row.fact,OperationalFact::TimescaleJobState(_) | OperationalFact::TimescaleContinuousAggregate(_))));
+            TelemetryRecord::Operational(row) if matches!(row.fact,OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(_)) | OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(_)))));
     }
     assert_eq!(warehouse.work(), work);
     result
@@ -86,7 +98,10 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
         let (source, mut records) = jobs_evidence(JobsCase::AggregateNameMatchesCurrentJob);
         for entry in &mut records {
             let TelemetryRecord::Operational(row) = entry else { unreachable!() };
-            if let OperationalFact::TimescaleJobState(state) = &mut row.fact {
+            if let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(
+                state,
+            )) = &mut row.fact
+            {
                 state.procedure = TimescaleJobProcedure {
                     schema: "_timescaledb_functions".into(),
                     name: "policy_refresh_continuous_aggregate".into(),

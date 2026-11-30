@@ -212,7 +212,9 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         }
                         counter_sources.insert(source);
                     }
-                    OperationalFact::MssqlInstanceResources(point) => {
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlInstanceResources(
+                        point,
+                    )) => {
                         assert_eq!(source, INSTANCE_RESOURCES_SOURCE);
                         assert!(point.is_valid());
                         assert!(point.matches_context(&NativeReadContext::from_snapshot(&description).unwrap()));

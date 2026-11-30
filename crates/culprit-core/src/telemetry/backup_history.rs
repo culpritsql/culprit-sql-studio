@@ -298,7 +298,9 @@ impl MssqlBackupHistoryObservation {
         serde_json::to_vec(&(&self.scope, self.record.native_id())).map(|raw| digest(&raw)).map_err(|_| invalid())
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        let SourceObservation::BackupHistory { scope, .. } = &source.observation else {
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { scope, .. }) =
+            &source.observation
+        else {
             return false;
         };
         self.is_valid()
@@ -318,7 +320,12 @@ pub fn backup_history_header_is_valid(snapshot: &StateSnapshotDescription) -> bo
 }
 /// The same nonrecursive original-header guard serves raw source-fit and canonical consumers, including empty reads.
 pub fn backup_history_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::BackupHistory { snapshot, scope, database_writable } = &source.observation else {
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
+        snapshot,
+        scope,
+        database_writable,
+    }) = &source.observation
+    else {
         return Err(invalid());
     };
     let context = NativeReadContext {

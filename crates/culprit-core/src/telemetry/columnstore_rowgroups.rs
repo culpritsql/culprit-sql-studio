@@ -88,7 +88,12 @@ impl MssqlColumnstoreRowgroup {
             .map_err(|_| invalid())
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        let SourceObservation::ColumnstoreRowgroups { target, index_type, .. } = &source.observation else {
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+            target,
+            index_type,
+            ..
+        }) = &source.observation
+        else {
             return false;
         };
         self.is_valid()
@@ -107,8 +112,12 @@ pub fn columnstore_rowgroup_header_is_valid(snapshot: &StateSnapshotDescription)
 
 /// No recursive call into CollectionDescription validation; the common partition owner uses this same guard.
 pub fn columnstore_rowgroup_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::ColumnstoreRowgroups { snapshot, target, index_type, database_writable } =
-        &source.observation
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+        snapshot,
+        target,
+        index_type,
+        database_writable,
+    }) = &source.observation
     else {
         return Err(invalid());
     };

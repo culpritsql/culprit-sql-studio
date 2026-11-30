@@ -62,12 +62,12 @@ impl<'a> EvidenceSession<'a> {
         })
     }
 
-    pub(crate) fn retaining(mut self, permit: Option<EvidenceReadPermit>) -> Self {
+    pub fn retaining(mut self, permit: Option<EvidenceReadPermit>) -> Self {
         self.permit = permit;
         self
     }
 
-    pub(super) fn completed_metrics(&self) -> &EvidenceReadMetrics {
+    pub fn completed_metrics(&self) -> &EvidenceReadMetrics {
         &self.metrics
     }
 
@@ -80,7 +80,7 @@ impl<'a> EvidenceSession<'a> {
 
     /// CPU-only interpretation keeps the same action deadline/token and awaits its owned worker after cancellation.
     /// It cannot refill read allowances, open a source, or publish a result after the action fence closes.
-    pub(crate) async fn analyze<T, F>(&mut self, analyze: F) -> Result<T>
+    pub async fn analyze<T, F>(&mut self, analyze: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&ReadFence) -> Result<T> + Send + 'static,
@@ -137,7 +137,9 @@ impl<'a> EvidenceSession<'a> {
             |service, range, recovery, budget| async move {
                 let capture = service.reader.read_capture(&range, families, budget, Some(&recovery)).await?;
                 if let Some(reference) = expected {
-                    crate::collected_resources::references::validate_capture_reference(&capture, reference)?;
+                    culprit_synthesis::collected_resources::references::validate_capture_reference(
+                        &capture, reference,
+                    )?;
                 }
                 let metrics = capture.metrics().clone();
                 Ok((capture, metrics))
@@ -287,7 +289,7 @@ impl<'a> EvidenceSession<'a> {
 }
 
 #[derive(Clone)]
-pub(crate) struct ReadFence {
+pub struct ReadFence {
     cancellation: CollectionCancellation,
     deadline: Instant,
 }

@@ -9,7 +9,9 @@
 //! `select` on where another language's words agree with the engine's (its log, its planning step).
 
 mod clickhouse;
+#[cfg(feature = "telemetry")]
 mod existing_index;
+#[cfg(feature = "telemetry")]
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod mssql;
 mod mysql;
@@ -17,15 +19,17 @@ mod postgres;
 mod presentation;
 mod products;
 mod sqlite;
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;
 mod timescale;
 mod yugabyte;
 
 pub use mssql::QueryStoreReadMode;
+#[cfg(feature = "telemetry")]
 pub use mysql::{
     activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
 };
+#[cfg(feature = "telemetry")]
 pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
 pub use presentation::{EvidencePresentation, StatisticsFreshness};
 pub use products::{DatabaseProduct, ProductFacts, ProductSpec};
@@ -103,6 +107,7 @@ pub enum SessionIdFormat {
     NativeIdAndGeneration,
 }
 
+#[cfg(feature = "telemetry")]
 impl SessionIdFormat {
     pub fn display(self, identity: &crate::telemetry::NativeActivityIdentity) -> String {
         match self {
@@ -160,6 +165,7 @@ pub struct UuidStorage {
     pub cost_context: &'static str,
 }
 
+#[cfg(feature = "telemetry")]
 pub enum MissingWaitEvidence {
     SampledSessions,
     InstrumentedWaits,
@@ -168,6 +174,7 @@ pub enum MissingWaitEvidence {
 }
 
 /// Source of the dashboard's health and replication evidence. Lag counters also describe what an empty set proves.
+#[cfg(feature = "telemetry")]
 pub enum OperationalDashboard {
     ReplicaLag { empty_status: crate::TileStatus, empty_message: &'static str },
     ClickHouseSystemTables,
@@ -195,7 +202,9 @@ pub trait EngineSpec: Send + Sync {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         None
     }
+    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence;
+    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard;
 
     /// Database selected by discovery when the source supplies no application database.
@@ -207,11 +216,13 @@ pub trait EngineSpec: Send + Sync {
     fn default_port(&self) -> Option<u16>;
 
     /// Fixed native counter vocabulary is source-owned, not inferred by common consumers from an engine name.
+    #[cfg(feature = "telemetry")]
     fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
         None
     }
 
     /// Only the native source owner defines connection-counter populations and optional same-read clocks.
+    #[cfg(feature = "telemetry")]
     fn connection_outcome_profile(
         &self,
         _source: &str,
@@ -253,6 +264,7 @@ pub trait EngineSpec: Send + Sync {
         None
     }
     /// Additional native retry counts from a qualified statement row. Engines without this evidence leave it absent.
+    #[cfg(feature = "telemetry")]
     fn statement_retries(
         &self,
         _source: &str,
@@ -261,6 +273,7 @@ pub trait EngineSpec: Send + Sync {
         None
     }
     /// Retry accounting for a recorded query population with a native identity.
+    #[cfg(feature = "telemetry")]
     fn query_retries(
         &self,
         _query: &crate::QueryStat,
@@ -272,18 +285,22 @@ pub trait EngineSpec: Send + Sync {
     /// How a live wait sample is collected. Required so a new engine cannot inherit another engine's description.
     fn wait_sampling(&self) -> Option<WaitSampling>;
     /// Meaning of an individual source-native wait type, independently of translated category labels.
+    #[cfg(feature = "telemetry")]
     fn native_wait_mechanism(&self, _native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
         None
     }
     /// Broad wait class for an individual source-native wait type when its mechanism does not already imply one.
+    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, _native_type: &str) -> Option<crate::telemetry::WaitClass> {
         None
     }
     /// Exact endpoint task-wait meaning, independent of a plan operator or a causal diagnosis.
+    #[cfg(feature = "telemetry")]
     fn execution_task_wait(&self, _native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
         None
     }
     /// Exact native commit-stage meaning, separate from historical wait-counter classification.
+    #[cfg(feature = "telemetry")]
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         match self.native_wait_mechanism(native_type) {
             Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
@@ -293,6 +310,7 @@ pub trait EngineSpec: Send + Sync {
         }
     }
     /// Native log-counter meaning. Source/type/unit/reset/scope are preserved by the pure consumer.
+    #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
         _source: &str,
@@ -304,6 +322,7 @@ pub trait EngineSpec: Send + Sync {
     /// Whether a health counter measures this database or a shared server, independently of its temporal scope.
     fn signal_scope(&self, server: &ServerInfo, key: &str) -> crate::MeasurementScope;
     /// A native label that already names its shared scope.
+    #[cfg(feature = "telemetry")]
     fn scoped_signal_label(&self, _signal: &crate::Signal) -> Option<crate::i18n::Message> {
         None
     }
@@ -331,6 +350,7 @@ pub trait EngineSpec: Send + Sync {
 
     /// Normalizes and validates a raw version string for a native telemetry Settings format owned by this engine.
     /// Fails closed (`None`) on unsupported or unrecognized major versions.
+    #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(
         &self,
         _format: crate::telemetry::NativeSettingsFormat,
@@ -393,6 +413,7 @@ pub trait EngineSpec: Send + Sync {
     }
 
     /// A safe edit of the recorded definition, or the reason a separate index is needed.
+    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice;
     fn supports_online_rebuild(&self, _server: &ServerInfo) -> bool {
         false
@@ -409,6 +430,98 @@ pub trait EngineSpec: Send + Sync {
     /// statement history). `has_workload`: the scan has statement statistics.
     fn index_advice_sources(&self, server: &ServerInfo, has_workload: bool) -> Option<String>;
 
+    /// Human label for a storage latency file entry on the dashboard storage tile.
+    #[cfg(feature = "telemetry")]
+    fn storage_file_label(&self, _kind: crate::FileKind, _database: Option<&str>, name: &str) -> String {
+        name.to_owned()
+    }
+
+    /// Dashboard explanation when a scan recorded zero timed storage latency entries.
+    fn missing_storage_latency_reason(
+        &self,
+        _track_io_timing_off: bool,
+        _has_performance_schema: bool,
+        _family: &str,
+    ) -> String {
+        t!("view.dashboard.storage.none")
+    }
+
+    /// Dashboard explanation when a scan recorded neither connection rate nor active connection signals.
+    fn missing_connection_signal_reason(&self, _version: &str) -> String {
+        if !self.abilities().sessions && self.default_port().is_none() {
+            t!("view.dashboard.connections.serverless", engine = self.label())
+        } else {
+            t!("view.dashboard.connections.none")
+        }
+    }
+
+    /// Dashboard explanation when no query carries unfinished/failed execution counts.
+    fn missing_unfinished_runs_reason(&self, is_slow_log: bool, app_log: Option<&str>, family: &str) -> String {
+        if is_slow_log {
+            t!("view.dashboard.failures.slow_log", family = family)
+        } else if let Some(log) = app_log {
+            t!("view.dashboard.failures.app_log", log = log)
+        } else {
+            t!("view.dashboard.failures.none_reported", family = family)
+        }
+    }
+
+    /// Whether index-advisor candidate reason strings carry a leading current-database prefix that should be stripped.
+    fn advisor_strips_database_prefix(&self) -> bool {
+        false
+    }
+
+    /// Whether the engine refuses dropping an index that is the sole backing index of a foreign key (`MySQL`/`InnoDB`).
+    fn foreign_key_requires_backing_index(&self) -> bool {
+        false
+    }
+
+    /// Whether reconstructing an index from column names alone loses native distribution/sharding clauses (`DocDB`).
+    fn requires_native_index_definition(&self) -> bool {
+        false
+    }
+
+    /// Whether an un-windowed workload's `window_start` records an exact database counter reset (`pg_stat_statements`).
+    fn workload_window_start_is_exact_reset(&self) -> bool {
+        false
+    }
+
+    /// Online/non-blocking index DDL mechanism supported by this engine's SQL grammar.
+    fn online_index_ddl(&self) -> OnlineIndexDdlKind {
+        OnlineIndexDdlKind::None
+    }
+
+    /// Whether the engine uses PostgreSQL heap `VACUUM FULL`, `ADD CONSTRAINT ... NOT VALID`, and `SET NOT NULL` scans.
+    fn supports_vacuum_and_not_valid_constraints(&self) -> bool {
+        false
+    }
+
+    /// Whether widening `old_base(old_params)` to `new_base(new_params)` is metadata-only without rewriting the table.
+    fn metadata_only_type_widening(
+        &self,
+        _old_base: &str,
+        _old_params: Option<(u32, Option<u32>)>,
+        _new_base: &str,
+        _new_params: Option<(u32, Option<u32>)>,
+    ) -> bool {
+        false
+    }
+
+    /// Scope and human source description for the Waits report on this engine.
+    #[cfg(feature = "telemetry")]
+    fn wait_report_scope_and_source(&self, snapshot: &crate::Snapshot, attributed: bool) -> (crate::WaitScope, String);
+
+    /// Engine-specific explanatory notes for the Waits report.
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        _snapshot: &crate::Snapshot,
+        _scope: crate::WaitScope,
+        _io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        Vec::new()
+    }
+
     /// How a person connects to it, as the new-connection form asks.
     fn connect(&self) -> Connect;
 
@@ -419,6 +532,7 @@ pub trait EngineSpec: Send + Sync {
 
     fn session_id_format(&self) -> SessionIdFormat;
 
+    #[cfg(feature = "telemetry")]
     fn live_session_id(&self, identity: &crate::telemetry::NativeActivityIdentity) -> String {
         self.session_id_format().display(identity)
     }
@@ -809,7 +923,27 @@ impl Engine {
     }
 }
 
-/// A setting's value as a SQL literal: a number as it is, anything else quoted.
+/// Online/non-blocking index DDL mechanism supported by an engine's SQL grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnlineIndexDdlKind {
+    None,
+    PostgresConcurrently,
+    MssqlOnlineOn,
+    MysqlInplaceLockNone,
+}
+
+/// A sentence about a period of `hours`, worded whole per unit as [`crate::span_words`] rounds it.
+#[cfg(feature = "telemetry")]
+pub(crate) fn wait_per_unit(hours: f64, keys: [&str; 3], args: &[(&str, Arg)]) -> String {
+    let (key, n) = match crate::span_length(hours) {
+        crate::SpanLength::Days(n) => (keys[0], n),
+        crate::SpanLength::Hours(n) => (keys[1], n),
+        crate::SpanLength::Minutes(n) => (keys[2], n),
+    };
+    let mut all = vec![("n", Arg::Number(n)), ("count", Arg::Text(crate::format::digits(format!("{n}"))))];
+    all.extend(args.iter().cloned());
+    i18n::t(key, &all)
+}
 fn literal(value: &str) -> String {
     if value.chars().all(|c| c.is_ascii_digit() || c == '.') { value.to_string() } else { format!("'{value}'") }
 }

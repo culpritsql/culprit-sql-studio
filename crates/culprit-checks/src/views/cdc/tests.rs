@@ -17,7 +17,7 @@ fn observation(data: MssqlCdcData, position: u32) -> OperationalObservation {
     OperationalObservation {
         source: point.source().into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlCdc(Box::new(point)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(Box::new(point))),
     }
 }
 fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
@@ -116,7 +116,10 @@ fn genuine_native_error_and_scan_points_keep_independent_roles_units_and_clocks(
 fn duplicates_and_partial_body_are_original_lower_bounds_without_counter_deltas() {
     let (mut source, mut rows) = original();
     let mut duplicate = rows[3].clone();
-    let OperationalFact::MssqlCdc(point) = &mut duplicate.fact else { unreachable!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &mut duplicate.fact
+    else {
+        unreachable!()
+    };
     point.position = 2;
     duplicate.key = point.key().unwrap();
     rows.push(duplicate);
@@ -144,7 +147,10 @@ fn empty_retained_errors_disabled_and_unavailable_never_become_a_healthy_result(
     assert_eq!(empty.summary, t!("view.cdc.summary.recorded"));
     assert!(!empty.limitations.is_empty());
     rows.truncate(1);
-    let OperationalFact::MssqlCdc(point) = &mut rows[0].fact else { unreachable!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &mut rows[0].fact
+    else {
+        unreachable!()
+    };
     let MssqlCdcData::Status(status) = &mut point.data else { unreachable!() };
     status.enabled = Some(false);
     let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
@@ -161,7 +167,10 @@ fn denied_layout_null_and_read_only_preserve_distinct_original_qualifications() 
     for code in [ErrorCode::PermissionDenied, ErrorCode::Unsupported, ErrorCode::QueryFailed] {
         let (mut source, mut rows) = original();
         rows.truncate(1);
-        let OperationalFact::MssqlCdc(point) = &mut rows[0].fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &mut rows[0].fact
+        else {
+            unreachable!()
+        };
         let MssqlCdcData::Status(status) = &mut point.data else { unreachable!() };
         status.has_permission = Some(false);
         let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
@@ -182,7 +191,10 @@ fn denied_layout_null_and_read_only_preserve_distinct_original_qualifications() 
     }
     let (source, mut rows) = original();
     for row in &mut rows {
-        let OperationalFact::MssqlCdc(point) = &mut row.fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &mut row.fact
+        else {
+            unreachable!()
+        };
         point.context.database_writable = Some(false);
     }
     let readonly = report(&source, &rows, true).unwrap();
@@ -192,7 +204,10 @@ fn denied_layout_null_and_read_only_preserve_distinct_original_qualifications() 
 fn wrong_engine_owner_scope_clock_database_and_invented_reset_are_refused() {
     for change in ["engine", "member", "epoch", "scope", "clock", "database", "reset", "dataset", "missing-source"] {
         let (mut source, mut rows) = original();
-        let OperationalFact::MssqlCdc(point) = &mut rows[0].fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &mut rows[0].fact
+        else {
+            unreachable!()
+        };
         match change {
             "engine" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };

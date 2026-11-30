@@ -76,7 +76,7 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
         let record = TelemetryRecord::Operational(OperationalObservation {
             source: culprit_core::source_id::INDEXES.into(),
             key: index.key().unwrap(),
-            fact: OperationalFact::MssqlIndex(Box::new(index)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(index))),
         });
         let source = CollectionDescription {
             partition: SourcePartition::Target,

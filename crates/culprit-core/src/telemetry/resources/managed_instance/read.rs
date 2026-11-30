@@ -6,7 +6,11 @@ pub fn validate_managed_instance_resource_rows<'a>(
     rows: &[ResourceMeasurement],
     read_complete: bool,
 ) -> Result<&'a MssqlManagedInstanceResourceHistory> {
-    let SourceObservation::MssqlManagedInstanceResources(history) = &source.observation else { return Err(invalid()) };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(history)) =
+        &source.observation
+    else {
+        return Err(invalid());
+    };
     if !history.matches_source(source)
         || rows.len() > history.coverage.records as usize
         || read_complete && rows.len() != history.coverage.records as usize

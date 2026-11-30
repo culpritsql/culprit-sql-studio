@@ -164,7 +164,9 @@ pub fn memory_failures_from_original(
         if observation.source != coverage.source {
             continue;
         }
-        let OperationalFact::MssqlOutOfMemory(failure) = &observation.fact else {
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(failure)) =
+            &observation.fact
+        else {
             return Err(invalid());
         };
         observations.push(failure.as_ref().clone());
@@ -245,9 +247,15 @@ pub fn native_failures_from_original(
             continue;
         }
         let failure = match &observation.fact {
-            OperationalFact::MysqlErrorLog(row) => NativeFailureRecord::MysqlErrorLog(row.as_ref().clone()),
-            OperationalFact::PostgresLog(row) => NativeFailureRecord::PostgresLog(row.clone()),
-            OperationalFact::MssqlExtendedEvent(row) => NativeFailureRecord::MssqlExtendedEvent(row.clone()),
+            OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)) => {
+                NativeFailureRecord::MysqlErrorLog(row.as_ref().clone())
+            }
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresLog(row)) => {
+                NativeFailureRecord::PostgresLog(row.clone())
+            }
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)) => {
+                NativeFailureRecord::MssqlExtendedEvent(row.clone())
+            }
             _ => return Err(invalid()),
         };
         observations.push(failure);

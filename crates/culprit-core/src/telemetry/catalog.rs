@@ -3,6 +3,7 @@ use super::*;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 mod projection;
 mod relational_projection;
+pub(super) use super::primitives::valid_local_time as local_time;
 pub use projection::MssqlIndexPresentation;
 pub use relational_projection::MssqlConstraintIssueFields;
 
@@ -15,26 +16,6 @@ pub enum MssqlCatalogAvailability {
     Unsupported,
     PermissionDenied,
     Unknown,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct MssqlObjectIdentity {
-    pub database_id: u32,
-    pub object_id: u32,
-    /// Native SQL Server datetime has no offset. No UTC instant is inferred from it.
-    pub created_without_offset: String,
-}
-impl MssqlObjectIdentity {
-    pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
-    }
-    pub(super) fn is_valid(&self) -> bool {
-        self.database_id > 0 && self.object_id > 0 && local_time(&self.created_without_offset)
-    }
-}
-pub(super) fn local_time(at: &str) -> bool {
-    at.len() <= 64 && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
 }
 
 /// SQL Server datetime facts carry no offset and at most native millisecond text precision.

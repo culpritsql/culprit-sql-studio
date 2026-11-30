@@ -89,7 +89,7 @@ pub(crate) async fn read(
         partition: SourcePartition::Target,
         source: MSSQL_POOL_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlPoolCurrent {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: before.current.point.observed_at.clone(),
@@ -98,7 +98,7 @@ pub(crate) async fn read(
                 sources,
             },
             authority: Box::new(authority),
-        },
+        }),
     };
     let read = MssqlPoolOperationalRead { source, observations };
     if !read.is_valid() {

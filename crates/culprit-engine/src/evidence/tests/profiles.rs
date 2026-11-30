@@ -82,7 +82,7 @@ fn both_native_read_factories_resolve_only_independent_recovery_and_query_profil
             json!({"endpoint":"https://never-contact.westeurope.kusto.windows.net","database":"archive"}),
         );
         let service = runtime.evidence(&config).unwrap();
-        assert!(service.contract.destination().starts_with("adx:"));
+        assert!(service.contract().destination().starts_with("adx:"));
         assert_eq!(*profiles.0.lock().unwrap(), ["bearer:archive-reader", "bearer:warehouse-reader"]);
         profiles.0.lock().unwrap().clear();
     }
@@ -90,7 +90,7 @@ fn both_native_read_factories_resolve_only_independent_recovery_and_query_profil
     {
         let config = config("clickhouse", json!({"endpoint":"https://never-contact.invalid","database":"archive"}));
         let service = runtime.evidence(&config).unwrap();
-        assert!(service.contract.destination().starts_with("clickhouse:"));
+        assert!(service.contract().destination().starts_with("clickhouse:"));
         assert_eq!(*profiles.0.lock().unwrap(), ["bearer:archive-reader", "password:warehouse-reader"]);
     }
     assert!(objects.objects.lock().unwrap().is_empty(), "configuration must not initialize remote history");
@@ -117,9 +117,9 @@ fn query_only_configuration_does_not_validate_unused_source_or_delivery_profiles
             variable: "private-invalid-source-canary".into(),
         },
     );
-    assert!(config.credentials().is_ok());
+    assert!(config.credentials(None).is_ok());
     config.warehouse.credential = "missing-profile".into();
-    assert!(config.credentials().is_err());
+    assert!(config.credentials(None).is_err());
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn archive_configuration_and_adapter_registration_refuse_unknown_or_oversized_in
     assert!(!error.to_string().contains("canary"));
     std::fs::write(&path, vec![b'x'; 1024 * 1024 + 1]).unwrap();
     assert!(EvidenceConfig::from_file(&path).is_err());
-    let registry = stores::StoreRegistry::builtins();
+    let registry = culprit_warehouse::evidence::stores::StoreRegistry::builtins();
     let config = EvidenceStoreConfig {
         provider: "unregistered".into(),
         options: json!({"secret":"private-canary"}),

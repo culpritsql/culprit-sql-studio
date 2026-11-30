@@ -54,7 +54,7 @@ pub async fn compilation_policy_requires_complete_authenticated_sql_and_rejects_
     test_support::assert_operational_capture(&capture, &source, &records);
     assert_eq!(capture.records()[0].row().record, records[0]);
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlQueryCompilation(native),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
         ..
     }) = &capture.records()[0].row().record
     else {

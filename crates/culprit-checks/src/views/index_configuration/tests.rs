@@ -39,7 +39,7 @@ fn row(configuration: MssqlIndexConfiguration) -> OperationalObservation {
         usage: MssqlIndexUsage::NotCollected,
     };
     let key = index.key().unwrap();
-    let fact = OperationalFact::MssqlIndex(Box::new(index));
+    let fact = OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(index)));
     OperationalObservation { source: source_id::INDEXES.into(), key, fact }
 }
 fn source(count: u32) -> CollectionDescription {
@@ -170,11 +170,19 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
             }
             "source" => changed.source = source_id::TABLES.into(),
             "generation" => {
-                let OperationalFact::MssqlIndex(index) = &mut changed.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
+                    &mut changed.fact
+                else {
+                    panic!()
+                };
                 index.parent_object.created_without_offset = "2026-11-10T07:02:00.123".into();
             }
             "database" => {
-                let OperationalFact::MssqlIndex(index) = &mut another.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
+                    &mut another.fact
+                else {
+                    panic!()
+                };
                 index.parent_object.database_id = 6;
                 index.configuration.as_mut().unwrap().parent_object.database_id = 6;
                 another.key = index.key().unwrap();

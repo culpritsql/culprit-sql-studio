@@ -15,7 +15,7 @@ fn rows() -> Vec<OperationalObservation> {
         OperationalObservation {
             source: crate::source_id::FILE_CAPACITY.into(),
             key: file.key().unwrap(),
-            fact: OperationalFact::MssqlDatabaseFile(Box::new(file)),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(Box::new(file))),
         },
     ]
 }
@@ -155,7 +155,11 @@ fn duplicate_keys_foreign_namespaces_wrong_populations_negative_or_approximate_q
                 read.observations[1] = read.observations[0].clone();
             }
             "foreign" => {
-                let OperationalFact::MssqlDatabaseFile(file) = &mut read.observations[1].fact else { panic!() };
+                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
+                    &mut read.observations[1].fact
+                else {
+                    panic!()
+                };
                 file.database = "foreign".into();
             }
             change => {
@@ -181,7 +185,11 @@ fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() 
     ];
     assert!(!read.is_valid(), "a duplicate dimension cannot become the first representative value");
     read.observations = rows();
-    let OperationalFact::MssqlDatabaseFile(file) = &mut read.observations[1].fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
+        &mut read.observations[1].fact
+    else {
+        panic!()
+    };
     file.page_size_bytes = 4096;
     assert!(!read.is_valid(), "the native shape has a documented fixed page unit");
 }
@@ -202,7 +210,10 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
         "wrong_kind",
     ] {
         let mut row = original.clone();
-        let OperationalFact::MssqlDatabaseFile(file) = &mut row.fact else { panic!() };
+        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) = &mut row.fact
+        else {
+            panic!()
+        };
         match change {
             "filestream_allocation" => {
                 file.native_type = "2".into();
@@ -226,7 +237,9 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
 #[test]
 fn sparse_and_missing_snapshot_flags_remain_independent_and_never_repair_native_size_meanings() {
     let mut row = rows().remove(1);
-    let OperationalFact::MssqlDatabaseFile(file) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) = &mut row.fact else {
+        panic!()
+    };
     file.database_is_snapshot = None;
     file.is_sparse = Some(true);
     file.size_basis = StorageFileSizeBasis::Unknown;

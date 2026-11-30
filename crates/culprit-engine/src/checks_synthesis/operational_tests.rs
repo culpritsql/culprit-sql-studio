@@ -644,7 +644,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         partition: SourcePartition::Target,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::BackupHistory {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: "2026-03-25T12:00:00Z".into(),
@@ -661,7 +661,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
             },
             scope: Box::new(scope.clone()),
             database_writable: true,
-        },
+        }),
     };
     let backup_obs = MssqlBackupHistoryObservation {
         context: backup_history_context(&backup_source).unwrap(),
@@ -683,7 +683,9 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     let backup_row = TelemetryRecord::Operational(OperationalObservation {
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         key: backup_obs.key().unwrap(),
-        fact: OperationalFact::MssqlBackupHistory(Box::new(backup_obs)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(
+            backup_obs,
+        ))),
     });
     let backup_buf = DeadlockCaptureBuffer::new(backup_source, "azure-stale-backup-1", vec![backup_row]);
     let backup_proj = backup_buf.projection();
@@ -713,7 +715,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         partition: SourcePartition::Target,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::BackupHistory {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: "2026-03-25T12:00:00Z".into(),
@@ -730,7 +732,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
             },
             scope: Box::new(hs_scope),
             database_writable: true,
-        },
+        }),
     };
     let hs_buf = DeadlockCaptureBuffer::new(hs_source, "azure-hyperscale-backup-1", vec![]);
     let hs_proj = hs_buf.projection();

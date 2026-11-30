@@ -21,8 +21,10 @@ pub fn mssql_schema_catalog_evidence(
     case: MssqlSchemaCatalogCase,
 ) -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let (template, rows) = table_full_text_evidence(TableFullTextCase::Enabled);
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::MssqlTable(table), .. }) =
-        &rows[0]
+    let TelemetryRecord::Operational(OperationalObservation {
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)),
+        ..
+    }) = &rows[0]
     else {
         panic!()
     };

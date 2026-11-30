@@ -515,7 +515,10 @@ async fn evaluate_with_prior_slru(
     )
     .unwrap();
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::PostgresTransactionMetadata(after_point),
+        fact:
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
+                after_point,
+            )),
         ..
     }) = &after.records()[0].row().record
     else {

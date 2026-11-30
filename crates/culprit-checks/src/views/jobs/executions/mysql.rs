@@ -4,7 +4,8 @@ pub(super) fn entry(
     acquisition: &JobAcquisitionReference,
     catalog_time_zone: Option<&str>,
 ) -> Result<Option<JobExecution>> {
-    let OperationalFact::MysqlScheduledEvent(point) = &row.fact else {
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(point)) = &row.fact
+    else {
         return Ok(None);
     };
     let Some(started) = &point.last_started_without_offset else {

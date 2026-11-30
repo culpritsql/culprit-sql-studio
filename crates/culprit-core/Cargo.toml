@@ -11,8 +11,9 @@ publish.workspace = true
 doctest = false
 
 [features]
-default = ["locales"]
+default = ["locales", "telemetry"]
 locales = []
+telemetry = []
 
 [dependencies]
 async-trait.workspace = true

@@ -49,7 +49,10 @@ impl CachedRuntimeRead {
             }
             let Some((coverage, count)) = counts.get_mut(observation.source.as_str()) else { return false };
             if !observation.is_valid()
-                || !matches!(&observation.fact, OperationalFact::MssqlCachedRuntime(_))
+                || !matches!(
+                    &observation.fact,
+                    OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(_))
+                )
                 || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
                 || !keys.insert((observation.source.as_str(), observation.key.as_str()))
             {

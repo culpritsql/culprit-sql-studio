@@ -76,7 +76,10 @@ async fn the_same_selected_source_freezes_one_whole_entry_and_checks_ownership_b
     let records = pages(&mut source).await;
     assert_eq!(records.len(), 1);
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let OperationalFact::MssqlCacheEntryMemory(entry) = &row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) = &row.fact
+    else {
+        panic!()
+    };
     assert_eq!(entry.statements.len(), 2);
     assert_eq!(entry.size_bytes, "32768", "the original point is not overwritten by the recheck");
     assert_eq!(entry.lookup_count, "1");
@@ -143,7 +146,11 @@ async fn unknown_original_role_stays_unknown_and_does_not_block_a_new_qualified_
     let mut source =
         CacheEntryMemorySource::with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
-    let SourceObservation::CacheEntryMemory { focus, .. } = &description.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory { focus, .. }) =
+        &description.observation
+    else {
+        panic!()
+    };
     assert_eq!(focus.context.database_writable, None);
     pages(&mut source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -224,7 +231,11 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
         let recorded = pages(&mut source).await;
         assert_eq!(recorded.len(), 1);
         let TelemetryRecord::Operational(row) = &recorded[0] else { panic!() };
-        let OperationalFact::MssqlCacheEntryMemory(entry) = &row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+            &row.fact
+        else {
+            panic!()
+        };
         assert_eq!(entry.statements.len(), 2);
         assert_eq!(entry.size_bytes, "32768");
         let completion = source.finish().await;

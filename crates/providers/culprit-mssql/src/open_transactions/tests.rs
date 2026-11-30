@@ -168,8 +168,12 @@ async fn scan_retains_confirmed_and_unattributed_native_transactions_separately_
     let start = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_from).unwrap();
     let end = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until).unwrap();
     assert!(before <= start && start <= end && end <= after);
-    let [OperationalObservation { fact: OperationalFact::MssqlCleanupHorizon(horizon), .. }] =
-        snapshot.observations.as_slice()
+    let [
+        OperationalObservation {
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
+            ..
+        },
+    ] = snapshot.observations.as_slice()
     else {
         panic!("one native horizon")
     };

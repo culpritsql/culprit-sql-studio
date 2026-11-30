@@ -15,8 +15,8 @@ doctest = false
 [features]
 default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "auth-aws", "auth-azure"]
 # Built-in authentication and cloud composition; embedders can supply the existing interfaces independently.
-auth-aws = ["dep:culprit-auth-aws"]
-auth-azure = ["dep:culprit-auth-azure", "dep:ureq"]
+auth-aws = ["dep:culprit-auth-aws", "culprit-warehouse?/auth-aws"]
+auth-azure = ["dep:culprit-auth-azure", "dep:ureq", "culprit-warehouse?/auth-azure"]
 mssql = ["dep:culprit-mssql"]
 postgres = ["dep:culprit-postgres"]
 yugabyte = ["dep:culprit-yugabyte"]
@@ -24,11 +24,11 @@ mysql = ["dep:culprit-mysql"]
 sqlite = ["dep:culprit-sqlite"]
 clickhouse = ["dep:culprit-clickhouse"]
 collector = ["dep:culprit-collector", "evidence"]
-evidence = ["dep:culprit-evidence", "dep:culprit-synthesis"]
-warehouse-adx = ["evidence", "dep:culprit-store-adx"]
-warehouse-clickhouse = ["evidence", "dep:culprit-store-clickhouse"]
-evidence-azure = ["evidence", "dep:culprit-blob-azure"]
-evidence-s3 = ["evidence", "dep:culprit-blob-s3"]
+evidence = ["dep:culprit-evidence", "dep:culprit-synthesis", "dep:culprit-warehouse"]
+warehouse-adx = ["evidence", "dep:culprit-store-adx", "culprit-warehouse/warehouse-adx"]
+warehouse-clickhouse = ["evidence", "dep:culprit-store-clickhouse", "culprit-warehouse/warehouse-clickhouse"]
+evidence-azure = ["evidence", "dep:culprit-blob-azure", "culprit-warehouse/evidence-azure"]
+evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-warehouse/evidence-s3"]
 # Explicit ignored-test fixture only. Normal/default/no-default source and desktop dependencies are unchanged.
 postgres-native-tests = ["collector", "postgres", "culprit-postgres/native-test-support"]
 mysql-native-tests = ["collector", "mysql", "culprit-mysql/native-test-support"]
@@ -63,6 +63,7 @@ culprit-core.workspace = true
 culprit-collector = { workspace = true, optional = true }
 culprit-evidence = { workspace = true, optional = true }
 culprit-synthesis = { workspace = true, optional = true }
+culprit-warehouse = { workspace = true, optional = true }
 culprit-store-adx = { workspace = true, optional = true, default-features = false }
 culprit-blob-azure = { workspace = true, optional = true, default-features = false }
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }

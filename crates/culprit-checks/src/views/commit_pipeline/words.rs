@@ -65,13 +65,14 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
                     append(&mut summaries, &mut limited, counter_summary(&counter.sample));
                 }
             }
-            CommitPipelineFact::Transaction { .. } => {
+            CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::Transaction { .. }) => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.transaction"))
             }
             CommitPipelineFact::FileIo { .. } => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.file_io"))
             }
-            CommitPipelineFact::Allocation { .. } | CommitPipelineFact::CatalogLogFile { .. } => {
+            CommitPipelineFact::Allocation { .. }
+            | CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::CatalogLogFile { .. }) => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.allocation"))
             }
             CommitPipelineFact::Maintenance { .. } => {
@@ -80,7 +81,7 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
             CommitPipelineFact::ConfiguredRates { .. } => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.configuration"))
             }
-            CommitPipelineFact::HyperscaleComponent { .. } => {
+            CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::HyperscaleComponent { .. }) => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.hyperscale"))
             }
             CommitPipelineFact::Replica { entry, .. } => {

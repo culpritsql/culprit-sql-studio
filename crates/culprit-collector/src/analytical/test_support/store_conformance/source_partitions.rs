@@ -136,7 +136,8 @@ pub async fn cdc_native_snapshot_status_progress_errors_and_gaps_round_trip_with
         test_support::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
         assert!(capture.records().iter().all(|row| match &row.row().record {
-            TelemetryRecord::Operational(row) => matches!(row.fact, OperationalFact::MssqlCdc(_)),
+            TelemetryRecord::Operational(row) =>
+                matches!(row.fact, OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(_))),
             _ => false,
         }));
     }
@@ -161,7 +162,7 @@ pub async fn change_feed_original_availability_progress_errors_and_partial_cover
             .unwrap();
         test_support::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
-        assert!(capture.records().iter().all(|row|matches!(&row.row().record,TelemetryRecord::Operational(row) if matches!(row.fact,OperationalFact::MssqlChangeFeed(_)))));
+        assert!(capture.records().iter().all(|row|matches!(&row.row().record,TelemetryRecord::Operational(row) if matches!(row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(_))))));
         assert_eq!(capture.metrics().recovery_objects, 0);
     }
 }

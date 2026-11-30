@@ -60,7 +60,9 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
                 Ok(TelemetryRecord::Operational(OperationalObservation {
                     source: source_name.into(),
                     key: observation.key()?,
-                    fact: OperationalFact::MysqlErrorLog(Box::new(observation)),
+                    fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(
+                        Box::new(observation),
+                    )),
                 }))
             })
             .collect::<Result<_>>()?;

@@ -75,7 +75,11 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
         if case == MysqlWarning {
             for row in &mut rows {
                 let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                let OperationalFact::MysqlErrorLog(row) = &mut row.fact else { unreachable!() };
+                let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)) =
+                    &mut row.fact
+                else {
+                    unreachable!()
+                };
                 row.priority = "Warning".into();
             }
         }
@@ -83,7 +87,11 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             rows.truncate(2);
             for (index, row) in rows.iter_mut().enumerate() {
                 let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                let OperationalFact::MssqlExtendedEvent(event) = &mut row.fact else { unreachable!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(event)) =
+                    &mut row.fact
+                else {
+                    unreachable!()
+                };
                 event.position = index as u32;
                 event.kind = if index == 0 {
                     MssqlExtendedEventKind::ErrorReported {
@@ -140,7 +148,11 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             }
             if case == MemoryChanged {
                 let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-                let OperationalFact::MssqlOutOfMemory(row) = &mut row.fact else { unreachable!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(row)) =
+                    &mut row.fact
+                else {
+                    unreachable!()
+                };
                 row.oom_cause = 12;
                 row.event_time_without_offset = "2020-01-01T11:00:00.003".into();
             }

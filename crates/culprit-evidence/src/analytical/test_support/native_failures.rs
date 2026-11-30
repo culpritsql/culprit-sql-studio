@@ -125,13 +125,18 @@ fn capture(
         .into_iter()
         .map(|row| {
             let (key, fact) = match row {
-                NativeFailureRecord::MysqlErrorLog(row) => {
-                    (row.key().unwrap(), OperationalFact::MysqlErrorLog(Box::new(row)))
-                }
-                NativeFailureRecord::PostgresLog(row) => (row.key().unwrap(), OperationalFact::PostgresLog(row)),
-                NativeFailureRecord::MssqlExtendedEvent(row) => {
-                    (row.key().unwrap(), OperationalFact::MssqlExtendedEvent(row))
-                }
+                NativeFailureRecord::MysqlErrorLog(row) => (
+                    row.key().unwrap(),
+                    OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(Box::new(row))),
+                ),
+                NativeFailureRecord::PostgresLog(row) => (
+                    row.key().unwrap(),
+                    OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresLog(row)),
+                ),
+                NativeFailureRecord::MssqlExtendedEvent(row) => (
+                    row.key().unwrap(),
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)),
+                ),
             };
             TelemetryRecord::Operational(OperationalObservation { source: native_source.into(), key, fact })
         })

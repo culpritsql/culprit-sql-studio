@@ -44,8 +44,12 @@ fn target_generation_role_scope_or_original_point_changes_cannot_borrow_an_authe
         if changed == "scope" {
             altered.partition = SourcePartition::Target;
         } else {
-            let SourceObservation::FullTextPopulations { target, snapshot, database_writable, .. } =
-                &mut altered.observation
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
+                target,
+                snapshot,
+                database_writable,
+                ..
+            }) = &mut altered.observation
             else {
                 panic!()
             };

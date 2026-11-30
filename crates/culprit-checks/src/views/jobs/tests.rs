@@ -63,7 +63,9 @@ fn input() -> TimescaleJobsSnapshot {
     let observation = OperationalObservation {
         source: TIMESCALE_JOB_RUNS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleJobRun(Box::new(point)),
+        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(Box::new(
+            point,
+        ))),
     };
     TimescaleJobsSnapshot {
         context,
@@ -94,7 +96,11 @@ fn null_outcome_or_unfinished_row_and_error_view_membership_do_not_become_failur
     for missing in ["outcome", "finish", "errors"] {
         let mut input = input();
         let row = &mut input.observations[0];
-        let OperationalFact::TimescaleJobRun(point) = &mut row.fact else { panic!() };
+        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
+            &mut row.fact
+        else {
+            panic!()
+        };
         match missing {
             "outcome" => point.succeeded = None,
             "finish" => point.finished_at = None,
@@ -137,7 +143,11 @@ fn presentation_limits_preserve_raw_counts_and_do_not_hide_a_late_recorded_failu
     let mut rows = Vec::new();
     for i in 0..MAX_JOB_EXECUTION_ENTRIES + 10 {
         let mut row = original.clone();
-        let OperationalFact::TimescaleJobRun(point) = &mut row.fact else { panic!() };
+        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
+            &mut row.fact
+        else {
+            panic!()
+        };
         point.position = i as u32 + 1;
         point.succeeded = Some(true);
         row.key = point.key().unwrap();
@@ -145,7 +155,11 @@ fn presentation_limits_preserve_raw_counts_and_do_not_hide_a_late_recorded_failu
     }
     rows.push(original.clone());
     let last = rows.last_mut().unwrap();
-    let OperationalFact::TimescaleJobRun(point) = &mut last.fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
+        &mut last.fact
+    else {
+        panic!()
+    };
     point.position = MAX_JOB_EXECUTION_ENTRIES as u32 + 11;
     last.key = point.key().unwrap();
     let failure = rows.last().unwrap().key.clone();
@@ -163,7 +177,11 @@ fn a_stored_reported_label_is_available_without_becoming_a_definition_or_resourc
     let mut input = input();
     input.metadata.run_view = Some(TimescaleJobViewKind::Errors);
     let row = &mut input.observations[0];
-    let OperationalFact::TimescaleJobRun(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     point.succeeded = None;
     point.native_run_id = None;
     point.procedure.as_mut().unwrap().origin = TimescaleJobProcedureOrigin::Stored;

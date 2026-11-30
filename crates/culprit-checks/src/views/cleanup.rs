@@ -25,8 +25,12 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
     let mut entries = validated.holders.iter().map(|row| retention::explain(row)).collect::<Result<Vec<_>>>()?;
     for row in &validated.points {
         let entry = match &row.fact {
-            OperationalFact::MssqlPersistentVersionStore(store) => persistent_versions::explain(row, store),
-            OperationalFact::MssqlCleanupHorizon(horizon) => transactions::explain(row, horizon),
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
+                store,
+            )) => persistent_versions::explain(row, store),
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) => {
+                transactions::explain(row, horizon)
+            }
             _ => return Err(invalid()),
         };
         entries.push(entry);
@@ -76,7 +80,7 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
 
 pub(crate) fn native_source_is_consistent(source: Option<&SourceOutcome>, rows: &[&OperationalObservation]) -> bool {
     if source.is_some_and(|source| source.state == SourceState::Empty && rows.iter().all(|row| row.source == source.source))
-        && rows.iter().all(|row| matches!(&row.fact, OperationalFact::MssqlCleanupHorizon(horizon) if horizon.oldest_confirmed.is_none() && horizon.oldest_unattributed_versioning.is_none()))
+        && rows.iter().all(|row| matches!(&row.fact, OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) if horizon.oldest_confirmed.is_none() && horizon.oldest_unattributed_versioning.is_none()))
     {
         return source_coverage::consistent_source(source, std::iter::empty());
     }
@@ -177,8 +181,12 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
                     return Err(invalid());
                 }
             }
-            OperationalFact::MssqlCleanupHorizon(_) => points.push(*row),
-            OperationalFact::MssqlPersistentVersionStore(_) => points.push(*row),
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_)) => {
+                points.push(*row)
+            }
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)) => {
+                points.push(*row)
+            }
             _ => return Err(invalid()),
         }
     }

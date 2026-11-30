@@ -73,6 +73,7 @@ impl NodeProgress {
 }
 
 /// A statement that is running right now, as far along as the engine can say.
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct QueryProgress {
@@ -121,6 +122,7 @@ pub struct QueryProgress {
     pub request_key: Option<String>,
 }
 
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct SessionProgressContext {
@@ -131,6 +133,7 @@ pub struct SessionProgressContext {
     pub database: String,
 }
 
+#[cfg(feature = "telemetry")]
 impl SessionProgressContext {
     pub fn is_valid(&self) -> bool {
         use crate::telemetry::{NativeIdentity, ObservationBounds};
@@ -143,6 +146,7 @@ impl SessionProgressContext {
     }
 }
 
+#[cfg(feature = "telemetry")]
 impl QueryProgress {
     pub fn unobserved(session: &str, engine: Engine, taken_at: String) -> QueryProgress {
         QueryProgress {
@@ -209,6 +213,7 @@ impl QueryProgress {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn self_times_from_progress(plan: &Plan, nodes: &[NodeProgress]) -> std::collections::HashMap<u32, f64> {
     let elapsed: std::collections::HashMap<u32, f64> =
         nodes.iter().filter_map(|n| n.elapsed_ms.or(n.cpu_ms).map(|t| (n.node_id, t))).collect();
@@ -510,6 +515,7 @@ mod tests {
         assert_eq!(own.values().sum::<f64>(), 47.0);
     }
 
+    #[cfg(feature = "telemetry")]
     #[test]
     fn progress_weights_operators_by_cost() {
         let p = plan(node(0, 0.0, 1.0, 0.0, 1.0, vec![node(1, 0.0, 1000.0, 0.0, 9.0, vec![])]));

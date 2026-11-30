@@ -11,7 +11,9 @@ fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
         .iter()
         .map(|record| {
             let TelemetryRecord::Operational(row) = &record.record else { panic!("original rowgroup record") };
-            let OperationalFact::MssqlColumnstoreRowgroup(point) = &row.fact else {
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)) =
+                &row.fact
+            else {
                 panic!("original rowgroup native fact")
             };
             assert!(point.fits_source(capture.source().unwrap()));

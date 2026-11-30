@@ -104,7 +104,8 @@ async fn cache_contexts(client: &mut MsClient, sql: &str) -> Vec<CachedStatement
 fn native_context(record: &TelemetryRecord) -> &CachedStatementContext {
     match record {
         TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlCachedRuntime(row), ..
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(row)),
+            ..
         }) => &row.context,
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
             fact: ObjectDefinitionFact::MssqlCachedDefinition(row),
@@ -149,7 +150,7 @@ fn assert_original_cache(
         let [row] = rows.as_slice() else { panic!("one exact original native statement incarnation per owned SELECT") };
         match &row.record {
             TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MssqlCachedRuntime(runtime),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)),
                 ..
             }) => {
                 assert_eq!(runtime.executions.as_deref(), Some("1"));

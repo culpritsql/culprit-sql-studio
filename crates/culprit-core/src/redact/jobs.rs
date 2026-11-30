@@ -24,7 +24,7 @@ fn redact_timescale(
     redact_read_context(&mut read.context);
     for row in &mut read.observations {
         match &mut row.fact {
-            OperationalFact::TimescaleJobState(point) => {
+            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(point)) => {
                 point.owner = opaque(&point.owner);
                 procedure(&mut point.procedure);
                 if let Some(check) = &mut point.configuration_check {
@@ -43,13 +43,15 @@ fn redact_timescale(
                 }
                 row.key = point.key()?;
             }
-            OperationalFact::TimescaleJobRun(point) => {
+            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) => {
                 if let Some(reported) = &mut point.procedure {
                     procedure(&mut reported.label);
                 }
                 row.key = point.key()?;
             }
-            OperationalFact::TimescaleContinuousAggregate(point) => {
+            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+                point,
+            )) => {
                 point.owner = opaque(&point.owner);
                 for relation in [&mut point.view, &mut point.source_hypertable, &mut point.materialization_hypertable] {
                     relation.schema = shareable_name(&relation.schema);

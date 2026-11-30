@@ -3,7 +3,10 @@ use super::*;
 use culprit_core::collected_resource_analysis::CollectedManagedInstanceResourceAnalysis;
 pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<CollectedManagedInstanceResourceAnalysis> {
     super::references::validate_capture(capture)?;
-    let SourceObservation::MssqlManagedInstanceResources(history) = &capture.source().observation else {
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+        history,
+    )) = &capture.source().observation
+    else {
         return Err(invalid());
     };
     if capture.captured_rows(TelemetryStream::ResourceSamples) != Some(history.coverage.records) {

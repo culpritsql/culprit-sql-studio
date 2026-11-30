@@ -16,16 +16,18 @@ impl JobsSnapshot {
         read_complete: bool,
     ) -> Result<Self> {
         let read = match &source.observation {
-            SourceObservation::MysqlEvents { .. } => {
+            SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents { .. }) => {
                 Self::MysqlEvents { snapshot: Box::new(MysqlEventsSnapshot::from_source(source, rows)?), read_complete }
             }
-            SourceObservation::Jobs { .. } => {
+            SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { .. }) => {
                 Self::Timescale { snapshot: Box::new(TimescaleJobsSnapshot::from_source(source, rows)?), read_complete }
             }
-            SourceObservation::MssqlAgentJobs { .. } => Self::MssqlAgent {
-                snapshot: Box::new(MssqlAgentJobsSnapshot::from_source(source, rows)?),
-                read_complete,
-            },
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs { .. }) => {
+                Self::MssqlAgent {
+                    snapshot: Box::new(MssqlAgentJobsSnapshot::from_source(source, rows)?),
+                    read_complete,
+                }
+            }
             _ => return Err(CollectionStop::InvalidPage.error()),
         };
         read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())

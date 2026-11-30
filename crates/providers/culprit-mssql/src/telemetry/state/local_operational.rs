@@ -31,9 +31,10 @@ pub(super) fn validate(
             return Err(invalid_data());
         }
         let matches = match (family, &row.fact) {
-            (point::Family::Operation(native::Kind::Filegroups), OperationalFact::MssqlDatabaseFile(file)) => {
-                file.native_database_id == database_id && file.database == database
-            }
+            (
+                point::Family::Operation(native::Kind::Filegroups),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)),
+            ) => file.native_database_id == database_id && file.database == database,
             (point::Family::Operation(native::Kind::Filegroups), OperationalFact::Space(space)) => {
                 space.population == StoragePopulation::WritableOnlineDataFilegroups
                     && space.database.as_deref() == Some(database)
@@ -52,7 +53,10 @@ pub(super) fn validate(
                     && sample.nature == CounterNature::Gauge
                     && sample.unit == CounterUnit::Kibibytes
             }
-            (point::Family::PersistentVersions, OperationalFact::MssqlPersistentVersionStore(_)) => true,
+            (
+                point::Family::PersistentVersions,
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)),
+            ) => true,
             _ => false,
         };
         if !matches {

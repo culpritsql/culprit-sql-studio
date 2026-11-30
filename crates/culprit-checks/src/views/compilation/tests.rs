@@ -33,12 +33,18 @@ pub(crate) fn observation(count: &str) -> OperationalObservation {
     OperationalObservation {
         source: "query compilation fixture".into(),
         key: native.key().unwrap(),
-        fact: OperationalFact::MssqlQueryCompilation(Box::new(native)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(
+            native,
+        ))),
     }
 }
 
 pub(crate) fn native(row: &mut OperationalObservation) -> &mut MssqlQueryCompilation {
-    let OperationalFact::MssqlQueryCompilation(native) = &mut row.fact else { panic!("compilation") };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+        &mut row.fact
+    else {
+        panic!("compilation")
+    };
     native
 }
 
@@ -48,7 +54,11 @@ fn exact_compilation_counts_and_individual_memory_measurements_remain_query_scop
     let report = explain_native(&[&row], None).unwrap();
     let entry = &report.entries[0];
     assert_eq!(entry.observation_key, row.key);
-    let OperationalFact::MssqlQueryCompilation(original) = &row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(original)) =
+        &row.fact
+    else {
+        panic!()
+    };
     assert_eq!(entry.identity, original.identity);
     for (metric, expected) in [
         ("view.compilation.metric.count", "18446744073709551615"),

@@ -23,7 +23,11 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GroupReplicati
 }
 pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicationReport> {
     let context = group_replication_context(evidence.source)?;
-    let SourceObservation::GroupReplication { snapshot, metadata } = &evidence.source.observation else {
+    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
+        snapshot,
+        metadata,
+    }) = &evidence.source.observation
+    else {
         return Err(invalid());
     };
     let mut counts = BTreeMap::<&str, u32>::new();
@@ -31,7 +35,11 @@ pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicatio
     let mut members = BTreeMap::new();
     let mut statistics = BTreeMap::new();
     for &row in evidence.observations {
-        let OperationalFact::MysqlGroupReplication(point) = &row.fact else { return Err(invalid()) };
+        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
+            &row.fact
+        else {
+            return Err(invalid());
+        };
         let coverage = snapshot.sources.iter().find(|source| source.source == row.source).ok_or_else(invalid)?;
         if !row.is_valid()
             || !point.fits_source(evidence.source)

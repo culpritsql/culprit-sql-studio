@@ -102,7 +102,9 @@ impl Point {
         Ok(OperationalObservation {
             source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
             key: point.key()?,
-            fact: OperationalFact::MssqlBackupHistory(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(
+                point,
+            ))),
         })
     }
 }

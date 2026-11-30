@@ -103,7 +103,7 @@ async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_fac
             OperationalFact::Counter(counter) => assert_eq!(counter.scope, culprit_core::MeasurementScope::Server),
             OperationalFact::CounterSet(set) => assert_eq!(set.scope, culprit_core::MeasurementScope::Server),
             OperationalFact::Space(space) => assert_eq!(space.scope, culprit_core::FileScope::Server),
-            OperationalFact::MssqlInstanceResources(point) => {
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlInstanceResources(point)) => {
                 assert!(point.has_complete_population());
                 assert!(point.matches_context(&NativeReadContext::from_snapshot(&description).unwrap()));
             }

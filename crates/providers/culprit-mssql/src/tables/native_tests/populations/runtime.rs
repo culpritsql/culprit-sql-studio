@@ -116,7 +116,7 @@ fn require_positive(report: &FullTextPopulationReport, records: &[&TelemetryReco
     }
     for record in records {
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlFullTextPopulation(point),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)),
             ..
         }) = record
         else {

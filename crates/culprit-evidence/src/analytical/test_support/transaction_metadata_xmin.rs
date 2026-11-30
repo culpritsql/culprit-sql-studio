@@ -37,7 +37,11 @@ pub fn transaction_metadata_xmin_result(
     let base = if case == ReusedPid { TransactionMetadataCase::Overflow } else { TransactionMetadataCase::Clear };
     let (mut source, mut records) = transaction_metadata_result(focus, execution, base);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let OperationalFact::PostgresTransactionMetadata(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     // Preserve the native tied xmin distance rather than inventing a global oldest or a new counter window.
     let mut holder = point.retention.holders[0].clone();
     holder.source = "pg_stat_activity".into();

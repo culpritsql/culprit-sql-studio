@@ -18,7 +18,7 @@ pub(crate) fn source() -> CollectionDescription {
         },
         source: "replication-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlReplication {
+        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication {
             scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: LOCAL.into() }),
             database_writable: false,
             snapshot: StateSnapshotDescription {
@@ -28,7 +28,7 @@ pub(crate) fn source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(), 1, false)],
             },
-        },
+        }),
     }
 }
 fn point() -> MssqlHyperscaleReplica {
@@ -66,7 +66,11 @@ fn original_replication_header_admits_only_the_matching_bounded_snapshot_request
     assert!(!original.matches_request(&request));
     request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Replication };
     let mut foreign = original.clone();
-    let SourceObservation::MssqlReplication { scope, .. } = &mut foreign.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication { scope, .. }) =
+        &mut foreign.observation
+    else {
+        panic!()
+    };
     scope.replica_id = REMOTE.into();
     assert!(!foreign.matches_request(&request));
     request.budget.max_snapshot_rows = 0;
@@ -167,16 +171,33 @@ fn topology_original_requires_qualified_native_header_not_a_generic_row_derived_
                 database.engine = Engine::Postgres;
             }
             "database" => {
-                let SourceObservation::MssqlReplication { scope, .. } = &mut original.observation else { panic!() };
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication {
+                    scope, ..
+                }) = &mut original.observation
+                else {
+                    panic!()
+                };
                 scope.database_id = 8;
             }
             "scope" => original.partition = SourcePartition::Target,
             "dataset" => {
-                let SourceObservation::MssqlReplication { snapshot, .. } = &mut original.observation else { panic!() };
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication {
+                    snapshot,
+                    ..
+                }) = &mut original.observation
+                else {
+                    panic!()
+                };
                 snapshot.dataset = SnapshotDataset::WaitCounters;
             }
             "complete" => {
-                let SourceObservation::MssqlReplication { snapshot, .. } = &mut original.observation else { panic!() };
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication {
+                    snapshot,
+                    ..
+                }) = &mut original.observation
+                else {
+                    panic!()
+                };
                 snapshot.sources[0].complete_scope = true;
             }
             _ => unreachable!(),
@@ -194,7 +215,11 @@ fn partial_missing_and_unavailable_topology_keep_original_counts_without_empty_h
     assert_eq!(input.sources[0].records, 1);
     for state in [SourceState::Partial, SourceState::Unavailable] {
         let mut original = source();
-        let SourceObservation::MssqlReplication { snapshot, .. } = &mut original.observation else { panic!() };
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication { snapshot, .. }) =
+            &mut original.observation
+        else {
+            panic!()
+        };
         snapshot.records = 0;
         snapshot.sources[0] = if state == SourceState::Partial {
             StateSourceCoverage::observed(MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(), 0, false)

@@ -58,7 +58,12 @@ impl MssqlSuspectPageHistory {
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let Ok(context) = suspect_page_context(source) else { return false };
-        let SourceObservation::SuspectPages { native_database, .. } = &source.observation else { return false };
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
+            native_database, ..
+        }) = &source.observation
+        else {
+            return false;
+        };
         self.native_database_id == native_database.id
             && self.database_writable == Some(true)
             && source.observation.snapshot().is_some_and(|snapshot| snapshot.sources[0].records == 1)
@@ -113,7 +118,10 @@ impl SuspectPageHistoryRead {
         let observation = match rows {
             [] => None,
             [row] if row.is_valid() && row.source == crate::source_id::SUSPECT_PAGES => {
-                let OperationalFact::SuspectPages(point) = &row.fact else { return Err(invalid()) };
+                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::SuspectPages(point)) = &row.fact
+                else {
+                    return Err(invalid());
+                };
                 if !point.fits_source(source) {
                     return Err(invalid());
                 }
@@ -139,7 +147,12 @@ pub fn suspect_pages_header_is_valid(snapshot: &StateSnapshotDescription) -> boo
         && matches!(snapshot.sources.as_slice(), [source] if source.source == crate::source_id::SUSPECT_PAGES && source.records == snapshot.records && source.state != SourceState::Empty)
 }
 pub fn suspect_page_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::SuspectPages { snapshot, native_database, database_writable } = &source.observation else {
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
+        snapshot,
+        native_database,
+        database_writable,
+    }) = &source.observation
+    else {
         return Err(invalid());
     };
     let context = NativeReadContext {

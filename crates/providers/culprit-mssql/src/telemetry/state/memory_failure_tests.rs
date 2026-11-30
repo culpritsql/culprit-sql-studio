@@ -125,7 +125,11 @@ async fn explicit_pool_capture_pages_a_frozen_native_multiset_and_rechecks_the_e
         for record in records {
             let TelemetryRecord::Operational(observation) = record else { panic!() };
             keys.push(observation.key);
-            let OperationalFact::MssqlOutOfMemory(fact) = observation.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(fact)) =
+                observation.fact
+            else {
+                panic!()
+            };
             positions.push(fact.position);
         }
         cursor = next_cursor;

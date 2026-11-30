@@ -402,7 +402,7 @@ fn cleared_boundary_source(source: &CollectionDescription, rows: &[DiagnosticOri
         let TelemetryRecord::Operational(row) = row.record else {
             return None;
         };
-        if let OperationalFact::MssqlCleanupHorizon(boundary) = &row.fact
+        if let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(boundary)) = &row.fact
             && horizon.replace((row.source.as_str(), boundary)).is_some()
         {
             return None;

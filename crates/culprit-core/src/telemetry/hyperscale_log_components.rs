@@ -113,7 +113,9 @@ impl HyperscaleLogComponentRead {
             && self.observations.len() <= source.records as usize
             && (!self.read_complete || self.observations.len() == source.records as usize)
             && self.observations.iter().all(|row| {
-                let OperationalFact::HyperscaleLogComponent(point) = &row.fact else {
+                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
+                    &row.fact
+                else {
                     return false;
                 };
                 row.is_valid()

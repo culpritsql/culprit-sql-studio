@@ -9,7 +9,11 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     let (mut source, mut records) = clickhouse_failure_with_family();
     let mut repeated = records[0].clone();
     let TelemetryRecord::Operational(observation) = &mut repeated else { panic!() };
-    let OperationalFact::ClickHouse(point) = &mut observation.fact else { panic!() };
+    let OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(point)) =
+        &mut observation.fact
+    else {
+        panic!()
+    };
     let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!() };
     failure.query_id = "failed-insert-again".into();
     failure.ended_us += 1000;

@@ -277,7 +277,11 @@ async fn retained_memory_failures_keep_duplicate_native_rows_signed_values_and_u
         assert_eq!(actual.row(), &expected);
         assert_eq!(actual.row_ordinal() as usize, index + 1);
         let TelemetryRecord::Operational(observation) = &actual.row().record else { panic!() };
-        let OperationalFact::MssqlOutOfMemory(row) = &observation.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(row)) =
+            &observation.fact
+        else {
+            panic!()
+        };
         assert_eq!(row.position as usize, index);
         assert_eq!(row.event_time_without_offset, "2020-01-01T10:30:00.003");
         assert_eq!(row.available_physical_memory_mb, i32::MIN);

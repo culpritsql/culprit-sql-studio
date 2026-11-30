@@ -73,7 +73,9 @@ fn native_original_database_label_is_escaped_only_for_human_output_without_chang
         let TelemetryRecord::Operational(row) = row else { unreachable!() };
         match &mut row.fact {
             OperationalFact::Space(space) => space.database = Some(label.into()),
-            OperationalFact::MssqlDatabaseFile(file) => file.database = label.into(),
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => {
+                file.database = label.into()
+            }
             _ => unreachable!(),
         }
     }

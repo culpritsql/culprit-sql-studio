@@ -127,7 +127,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for BackupHistoryReader<R> {
             partition: context.partition,
             source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::BackupHistory {
+            observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::BackupHistory,
                     observed_from: context.observed_from,
@@ -137,7 +137,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for BackupHistoryReader<R> {
                 },
                 scope: Box::new(before.scope.clone()),
                 database_writable: authority.writable()?,
-            },
+            }),
         };
         backup_history_context(&description)?;
         self.original = Some((authority, before));

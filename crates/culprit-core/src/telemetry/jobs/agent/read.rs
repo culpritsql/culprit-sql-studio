@@ -9,7 +9,9 @@ pub struct MssqlAgentJobsSnapshot {
 }
 impl MssqlAgentJobsSnapshot {
     pub fn from_source(source: &CollectionDescription, observations: Vec<OperationalObservation>) -> Result<Self> {
-        let SourceObservation::MssqlAgentJobs { snapshot, metadata } = &source.observation else {
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs { snapshot, metadata }) =
+            &source.observation
+        else {
             return Err(invalid());
         };
         if !metadata.matches_source(source, snapshot) {
@@ -33,7 +35,9 @@ impl MssqlAgentJobsSnapshot {
             .observations
             .iter()
             .filter_map(|row| match &row.fact {
-                OperationalFact::MssqlAgentContext(point) => Some(point.as_ref()),
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => {
+                    Some(point.as_ref())
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -42,7 +46,9 @@ impl MssqlAgentJobsSnapshot {
     }
     fn activity_session_matches_original_context(&self) -> bool {
         let before = self.observations.iter().find_map(|row| match &row.fact {
-            OperationalFact::MssqlAgentContext(point) if point.bound == MssqlAgentContextBound::Before => {
+            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentContext(point))
+                if point.bound == MssqlAgentContextBound::Before =>
+            {
                 point.session.as_ref()
             }
             _ => None,
@@ -51,7 +57,7 @@ impl MssqlAgentJobsSnapshot {
             return true;
         };
         self.observations.iter().all(|row| match &row.fact {
-            OperationalFact::MssqlAgentJob(point) => {
+            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
                 point.activity.as_ref().is_none_or(|activity| activity.agent_session_id == before.session_id)
             }
             _ => true,
@@ -74,10 +80,10 @@ impl MssqlAgentJobsSnapshot {
             partition: self.context.partition.clone(),
             source: MSSQL_AGENT_JOBS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::MssqlAgentJobs {
+            observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
                 snapshot: snapshot.clone(),
                 metadata: Box::new(self.metadata.clone()),
-            },
+            }),
         };
         if self.observations.len() > MAX_MSSQL_AGENT_JOB_OBSERVATIONS
             || !self.context.is_valid()

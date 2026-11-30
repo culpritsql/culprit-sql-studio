@@ -8,14 +8,15 @@ use culprit_core::{
 };
 use roxmltree::{Document, Node};
 
+#[cfg(feature = "telemetry")]
 mod cached_definitions;
 pub mod deadlocks;
 pub mod events;
 mod hash_join;
 mod memory_feedback;
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod original_batch;
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod original_statement_diagnostics;
 mod page_server_io;
 mod parameters;
@@ -23,13 +24,14 @@ mod relational_inputs;
 mod retained;
 mod scan_completion;
 mod statement;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(all(test, feature = "telemetry"), feature = "test-support"))]
 pub mod test_support;
 pub mod xel;
+#[cfg(feature = "telemetry")]
 pub use cached_definitions::{parse_cached_definition, parse_retained_definition};
 pub use retained::clear_unrecorded_times;
 pub use statement::{native_statement_from_prefix, statement_from_prefix};
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 use test_support::{test_read_context, test_source};
 
 /// RelOp children that describe the operator rather than being the operator itself.
@@ -143,6 +145,7 @@ pub enum PlanInputOrigin<'a> {
     OriginalNative {
         read: Option<&'a culprit_core::telemetry::NativeReadContext>,
     },
+    #[cfg(feature = "telemetry")]
     OriginalCapture {
         source: &'a culprit_core::telemetry::CollectionDescription,
     },
@@ -162,6 +165,7 @@ impl PlanInputOrigin<'_> {
     fn original_target(&self) -> Option<&culprit_core::telemetry::CollectionTarget> {
         match self {
             Self::OriginalNative { read: Some(read) } if read.has_qualified_local_owner() => Some(&read.target),
+            #[cfg(feature = "telemetry")]
             Self::OriginalCapture { source }
                 if source.is_partition_qualified()
                     && matches!(source.partition, culprit_core::telemetry::SourcePartition::InstanceLocal { .. }) =>
@@ -227,6 +231,7 @@ impl CachedInputContext<'_> {
                 read.is_valid() && read.target.database().is_some() && read.target.engine() == Engine::Mssql
             })
             && match &self.origin {
+                #[cfg(feature = "telemetry")]
                 PlanInputOrigin::OriginalCapture { source } => {
                     source.target.engine() == Engine::Mssql
                         && source.target.database().is_some()

@@ -61,32 +61,44 @@ pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineRepo
                 OperationalFact::Space(point) if point.population == StoragePopulation::DatabaseTransactionLog => {
                     Some(CommitPipelineFact::Allocation { original: origin, point: Box::new(point.clone()) })
                 }
-                OperationalFact::MssqlDatabaseFile(point) if point.native_type == "1" => {
-                    Some(CommitPipelineFact::CatalogLogFile { original: origin, point: point.clone() })
-                }
-                OperationalFact::MssqlCleanupHorizon(point) => point
-                    .oldest_confirmed
-                    .as_deref()
-                    .filter(|transaction| {
-                        transaction
-                            .log_record_count
-                            .as_deref()
-                            .and_then(|value| value.parse::<u64>().ok())
-                            .is_some_and(|value| value > 0)
-                    })
-                    .map(|transaction| CommitPipelineFact::Transaction {
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(point))
+                    if point.native_type == "1" =>
+                {
+                    Some(CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::CatalogLogFile {
                         original: origin,
-                        point: Box::new(transaction.clone()),
-                    }),
+                        point: point.clone(),
+                    }))
+                }
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(point)) => {
+                    point
+                        .oldest_confirmed
+                        .as_deref()
+                        .filter(|transaction| {
+                            transaction
+                                .log_record_count
+                                .as_deref()
+                                .and_then(|value| value.parse::<u64>().ok())
+                                .is_some_and(|value| value > 0)
+                        })
+                        .map(|transaction| {
+                            CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::Transaction {
+                                original: origin,
+                                point: Box::new(transaction.clone()),
+                            })
+                        })
+                }
                 OperationalFact::MaintenanceProgress(point) => {
                     Some(CommitPipelineFact::Maintenance { original: origin, point: point.clone() })
                 }
                 OperationalFact::ConfiguredLogRateLimits(point) => {
                     Some(CommitPipelineFact::ConfiguredRates { original: origin, point: point.clone() })
                 }
-                OperationalFact::HyperscaleLogComponent(point) => {
-                    Some(CommitPipelineFact::HyperscaleComponent { original: origin, point: point.clone() })
-                }
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(
+                    point,
+                )) => Some(CommitPipelineFact::Mssql(culprit_core::MssqlCommitPipelineFact::HyperscaleComponent {
+                    original: origin,
+                    point: point.clone(),
+                })),
                 _ => None,
             };
             if let Some(fact) = fact {

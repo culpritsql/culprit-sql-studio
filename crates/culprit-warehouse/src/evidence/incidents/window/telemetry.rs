@@ -33,7 +33,7 @@ pub(super) fn project(
         let source = capture.source();
         let native_clock = WindowNativeClock::from_original(source);
 
-        if let Some(projection) = crate::collected_evidence::native_operations::for_source(source) {
+        if let Some(projection) = culprit_synthesis::collected_evidence::native_operations::for_source(source) {
             projection.append_window(capture, super::reference(capture)?, &mut telemetry)?;
         }
         if capture.is_read_complete()
@@ -125,7 +125,7 @@ pub(super) fn project(
                 source.observation,
                 SourceObservation::FocusedBlocking { .. } | SourceObservation::MetadataLockContext { .. }
             ) {
-                crate::collected_resources::blocking(capture).ok().map(|analysis| *analysis.report)
+                culprit_synthesis::collected_resources::blocking(capture).ok().map(|analysis| *analysis.report)
             } else {
                 None
             };
@@ -166,7 +166,7 @@ pub(super) fn project(
 
         if capture.families().contains(&EvidenceFamily::ReplicationSamples)
             && source.observation.snapshot().is_some_and(|snap| snap.dataset == SnapshotDataset::Replication)
-            && let Ok(analysis) = crate::collected_resources::replication(capture)
+            && let Ok(analysis) = culprit_synthesis::collected_resources::replication(capture)
         {
             telemetry.replication.push(WindowReplicationPoint {
                 original: super::reference(capture)?,
@@ -181,7 +181,7 @@ pub(super) fn project(
         {
             match snap.dataset {
                 SnapshotDataset::Operational => {
-                    if let Ok(analysis) = crate::collected_resources::storage(capture) {
+                    if let Ok(analysis) = culprit_synthesis::collected_resources::storage(capture) {
                         telemetry.storage.push(WindowStoragePoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),
@@ -189,7 +189,7 @@ pub(super) fn project(
                             report: *analysis.report,
                         });
                     }
-                    if let Ok(analysis) = crate::collected_resources::memory_clerks(capture) {
+                    if let Ok(analysis) = culprit_synthesis::collected_resources::memory_clerks(capture) {
                         telemetry.memory_clerks.push(WindowMemoryClerkPoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),
@@ -199,7 +199,7 @@ pub(super) fn project(
                     }
                 }
                 SnapshotDataset::CurrentRequestMemory => {
-                    if let Ok(analysis) = crate::collected_resources::request_memory(capture) {
+                    if let Ok(analysis) = culprit_synthesis::collected_resources::request_memory(capture) {
                         telemetry.memory_grants.push(WindowMemoryGrantPoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),
@@ -210,7 +210,7 @@ pub(super) fn project(
                     }
                 }
                 SnapshotDataset::SessionMemory => {
-                    if let Ok(analysis) = crate::collected_resources::session_memory(capture) {
+                    if let Ok(analysis) = culprit_synthesis::collected_resources::session_memory(capture) {
                         telemetry.memory_grants.push(WindowMemoryGrantPoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),
@@ -229,8 +229,10 @@ pub(super) fn project(
                             })
                     });
                     let spill_analysis = def_capture
-                        .and_then(|defs| crate::collected_resources::completed_spills(capture, Some(defs)).ok())
-                        .or_else(|| crate::collected_resources::completed_spills(capture, None).ok());
+                        .and_then(|defs| {
+                            culprit_synthesis::collected_resources::completed_spills(capture, Some(defs)).ok()
+                        })
+                        .or_else(|| culprit_synthesis::collected_resources::completed_spills(capture, None).ok());
                     if let Some(analysis) = spill_analysis {
                         telemetry.spills.push(WindowSpillPoint {
                             original: super::reference(capture)?,
@@ -241,7 +243,7 @@ pub(super) fn project(
                     }
                 }
                 SnapshotDataset::Jobs => {
-                    if let Ok(analysis) = crate::collected_resources::jobs(capture) {
+                    if let Ok(analysis) = culprit_synthesis::collected_resources::jobs(capture) {
                         telemetry.jobs.push(WindowJobsPoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),
@@ -370,14 +372,16 @@ pub(super) fn project(
             for record in cap.records() {
                 match (dataset, &record.row().record) {
                     (SnapshotDataset::Tables, TelemetryRecord::Operational(obs)) => {
-                        if let OperationalFact::MssqlTable(table) = &obs.fact
+                        if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) =
+                            &obs.fact
                             && let Some(projected) = table.as_ref().clone().into_table_stat()
                         {
                             catalog.tables.push(projected);
                         }
                     }
                     (SnapshotDataset::Indexes, TelemetryRecord::Operational(obs)) => {
-                        if let OperationalFact::MssqlIndex(index) = &obs.fact
+                        if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
+                            &obs.fact
                             && index.parent_kind != MssqlIndexParentKind::IndexedView
                         {
                             let filter = match &index.filter {
@@ -442,52 +446,69 @@ fn clock_sort_key(clock: &WindowNativeClock) -> (&str, &str) {
     }
 }
 
-#[cfg(all(test, feature = "collector"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collected_evidence::RetainedEvidenceFixture;
-    use culprit_evidence::analytical::{evidence::RecoveryPayloadBudget, test_support};
+    use crate::evidence::{EvidenceRequest, EvidenceService};
+    use culprit_evidence::analytical::{
+        evidence::{EvidenceReadBudget, EvidenceReader, RecoveryPayloadBudget},
+        indexes::ProjectionIndexes,
+        test_support,
+    };
+    use culprit_read::cancellation::CollectionCancellation;
+    use std::sync::Arc;
+
+    async fn read_capture(
+        source: culprit_core::telemetry::CollectionDescription,
+        rows: Vec<culprit_core::telemetry::TelemetryRecord>,
+        sequence: u64,
+        families: &[EvidenceFamily],
+    ) -> EvidenceCapture {
+        let fixture = test_support::ReadOnlyFixture::capture_at(
+            source,
+            rows,
+            sequence,
+            "2020-01-01T12:00:00Z",
+            "2020-01-01T12:00:01Z",
+        )
+        .await;
+        let reader = EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())));
+        let service = EvidenceService { recovery: fixture.transport(), contract: fixture.contract.clone(), reader };
+        let request = EvidenceRequest {
+            range_id: fixture.manifest.range_id.clone(),
+            families: families.to_vec(),
+            budget: EvidenceReadBudget {
+                recovery_payloads: Some(RecoveryPayloadBudget::default()),
+                ..Default::default()
+            },
+        };
+        service.read(&request, &CollectionCancellation::default()).await.unwrap()
+    }
 
     #[tokio::test]
     async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_jobs() {
         let (storage_src, storage_rows) = test_support::storage_evidence(test_support::StorageCase::FileCensus);
-        let storage_cap = RetainedEvidenceFixture::with_sequence(storage_src, storage_rows, 970_001)
-            .await
-            .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], RecoveryPayloadBudget::default())
-            .await;
+        let storage_cap = read_capture(storage_src, storage_rows, 970_001, &[EvidenceFamily::OperationalSamples]).await;
 
         let (clerk_src, clerk_rows) =
             test_support::instance_memory_clerk_evidence(test_support::MemoryClerkCase::Exact);
-        let clerk_cap = RetainedEvidenceFixture::with_sequence(clerk_src, clerk_rows, 970_002)
-            .await
-            .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], RecoveryPayloadBudget::default())
-            .await;
+        let clerk_cap = read_capture(clerk_src, clerk_rows, 970_002, &[EvidenceFamily::OperationalSamples]).await;
 
         let (grant_src, grant_rows) = test_support::request_memory_evidence_cases().remove(0);
-        let grant_cap = RetainedEvidenceFixture::with_sequence(grant_src, grant_rows, 970_003)
-            .await
-            .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], RecoveryPayloadBudget::default())
-            .await;
+        let grant_cap = read_capture(grant_src, grant_rows, 970_003, &[EvidenceFamily::OperationalSamples]).await;
 
         let spill_case = test_support::completed_spill_evidence_cases()
             .into_iter()
             .find(|c| c.name == "recorded_spills")
             .expect("recorded_spills fixture");
-        let spill_cap = RetainedEvidenceFixture::with_sequence(spill_case.runtime.0, spill_case.runtime.1, 970_004)
-            .await
-            .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], RecoveryPayloadBudget::default())
-            .await;
+        let spill_cap =
+            read_capture(spill_case.runtime.0, spill_case.runtime.1, 970_004, &[EvidenceFamily::OperationalSamples])
+                .await;
         let defs = spill_case.definitions.expect("definitions fixture");
-        let defs_cap = RetainedEvidenceFixture::with_sequence(defs.0, defs.1, 970_005)
-            .await
-            .read_families_with_recovery(&[EvidenceFamily::ObjectDefinitions], RecoveryPayloadBudget::default())
-            .await;
+        let defs_cap = read_capture(defs.0, defs.1, 970_005, &[EvidenceFamily::ObjectDefinitions]).await;
 
         let (jobs_src, jobs_rows) = test_support::jobs_evidence_cases().remove(0);
-        let jobs_cap = RetainedEvidenceFixture::with_sequence(jobs_src, jobs_rows, 970_006)
-            .await
-            .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], RecoveryPayloadBudget::default())
-            .await;
+        let jobs_cap = read_capture(jobs_src, jobs_rows, 970_006, &[EvidenceFamily::OperationalSamples]).await;
 
         let refs = [&storage_cap, &clerk_cap, &grant_cap, &spill_cap, &defs_cap, &jobs_cap];
         let projected = project(&refs, &|| Ok(())).expect("projection ok").expect("non-empty telemetry");

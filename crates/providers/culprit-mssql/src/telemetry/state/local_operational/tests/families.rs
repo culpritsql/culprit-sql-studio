@@ -213,7 +213,12 @@ async fn unknown_or_disabled_versions_remain_distinct_from_observed_zero_and_ind
             let samples = operational(&rows);
             let row =
                 samples.iter().find(|row| row.source == culprit_core::source_id::PERSISTENT_VERSION_STORE).unwrap();
-            let OperationalFact::MssqlPersistentVersionStore(sample) = &row.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
+                sample,
+            )) = &row.fact
+            else {
+                panic!()
+            };
             assert_eq!(sample.off_row_kibibytes, None);
             assert!(crate::version_store::persistent::signal(sample).is_none());
         }

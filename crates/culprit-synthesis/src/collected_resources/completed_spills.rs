@@ -68,7 +68,14 @@ impl<'a> CapturedSpills<'a> {
                 .records()
                 .iter()
                 .map(|record| match &record.row().record {
-                    TelemetryRecord::Operational(row) if matches!(row.fact, OperationalFact::MssqlCachedRuntime(_)) => {
+                    TelemetryRecord::Operational(row)
+                        if matches!(
+                            row.fact,
+                            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(
+                                _
+                            ))
+                        ) =>
+                    {
                         Ok(row.clone())
                     }
                     _ => Err(invalid()),

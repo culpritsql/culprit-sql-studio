@@ -11,7 +11,7 @@ fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
         partition: SourcePartition::Target,
         source: MSSQL_POOL_SETTINGS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlPoolSettings {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: "2020-01-01T00:00:01Z".into(),
@@ -39,7 +39,7 @@ fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
                 database_writable: true,
                 point: Some(MssqlPoolSettingsPoint { database_id: 7, observed_at: "2020-01-01T00:00:02Z".into() }),
             }),
-        },
+        }),
     };
     let rows = MSSQL_POOL_SETTING_NAMES
         .into_iter()
@@ -172,7 +172,13 @@ fn member_database(server: &str) -> culprit_core::DatabaseIdentity {
 fn a_single_database_retains_six_native_pool_meanings_without_elastic_entitlement_or_scope_substitution() {
     for pooled in [false, true] {
         let (mut source, rows) = evidence();
-        let SourceObservation::MssqlPoolSettings { membership, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+            membership,
+            ..
+        }) = &mut source.observation
+        else {
+            panic!()
+        };
         if !pooled {
             membership.elastic_pool = None;
         }
@@ -193,7 +199,12 @@ fn a_single_database_retains_six_native_pool_meanings_without_elastic_entitlemen
 #[test]
 fn missing_elastic_metadata_preserves_settings_and_words_unknown_membership_instead_of_known_absence() {
     let (mut source, rows) = evidence();
-    let SourceObservation::MssqlPoolSettings { membership, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+        membership, ..
+    }) = &mut source.observation
+    else {
+        panic!()
+    };
     membership.elastic_pool = None;
     membership.elastic_pool_error = Some(culprit_core::ErrorCode::PermissionDenied);
     source.target = membership.database.clone().into();

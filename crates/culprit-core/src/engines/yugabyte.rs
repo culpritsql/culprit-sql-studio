@@ -66,12 +66,14 @@ impl EngineSpec for Yugabyte {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" })
     }
+    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Unavailable,
             empty_message: key!("view.dashboard.replication.yugabyte"),
         }
     }
+    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::Unavailable {
             explanation: key!("view.dashboard.waits.yugabyte"),
@@ -85,6 +87,7 @@ impl EngineSpec for Yugabyte {
         Some(5433)
     }
 
+    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         super::postgres::postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
     }
@@ -158,6 +161,7 @@ impl EngineSpec for Yugabyte {
         }
         node_member(identity.qualifiers.get("node")?)
     }
+    #[cfg(feature = "telemetry")]
     fn statement_retries(
         &self,
         source: &str,
@@ -184,6 +188,7 @@ impl EngineSpec for Yugabyte {
             count("ysql.read_restart_retries"),
         )
     }
+    #[cfg(feature = "telemetry")]
     fn query_retries(
         &self,
         query: &crate::QueryStat,
@@ -311,6 +316,7 @@ impl EngineSpec for Yugabyte {
             sql: None,
         })
     }
+    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.yugabyte", index = &change.index.name));
@@ -333,6 +339,39 @@ impl EngineSpec for Yugabyte {
         } else {
             t!("core.engines.yugabyte.index_advice_sources.no_workload")
         })
+    }
+
+    fn requires_native_index_definition(&self) -> bool {
+        true
+    }
+
+    fn metadata_only_type_widening(
+        &self,
+        old_base: &str,
+        old_params: Option<(u32, Option<u32>)>,
+        new_base: &str,
+        new_params: Option<(u32, Option<u32>)>,
+    ) -> bool {
+        super::postgres::postgres_compatible_type_widening(old_base, old_params, new_base, new_params)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_scope_and_source(
+        &self,
+        _snapshot: &crate::Snapshot,
+        _attributed: bool,
+    ) -> (crate::WaitScope, String) {
+        (crate::WaitScope::Statements, t!("view.waits.source.yugabyte"))
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        _snapshot: &crate::Snapshot,
+        _scope: crate::WaitScope,
+        _io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        vec![t!("view.waits.note.yugabyte")]
     }
 }
 

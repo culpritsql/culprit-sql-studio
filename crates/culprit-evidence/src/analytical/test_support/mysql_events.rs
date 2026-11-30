@@ -56,7 +56,9 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
         vec![TelemetryRecord::Operational(OperationalObservation {
             source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
             key: point.key().unwrap(),
-            fact: OperationalFact::MysqlScheduledEvent(Box::new(point)),
+            fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(Box::new(
+                point,
+            ))),
         })]
     };
     let mut coverage = if matches!(case, MysqlEventsCase::Unavailable) {
@@ -89,7 +91,7 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
         },
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MysqlEvents {
+        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::MysqlEvents {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: "2026-11-20T12:00:00Z".into(),
@@ -113,7 +115,7 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
                 session_time_zone: Some("+00:00".into()),
                 database_writable: true,
             }),
-        },
+        }),
     };
     let rows = records
         .iter()

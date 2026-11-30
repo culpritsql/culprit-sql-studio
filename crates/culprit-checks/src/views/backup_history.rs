@@ -53,7 +53,12 @@ struct QualifiedEvidence<'a> {
 }
 fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidence<'a>> {
     let context = backup_history_context(evidence.source)?;
-    let SourceObservation::BackupHistory { scope, snapshot, .. } = &evidence.source.observation else {
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+        scope,
+        snapshot,
+        ..
+    }) = &evidence.source.observation
+    else {
         return Err(invalid());
     };
     let [coverage] = snapshot.sources.as_slice() else {
@@ -63,7 +68,9 @@ fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidenc
     let mut keys = BTreeSet::new();
     let mut positions = BTreeSet::new();
     for row in evidence.observations {
-        let OperationalFact::MssqlBackupHistory(point) = &row.fact else {
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(point)) =
+            &row.fact
+        else {
             return Err(invalid());
         };
         if !row.is_valid()

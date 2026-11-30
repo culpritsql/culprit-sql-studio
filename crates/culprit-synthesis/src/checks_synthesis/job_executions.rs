@@ -9,9 +9,9 @@ impl<'a> JobExecutionPlan<'a> {
     pub fn select(primary: &'a dyn OriginalProjection) -> Result<Option<Self>> {
         if !matches!(
             primary.source().observation,
-            SourceObservation::Jobs { .. }
-                | SourceObservation::MssqlAgentJobs { .. }
-                | SourceObservation::MysqlEvents { .. }
+            SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs { .. })
+                | SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs { .. })
+                | SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::MysqlEvents { .. })
         ) {
             return Ok(None);
         }

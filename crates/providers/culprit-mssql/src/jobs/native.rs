@@ -218,7 +218,9 @@ async fn read_family<R: NativeRead>(
                 .take(limit as usize)
                 .map(|row| {
                     let fact = family.decode(&row)?;
-                    if let OperationalFact::MssqlAgentJob(point) = &fact {
+                    if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) =
+                        &fact
+                    {
                         let matches_selected_session = point.activity.as_ref().is_none_or(|actual| {
                             session.is_some_and(|expected| expected.session_id == actual.agent_session_id)
                         });
@@ -227,9 +229,15 @@ async fn read_family<R: NativeRead>(
                         }
                     }
                     let key = match &fact {
-                        OperationalFact::MssqlAgentJob(point) => point.key(),
-                        OperationalFact::MssqlAgentStep(point) => point.key(),
-                        OperationalFact::MssqlAgentHistory(point) => point.key(),
+                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
+                            point.key()
+                        }
+                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(
+                            point,
+                        )) => point.key(),
+                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(
+                            point,
+                        )) => point.key(),
                         _ => return Err(invalid_data()),
                     }?;
                     Ok(OperationalObservation { source: family.source().into(), key, fact })
@@ -290,7 +298,9 @@ async fn read_context<R: NativeRead>(
     rows.push(OperationalObservation {
         source: MSSQL_AGENT_CONTEXT_SOURCE.into(),
         key: point.key()?,
-        fact: OperationalFact::MssqlAgentContext(Box::new(point.clone())),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(Box::new(
+            point.clone(),
+        ))),
     });
     Ok(ContextRead::Observed(Box::new(point)))
 }

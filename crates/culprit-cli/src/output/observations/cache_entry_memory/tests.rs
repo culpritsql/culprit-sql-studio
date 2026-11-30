@@ -35,7 +35,13 @@ fn population_report() -> CacheEntryMemoryReport {
         culprit_evidence::analytical::test_support::cache_entry_memory_comparison_evidence();
     let evidence = |source: &CollectionDescription| {
         let mut context = NativeReadContext::from_snapshot(source).unwrap();
-        let SourceObservation::CacheEntryMemory { focus, snapshot } = &source.observation else { panic!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
+            focus,
+            snapshot,
+        }) = &source.observation
+        else {
+            panic!()
+        };
         context.database_writable = focus.context.database_writable;
         let source = SourceOutcome {
             source: snapshot.sources[0].source.clone(),

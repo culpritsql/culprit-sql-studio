@@ -140,7 +140,10 @@ async fn current_validation_function_survives_authenticated_readback_without_att
             .iter()
             .find_map(|record| match &record.row.record {
                 TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::TimescaleJobState(point),
+                    fact:
+                        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(
+                            point,
+                        )),
                     ..
                 }) => Some(point),
                 _ => None,
@@ -180,7 +183,11 @@ async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withho
             row
         })
         .collect::<Vec<_>>();
-    let OperationalFact::MysqlScheduledEvent(point) = &mut rows[0].fact else { unreachable!() };
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(point)) =
+        &mut rows[0].fact
+    else {
+        unreachable!()
+    };
     point.name = "private-event-catalog-canary".into();
     rows[0].key = point.key().unwrap();
     report.snapshot.operations.jobs = Some(Box::new(JobsSnapshot::from_source(&source, rows, true).unwrap()));

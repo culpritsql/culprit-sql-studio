@@ -249,15 +249,28 @@ impl ClickHouseObservation {
             && id.qualifiers.get("node") == Some(node)
             && id.qualifiers.get("database") == Some(&target.database)
             && match (&source.observation, self) {
-                (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::Execution(row)) => {
-                    &focus.target == target && focus.request == row.focus
-                }
-                (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::PlanComparison(row)) => {
+                (
+                    SourceObservation::ClickHouse(
+                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. },
+                    ),
+                    Self::Execution(row),
+                ) => &focus.target == target && focus.request == row.focus,
+                (
+                    SourceObservation::ClickHouse(
+                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. },
+                    ),
+                    Self::PlanComparison(row),
+                ) => {
                     &focus.target == target
                         && focus.request == row.recent
                         && focus.earlier_request.as_ref() == Some(&row.earlier)
                 }
-                (SourceObservation::ClickHouseInvestigation { focus, snapshot }, Self::PartRetention(row)) => {
+                (
+                    SourceObservation::ClickHouse(
+                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, snapshot },
+                    ),
+                    Self::PartRetention(row),
+                ) => {
                     &focus.target == target
                         && focus.table.as_ref() == Some(&row.table)
                         && row.observed_us >= focus.request.ended_us
@@ -265,13 +278,23 @@ impl ClickHouseObservation {
                             .zip(DateTime::<Utc>::from_timestamp_micros(row.observed_us))
                             .is_some_and(|(bounds, at)| bounds.contains(&at.to_rfc3339()))
                 }
-                (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::PartEvent(row)) => {
+                (
+                    SourceObservation::ClickHouse(
+                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. },
+                    ),
+                    Self::PartEvent(row),
+                ) => {
                     &focus.target == target
                         && focus.table.as_ref() == Some(&row.table)
                         && (focus.request.ended_us.saturating_sub(CLICKHOUSE_PART_CONTEXT_US)..=focus.request.ended_us)
                             .contains(&row.occurred_us)
                 }
-                (SourceObservation::ClickHouseInvestigation { focus, .. }, Self::QuerySample(row)) => {
+                (
+                    SourceObservation::ClickHouse(
+                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. },
+                    ),
+                    Self::QuerySample(row),
+                ) => {
                     &focus.target == target
                         && row.query_id == focus.request.query_id
                         && (focus.request.started_us..=focus.request.ended_us).contains(&row.sampled_us)

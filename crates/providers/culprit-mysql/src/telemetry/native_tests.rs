@@ -863,8 +863,10 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
         }
     );
     for record in records {
-        let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::MysqlErrorLog(row), .. }) =
-            record
+        let TelemetryRecord::Operational(OperationalObservation {
+            fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)),
+            ..
+        }) = record
         else {
             panic!("native error-log fact")
         };

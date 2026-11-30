@@ -23,7 +23,9 @@ fn with_state(check: Option<TimescaleJobProcedure>) -> TimescaleJobsSnapshot {
     snapshot.observations.push(OperationalObservation {
         source: TIMESCALE_JOBS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleJobState(Box::new(point)),
+        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(Box::new(
+            point,
+        ))),
     });
     snapshot.sources[0] = StateSourceCoverage::collected(TIMESCALE_JOBS_SOURCE.into(), 1);
     assert!(snapshot.is_valid());
@@ -70,7 +72,11 @@ fn validation_registration_does_not_change_success_unfinished_or_failed_native_o
         (Some(false), true, "view.jobs.run.failed_title"),
     ] {
         let mut snapshot = with_state(Some(check()));
-        let OperationalFact::TimescaleJobRun(run) = &mut snapshot.observations[0].fact else { panic!() };
+        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(run)) =
+            &mut snapshot.observations[0].fact
+        else {
+            panic!()
+        };
         run.succeeded = succeeded;
         if !finished {
             run.finished_at = None;
@@ -102,7 +108,12 @@ fn partial_statistics_and_read_coverage_retain_the_recorded_check_but_invalid_na
         let mut invalid = snapshot.clone();
         match change {
             "clock" => {
-                let OperationalFact::TimescaleJobState(point) = &mut invalid.observations[1].fact else { panic!() };
+                let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(
+                    point,
+                )) = &mut invalid.observations[1].fact
+                else {
+                    panic!()
+                };
                 point.observed_at = "2021-01-01T00:00:00Z".into();
             }
             "view" => {

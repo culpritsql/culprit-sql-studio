@@ -578,54 +578,22 @@ pub struct OperationalSpace {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-pub enum OperationalFact {
-    Space(OperationalSpace),
+pub enum MssqlOperationalFact {
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
     MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-    Sequence(SequenceCapacity),
-    FileIo(Box<FileIoCounters>),
-    Counter(NativeCounterSample),
-    CounterSet(Box<NativeCounterSet>),
-    CompilerWaiter(Box<CompilerWaiterObservation>),
     MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint>),
     MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint>),
-    MaintenanceProgress(Box<MaintenanceProgressObservation>),
-    CurrentRequestWork(Box<CurrentRequestWorkObservation>),
-    CatalogCounters(Box<NativeCatalogCounters>),
-    Retention(Box<RetentionObservation>),
-    RetentionCoverage(RetentionCoverage),
-    ExecutionGrant(Box<ExecutionGrantObservation>),
-    SessionMemory(Box<SessionMemoryObservation>),
-    PageWait(Box<PageWaitObservation>),
-    PageWaitWriters(Box<PageWaitWriterObservation>),
-    PageTaskHolders(Box<PageTaskHolderObservation>),
-    TaskSpace(Box<TaskSpaceObservation>),
-    PostgresTransactionMetadata(Box<PostgresTransactionMetadata>),
-    ReadableSecondaryRecovery(Box<ReadableSecondaryRecoveryPoint>),
     MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
-    ClickHouse(Box<ClickHouseObservation>),
-    MysqlErrorLog(Box<MysqlErrorLogObservation>),
-    PostgresLog(Box<PostgresLogFailureObservation>),
     MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
     MssqlAgentJob(Box<MssqlAgentJob>),
-    MysqlScheduledEvent(Box<MysqlScheduledEvent>),
     MssqlAgentStep(Box<MssqlAgentStep>),
     MssqlAgentHistory(Box<MssqlAgentHistory>),
     MssqlAgentContext(Box<MssqlAgentContext>),
-    TimescaleJobState(Box<TimescaleJobState>),
-    TimescaleJobRun(Box<TimescaleJobRun>),
-    TimescaleContinuousAggregate(Box<TimescaleContinuousAggregate>),
-    StatementCounters(Box<StatementCounterSample>),
-    RuntimeDistribution(Box<StatementRuntimeDistribution>),
-    DiagnosticRevision(Box<DiagnosticRevision>),
-    Queue(QueueSample),
     MssqlCdc(Box<MssqlCdcObservation>),
     MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
     MssqlBackupHistory(Box<MssqlBackupHistoryObservation>),
     MssqlColumnstoreRowgroup(Box<MssqlColumnstoreRowgroup>),
     MssqlTableMemory(Box<MssqlTableMemory>),
-    MysqlGroupReplication(Box<MysqlGroupReplicationPoint>),
-    MariadbGalera(Box<MariadbGaleraPoint>),
     MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
     MssqlCleanupHorizon(MssqlCleanupHorizon),
     MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
@@ -637,28 +605,137 @@ pub enum OperationalFact {
     MssqlIndex(Box<MssqlIndexSnapshot>),
     MssqlMissingIndex(Box<MssqlMissingIndexSnapshot>),
     MssqlQueryCompilation(Box<MssqlQueryCompilation>),
-    ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
     HyperscaleLogComponent(Box<HyperscaleLogComponent>),
-    DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlCachedRuntime(Box<CachedStatementRuntime>),
     SuspectPages(Box<MssqlSuspectPageHistory>),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum PostgresOperationalFact {
+    PostgresTransactionMetadata(Box<PostgresTransactionMetadata>),
+    PostgresLog(Box<PostgresLogFailureObservation>),
+    TimescaleJobState(Box<TimescaleJobState>),
+    TimescaleJobRun(Box<TimescaleJobRun>),
+    TimescaleContinuousAggregate(Box<TimescaleContinuousAggregate>),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum MysqlOperationalFact {
+    MysqlErrorLog(Box<MysqlErrorLogObservation>),
+    MysqlScheduledEvent(Box<MysqlScheduledEvent>),
+    MysqlGroupReplication(Box<MysqlGroupReplicationPoint>),
+    MariadbGalera(Box<MariadbGaleraPoint>),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum YugabyteOperationalFact {
     YsqlTermination(Box<YsqlTerminationObservation>),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum ClickHouseOperationalFact {
+    ClickHouse(Box<ClickHouseObservation>),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum OperationalFact {
+    Space(OperationalSpace),
+    Sequence(SequenceCapacity),
+    FileIo(Box<FileIoCounters>),
+    Counter(NativeCounterSample),
+    CounterSet(Box<NativeCounterSet>),
+    CompilerWaiter(Box<CompilerWaiterObservation>),
+    MaintenanceProgress(Box<MaintenanceProgressObservation>),
+    CurrentRequestWork(Box<CurrentRequestWorkObservation>),
+    CatalogCounters(Box<NativeCatalogCounters>),
+    Retention(Box<RetentionObservation>),
+    RetentionCoverage(RetentionCoverage),
+    ExecutionGrant(Box<ExecutionGrantObservation>),
+    SessionMemory(Box<SessionMemoryObservation>),
+    PageWait(Box<PageWaitObservation>),
+    PageWaitWriters(Box<PageWaitWriterObservation>),
+    PageTaskHolders(Box<PageTaskHolderObservation>),
+    TaskSpace(Box<TaskSpaceObservation>),
+    ReadableSecondaryRecovery(Box<ReadableSecondaryRecoveryPoint>),
+    StatementCounters(Box<StatementCounterSample>),
+    RuntimeDistribution(Box<StatementRuntimeDistribution>),
+    DiagnosticRevision(Box<DiagnosticRevision>),
+    Queue(QueueSample),
+    ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
+    DatabaseProperties(Box<DatabasePropertiesObservation>),
+    #[serde(untagged)]
+    Mssql(MssqlOperationalFact),
+    #[serde(untagged)]
+    Postgres(PostgresOperationalFact),
+    #[serde(untagged)]
+    Mysql(MysqlOperationalFact),
+    #[serde(untagged)]
+    Yugabyte(YugabyteOperationalFact),
+    #[serde(untagged)]
+    ClickHouse(ClickHouseOperationalFact),
 }
 impl OperationalFact {
     fn matches_key(&self, key: &str) -> bool {
         let expected = match self {
-            Self::MssqlCdc(point) => point.key(),
-            Self::MssqlChangeFeed(point) => point.key(),
-            Self::MssqlBackupHistory(point) => point.key(),
-            Self::MssqlColumnstoreRowgroup(point) => point.key(),
-            Self::MssqlTableMemory(point) => point.key(),
-            Self::MysqlGroupReplication(point) => point.key(),
-            Self::MariadbGalera(point) => point.key(),
-            Self::MssqlFullTextPopulation(point) => point.key(),
+            Self::Mssql(fact) => match fact {
+                MssqlOperationalFact::MssqlCdc(point) => point.key(),
+                MssqlOperationalFact::MssqlChangeFeed(point) => point.key(),
+                MssqlOperationalFact::MssqlBackupHistory(point) => point.key(),
+                MssqlOperationalFact::MssqlColumnstoreRowgroup(point) => point.key(),
+                MssqlOperationalFact::MssqlTableMemory(point) => point.key(),
+                MssqlOperationalFact::MssqlFullTextPopulation(point) => point.key(),
+                MssqlOperationalFact::MssqlWorkerStarvation(point) => point.key(),
+                MssqlOperationalFact::MssqlCurrentExecutionProfile(point) => point.key(),
+                MssqlOperationalFact::MssqlOutOfMemory(observation) => observation.key(),
+                MssqlOperationalFact::MssqlExtendedEvent(observation) => observation.key(),
+                MssqlOperationalFact::MssqlAgentJob(point) => point.key(),
+                MssqlOperationalFact::MssqlAgentStep(point) => point.key(),
+                MssqlOperationalFact::MssqlAgentHistory(point) => point.key(),
+                MssqlOperationalFact::MssqlAgentContext(point) => point.key(),
+                MssqlOperationalFact::MssqlStatementGrants(grants) => grants.context.identity.key(),
+                MssqlOperationalFact::MssqlCacheEntryMemory(entry) => entry.key(),
+                MssqlOperationalFact::MssqlIndexOperations(index) => index.identity.key(),
+                MssqlOperationalFact::MssqlTable(table) => table.identity.key(),
+                MssqlOperationalFact::MssqlStatistics(statistics) => statistics.key(),
+                MssqlOperationalFact::MssqlIndex(index) => index.key(),
+                MssqlOperationalFact::MssqlMissingIndex(index) => index.key(),
+                MssqlOperationalFact::MssqlQueryCompilation(compilation) => compilation.key(),
+                MssqlOperationalFact::MssqlDatabaseFile(file) => file.key(),
+                MssqlOperationalFact::MssqlInstanceResources(point) => point.key(),
+                MssqlOperationalFact::HyperscaleLogComponent(point) => point.key(),
+                MssqlOperationalFact::SuspectPages(point) => point.key(),
+                MssqlOperationalFact::MssqlCachedRuntime(runtime) => runtime.context.identity.key(),
+                MssqlOperationalFact::MssqlCleanupHorizon(_) | MssqlOperationalFact::MssqlPersistentVersionStore(_) => {
+                    return true;
+                }
+            },
+            Self::Postgres(fact) => match fact {
+                PostgresOperationalFact::PostgresTransactionMetadata(observation) => observation.key(),
+                PostgresOperationalFact::PostgresLog(observation) => observation.key(),
+                PostgresOperationalFact::TimescaleJobState(point) => point.key(),
+                PostgresOperationalFact::TimescaleJobRun(point) => point.key(),
+                PostgresOperationalFact::TimescaleContinuousAggregate(point) => point.key(),
+            },
+            Self::Mysql(fact) => match fact {
+                MysqlOperationalFact::MysqlGroupReplication(point) => point.key(),
+                MysqlOperationalFact::MariadbGalera(point) => point.key(),
+                MysqlOperationalFact::MysqlErrorLog(observation) => observation.key(),
+                MysqlOperationalFact::MysqlScheduledEvent(point) => point.key(),
+            },
+            Self::Yugabyte(YugabyteOperationalFact::YsqlTermination(point)) => point.key(),
+            Self::ClickHouse(ClickHouseOperationalFact::ClickHouse(point)) => point.identity().key(),
             Self::CounterSet(counters) => counters.key(),
             Self::CompilerWaiter(waiter) => waiter.key(),
-            Self::MssqlWorkerStarvation(point) => point.key(),
-            Self::MssqlCurrentExecutionProfile(point) => point.key(),
             Self::MaintenanceProgress(point) => point.key(),
             Self::CurrentRequestWork(point) => point.key(),
             Self::CatalogCounters(counters) => counters.catalog.key(),
@@ -670,105 +747,30 @@ impl OperationalFact {
             Self::PageWaitWriters(observation) => observation.key(),
             Self::PageTaskHolders(observation) => observation.key(),
             Self::TaskSpace(observation) => observation.key(),
-            Self::PostgresTransactionMetadata(observation) => observation.key(),
             Self::ReadableSecondaryRecovery(point) => point.key(),
-            Self::MssqlOutOfMemory(observation) => observation.key(),
-            Self::ClickHouse(point) => point.identity().key(),
-            Self::MysqlErrorLog(observation) => observation.key(),
-            Self::PostgresLog(observation) => observation.key(),
-            Self::MssqlExtendedEvent(observation) => observation.key(),
-            Self::MssqlAgentJob(point) => point.key(),
-            Self::MysqlScheduledEvent(point) => point.key(),
-            Self::MssqlAgentStep(point) => point.key(),
-            Self::MssqlAgentHistory(point) => point.key(),
-            Self::MssqlAgentContext(point) => point.key(),
-            Self::TimescaleJobState(point) => point.key(),
-            Self::TimescaleJobRun(point) => point.key(),
-            Self::TimescaleContinuousAggregate(point) => point.key(),
             Self::StatementCounters(counters) => counters.key(),
             Self::RuntimeDistribution(observation) => observation.key(),
             Self::DiagnosticRevision(revision) => Ok(revision.id.clone()),
-            Self::MssqlStatementGrants(grants) => grants.context.identity.key(),
-            Self::MssqlCacheEntryMemory(entry) => entry.key(),
-            Self::MssqlIndexOperations(index) => index.identity.key(),
-            Self::MssqlTable(table) => table.identity.key(),
-            Self::MssqlStatistics(statistics) => statistics.key(),
-            Self::MssqlIndex(index) => index.key(),
-            Self::MssqlMissingIndex(index) => index.key(),
-            Self::MssqlQueryCompilation(compilation) => compilation.key(),
             Self::ConfiguredLogRateLimits(point) => point.key(),
-            Self::MssqlDatabaseFile(file) => file.key(),
-            Self::MssqlInstanceResources(point) => point.key(),
-            Self::HyperscaleLogComponent(point) => point.key(),
             Self::DatabaseProperties(point) => point.key(),
-            Self::SuspectPages(point) => point.key(),
-            Self::YsqlTermination(point) => point.key(),
-            Self::MssqlCachedRuntime(runtime) => runtime.context.identity.key(),
-            Self::Space(_)
-            | Self::Sequence(_)
-            | Self::FileIo(_)
-            | Self::Counter(_)
-            | Self::Queue(_)
-            | Self::MssqlCleanupHorizon(_)
-            | Self::MssqlPersistentVersionStore(_) => return true,
+            Self::Space(_) | Self::Sequence(_) | Self::FileIo(_) | Self::Counter(_) | Self::Queue(_) => return true,
         };
         expected.is_ok_and(|expected| expected == key)
     }
     pub(super) fn redact(&mut self, engine: crate::Engine) {
         match self {
             Self::CompilerWaiter(waiter) => waiter.request.redact(engine),
-            Self::MssqlWorkerStarvation(point) => {
-                for request in &mut point.requests {
-                    request.observation.redact(engine);
-                }
-            }
-            Self::MssqlCdc(_)
-            | Self::MssqlChangeFeed(_)
-            | Self::MssqlBackupHistory(_)
-            | Self::MssqlColumnstoreRowgroup(_)
-            | Self::MssqlTableMemory(_)
-            | Self::MysqlGroupReplication(_)
-            | Self::MariadbGalera(_)
-            | Self::MssqlFullTextPopulation(_)
-            | Self::ConfiguredLogRateLimits(_)
-            | Self::HyperscaleLogComponent(_)
-            | Self::DatabaseProperties(_) => {}
-            Self::MssqlIndex(index) => index.redact(engine),
             Self::CatalogCounters(counters) => counters.catalog.redact(engine),
             Self::ExecutionGrant(grant) => grant.redact(engine),
-            // Only the explicitly named native memory-metadata columns are retained. They contain no SQL payload
-            // or connection identity; malformed native JSON is qualified without inventing a SQL redaction pass.
-            Self::MssqlOutOfMemory(_) => {}
-            Self::ClickHouse(point) => {
-                if let ClickHouseObservation::QueryFamily(row) = point.as_mut() {
-                    row.redact_statement();
-                }
-            }
-            Self::MysqlErrorLog(observation) => observation.redact(),
-            Self::PostgresLog(observation) => observation.redact(),
-            Self::MssqlExtendedEvent(observation) => observation.redact(),
             Self::SessionMemory(_) => {}
             Self::PageWait(observation) => observation.redact(engine),
             Self::PageWaitWriters(observation) => observation.redact(engine),
             Self::PageTaskHolders(observation) => observation.redact(engine),
-            Self::MssqlCacheEntryMemory(entry) => entry.redact(engine),
             Self::TaskSpace(observation) => observation.redact(engine),
-            Self::PostgresTransactionMetadata(observation) => observation.redact(engine),
             Self::ReadableSecondaryRecovery(point) => point.redact(),
             Self::CurrentRequestWork(observation) => observation.redact(),
-            Self::MssqlCurrentExecutionProfile(point) => point.redact(),
-            Self::MssqlStatementGrants(grants) => {
-                if let DefinitionPayload::Available { text, .. } = &grants.statement {
-                    grants.statement = DefinitionPayload::sql(text, engine);
-                }
-            }
-            Self::MssqlQueryCompilation(compilation) => {
-                if let DefinitionPayload::Available { text, .. } = &compilation.statement {
-                    compilation.statement = DefinitionPayload::sql(text, engine);
-                }
-            }
-            Self::MssqlInstanceResources(_)
-            | Self::MssqlDatabaseFile(_)
+            Self::ConfiguredLogRateLimits(_)
+            | Self::DatabaseProperties(_)
             | Self::Space(_)
             | Self::Sequence(_)
             | Self::FileIo(_)
@@ -776,35 +778,78 @@ impl OperationalFact {
             | Self::StatementCounters(_)
             | Self::RuntimeDistribution(_)
             | Self::MaintenanceProgress(_)
-            | Self::MysqlScheduledEvent(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
-            | Self::TimescaleJobState(_)
-            | Self::TimescaleJobRun(_)
-            | Self::TimescaleContinuousAggregate(_)
             | Self::DiagnosticRevision(_)
             | Self::CounterSet(_)
             | Self::Retention(_)
             | Self::RetentionCoverage(_)
-            | Self::Queue(_)
-            | Self::MssqlCleanupHorizon(_)
-            | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlIndexOperations(_)
-            | Self::MssqlTable(_)
-            | Self::MssqlStatistics(_)
-            | Self::MssqlMissingIndex(_)
-            | Self::MssqlCachedRuntime(_)
-            | Self::SuspectPages(_)
-            | Self::YsqlTermination(_) => {}
+            | Self::Queue(_) => {}
+            Self::Mssql(fact) => match fact {
+                MssqlOperationalFact::MssqlWorkerStarvation(point) => {
+                    for request in &mut point.requests {
+                        request.observation.redact(engine);
+                    }
+                }
+                MssqlOperationalFact::MssqlIndex(index) => index.redact(engine),
+                MssqlOperationalFact::MssqlExtendedEvent(observation) => observation.redact(),
+                MssqlOperationalFact::MssqlCacheEntryMemory(entry) => entry.redact(engine),
+                MssqlOperationalFact::MssqlCurrentExecutionProfile(point) => point.redact(),
+                MssqlOperationalFact::MssqlStatementGrants(grants) => {
+                    if let DefinitionPayload::Available { text, .. } = &grants.statement {
+                        grants.statement = DefinitionPayload::sql(text, engine);
+                    }
+                }
+                MssqlOperationalFact::MssqlQueryCompilation(compilation) => {
+                    if let DefinitionPayload::Available { text, .. } = &compilation.statement {
+                        compilation.statement = DefinitionPayload::sql(text, engine);
+                    }
+                }
+                MssqlOperationalFact::MssqlCdc(_)
+                | MssqlOperationalFact::MssqlChangeFeed(_)
+                | MssqlOperationalFact::MssqlBackupHistory(_)
+                | MssqlOperationalFact::MssqlColumnstoreRowgroup(_)
+                | MssqlOperationalFact::MssqlTableMemory(_)
+                | MssqlOperationalFact::MssqlFullTextPopulation(_)
+                | MssqlOperationalFact::HyperscaleLogComponent(_)
+                | MssqlOperationalFact::MssqlOutOfMemory(_)
+                | MssqlOperationalFact::MssqlInstanceResources(_)
+                | MssqlOperationalFact::MssqlDatabaseFile(_)
+                | MssqlOperationalFact::MssqlAgentJob(_)
+                | MssqlOperationalFact::MssqlAgentStep(_)
+                | MssqlOperationalFact::MssqlAgentHistory(_)
+                | MssqlOperationalFact::MssqlAgentContext(_)
+                | MssqlOperationalFact::MssqlCleanupHorizon(_)
+                | MssqlOperationalFact::MssqlPersistentVersionStore(_)
+                | MssqlOperationalFact::MssqlIndexOperations(_)
+                | MssqlOperationalFact::MssqlTable(_)
+                | MssqlOperationalFact::MssqlStatistics(_)
+                | MssqlOperationalFact::MssqlMissingIndex(_)
+                | MssqlOperationalFact::MssqlCachedRuntime(_)
+                | MssqlOperationalFact::SuspectPages(_) => {}
+            },
+            Self::Postgres(fact) => match fact {
+                PostgresOperationalFact::PostgresLog(observation) => observation.redact(),
+                PostgresOperationalFact::PostgresTransactionMetadata(observation) => observation.redact(engine),
+                PostgresOperationalFact::TimescaleJobState(_)
+                | PostgresOperationalFact::TimescaleJobRun(_)
+                | PostgresOperationalFact::TimescaleContinuousAggregate(_) => {}
+            },
+            Self::Mysql(fact) => match fact {
+                MysqlOperationalFact::MysqlErrorLog(observation) => observation.redact(),
+                MysqlOperationalFact::MysqlScheduledEvent(_)
+                | MysqlOperationalFact::MysqlGroupReplication(_)
+                | MysqlOperationalFact::MariadbGalera(_) => {}
+            },
+            Self::Yugabyte(YugabyteOperationalFact::YsqlTermination(_)) => {}
+            Self::ClickHouse(ClickHouseOperationalFact::ClickHouse(point)) => {
+                if let ClickHouseObservation::QueryFamily(row) = point.as_mut() {
+                    row.redact_statement();
+                }
+            }
         }
     }
     pub fn is_valid(&self) -> bool {
         let name = |value: &str| value.len() <= 2048;
         match self {
-            Self::MssqlDatabaseFile(file) => file.is_valid(),
-            Self::MssqlInstanceResources(point) => point.is_valid(),
             Self::Space(space) => {
                 space.population.matches(space.kind, space.scope)
                     && storage::storage_time(&space.observed_at)
@@ -829,7 +874,6 @@ impl OperationalFact {
                         .into_iter()
                         .all(|value| value.len() <= 40 && value.parse::<i128>().is_ok())
             }
-            Self::SuspectPages(point) => point.is_valid(),
             Self::FileIo(counters) => counters.is_valid(),
             Self::Counter(counter) => counter.is_valid(),
             Self::StatementCounters(counters) => counters.is_valid(),
@@ -848,8 +892,6 @@ impl OperationalFact {
                         || MssqlProcessCpuPoint::from_sample(counters).is_ok())
             }
             Self::CompilerWaiter(waiter) => waiter.is_valid(),
-            Self::MssqlWorkerStarvation(point) => point.is_valid(),
-            Self::MssqlCurrentExecutionProfile(point) => point.is_valid(),
             Self::MaintenanceProgress(point) => point.is_valid(),
             Self::CurrentRequestWork(point) => point.is_valid(),
             Self::CatalogCounters(counters) => counters.is_valid(),
@@ -861,45 +903,56 @@ impl OperationalFact {
             Self::PageWaitWriters(observation) => observation.is_valid(),
             Self::PageTaskHolders(observation) => observation.is_valid(),
             Self::TaskSpace(observation) => observation.is_valid(),
-            Self::PostgresTransactionMetadata(observation) => observation.is_valid(),
             Self::ReadableSecondaryRecovery(point) => point.is_valid(),
-            Self::MssqlOutOfMemory(observation) => observation.is_valid(),
-            Self::ClickHouse(point) => point.is_valid(),
-            Self::MysqlErrorLog(observation) => observation.is_valid(),
-            Self::PostgresLog(observation) => observation.is_valid(),
-            Self::MssqlExtendedEvent(observation) => observation.is_valid(),
-            Self::MssqlAgentJob(point) => point.is_valid(),
-            Self::MysqlScheduledEvent(point) => point.is_valid(),
-            Self::MssqlAgentStep(point) => point.is_valid(),
-            Self::MssqlAgentHistory(point) => point.is_valid(),
-            Self::MssqlAgentContext(point) => point.is_valid(),
-            Self::TimescaleJobState(point) => point.is_valid(),
-            Self::TimescaleJobRun(point) => point.is_valid(),
-            Self::TimescaleContinuousAggregate(point) => point.is_valid(),
             Self::Queue(queue) => queue.is_valid(),
-            Self::MssqlCdc(point) => point.is_valid(),
-            Self::MssqlChangeFeed(point) => point.is_valid(),
-            Self::MssqlBackupHistory(point) => point.is_valid(),
-            Self::MssqlColumnstoreRowgroup(point) => point.is_valid(),
-            Self::MssqlTableMemory(point) => point.is_valid(),
-            Self::MysqlGroupReplication(point) => point.is_valid(),
-            Self::MariadbGalera(point) => point.is_valid(),
-            Self::MssqlFullTextPopulation(point) => point.is_valid(),
-            Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
-            Self::MssqlPersistentVersionStore(store) => store.is_valid(),
-            Self::MssqlStatementGrants(grants) => grants.is_valid(),
-            Self::MssqlCacheEntryMemory(entry) => entry.is_valid(),
-            Self::MssqlIndexOperations(index) => index.is_valid(),
-            Self::MssqlTable(table) => table.is_valid(),
-            Self::MssqlStatistics(statistics) => statistics.is_valid(),
-            Self::MssqlIndex(index) => index.is_valid(),
-            Self::MssqlMissingIndex(index) => index.is_valid(),
-            Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
             Self::ConfiguredLogRateLimits(point) => point.is_valid(),
-            Self::HyperscaleLogComponent(point) => point.is_valid(),
             Self::DatabaseProperties(point) => point.is_valid(),
-            Self::MssqlCachedRuntime(runtime) => runtime.is_valid(),
-            Self::YsqlTermination(point) => point.is_valid(),
+            Self::Mssql(fact) => match fact {
+                MssqlOperationalFact::MssqlDatabaseFile(file) => file.is_valid(),
+                MssqlOperationalFact::MssqlInstanceResources(point) => point.is_valid(),
+                MssqlOperationalFact::SuspectPages(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlWorkerStarvation(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlCurrentExecutionProfile(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlOutOfMemory(observation) => observation.is_valid(),
+                MssqlOperationalFact::MssqlExtendedEvent(observation) => observation.is_valid(),
+                MssqlOperationalFact::MssqlAgentJob(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlAgentStep(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlAgentHistory(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlAgentContext(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlCdc(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlChangeFeed(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlBackupHistory(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlColumnstoreRowgroup(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlTableMemory(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlFullTextPopulation(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
+                MssqlOperationalFact::MssqlPersistentVersionStore(store) => store.is_valid(),
+                MssqlOperationalFact::MssqlStatementGrants(grants) => grants.is_valid(),
+                MssqlOperationalFact::MssqlCacheEntryMemory(entry) => entry.is_valid(),
+                MssqlOperationalFact::MssqlIndexOperations(index) => index.is_valid(),
+                MssqlOperationalFact::MssqlTable(table) => table.is_valid(),
+                MssqlOperationalFact::MssqlStatistics(statistics) => statistics.is_valid(),
+                MssqlOperationalFact::MssqlIndex(index) => index.is_valid(),
+                MssqlOperationalFact::MssqlMissingIndex(index) => index.is_valid(),
+                MssqlOperationalFact::MssqlQueryCompilation(compilation) => compilation.is_valid(),
+                MssqlOperationalFact::HyperscaleLogComponent(point) => point.is_valid(),
+                MssqlOperationalFact::MssqlCachedRuntime(runtime) => runtime.is_valid(),
+            },
+            Self::Postgres(fact) => match fact {
+                PostgresOperationalFact::PostgresTransactionMetadata(observation) => observation.is_valid(),
+                PostgresOperationalFact::PostgresLog(observation) => observation.is_valid(),
+                PostgresOperationalFact::TimescaleJobState(point) => point.is_valid(),
+                PostgresOperationalFact::TimescaleJobRun(point) => point.is_valid(),
+                PostgresOperationalFact::TimescaleContinuousAggregate(point) => point.is_valid(),
+            },
+            Self::Mysql(fact) => match fact {
+                MysqlOperationalFact::MysqlErrorLog(observation) => observation.is_valid(),
+                MysqlOperationalFact::MysqlScheduledEvent(point) => point.is_valid(),
+                MysqlOperationalFact::MysqlGroupReplication(point) => point.is_valid(),
+                MysqlOperationalFact::MariadbGalera(point) => point.is_valid(),
+            },
+            Self::Yugabyte(YugabyteOperationalFact::YsqlTermination(point)) => point.is_valid(),
+            Self::ClickHouse(ClickHouseOperationalFact::ClickHouse(point)) => point.is_valid(),
         }
     }
 }
@@ -945,40 +998,84 @@ impl OperationalObservation {
                 {
                     self.source == crate::source_id::PROCESSOR_TOPOLOGY
                 }
-                OperationalFact::ClickHouse(point) => self.source == point.source_name(),
-                OperationalFact::MssqlCdc(point) => self.source == point.source(),
-                OperationalFact::MssqlChangeFeed(point) => self.source == point.source(),
-                OperationalFact::MssqlBackupHistory(_) => self.source == MSSQL_BACKUP_HISTORY_SOURCE,
-                OperationalFact::MssqlColumnstoreRowgroup(_) => self.source == MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
-                OperationalFact::MssqlTableMemory(_) => self.source == MSSQL_TABLE_MEMORY_SOURCE,
-                OperationalFact::MysqlGroupReplication(point) => self.source == point.source(),
-                OperationalFact::MariadbGalera(point) => self.source == point.source(),
-                OperationalFact::MssqlFullTextPopulation(_) => self.source == MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-                OperationalFact::MssqlAgentJob(_) => self.source == MSSQL_AGENT_JOBS_SOURCE,
-                OperationalFact::MysqlScheduledEvent(_) => self.source == MYSQL_SCHEDULED_EVENTS_SOURCE,
-                OperationalFact::MssqlAgentStep(_) => self.source == MSSQL_AGENT_STEPS_SOURCE,
-                OperationalFact::MssqlAgentHistory(_) => self.source == MSSQL_AGENT_HISTORY_SOURCE,
-                OperationalFact::MssqlAgentContext(_) => self.source == MSSQL_AGENT_CONTEXT_SOURCE,
-                OperationalFact::TimescaleJobState(_) => self.source == TIMESCALE_JOBS_SOURCE,
-                OperationalFact::TimescaleJobRun(_) => self.source == TIMESCALE_JOB_RUNS_SOURCE,
-                OperationalFact::TimescaleContinuousAggregate(_) => {
-                    self.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
+                OperationalFact::ClickHouse(crate::telemetry::ClickHouseOperationalFact::ClickHouse(point)) => {
+                    self.source == point.source_name()
                 }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCdc(point)) => {
+                    self.source == point.source()
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlChangeFeed(point)) => {
+                    self.source == point.source()
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlBackupHistory(_)) => {
+                    self.source == MSSQL_BACKUP_HISTORY_SOURCE
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(_)) => {
+                    self.source == MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlTableMemory(_)) => {
+                    self.source == MSSQL_TABLE_MEMORY_SOURCE
+                }
+                OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) => {
+                    self.source == point.source()
+                }
+                OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point)) => {
+                    self.source == point.source()
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(_)) => {
+                    self.source == MSSQL_FULL_TEXT_POPULATIONS_SOURCE
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentJob(_)) => {
+                    self.source == MSSQL_AGENT_JOBS_SOURCE
+                }
+                OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(_)) => {
+                    self.source == MYSQL_SCHEDULED_EVENTS_SOURCE
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentStep(_)) => {
+                    self.source == MSSQL_AGENT_STEPS_SOURCE
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(_)) => {
+                    self.source == MSSQL_AGENT_HISTORY_SOURCE
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentContext(_)) => {
+                    self.source == MSSQL_AGENT_CONTEXT_SOURCE
+                }
+                OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(_)) => {
+                    self.source == TIMESCALE_JOBS_SOURCE
+                }
+                OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(_)) => {
+                    self.source == TIMESCALE_JOB_RUNS_SOURCE
+                }
+                OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+                    _,
+                )) => self.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
                 OperationalFact::CompilerWaiter(_) => self.source == crate::source_id::COMPILATION_GATEWAYS,
-                OperationalFact::MssqlWorkerStarvation(_) => self.source == crate::source_id::WORKER_QUEUE,
-                OperationalFact::MssqlCurrentExecutionProfile(_) => {
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(_)) => {
+                    self.source == crate::source_id::WORKER_QUEUE
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(_)) => {
                     self.source == crate::source_id::CURRENT_EXECUTION_PROFILE
                 }
                 OperationalFact::ConfiguredLogRateLimits(_) => self.source == CONFIGURED_LOG_RATES_SOURCE,
-                OperationalFact::HyperscaleLogComponent(_) => self.source == HYPERSCALE_LOG_COMPONENTS_SOURCE,
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(_)) => {
+                    self.source == HYPERSCALE_LOG_COMPONENTS_SOURCE
+                }
                 OperationalFact::DatabaseProperties(_) => self.source == DATABASE_PROPERTIES_SOURCE,
-                OperationalFact::SuspectPages(_) => self.source == crate::source_id::SUSPECT_PAGES,
-                OperationalFact::YsqlTermination(_) => self.source == YB_TERMINATED_QUERIES_SOURCE,
-                OperationalFact::MssqlDatabaseFile(_) => self.source == crate::source_id::FILE_CAPACITY,
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::SuspectPages(_)) => {
+                    self.source == crate::source_id::SUSPECT_PAGES
+                }
+                OperationalFact::Yugabyte(YugabyteOperationalFact::YsqlTermination(_)) => {
+                    self.source == YB_TERMINATED_QUERIES_SOURCE
+                }
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(_)) => {
+                    self.source == crate::source_id::FILE_CAPACITY
+                }
                 OperationalFact::Space(space) if space.population == StoragePopulation::SharedTempdbTransactionLog => {
                     self.source == crate::source_id::LOG_CAPACITY
                 }
-                OperationalFact::MssqlInstanceResources(_) => self.source == INSTANCE_RESOURCES_SOURCE,
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlInstanceResources(_)) => {
+                    self.source == INSTANCE_RESOURCES_SOURCE
+                }
                 OperationalFact::Retention(retainer) => retainer.source == self.source,
                 OperationalFact::RetentionCoverage(_) => self.source == RetentionCoverage::SOURCE,
                 OperationalFact::ExecutionGrant(grant) => grant.source == self.source,
@@ -991,7 +1088,9 @@ impl OperationalObservation {
                     point.page.as_ref().is_none_or(|page| page.source == self.source)
                 }
                 OperationalFact::TaskSpace(observation) => observation.source == self.source,
-                OperationalFact::PostgresTransactionMetadata(_) => self.source == POSTGRES_TRANSACTION_METADATA_SOURCE,
+                OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
+                    _,
+                )) => self.source == POSTGRES_TRANSACTION_METADATA_SOURCE,
                 OperationalFact::ReadableSecondaryRecovery(_) => {
                     self.source == crate::source_id::READABLE_SECONDARY_RECOVERY
                 }
@@ -1039,5 +1138,31 @@ impl WaitCounterObservation {
                 .into_iter()
                 .all(|value| valid_counter(value))
             && valid_reset(&self.reset)
+    }
+}
+
+#[cfg(test)]
+mod envelope_wire_tests {
+    use super::*;
+
+    #[test]
+    fn nested_engine_operational_fact_keeps_exact_wire_kind_and_data_shape() {
+        let fact =
+            OperationalFact::Yugabyte(YugabyteOperationalFact::YsqlTermination(Box::new(YsqlTerminationObservation {
+                node: "node-1".into(),
+                database_oid: 16384,
+                emitter_node: None,
+                query_id: Some("99".into()),
+                started_at: Some("2026-11-15T11:59:00Z".into()),
+                ended_at: "2026-11-15T12:00:00Z".into(),
+                reason: crate::TerminationReason::TempFileLimit,
+                history_complete: true,
+            })));
+        let value = serde_json::to_value(&fact).unwrap();
+        assert_eq!(value["kind"], "ysql-termination");
+        assert_eq!(value["data"]["node"], "node-1");
+        assert!(value.as_object().unwrap().len() == 2);
+        let decoded: OperationalFact = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, fact);
     }
 }

@@ -63,14 +63,23 @@ impl ProviderIncidentSource {
             SourceObservation::Snapshot(snapshot) if snapshot.dataset == SnapshotDataset::Replication => {
                 Self::AvailabilityGroups
             }
-            SourceObservation::Jobs { snapshot, metadata } if metadata.matches_source(source, snapshot) => {
+            SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata })
+                if metadata.matches_source(source, snapshot) =>
+            {
                 Self::TimescaleJobs
             }
-            SourceObservation::MssqlAgentJobs { snapshot, metadata } if metadata.matches_source(source, snapshot) => {
-                Self::AgentJobs
+            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+                snapshot,
+                metadata,
+            }) if metadata.matches_source(source, snapshot) => Self::AgentJobs,
+            SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { .. })
+                if galera_context(source).is_ok() =>
+            {
+                Self::GaleraComponent
             }
-            SourceObservation::Galera { .. } if galera_context(source).is_ok() => Self::GaleraComponent,
-            SourceObservation::GroupReplication { .. } if group_replication_context(source).is_ok() => {
+            SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { .. })
+                if group_replication_context(source).is_ok() =>
+            {
                 Self::GroupMembership
             }
             _ => return None,

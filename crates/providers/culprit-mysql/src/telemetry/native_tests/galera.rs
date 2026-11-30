@@ -68,7 +68,9 @@ async fn verify_native_component() {
     assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Collected);
     let [record] = captured.records.as_slice() else { panic!("one actual native Galera point") };
     let TelemetryRecord::Operational(row) = &record.record else { panic!() };
-    let OperationalFact::MariadbGalera(point) = &row.fact else { panic!() };
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &row.fact else {
+        panic!()
+    };
     assert!(point.fits_source(source));
     assert_eq!(point.ready, Some(true));
     assert_eq!(point.connected, Some(true));

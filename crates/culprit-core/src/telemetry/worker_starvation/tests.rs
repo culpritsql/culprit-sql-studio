@@ -217,7 +217,9 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
     let record = TelemetryRecord::Operational(OperationalObservation {
         source: source.source.clone(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlWorkerStarvation(Box::new(point.clone())),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(Box::new(
+            point.clone(),
+        ))),
     });
     let capture = CaptureIdentity { observation_id: "controlled-worker-point".into(), revision: None };
     assert!(ExportedRecord::new(&source, &capture, record.clone()).is_ok());

@@ -63,8 +63,10 @@ fn source(
 }
 fn native_table() -> MssqlTableSnapshot {
     let (_, rows) = test_support::table_full_text_evidence(test_support::TableFullTextCase::Enabled);
-    let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::MssqlTable(table), .. }) =
-        rows.into_iter().next().unwrap()
+    let TelemetryRecord::Operational(OperationalObservation {
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)),
+        ..
+    }) = rows.into_iter().next().unwrap()
     else {
         panic!()
     };
@@ -79,7 +81,7 @@ pub(super) fn table_rows(
     let records = vec![TelemetryRecord::Operational(OperationalObservation {
         source: source_id::TABLES.into(),
         key: table.identity.key().unwrap(),
-        fact: OperationalFact::MssqlTable(Box::new(table)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(Box::new(table))),
     })];
     (source(primary, SnapshotDataset::Tables, source_id::TABLES, at, records.len(), partial), records)
 }
@@ -97,7 +99,9 @@ pub(super) async fn index(
     let (_, mut rows) = test_support::index_configuration_evidence(test_support::IndexConfigurationCase::Mixed);
     let table = native_table();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let OperationalFact::MssqlIndex(index) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) = &mut row.fact else {
+        panic!()
+    };
     index.parent_object = table.identity;
     index.parent_schema = table.schema;
     index.parent_name = table.name;
@@ -181,7 +185,9 @@ pub(super) async fn statistics(primary: &dyn OriginalProjection, at: &str, seque
     let rows = vec![TelemetryRecord::Operational(OperationalObservation {
         source: source_id::STATISTICS.into(),
         key: statistic.key().unwrap(),
-        fact: OperationalFact::MssqlStatistics(Box::new(statistic)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(Box::new(
+            statistic,
+        ))),
     })];
     let source = source(primary, SnapshotDataset::Statistics, source_id::STATISTICS, at, rows.len(), false);
     let collected_at = (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(5)).to_rfc3339();

@@ -103,7 +103,7 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
         vec![TelemetryRecord::Operational(OperationalObservation {
             source: culprit_core::source_id::TABLES.into(),
             key: table.identity.key().unwrap(),
-            fact: OperationalFact::MssqlTable(Box::new(table)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(Box::new(table))),
         })]
     };
     let coverage = if case == TableFullTextCase::SourceDenied {

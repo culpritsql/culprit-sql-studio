@@ -79,7 +79,12 @@ impl MssqlTableMemory {
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let Ok(context) = table_memory_context(source) else { return false };
-        let SourceObservation::TableMemory { target, metadata, .. } = &source.observation else { return false };
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
+            target, metadata, ..
+        }) = &source.observation
+        else {
+            return false;
+        };
         self.is_valid()
             && &self.table == target.as_ref()
             && metadata.available()
@@ -99,7 +104,13 @@ pub fn table_memory_header_is_valid(snapshot: &StateSnapshotDescription) -> bool
 
 /// Original selected object, native source/clock and role only; no recursive CollectionDescription validation.
 pub fn table_memory_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::TableMemory { snapshot, target, metadata, database_writable } = &source.observation else {
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
+        snapshot,
+        target,
+        metadata,
+        database_writable,
+    }) = &source.observation
+    else {
         return Err(invalid());
     };
     let context = NativeReadContext {

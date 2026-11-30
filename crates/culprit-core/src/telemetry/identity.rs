@@ -1,30 +1,15 @@
 //! Export identity excludes delivery attempts, redaction, endpoint aliases and observation timestamps.
 use super::{
-    CaptureIdentity, CollectionDescription, NativeRecordIdentity, SourceObservation, SourcePartition, TelemetryRecord,
-    TelemetryStream, valid_key,
+    CaptureIdentity, CollectionDescription, DatabaseIdentity, NativeRecordIdentity, SourceObservation, SourcePartition,
+    TelemetryRecord, TelemetryStream, canonical_time, digest, valid_digest, valid_key,
 };
-use crate::{DatabaseIdentity, Result};
+use crate::Result;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 pub const EXPORT_FORMAT_VERSION: u32 = 89;
 pub const REPRESENTATION_VERSION: u32 = 3;
-
-impl DatabaseIdentity {
-    /// Stable resource identity for telemetry destinations; endpoints remain evidence when native identity is absent.
-    pub fn telemetry_id(&self) -> Result<String> {
-        scoped_id("database-resource-v1", self, "", &())
-    }
-}
-
-pub fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-/// Canonical lowercase SHA-256 identifiers used by native export and delivery contracts.
-pub fn valid_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
+pub(super) use super::primitives::{parse_utc_instant, valid_utc_instant};
 
 impl CollectionDescription {
     /// Stable grouping for the latest complete observation set. Captured scopes retain native generations.
@@ -114,28 +99,6 @@ fn target_scoped_id(
         .map_err(|_| super::CollectionStop::InvalidPage.error())?;
     Ok(digest(&bytes))
 }
-fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identity: &impl Serialize) -> Result<String> {
-    // A native server incarnation survives endpoint/alias changes. File IDs are scoped to their filesystem path.
-    // Without a global native identity the observed endpoint remains
-    // part of the namespace; uncertainty is retained rather than guessed away.
-    #[derive(Serialize)]
-    #[serde(untagged)]
-    enum DatabaseScope<'a> {
-        Native { engine: crate::Engine, incarnation: &'a str },
-        Endpoint(&'a DatabaseIdentity),
-    }
-    let database = match database
-        .incarnation
-        .as_deref()
-        .filter(|value| !value.is_empty() && !matches!(database.location, crate::DatabaseLocation::File { .. }))
-    {
-        Some(incarnation) => DatabaseScope::Native { engine: database.engine, incarnation },
-        None => DatabaseScope::Endpoint(database),
-    };
-    let bytes = serde_json::to_vec(&(domain, database, source, identity))
-        .map_err(|_| crate::Error::internal(crate::t!("collection.invalid_source")))?;
-    Ok(digest(&bytes))
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -199,7 +162,10 @@ impl ExportedRecord {
             // This view does not identify a historical member. A captured observation cannot collide with
             // another member's same-clock sample or masquerade as a distinct native execution/reset.
             TelemetryRecord::ResourceSample(row)
-                if matches!(source.observation, SourceObservation::MssqlReadableResources(_)) =>
+                if matches!(
+                    source.observation,
+                    SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(_))
+                ) =>
             {
                 Some(source.scoped_id("readable-resource-observation-v1", &(capture, &row.at))?)
             }
@@ -327,62 +293,6 @@ pub fn batch_id(observation_id: &str, stream: TelemetryStream) -> Result<String>
     Ok(digest(&bytes))
 }
 
-pub fn canonical_time(value: &str) -> Result<String> {
-    parse_utc_instant(value).map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
-}
-
-/// Local acquisition bounds qualify observation clocks, never native event times or an atomic source snapshot.
-pub struct ObservationBounds {
-    from: chrono::DateTime<chrono::Utc>,
-    until: chrono::DateTime<chrono::Utc>,
-}
-
-impl ObservationBounds {
-    pub fn new(from: &str, until: &str) -> Option<Self> {
-        let from = parse_utc_instant(from).ok()?;
-        let until = parse_utc_instant(until).ok()?;
-        (from <= until).then_some(Self { from, until })
-    }
-
-    pub fn contains(&self, instant: &str) -> bool {
-        parse_utc_instant(instant).is_ok_and(|instant| self.from <= instant && instant <= self.until)
-    }
-
-    pub fn has_positive_duration(&self) -> bool {
-        self.from < self.until
-    }
-
-    /// Compare the already validated interval without rounding native instants to a floating-point epoch.
-    pub fn duration_at_most(&self, maximum: std::time::Duration) -> bool {
-        self.duration().is_some_and(|elapsed| elapsed <= maximum)
-    }
-
-    pub(super) fn duration(&self) -> Option<std::time::Duration> {
-        self.until.signed_duration_since(self.from).to_std().ok()
-    }
-}
-
-pub(super) fn valid_utc_instant(value: &str) -> bool {
-    parse_utc_instant(value).is_ok()
-}
-
-pub(super) fn parse_utc_instant(value: &str) -> Result<chrono::DateTime<chrono::Utc>> {
-    const MAX_INSTANT_BYTES: usize = 64;
-    const NANOSECOND_DIGITS: usize = 9;
-    // Chrono accepts excess fractional digits by truncating them. Never convert a finer native instant to zero,
-    // or let normalization erase the original field's length violation.
-    if value.len() > MAX_INSTANT_BYTES
-        || value.split_once('.').is_some_and(|(_, fraction)| {
-            fraction.bytes().take_while(u8::is_ascii_digit).skip(NANOSECOND_DIGITS).any(|digit| digit != b'0')
-        })
-    {
-        return Err(crate::Error::invalid(crate::t!("collection.invalid_source")));
-    }
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|time| time.with_timezone(&chrono::Utc))
-        .map_err(|_| crate::Error::invalid(crate::t!("collection.invalid_source")))
-}
-
 /// Preserve PostgreSQL's existing local database/process token. It grants no member or source authority.
 pub fn postgres_activity_epoch(database_oid: &str, started_at: &str, version: u32) -> String {
     digest(format!("{database_oid}|{started_at}|{version}|pg-activity-v1").as_bytes())
@@ -391,6 +301,7 @@ pub fn postgres_activity_epoch(database_oid: &str, started_at: &str, version: u3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::telemetry::ObservationBounds;
 
     #[test]
     fn positive_duration_uses_strict_instants_without_rejecting_point_observations() {

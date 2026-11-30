@@ -37,10 +37,6 @@ impl CommandRunner for CloudCommand {
 pub(crate) fn entra() -> culprit_auth_azure::entra::EntraAuth {
     culprit_auth_azure::entra::EntraAuth::new(Arc::new(CloudCommand(Cli::Azure)))
 }
-#[cfg(all(any(feature = "collector", feature = "evidence"), feature = "auth-aws"))]
-pub(crate) fn aws_profile(profile: Option<String>) -> Result<culprit_auth_aws::AwsCli> {
-    culprit_auth_aws::AwsCli::with_profile(Arc::new(CloudCommand(Cli::Aws)), profile)
-}
 #[cfg(feature = "auth-aws")]
 pub(crate) fn aws() -> culprit_auth_aws::AwsCli {
     culprit_auth_aws::AwsCli::new(Arc::new(CloudCommand(Cli::Aws)))
@@ -79,4 +75,9 @@ pub(crate) fn azure_cli() -> culprit_auth_azure::cli::AzureCliCredential {
 #[cfg(feature = "auth-azure")]
 pub(crate) fn azure_commands() -> Arc<dyn CommandRunner> {
     Arc::new(CloudCommand(Cli::Azure))
+}
+
+#[cfg(all(feature = "auth-aws", any(feature = "collector", feature = "evidence")))]
+pub(crate) fn aws_commands() -> Arc<dyn CommandRunner> {
+    Arc::new(CloudCommand(Cli::Aws))
 }

@@ -54,7 +54,7 @@ fn source(rows: &[OperationalObservation]) -> CollectionDescription {
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Jobs {
+        observation: SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs {
             metadata: Box::new(metadata()),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
@@ -67,14 +67,14 @@ fn source(rows: &[OperationalObservation]) -> CollectionDescription {
                     StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 0, true),
                 ],
             },
-        },
+        }),
     }
 }
 fn row(run: TimescaleJobRun) -> OperationalObservation {
     OperationalObservation {
         source: TIMESCALE_JOB_RUNS_SOURCE.into(),
         key: run.key().unwrap(),
-        fact: OperationalFact::TimescaleJobRun(Box::new(run)),
+        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(Box::new(run))),
     }
 }
 #[test]
@@ -113,19 +113,35 @@ fn exact_original_view_window_and_source_are_required_at_export_even_with_no_row
         let mut changed = original.clone();
         match defect {
             "clock" => {
-                let SourceObservation::Jobs { snapshot, .. } = &mut changed.observation else { panic!() };
+                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
+                    &mut changed.observation
+                else {
+                    panic!()
+                };
                 snapshot.observed_until = "2020-01-02T12:00:00.1Z".into();
             }
             "window" => {
-                let SourceObservation::Jobs { metadata, .. } = &mut changed.observation else { panic!() };
+                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+                    &mut changed.observation
+                else {
+                    panic!()
+                };
                 metadata.run_window.until = "2020-01-02T10:00:00Z".into();
             }
             "extension" => {
-                let SourceObservation::Jobs { metadata, .. } = &mut changed.observation else { panic!() };
+                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+                    &mut changed.observation
+                else {
+                    panic!()
+                };
                 metadata.extension.as_mut().unwrap().id = "17001".into();
             }
             "view" => {
-                let SourceObservation::Jobs { metadata, .. } = &mut changed.observation else { panic!() };
+                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+                    &mut changed.observation
+                else {
+                    panic!()
+                };
                 metadata.views[2].state = TimescaleJobViewState::PermissionDenied;
             }
             "partition" => changed.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
@@ -163,14 +179,22 @@ fn missing_recovered_rows_stay_partial_and_duplicate_job_ids_are_not_merged() {
 #[test]
 fn inaccessible_or_absent_views_retain_coverage_without_inventing_empty_success() {
     let mut source = source(&[]);
-    let SourceObservation::Jobs { snapshot, metadata } = &mut source.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     metadata.views[2].state = TimescaleJobViewState::PermissionDenied;
     metadata.run_view = None;
     snapshot.sources[1] =
         StateSourceCoverage::unavailable(TIMESCALE_JOB_RUNS_SOURCE.into(), ErrorCode::PermissionDenied, None);
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![]).unwrap().is_valid());
     assert_eq!(source.observation.snapshot().unwrap().sources[1].state, SourceState::Unavailable);
-    let SourceObservation::Jobs { metadata, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     metadata.extension = None;
     for view in &mut metadata.views {
         view.identity = None;
@@ -221,10 +245,14 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     let row = OperationalObservation {
         source: TIMESCALE_JOBS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleJobState(Box::new(point)),
+        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(Box::new(point))),
     };
     let mut source = source(&[]);
-    let SourceObservation::Jobs { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 1;
     snapshot.sources[0] = StateSourceCoverage::collected(TIMESCALE_JOBS_SOURCE.into(), 1);
     let original = TimescaleJobsSnapshot::from_source(&source, vec![row]).unwrap();
@@ -271,7 +299,11 @@ fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_rea
     assert!(!bare.observation.covers_request());
     assert!(!bare.matches_request(&request));
     let mut oversized = source.clone();
-    let SourceObservation::Jobs { snapshot, .. } = &mut oversized.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
+        &mut oversized.observation
+    else {
+        panic!()
+    };
     snapshot.records = MAX_TIMESCALE_JOB_OBSERVATIONS as u32 + 1;
     snapshot.sources[1] = StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), snapshot.records, false);
     assert!(!oversized.observation.covers_request());
@@ -300,14 +332,26 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
     });
     let original = row(point);
     let mut source = source(std::slice::from_ref(&original));
-    let SourceObservation::Jobs { metadata, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     metadata.run_view = Some(TimescaleJobViewKind::Errors);
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![original.clone()]).is_ok());
-    let SourceObservation::Jobs { metadata, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.99.0".into());
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![original.clone()]).is_err());
     let mut unknown = original;
-    let OperationalFact::TimescaleJobRun(point) = &mut unknown.fact else { panic!() };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
+        &mut unknown.fact
+    else {
+        panic!()
+    };
     point.procedure.as_mut().unwrap().origin = TimescaleJobProcedureOrigin::Unknown;
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![unknown]).is_ok());
     assert_eq!(

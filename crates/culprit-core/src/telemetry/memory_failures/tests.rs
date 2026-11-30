@@ -203,7 +203,9 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     let record = TelemetryRecord::Operational(OperationalObservation {
         source: crate::source_id::MEMORY_FAILURES.into(),
         key: native.key().unwrap(),
-        fact: OperationalFact::MssqlOutOfMemory(Box::new(native.clone())),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(Box::new(
+            native.clone(),
+        ))),
     });
     assert!(record.is_valid());
     let first = ExportedRecord::new(
@@ -220,7 +222,9 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     .unwrap();
     assert_ne!(first.record_id, next.record_id, "the buffer snapshot is not an exactly-once event feed");
     let TelemetryRecord::Operational(row) = first.record else { panic!() };
-    let OperationalFact::MssqlOutOfMemory(restored) = row.fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(restored)) = row.fact else {
+        panic!()
+    };
     assert_eq!(*restored, native, "export preserves source-native metadata and malformed bounded JSON");
 }
 
@@ -230,12 +234,15 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     let mut row = OperationalObservation {
         source: crate::source_id::MEMORY_FAILURES.into(),
         key: native.key().unwrap(),
-        fact: OperationalFact::MssqlOutOfMemory(Box::new(native)),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(Box::new(native))),
     };
     assert!(row.is_valid());
     row.key = observation().key().unwrap();
     let changed_key = {
-        let OperationalFact::MssqlOutOfMemory(native) = &mut row.fact else { panic!() };
+        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(native)) = &mut row.fact
+        else {
+            panic!()
+        };
         native.position = 1;
         native.key().unwrap()
     };

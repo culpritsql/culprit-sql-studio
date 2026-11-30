@@ -28,7 +28,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("original-process".into()) },
         source: MYSQL_GROUP_REPLICATION_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::GroupReplication {
+        observation: SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication {
             metadata: Box::new(MysqlGroupReplicationMetadata {
                 observed_at: "2020-01-01T00:00:00Z".into(),
                 group_id: Some("group-native".into()),
@@ -46,14 +46,14 @@ fn source() -> CollectionDescription {
                     StateSourceCoverage::collected(MYSQL_GROUP_STATISTICS_SOURCE.into(), 1),
                 ],
             },
-        },
+        }),
     }
 }
 fn row(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
     TelemetryRecord::Operational(OperationalObservation {
         source: point.source().into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MysqlGroupReplication(Box::new(point)),
+        fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(Box::new(point))),
     })
 }
 #[test]
@@ -116,7 +116,11 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
             }
             "source" => source.source = "replication-channels".into(),
             _ => {
-                let SourceObservation::GroupReplication { metadata, snapshot } = &mut source.observation else {
+                let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication {
+                    metadata,
+                    snapshot,
+                }) = &mut source.observation
+                else {
                     panic!()
                 };
                 match change {
@@ -178,7 +182,11 @@ fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_h
 #[test]
 fn membership_failures_require_a_native_adverse_state_in_the_observed_group() {
     let mut header = source();
-    let SourceObservation::GroupReplication { snapshot, .. } = &mut header.observation else { panic!() };
+    let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { snapshot, .. }) =
+        &mut header.observation
+    else {
+        panic!()
+    };
     snapshot.sources = vec![
         StateSourceCoverage::collected(MYSQL_GROUP_MEMBERS_SOURCE.into(), 1),
         StateSourceCoverage::collected(MYSQL_GROUP_STATISTICS_SOURCE.into(), 0),

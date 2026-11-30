@@ -286,7 +286,9 @@ pub fn current_execution_profile_result(
     let records = vec![TelemetryRecord::Operational(OperationalObservation {
         source: source.source.clone(),
         key,
-        fact: OperationalFact::MssqlCurrentExecutionProfile(Box::new(point)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(
+            Box::new(point),
+        )),
     })];
     (source, records)
 }
@@ -451,7 +453,7 @@ pub fn assert_current_execution_profile_capture(
     assert_eq!(original.records().len(), 1);
     assert_eq!(&original.records()[0].row().record, &records[0]);
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlCurrentExecutionProfile(point),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
         ..
     }) = &records[0]
     else {

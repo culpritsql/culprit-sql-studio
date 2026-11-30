@@ -661,7 +661,10 @@ async fn read_captures(
     let baseline_selection = match (&companions.compilation_baseline, &companions.cache_baseline) {
         (Some(range), None) => Some((range, culprit_core::telemetry::SnapshotDataset::QueryCompilation)),
         (None, Some(range)) => {
-            if !matches!(capture.source().observation, SourceObservation::CacheEntryMemory { .. }) {
+            if !matches!(
+                capture.source().observation,
+                SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory { .. })
+            ) {
                 return Err(DeliveryProblem::UnsupportedSchema.error());
             }
             Some((range, culprit_core::telemetry::SnapshotDataset::CacheEntryMemory))

@@ -63,7 +63,9 @@ async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redac
     let mut observation = OperationalObservation {
         source: crate::sources::INDEXES.name.into(),
         key: raw.snapshot.key().unwrap(),
-        fact: OperationalFact::MssqlIndex(Box::new(raw.snapshot.clone())),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(
+            raw.snapshot.clone(),
+        ))),
     };
     assert!(observation.is_valid());
     observation.key = digest(b"a different index");

@@ -90,7 +90,10 @@ fn explain_timescale_bounded(
         .iter()
         .map(|row| {
             *counts.entry(&row.source).or_default() += 1;
-            if let OperationalFact::TimescaleJobState(point) = &row.fact {
+            if let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(
+                point,
+            )) = &row.fact
+            {
                 *state_ids.entry(&point.job_id).or_default() += 1;
             }
             (points::priority(&row.fact), &row.source, &row.key, row)
@@ -103,11 +106,15 @@ fn explain_timescale_bounded(
         .into_iter()
         .take(max_entries)
         .map(|(_, _, _, row)| match &row.fact {
-            OperationalFact::TimescaleJobState(point) => {
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point)) => {
                 Ok(points::state(row, point, state_ids.get(point.job_id.as_str()).copied().unwrap_or(0) > 1))
             }
-            OperationalFact::TimescaleJobRun(point) => Ok(points::run(row, point)),
-            OperationalFact::TimescaleContinuousAggregate(point) => Ok(continuous_aggregates::entry(row, point)),
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) => {
+                Ok(points::run(row, point))
+            }
+            OperationalFact::Postgres(
+                culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point),
+            ) => Ok(continuous_aggregates::entry(row, point)),
             _ => Err(Error::invalid(t!("view.jobs.invalid"))),
         })
         .collect::<Result<Vec<_>>>()?;

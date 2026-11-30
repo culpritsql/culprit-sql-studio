@@ -132,7 +132,7 @@ pub(in crate::evidence) async fn read_retaining_session<'a>(
                 .session
                 .analyze(move |fence| {
                     let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
-                    let analysis = crate::collected_evidence::analyze_window_with(
+                    let analysis = culprit_synthesis::collected_evidence::analyze_window_with(
                         &captures,
                         &window,
                         &culprit_checks::Pipeline::builtin(),
@@ -155,7 +155,7 @@ pub(in crate::evidence) async fn read_retaining_session<'a>(
         incident_limitations: vec![],
         published,
         gaps,
-        archive_work: crate::collected_context::read_metrics(assembly.session.completed_metrics()),
+        archive_work: culprit_synthesis::collected_context::read_metrics(assembly.session.completed_metrics()),
         qualifications: vec![],
         telemetry,
     };

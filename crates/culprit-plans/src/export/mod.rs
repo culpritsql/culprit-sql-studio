@@ -8,7 +8,9 @@ use culprit_core::redact::{redact_native, redact_plan, redact_sql};
 use culprit_core::{Engine, Error, Plan, PlanDiff, PlanKind, PlanNode, Result, t};
 pub use html::{diff_html, plan_html};
 pub use markdown::{diff_markdown, plan_markdown};
+#[cfg(feature = "telemetry")]
 pub use shares::{finding_no_share_reason, no_share_reason, shares_note};
+pub use shares::{finding_no_share_reason_standalone, no_share_reason_standalone, shares_note_standalone};
 use std::borrow::Cow;
 
 pub fn plan_native(plan: &Plan, options: &ExportOptions) -> Option<String> {
@@ -151,7 +153,7 @@ pub fn format_plan_tree(plan: &Plan) -> String {
     let mut out = String::new();
     visit(plan, &plan.root, 0, &node_share, &mut out);
     if own_times.is_none()
-        && let Some(note) = shares_note(plan, None)
+        && let Some(note) = shares_note_standalone(plan)
     {
         out.push_str(&format!("   -  {note}\n"));
     }

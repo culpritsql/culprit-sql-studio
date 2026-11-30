@@ -96,7 +96,10 @@ async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_curre
     let TelemetryRecord::Operational(observation) = &first[0] else { panic!("native fact") };
     assert_eq!(observation.key, expected.key().unwrap());
     assert_eq!(observation.source, sources::NATIVE_FAILURES.name);
-    assert_eq!(observation.fact, OperationalFact::MysqlErrorLog(Box::new(expected)));
+    assert_eq!(
+        observation.fact,
+        OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(Box::new(expected)))
+    );
     let TelemetryRecord::Operational(second) = &second[0] else { panic!("second native fact") };
     assert_ne!(observation.key, second.key, "duplicate metadata retain separate capture positions");
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

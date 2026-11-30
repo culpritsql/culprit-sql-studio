@@ -145,7 +145,8 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     if matches!(case, CommitPipelineCase::FileReplaced | CommitPipelineCase::DuplicateFile) {
         for row in &mut files_after.records {
             if let TelemetryRecord::Operational(point) = row
-                && let OperationalFact::MssqlDatabaseFile(file) = &mut point.fact
+                && let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
+                    &mut point.fact
                 && file.kind == FileKind::Log
             {
                 if case == CommitPipelineCase::FileReplaced {
@@ -176,10 +177,12 @@ fn transaction_point(
     let row = OperationalObservation {
         source: culprit_core::source_id::OPEN_TRANSACTIONS.into(),
         key: "oldest-cleanup-transaction".into(),
-        fact: OperationalFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
-            oldest_confirmed: Some(Box::new(point.clone())),
-            oldest_unattributed_versioning: None,
-        }),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
+            MssqlCleanupHorizon {
+                oldest_confirmed: Some(Box::new(point.clone())),
+                oldest_unattributed_versioning: None,
+            },
+        )),
     };
     let source = CollectionDescription {
         target: primary.target.clone(),
@@ -209,7 +212,7 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
         match &mut row.fact {
-            OperationalFact::MssqlDatabaseFile(file) => {
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => {
                 file.observed_at = if after { "2020-01-01T12:00:02.5Z" } else { "2020-01-01T12:00:00.5Z" }.into();
                 if after && file.kind == FileKind::Log {
                     file.size_pages = "48".into();

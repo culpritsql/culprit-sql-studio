@@ -95,5 +95,5 @@ impl RetainedActualPlan {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;

@@ -45,7 +45,11 @@ pub(super) fn observation(snapshot: StateSnapshotDescription, identity: &Identit
             SourceObservation::DatabasePerformanceCounters { snapshot, native_database, database_writable }
         }
         SnapshotDataset::SuspectPages => {
-            SourceObservation::SuspectPages { snapshot, native_database, database_writable }
+            SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::SuspectPages {
+                snapshot,
+                native_database,
+                database_writable,
+            })
         }
         _ => return Err(crate::read::invalid_data()),
     })

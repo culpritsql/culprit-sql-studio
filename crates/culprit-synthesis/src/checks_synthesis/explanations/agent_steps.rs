@@ -7,7 +7,11 @@ impl<'a> FailedSteps<'a> {
     pub fn new(originals: &[&'a dyn OriginalProjection]) -> Self {
         let mut steps = BTreeMap::new();
         for &original in originals {
-            let SourceObservation::MssqlAgentJobs { snapshot, metadata } = &original.source().observation else {
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+                snapshot,
+                metadata,
+            }) = &original.source().observation
+            else {
                 continue;
             };
             if !original.is_read_complete()
@@ -19,7 +23,11 @@ impl<'a> FailedSteps<'a> {
             }
             let history = original.records().iter().enumerate().filter_map(|(position, record)| {
                 let TelemetryRecord::Operational(row) = &record.row().record else { return None };
-                let OperationalFact::MssqlAgentHistory(point) = &row.fact else { return None };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) =
+                    &row.fact
+                else {
+                    return None;
+                };
                 (metadata.accepts(snapshot, row) && point.key().is_ok_and(|key| key == row.key))
                     .then_some((position, point.as_ref()))
             });
@@ -34,7 +42,11 @@ impl<'a> FailedSteps<'a> {
     pub fn annotate(&self, original: &dyn OriginalProjection, position: usize, answer: &mut Explanation) -> Result<()> {
         let Some(&step) = self.0.get(&(original.capture_manifest_sha256(), position)) else { return Ok(()) };
         let TelemetryRecord::Operational(row) = &original.records()[step].row().record else { return Err(invalid()) };
-        let OperationalFact::MssqlAgentHistory(history) = &row.fact else { return Err(invalid()) };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(history)) =
+            &row.fact
+        else {
+            return Err(invalid());
+        };
         let detail = match history.stored_step_name.as_deref().filter(|s| !s.is_empty()) {
             Some(name) => t!("incident.agent.step.named", id = &history.step_id, name = name),
             None => t!("incident.agent.step.unnamed", id = &history.step_id),

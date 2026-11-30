@@ -51,13 +51,19 @@ fn references(
             }
             (TelemetryRecord::Operational(obs), "query-family") => obs.source == source_id::PLAN_CACHE_USE,
             (TelemetryRecord::Operational(obs), "held-cleanup") => {
-                matches!(obs.fact, OperationalFact::MssqlCleanupHorizon(_))
+                matches!(
+                    obs.fact,
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
+                )
             }
             (TelemetryRecord::Operational(obs), "integrity-check-overdue") => {
                 matches!(obs.fact, OperationalFact::DatabaseProperties(_))
             }
             (TelemetryRecord::Operational(obs), "backup-retention-short") => {
-                matches!(obs.fact, OperationalFact::MssqlBackupHistory(_))
+                matches!(
+                    obs.fact,
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(_))
+                )
             }
             (TelemetryRecord::Operational(obs), "sequence-capacity") => {
                 obs.source == source_id::SEQUENCE_CAPACITY

@@ -65,7 +65,11 @@ impl Fixture {
             .map(|index| {
                 let mut record = first[0].clone();
                 let TelemetryRecord::Operational(row) = &mut record else { panic!() };
-                let OperationalFact::MssqlCachedRuntime(sample) = &mut row.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)) =
+                    &mut row.fact
+                else {
+                    panic!()
+                };
                 sample.context.identity.plan_generation = (index + 1).to_string();
                 row.key = sample.context.identity.key().unwrap();
                 record

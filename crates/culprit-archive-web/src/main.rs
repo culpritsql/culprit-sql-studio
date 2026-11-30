@@ -3,8 +3,8 @@ use culprit_archive_web::{
     ArchiveWebApp, ArchiveWebOptions, HttpResponse, MAX_CONCURRENT_REQUESTS, MAX_HTTP_BODY_BYTES, MAX_HTTP_HEADER_BYTES,
 };
 use culprit_core::{Error, Result, t};
-use culprit_engine::evidence::{EvidenceConfig, EvidenceRuntime};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_warehouse::evidence::{EvidenceConfig, EvidenceRuntime};
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -58,7 +58,8 @@ async fn run() -> Result<()> {
     options.validate()?;
     let config = EvidenceConfig::from_file(&cli.config)?;
     let connection = ArchiveWebApp::connection_info_from_config(&options.connection_name, &config)?;
-    let service = Arc::new(EvidenceRuntime::default().evidence(&config)?);
+    let runtime = configure_runtime(EvidenceRuntime::default());
+    let service = Arc::new(runtime.evidence(&config)?);
     let app = Arc::new(ArchiveWebApp::new(
         connection,
         service.clone(),
@@ -279,4 +280,126 @@ async fn write_response(stream: &mut TcpStream, method: &str, response: HttpResp
         stream.write_all(&response.body).await?;
     }
     Ok(())
+}
+
+fn configure_runtime(runtime: EvidenceRuntime) -> EvidenceRuntime {
+    #[cfg(feature = "auth-aws")]
+    {
+        runtime.with_aws_command_runner(Arc::new(aws_cli::AwsCommandRunner))
+    }
+    #[cfg(not(feature = "auth-aws"))]
+    {
+        runtime
+    }
+}
+
+#[cfg(feature = "auth-aws")]
+mod aws_cli {
+    use culprit_core::{Error, ErrorCode, Result, t};
+    #[cfg(windows)]
+    use process_wrap::tokio::JobObject;
+    #[cfg(unix)]
+    use process_wrap::tokio::ProcessGroup;
+    use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
+    use std::{
+        process::{Output, Stdio},
+        time::Duration,
+    };
+    use tokio::{io::AsyncReadExt, process::Command};
+
+    const MAX_OUTPUT: usize = 2 * 1024 * 1024;
+    const MAX_STDERR: usize = 16 * 1024;
+    const TIMEOUT: Duration = Duration::from_secs(15);
+
+    pub(super) struct AwsCommandRunner;
+
+    struct OwnedChild {
+        child: Box<dyn ChildWrapper>,
+        finished: bool,
+    }
+
+    impl Drop for OwnedChild {
+        fn drop(&mut self) {
+            if !self.finished {
+                let _ = self.child.start_kill();
+            }
+        }
+    }
+
+    async fn read_bounded(reader: impl tokio::io::AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        reader
+            .take((limit + 1) as u64)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.unreadable")))?;
+        if bytes.len() > limit {
+            return Err(Error::new(ErrorCode::QueryFailed, t!("engine.cloud_cli.too_large"))
+                .with_hint(t!("engine.cloud_cli.too_large_hint")));
+        }
+        Ok(bytes)
+    }
+
+    #[async_trait::async_trait]
+    impl culprit_auth::CommandRunner for AwsCommandRunner {
+        async fn output(&self, arguments: &[&str], environment: &[(&str, &str)]) -> Result<Output> {
+            tokio::time::timeout(TIMEOUT, async {
+                let mut command = Command::new(if cfg!(windows) { "aws.exe" } else { "aws" });
+                command
+                    .args(arguments)
+                    .envs(environment.iter().copied())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                #[cfg(windows)]
+                command.creation_flags(0x08000000);
+                let mut wrapped = CommandWrap::from(command);
+                wrapped.wrap(KillOnDrop);
+                #[cfg(unix)]
+                wrapped.wrap(ProcessGroup::leader());
+                #[cfg(windows)]
+                wrapped.wrap(JobObject);
+                let mut child = OwnedChild {
+                    child: wrapped.spawn().map_err(|error| {
+                        Error::new(
+                            if error.kind() == std::io::ErrorKind::NotFound {
+                                ErrorCode::NotFound
+                            } else {
+                                ErrorCode::ConnectionFailed
+                            },
+                            t!("engine.cloud_cli.start_failed"),
+                        )
+                    })?,
+                    finished: false,
+                };
+                let stdout = child.child.stdout().take().expect("piped stdout");
+                let stderr = child.child.stderr().take().expect("piped stderr");
+                let result =
+                    tokio::try_join!(read_bounded(stdout, MAX_OUTPUT), read_bounded(stderr, MAX_STDERR), async {
+                        child
+                            .child
+                            .wait()
+                            .await
+                            .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.stopped")))
+                    });
+                match result {
+                    Ok((stdout, stderr, status)) => {
+                        child.finished = true;
+                        Ok(Output { stdout, stderr, status })
+                    }
+                    Err(error) => {
+                        let _ = child.child.start_kill();
+                        let _ = child.child.wait().await;
+                        child.finished = true;
+                        Err(error)
+                    }
+                }
+            })
+            .await
+            .map_err(|_| {
+                Error::new(ErrorCode::Timeout, t!("engine.cloud_cli.timeout"))
+                    .with_hint(t!("engine.cloud_cli.timeout_hint"))
+            })?
+        }
+    }
 }

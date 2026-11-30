@@ -1,9 +1,9 @@
 //! Optional source-free incident lookup. Concrete warehouse/auth/storage composition stays outside this interface.
+use crate::cancellation::CollectionCancellation;
 use culprit_core::{
     IncidentReadReport, PublishedResourceRequest, PublishedResourceSelector, PublishedResources, Result,
     WarehouseArtifactQuery, WarehouseArtifactReport, WarehouseWindowQuery, WarehouseWindowReport,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, pin::Pin};
 
 pub type WarehouseIncidentTask<'a> = Pin<Box<dyn Future<Output = Result<IncidentReadReport>> + Send + 'a>>;

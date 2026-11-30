@@ -82,9 +82,15 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
             if matches!(case, MssqlAgentJobsCase::AgentRestart) {
                 after.session.as_mut().unwrap().session_id = "2147483646".into();
             }
-            facts.push(OperationalFact::MssqlAgentContext(Box::new(before)));
-            facts.push(OperationalFact::MssqlAgentJob(Box::new(job())));
-            facts.push(OperationalFact::MssqlAgentStep(Box::new(step())));
+            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(
+                Box::new(before),
+            )));
+            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(Box::new(
+                job(),
+            ))));
+            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(
+                Box::new(step()),
+            )));
             let mut history = history();
             history.run_status = match case {
                 MssqlAgentJobsCase::Succeeded => 1,
@@ -96,8 +102,12 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
             if matches!(case, MssqlAgentJobsCase::OrphanHistory) {
                 history.job_id = "dddddddd-1111-2222-3333-eeeeeeeeeeee".into();
             }
-            facts.push(OperationalFact::MssqlAgentHistory(Box::new(history)));
-            facts.push(OperationalFact::MssqlAgentContext(Box::new(after)));
+            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(
+                Box::new(history),
+            )));
+            facts.push(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(
+                Box::new(after),
+            )));
         }
     }
     if matches!(case, MssqlAgentJobsCase::OwnerFilteredEmpty | MssqlAgentJobsCase::Denied) {
@@ -110,10 +120,18 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
         .into_iter()
         .map(|fact| {
             let (source, key) = match &fact {
-                OperationalFact::MssqlAgentJob(point) => (MSSQL_AGENT_JOBS_SOURCE, point.key()),
-                OperationalFact::MssqlAgentStep(point) => (MSSQL_AGENT_STEPS_SOURCE, point.key()),
-                OperationalFact::MssqlAgentHistory(point) => (MSSQL_AGENT_HISTORY_SOURCE, point.key()),
-                OperationalFact::MssqlAgentContext(point) => (MSSQL_AGENT_CONTEXT_SOURCE, point.key()),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
+                    (MSSQL_AGENT_JOBS_SOURCE, point.key())
+                }
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(point)) => {
+                    (MSSQL_AGENT_STEPS_SOURCE, point.key())
+                }
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) => {
+                    (MSSQL_AGENT_HISTORY_SOURCE, point.key())
+                }
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => {
+                    (MSSQL_AGENT_CONTEXT_SOURCE, point.key())
+                }
                 _ => panic!("the fixture contains only native Agent records"),
             };
             OperationalObservation { source: source.into(), key: key.unwrap(), fact }
@@ -145,7 +163,7 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
         partition,
         source: MSSQL_AGENT_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlAgentJobs {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: FROM.into(),
@@ -154,7 +172,7 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
                 sources,
             },
             metadata: Box::new(metadata),
-        },
+        }),
     };
     assert!(source.partition_is_consistent());
     assert!(JobsSnapshot::from_source(&source, rows.clone(), true).unwrap().is_valid());

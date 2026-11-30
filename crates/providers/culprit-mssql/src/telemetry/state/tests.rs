@@ -166,7 +166,11 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
                 panic!("advice page")
             };
             let TelemetryRecord::Operational(observation) = &records[0] else { panic!("observation") };
-            let OperationalFact::MssqlMissingIndex(index) = &observation.fact else { panic!("advice") };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlMissingIndex(index)) =
+                &observation.fact
+            else {
+                panic!("advice")
+            };
             assert_eq!(index.query_hashes.is_some(), links);
             assert_eq!(observation.key, index.key().unwrap());
             assert!(observation.is_valid());

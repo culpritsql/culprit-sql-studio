@@ -161,13 +161,13 @@ impl TimescaleJobsMetadata {
     fn accepts_between(&self, from: &str, until: &str, row: &OperationalObservation) -> bool {
         let bounds = ObservationBounds::new(from, until);
         match &row.fact {
-            OperationalFact::TimescaleJobState(point) => {
+            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(point)) => {
                 row.source == TIMESCALE_JOBS_SOURCE
                     && self.available(TimescaleJobViewKind::Jobs)
                     && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
                     && (point.statistics.is_none() || self.available(TimescaleJobViewKind::Statistics))
             }
-            OperationalFact::TimescaleJobRun(point) => {
+            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) => {
                 row.source == TIMESCALE_JOB_RUNS_SOURCE
                     && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
                     && self.run_window.contains(&point.started_at)
@@ -188,7 +188,9 @@ impl TimescaleJobsMetadata {
                         _ => false,
                     }
             }
-            OperationalFact::TimescaleContinuousAggregate(point) => {
+            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+                point,
+            )) => {
                 row.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
                     && self.available(TimescaleJobViewKind::ContinuousAggregates)
                     && point.objective().is_none_or(|objective| {
@@ -237,7 +239,9 @@ pub struct TimescaleJobsSnapshot {
 }
 impl TimescaleJobsSnapshot {
     pub fn from_source(source: &CollectionDescription, observations: Vec<OperationalObservation>) -> Result<Self> {
-        let SourceObservation::Jobs { snapshot, metadata } = &source.observation else {
+        let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }) =
+            &source.observation
+        else {
             return Err(invalid());
         };
         if !metadata.matches_source(source, snapshot) {
@@ -278,10 +282,10 @@ impl TimescaleJobsSnapshot {
             partition: self.context.partition.clone(),
             source: TIMESCALE_JOBS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Jobs {
+            observation: SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs {
                 snapshot: snapshot.clone(),
                 metadata: Box::new(self.metadata.clone()),
-            },
+            }),
         };
         if !self.context.is_valid()
             || self.context.database_writable != self.metadata.database_writable

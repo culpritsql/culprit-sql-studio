@@ -287,7 +287,9 @@ fn horizon(captured: &Captured) -> &MssqlCleanupHorizon {
         .iter()
         .find_map(|row| match &row.record {
             TelemetryRecord::Operational(row) => match &row.fact {
-                OperationalFact::MssqlCleanupHorizon(horizon) => Some(horizon),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) => {
+                    Some(horizon)
+                }
                 _ => None,
             },
             _ => None,
@@ -339,7 +341,10 @@ fn report(captured: &Captured) -> culprit_core::Result<CleanupReport> {
             TelemetryRecord::Operational(row)
                 if matches!(
                     row.fact,
-                    OperationalFact::MssqlCleanupHorizon(_) | OperationalFact::MssqlPersistentVersionStore(_)
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
+                        | OperationalFact::Mssql(
+                            culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)
+                        )
                 ) =>
             {
                 Some(row)

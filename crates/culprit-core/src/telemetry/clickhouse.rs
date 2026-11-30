@@ -412,7 +412,10 @@ pub struct ClickHouseDistributedQueue {
 impl TelemetryRecord {
     pub fn clickhouse_observation(&self) -> Option<&ClickHouseObservation> {
         match self {
-            Self::Operational(OperationalObservation { fact: OperationalFact::ClickHouse(point), .. }) => Some(point),
+            Self::Operational(OperationalObservation {
+                fact: OperationalFact::ClickHouse(crate::telemetry::ClickHouseOperationalFact::ClickHouse(point)),
+                ..
+            }) => Some(point),
             _ => None,
         }
     }

@@ -18,7 +18,11 @@ async fn analyze(
 async fn selected_table_original_reopens_all_native_outcomes_without_new_source_work() {
     for case in TableMemoryCase::ALL {
         let (source, records) = table_memory_evidence(case);
-        let SourceObservation::TableMemory { target, .. } = &source.observation else { panic!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { target, .. }) =
+            &source.observation
+        else {
+            panic!()
+        };
         let target = target.clone();
         let fixture = LocalCaptureFixture::snapshot(source.clone(), records).await;
         assert_eq!(fixture.manifest.request.selection, CollectionSelection::TableMemory { target: target.clone() });

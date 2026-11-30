@@ -60,7 +60,7 @@ async fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
 
 fn native(row: &mut TelemetryRecord) -> &mut MssqlQueryCompilation {
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlQueryCompilation(native),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
         ..
     }) = row
     else {

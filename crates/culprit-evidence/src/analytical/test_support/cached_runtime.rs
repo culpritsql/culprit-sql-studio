@@ -41,7 +41,9 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             let record = TelemetryRecord::Operational(OperationalObservation {
                 source: source_id.into(),
                 key: native.context.identity.key().unwrap(),
-                fact: OperationalFact::MssqlCachedRuntime(Box::new(native)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(
+                    Box::new(native),
+                )),
             });
             let (manifest, _) = fixture();
             let source = CollectionDescription {

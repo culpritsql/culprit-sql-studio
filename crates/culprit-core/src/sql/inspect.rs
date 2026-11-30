@@ -375,6 +375,7 @@ pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
 }
 
 /// Resolve display targets centrally for every provider, including saved reports and injected snapshots.
+#[cfg(feature = "telemetry")]
 pub fn resolve_write_targets(snapshot: &mut crate::Snapshot) {
     let engine = snapshot.server.engine;
     if let Some(w) = &mut snapshot.workload {

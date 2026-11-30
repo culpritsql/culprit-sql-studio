@@ -140,10 +140,10 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
     source.partition = SourcePartition::Target;
     source.source = MSSQL_POOL_CURRENT_SOURCE.into();
     source.continuity = SourceContinuity::Unverified;
-    source.observation = SourceObservation::MssqlPoolCurrent {
+    source.observation = SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
         snapshot,
         authority: Box::new(MssqlPoolCurrentAuthority { before, after, native: None }),
-    };
+    });
     assert!(source.partition_is_consistent());
     (source, rows)
 }

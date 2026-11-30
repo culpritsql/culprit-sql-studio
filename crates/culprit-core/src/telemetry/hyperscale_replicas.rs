@@ -101,7 +101,12 @@ fn replica_id(value: &str) -> bool {
 
 /// Validate the specialized header without reconstructing authority from any body or recursive source lookup.
 pub fn mssql_replication_scope(source: &CollectionDescription) -> Result<Option<&MssqlReplicationScope>> {
-    let SourceObservation::MssqlReplication { snapshot, scope, database_writable } = &source.observation else {
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication {
+        snapshot,
+        scope,
+        database_writable,
+    }) = &source.observation
+    else {
         return Ok(None);
     };
     let context = NativeReadContext {

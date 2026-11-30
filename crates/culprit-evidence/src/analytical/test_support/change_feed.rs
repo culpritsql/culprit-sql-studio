@@ -142,7 +142,9 @@ pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec
             TelemetryRecord::Operational(OperationalObservation {
                 source: point.source().into(),
                 key: point.key().unwrap(),
-                fact: OperationalFact::MssqlChangeFeed(Box::new(point)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(Box::new(
+                    point,
+                ))),
             })
         })
         .collect::<Vec<_>>();

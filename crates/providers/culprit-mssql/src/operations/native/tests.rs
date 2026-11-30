@@ -22,7 +22,12 @@ async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_file
     let culprit_core::telemetry::OperationalFact::Space(space) = &rows[0].fact else { panic!() };
     assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
     assert_eq!(space.used_bytes.as_deref(), Some("0"));
-    let culprit_core::telemetry::OperationalFact::MssqlDatabaseFile(file) = &rows[1].fact else { panic!() };
+    let culprit_core::telemetry::OperationalFact::Mssql(
+        culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file),
+    ) = &rows[1].fact
+    else {
+        panic!()
+    };
     assert_eq!(file.native_state, "6");
     assert_eq!(file.is_read_only, Some(true));
     assert!(file.used_pages.is_none());

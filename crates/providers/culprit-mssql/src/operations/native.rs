@@ -101,16 +101,22 @@ impl Facts {
             Self::Files { spaces, files } => spaces
                 .into_iter()
                 .map(|space| space.observation(kind))
-                .chain(
-                    files
-                        .into_iter()
-                        .map(|file| Ok(wrap(file.key()?, OperationalFact::MssqlDatabaseFile(Box::new(file))))),
-                )
+                .chain(files.into_iter().map(|file| {
+                    Ok(wrap(
+                        file.key()?,
+                        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(
+                            Box::new(file),
+                        )),
+                    ))
+                }))
                 .collect::<Result<Vec<_>>>()?,
             Self::Sequences(facts) => {
                 facts.into_iter().map(|fact| wrap(fact.key, OperationalFact::Sequence(fact.capacity))).collect()
             }
-            Self::SuspectPages(fact) => vec![wrap(fact.key()?, OperationalFact::SuspectPages(Box::new(fact)))],
+            Self::SuspectPages(fact) => vec![wrap(
+                fact.key()?,
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(Box::new(fact))),
+            )],
         })
     }
 }

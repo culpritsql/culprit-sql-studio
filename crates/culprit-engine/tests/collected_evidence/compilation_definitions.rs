@@ -62,7 +62,7 @@ async fn original_definitions_recover_supported_compile_policy_without_replacing
             case.name
         );
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlQueryCompilation(native),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
             ..
         }) = &capture.records()[0].row().record
         else {

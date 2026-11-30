@@ -426,7 +426,9 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         hs_src.partition = primary_partition;
         for rec in &mut hs_rows {
             if let TelemetryRecord::Operational(op) = rec
-                && let OperationalFact::HyperscaleLogComponent(point) = &mut op.fact
+                && let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(
+                    point,
+                )) = &mut op.fact
             {
                 point.database_incarnation = primary_incarnation.clone();
                 op.key = point.key().unwrap();

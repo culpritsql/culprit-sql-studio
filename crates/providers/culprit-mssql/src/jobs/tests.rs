@@ -150,10 +150,14 @@ async fn native_null_status_bounded_retained_history_and_final_layout_change_rem
     assert!(
         read.observations
             .iter()
-            .filter_map(|row| if let OperationalFact::MssqlAgentContext(point) = &row.fact {
-                Some(point)
-            } else {
-                None
+            .filter_map(|row| {
+                if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) =
+                    &row.fact
+                {
+                    Some(point)
+                } else {
+                    None
+                }
             })
             .all(|point| point.services[0].status.is_none())
     );
@@ -259,7 +263,10 @@ async fn permission_failure_of_one_native_family_preserves_other_facts_and_never
     assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
     assert_eq!(outcome.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(outcome.records, 0);
-    assert!(read.observations.iter().any(|row| matches!(row.fact, OperationalFact::MssqlAgentHistory(_))));
+    assert!(read.observations.iter().any(|row| matches!(
+        row.fact,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(_))
+    )));
 }
 #[tokio::test]
 async fn bounded_history_tail_uses_one_overflow_witness_and_retains_the_original_admitted_limit() {
@@ -429,7 +436,10 @@ async fn empty_agent_tables_preserve_the_two_native_context_points_and_partial_r
     .unwrap();
     assert!(read.is_valid_read(true));
     assert_eq!(read.observations.len(), 2);
-    assert!(read.observations.iter().all(|row| matches!(row.fact, OperationalFact::MssqlAgentContext(_))));
+    assert!(read.observations.iter().all(|row| matches!(
+        row.fact,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(_))
+    )));
     for source in &read.sources {
         let (state, complete_scope, records) = match source.source.as_str() {
             MSSQL_AGENT_CONTEXT_SOURCE => (culprit_core::SourceState::Collected, true, 2),

@@ -53,7 +53,12 @@ fn denied_unsupported_empty_and_partial_native_sources_keep_their_independent_qu
         let report =
             explain(ManagedInstanceResourceEvidence { source: &source, observations: &rows, read_complete: true })
                 .unwrap();
-        let SourceObservation::MssqlManagedInstanceResources(history) = &source.observation else { panic!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+            history,
+        )) = &source.observation
+        else {
+            panic!()
+        };
         assert_eq!(report.source_state, history.coverage.state, "{case:?}");
         assert_eq!(report.recorded_rows, Some(history.coverage.records));
         if matches!(
@@ -119,7 +124,10 @@ fn foreign_source_unknown_reader_or_changed_native_values_cannot_supply_the_repo
                 owner.engine = culprit_core::Engine::Postgres;
             }
             "reader" => {
-                let SourceObservation::MssqlManagedInstanceResources(history) = &mut source.observation else {
+                let SourceObservation::Mssql(
+                    culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(history),
+                ) = &mut source.observation
+                else {
                     panic!()
                 };
                 history.current_reader = None;

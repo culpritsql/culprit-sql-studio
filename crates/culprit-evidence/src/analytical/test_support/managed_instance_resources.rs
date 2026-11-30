@@ -15,38 +15,42 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
         source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlManagedInstanceResources(Box::new(MssqlManagedInstanceResourceHistory {
-            from: "2020-01-01T06:00:00Z".into(),
-            until: "2020-01-01T06:01:00Z".into(),
-            native_engine_edition: 8,
-            observed_at: "2020-01-01T06:10:00Z".into(),
-            current_reader: Some(Box::new(NativeReadContext {
-                target,
-                partition: SourcePartition::InstanceLocal {
-                    member: Some(owner),
-                    epoch: Some("private-current-process".into()),
+        observation: SourceObservation::Mssql(
+            culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(Box::new(
+                MssqlManagedInstanceResourceHistory {
+                    from: "2020-01-01T06:00:00Z".into(),
+                    until: "2020-01-01T06:01:00Z".into(),
+                    native_engine_edition: 8,
+                    observed_at: "2020-01-01T06:10:00Z".into(),
+                    current_reader: Some(Box::new(NativeReadContext {
+                        target,
+                        partition: SourcePartition::InstanceLocal {
+                            member: Some(owner),
+                            epoch: Some("private-current-process".into()),
+                        },
+                        observed_from: "2020-01-01T06:10:00Z".into(),
+                        observed_until: "2020-01-01T06:10:00Z".into(),
+                        database_writable: None,
+                    })),
+                    coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
+                    native_rows: 1,
+                    layout: MssqlManagedInstanceResourceLayout {
+                        interval: available,
+                        cpu: available,
+                        virtual_core_count: available,
+                        reserved_storage_mb: available,
+                        storage_space_used_mb: available,
+                        io_request: available,
+                        io_bytes_read: available,
+                        io_bytes_written: available,
+                        resource_type: available,
+                        resource_name: available,
+                        sku: available,
+                        hardware_generation: MssqlCatalogAvailability::Unsupported,
+                    },
                 },
-                observed_from: "2020-01-01T06:10:00Z".into(),
-                observed_until: "2020-01-01T06:10:00Z".into(),
-                database_writable: None,
-            })),
-            coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
-            native_rows: 1,
-            layout: MssqlManagedInstanceResourceLayout {
-                interval: available,
-                cpu: available,
-                virtual_core_count: available,
-                reserved_storage_mb: available,
-                storage_space_used_mb: available,
-                io_request: available,
-                io_bytes_read: available,
-                io_bytes_written: available,
-                resource_type: available,
-                resource_name: available,
-                sku: available,
-                hardware_generation: MssqlCatalogAvailability::Unsupported,
-            },
-        })),
+            )),
+        ),
     };
     let row = TelemetryRecord::ResourceSample(ResourceMeasurement {
         at: "2020-01-01T06:00:15.000000000Z".into(),
@@ -108,7 +112,12 @@ pub fn managed_instance_resource_case(
     case: ManagedInstanceResourceCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = managed_instance_resource_evidence();
-    let SourceObservation::MssqlManagedInstanceResources(history) = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+        history,
+    )) = &mut source.observation
+    else {
+        panic!()
+    };
     match case {
         ManagedInstanceResourceCase::Complete => {}
         ManagedInstanceResourceCase::Partial => {

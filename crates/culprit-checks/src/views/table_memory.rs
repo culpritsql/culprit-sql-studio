@@ -20,14 +20,24 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<TableMemoryRep
 }
 pub fn explain(evidence: TableMemoryEvidence<'_>) -> Result<TableMemoryReport> {
     let context = table_memory_context(evidence.source)?;
-    let SourceObservation::TableMemory { snapshot, target, metadata, .. } = &evidence.source.observation else {
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+        snapshot,
+        target,
+        metadata,
+        ..
+    }) = &evidence.source.observation
+    else {
         return Err(invalid());
     };
     let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
     let point = match evidence.observations {
         [] => None,
         [row] => {
-            let OperationalFact::MssqlTableMemory(point) = &row.fact else { return Err(invalid()) };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) =
+                &row.fact
+            else {
+                return Err(invalid());
+            };
             if !row.is_valid()
                 || !point.fits_source(evidence.source)
                 || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)

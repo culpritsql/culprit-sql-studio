@@ -3,8 +3,10 @@ use super::*;
 
 pub const CLICKHOUSE_PLAN_COMPARISON_SOURCE: &str = "system.query_log.plan-comparison";
 pub const CLICKHOUSE_MAX_PLAN_NODES: u32 = 4096;
+#[cfg(feature = "telemetry")]
 const TWO_REGRESSION_WINDOWS_US: i64 = 30 * 60 * 1_000_000;
 
+#[cfg(feature = "telemetry")]
 impl ClickHouseRequestIdentity {
     pub(super) fn precedes_for_plan_comparison(&self, recent: &Self) -> bool {
         self.is_valid()
@@ -29,6 +31,7 @@ pub struct ClickHouseOperatorShape {
 }
 
 impl ClickHouseOperatorShape {
+    #[cfg(feature = "telemetry")]
     fn is_valid(&self) -> bool {
         valid_digest(&self.fingerprint)
             && (1..=CLICKHOUSE_MAX_PLAN_NODES).contains(&self.steps)
@@ -36,6 +39,7 @@ impl ClickHouseOperatorShape {
     }
 }
 
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct ClickHousePlanComparison {
@@ -45,6 +49,7 @@ pub struct ClickHousePlanComparison {
     pub earlier_shape: ClickHouseOperatorShape,
     pub recent_shape: ClickHouseOperatorShape,
 }
+#[cfg(feature = "telemetry")]
 impl ClickHousePlanComparison {
     pub(super) fn is_valid(&self) -> bool {
         self.earlier.precedes_for_plan_comparison(&self.recent)
@@ -56,7 +61,7 @@ impl ClickHousePlanComparison {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
 

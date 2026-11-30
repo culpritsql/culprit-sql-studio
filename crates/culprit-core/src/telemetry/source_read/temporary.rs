@@ -115,7 +115,7 @@ impl TemporaryResourceAnswer {
             return Err(invalid());
         }
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlCleanupHorizon(boundary),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(boundary)),
             ..
         }) = &original.record
         else {

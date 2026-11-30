@@ -63,10 +63,14 @@ impl<'a> MssqlChangeCapturePoint<'a> {
             return None;
         }
         match (&row.fact, family) {
-            (OperationalFact::MssqlCdc(point), MssqlChangeCaptureFamily::Cdc) => Some(Self::Cdc(point)),
-            (OperationalFact::MssqlChangeFeed(point), MssqlChangeCaptureFamily::ChangeFeed) => {
-                Some(Self::ChangeFeed(point))
-            }
+            (
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCdc(point)),
+                MssqlChangeCaptureFamily::Cdc,
+            ) => Some(Self::Cdc(point)),
+            (
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlChangeFeed(point)),
+                MssqlChangeCaptureFamily::ChangeFeed,
+            ) => Some(Self::ChangeFeed(point)),
             _ => None,
         }
     }

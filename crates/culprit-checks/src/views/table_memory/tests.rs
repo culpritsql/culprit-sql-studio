@@ -26,7 +26,7 @@ fn original() -> (CollectionDescription, OperationalObservation) {
     let row = OperationalObservation {
         source: MSSQL_TABLE_MEMORY_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlTableMemory(Box::new(point)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(Box::new(point))),
     };
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
@@ -48,7 +48,7 @@ fn original() -> (CollectionDescription, OperationalObservation) {
         },
         source: MSSQL_TABLE_MEMORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::TableMemory {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
             target: Box::new(target),
             metadata: Box::new(metadata),
             database_writable: true,
@@ -59,7 +59,7 @@ fn original() -> (CollectionDescription, OperationalObservation) {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MSSQL_TABLE_MEMORY_SOURCE.into(), 1)],
             },
-        },
+        }),
     };
     (source, row)
 }
@@ -99,20 +99,30 @@ fn four_independent_exact_native_kibibytes_are_not_rows_pressure_or_an_atomic_to
 #[test]
 fn each_native_null_is_unknown_while_real_zero_is_still_zero() {
     let (source, mut row) = original();
-    let OperationalFact::MssqlTableMemory(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) = &mut row.fact
+    else {
+        panic!()
+    };
     point.allocated_table_kibibytes = None;
     point.used_table_kibibytes = None;
     point.used_indexes_kibibytes = None;
     let read = report(&source, &[&row], true).unwrap();
     assert!(read.metrics.iter().all(|metric| metric.text.as_deref() == Some(t!("view.table_memory.unknown").as_str())));
-    let OperationalFact::MssqlTableMemory(point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) = &mut row.fact
+    else {
+        panic!()
+    };
     point.used_table_kibibytes = Some("0".into());
     assert_eq!(report(&source, &[&row], true).unwrap().metrics[1].text.as_deref(), Some("0"));
 }
 #[test]
 fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct() {
     let (mut source, _) = original();
-    let SourceObservation::TableMemory { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { snapshot, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::observed(MSSQL_TABLE_MEMORY_SOURCE.into(), 0, true);
     let missing = report(&source, &[], true).unwrap();
@@ -123,7 +133,14 @@ fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct()
         (culprit_core::ErrorCode::PermissionDenied, t!("view.table_memory.permission")),
         (culprit_core::ErrorCode::Unsupported, t!("view.table_memory.unsupported")),
     ] {
-        let SourceObservation::TableMemory { snapshot, metadata, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+            snapshot,
+            metadata,
+            ..
+        }) = &mut source.observation
+        else {
+            panic!()
+        };
         metadata.dmv_permission = Some(false);
         snapshot.sources[0] = StateSourceCoverage::unavailable(MSSQL_TABLE_MEMORY_SOURCE.into(), code, None);
         let unavailable = report(&source, &[], true).unwrap();
@@ -131,7 +148,14 @@ fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct()
         assert_eq!(unavailable.source.reason_text(), Some(reason.as_str()));
         assert!(unavailable.metrics.is_empty());
     }
-    let SourceObservation::TableMemory { snapshot, metadata, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+        snapshot,
+        metadata,
+        ..
+    }) = &mut source.observation
+    else {
+        panic!()
+    };
     metadata.memory_optimized = Some(false);
     snapshot.sources[0] = StateSourceCoverage::not_applicable(MSSQL_TABLE_MEMORY_SOURCE.into());
     assert_eq!(report(&source, &[], true).unwrap().summary, t!("view.table_memory.not_applicable"));
@@ -141,7 +165,11 @@ fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct()
     assert_eq!(incomplete.source.state, SourceState::Unavailable);
     assert_eq!(incomplete.summary, t!("view.table_memory.unavailable"));
     let mut partial = source;
-    let SourceObservation::TableMemory { snapshot, .. } = &mut partial.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory { snapshot, .. }) =
+        &mut partial.observation
+    else {
+        panic!()
+    };
     snapshot.sources[0] = StateSourceCoverage::observed(MSSQL_TABLE_MEMORY_SOURCE.into(), 1, false);
     snapshot.sources[0].stopped = Some(CollectionStop::RowLimit);
     let read = report(&partial, &[&row], true).unwrap();
@@ -157,7 +185,13 @@ fn wrong_selected_object_generation_clock_source_family_and_duplicate_rows_never
         if change == "scope" {
             altered.partition = SourcePartition::Target;
         } else {
-            let SourceObservation::TableMemory { target, snapshot, metadata, .. } = &mut altered.observation else {
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+                target,
+                snapshot,
+                metadata,
+                ..
+            }) = &mut altered.observation
+            else {
                 panic!()
             };
             match change {

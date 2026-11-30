@@ -32,7 +32,11 @@ async fn indexed_views_reuse_original_index_catalog_rows_and_keep_table_populati
                         _ => None,
                     })
                     .unwrap();
-                let OperationalFact::MssqlIndex(index) = &original.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
+                    &original.fact
+                else {
+                    panic!()
+                };
                 assert_eq!(index.parent_kind, MssqlIndexParentKind::IndexedView);
                 assert_eq!(entry.parent_object, index.parent_object);
                 assert_eq!(entry.usage, index.usage);

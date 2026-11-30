@@ -163,7 +163,7 @@ async fn completed_original_capture_produces_distinct_cache_incarnations_without
     let mut second = rows[0].clone();
     let TelemetryRecord::Operational(OperationalObservation {
         key,
-        fact: OperationalFact::MssqlCachedRuntime(runtime),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)),
         ..
     }) = &mut second
     else {

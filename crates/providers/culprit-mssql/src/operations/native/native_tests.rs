@@ -137,7 +137,12 @@ async fn project(io: &mut MeasuredRead, target: CollectionTarget) -> Result<Stor
             return Err(invalid_data());
         }
         if kind == Kind::Filegroups
-            && !rows.iter().any(|row| matches!(&row.fact, OperationalFact::MssqlDatabaseFile(_)))
+            && !rows.iter().any(|row| {
+                matches!(
+                    &row.fact,
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(_))
+                )
+            })
         {
             return Err(invalid_data());
         }

@@ -45,12 +45,14 @@ impl EngineSpec for Sqlite {
             label: key!("support.lock_holder.log.sqlite"),
         }
     }
+    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
             empty_message: key!("view.dashboard.replication.none_sqlite"),
         }
     }
+    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::Unavailable { explanation: key!("view.dashboard.waits.sqlite"), source: None }
     }
@@ -202,6 +204,7 @@ impl EngineSpec for Sqlite {
         }
     }
 
+    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
@@ -229,6 +232,15 @@ impl EngineSpec for Sqlite {
         } else {
             t!("core.engines.sqlite.index_advice_sources.no_history")
         })
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_scope_and_source(
+        &self,
+        _snapshot: &crate::Snapshot,
+        _attributed: bool,
+    ) -> (crate::WaitScope, String) {
+        (crate::WaitScope::SinceStartup, t!("view.waits.source.sqlite"))
     }
 }
 

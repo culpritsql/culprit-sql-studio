@@ -66,7 +66,8 @@ impl<'a> CompletedSpillRecord<'a> {
     pub(super) fn runtime(&self) -> Option<&CachedStatementRuntime> {
         match self.record {
             NativeRow::Runtime(OperationalObservation {
-                fact: OperationalFact::MssqlCachedRuntime(sample), ..
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)),
+                ..
             }) => Some(sample),
             _ => None,
         }

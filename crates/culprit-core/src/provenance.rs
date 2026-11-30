@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{ChangeEvent, DatabaseIdentity, MeasurementContext, Snapshot};
+#[cfg(feature = "telemetry")]
+use crate::{ChangeEvent, Snapshot};
+use crate::{DatabaseIdentity, MeasurementContext};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
@@ -81,6 +83,7 @@ pub struct ScanReference {
 }
 
 impl ScanReference {
+    #[cfg(feature = "telemetry")]
     pub fn of(snapshot: &Snapshot) -> Self {
         Self {
             id: (!snapshot.id.is_empty()).then(|| snapshot.id.clone()),
@@ -119,6 +122,7 @@ pub struct BaselineReference {
     pub measurement: Option<MeasurementContext>,
 }
 
+#[cfg(feature = "telemetry")]
 impl Snapshot {
     /// The historical inputs retained with these measurements. A baseline that names no scan keeps its date without
     /// inventing a scan id or borrowing the current endpoint. Workload clocks belong only to the workload inputs using them.
@@ -177,6 +181,7 @@ pub struct AnalysisProvenance {
 /// caller actually supplied the provider's picture before history enrichment; an ordinary snapshot isn't one.
 /// When the collected snapshot is identical to `input`, serialization writes `"same-as-input"` instead of duplicating
 /// the full snapshot payload on disk, and deserialization restores `Some(input.clone())`.
+#[cfg(feature = "telemetry")]
 #[derive(Clone, Debug)]
 pub struct ReportEvidence {
     pub input: Box<Snapshot>,
@@ -184,8 +189,10 @@ pub struct ReportEvidence {
     pub recorded_changes: Vec<ChangeEvent>,
 }
 
+#[cfg(feature = "telemetry")]
 const SAME_AS_INPUT: &str = "same-as-input";
 
+#[cfg(feature = "telemetry")]
 impl Serialize for ReportEvidence {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
@@ -210,6 +217,7 @@ impl Serialize for ReportEvidence {
     }
 }
 
+#[cfg(feature = "telemetry")]
 impl<'de> Deserialize<'de> for ReportEvidence {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         #[derive(Deserialize)]

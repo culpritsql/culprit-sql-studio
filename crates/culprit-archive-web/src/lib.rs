@@ -4,14 +4,15 @@ use culprit_core::{
     Error, ErrorCode, Plan, PlanDiff, PublishedResourceRequest, PublishedResourceSelector, Result,
     WarehouseArtifactQuery, WarehouseAwsProfile, WarehouseAzureProfile, WarehouseConnectionInfo,
     WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint, WarehouseFleetRequest,
-    WarehouseIncidentView, WarehouseRecovery, WarehouseWindowQuery, t, telemetry::digest,
-};
-use culprit_engine::{
-    WarehouseFleetReader, WarehouseIncidentReader,
-    evidence::EvidenceConfig,
+    WarehouseIncidentView, WarehouseRecovery, WarehouseWindowQuery,
     export::{ExportFile, ExportFormat, ExportOptions},
+    limits::{OperationGuard, QUERY_TIMEOUT},
+    t,
+    telemetry::digest,
 };
+use culprit_plans::export::{DiffExport, export_diff, export_plan};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_warehouse::{WarehouseFleetReader, WarehouseIncidentReader, evidence::EvidenceConfig};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -330,7 +331,7 @@ impl ArchiveWebApp {
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
-                        let res = culprit_engine::run_blocking(move || {
+                        let res = run_blocking(move || {
                             culprit_core::i18n::scope(&lang, || culprit_plans::parse_plan(&req.text))
                         })
                         .await;
@@ -344,7 +345,7 @@ impl ArchiveWebApp {
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
-                        let res = culprit_engine::run_blocking(move || -> Result<PlanDiff> {
+                        let res = run_blocking(move || -> Result<PlanDiff> {
                             Ok(culprit_core::i18n::scope(&lang, || {
                                 culprit_plans::compare_plans(
                                     &req.a,
@@ -366,9 +367,9 @@ impl ArchiveWebApp {
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
-                        let res = culprit_engine::run_blocking(move || -> Result<ExportFile> {
+                        let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
-                                culprit_engine::export_plan(&req.plan, &req.title, req.format, &req.options)
+                                export_plan(&req.plan, &req.title, req.format, &req.options, &exported_at())
                             })
                         })
                         .await;
@@ -382,7 +383,7 @@ impl ArchiveWebApp {
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
-                        let res = culprit_engine::run_blocking(move || -> Result<ExportFile> {
+                        let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
                                 let diff = culprit_plans::compare_plans(
                                     &req.a,
@@ -391,15 +392,14 @@ impl ArchiveWebApp {
                                     &req.name_b,
                                     &Default::default(),
                                 );
-                                culprit_engine::export_diff(
-                                    &req.a,
-                                    &req.b,
-                                    &diff,
-                                    &req.name_a,
-                                    &req.name_b,
-                                    req.format,
-                                    &req.options,
-                                )
+                                let comparison = DiffExport {
+                                    before: &req.a,
+                                    after: &req.b,
+                                    difference: &diff,
+                                    before_name: &req.name_a,
+                                    after_name: &req.name_b,
+                                };
+                                export_diff(&comparison, req.format, &req.options, &exported_at())
                             })
                         })
                         .await;
@@ -561,12 +561,37 @@ fn respond_result<T: Serialize>(result: Result<T>) -> HttpResponse {
     }
 }
 
+static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn exported_at() -> String {
+    chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string()
+}
+
+async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let guard = OperationGuard::new(QUERY_TIMEOUT)?;
+    let handle = guard.handle();
+    let permit = tokio::time::timeout(handle.remaining(), BLOCKING_TASKS.acquire())
+        .await
+        .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.operation.busy")))?
+        .map_err(|_| Error::internal(t!("engine.operation.unavailable")))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        handle.check()?;
+        work()
+    })
+    .await
+    .map_err(|_| Error::internal(t!("engine.operation.stopped")))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use culprit_core::{
         IncidentReadReport, PublishedResources, WarehouseArtifactReport, WarehouseFleetReport, WarehouseFleetSummary,
         WarehouseWindowReport, collected_analysis::CollectedEvidenceMetrics,
+    };
+    use culprit_warehouse::{
+        WarehouseArtifactsTask, WarehouseFleetTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
     };
 
     fn zero_metrics() -> CollectedEvidenceMetrics {
@@ -589,7 +614,7 @@ mod tests {
             &'a self,
             request: &'a PublishedResourceRequest,
             _: &'a CollectionCancellation,
-        ) -> culprit_engine::WarehouseResourcesTask<'a> {
+        ) -> WarehouseResourcesTask<'a> {
             Box::pin(async move {
                 request.validate()?;
                 Ok(PublishedResources {
@@ -605,18 +630,14 @@ mod tests {
                 })
             })
         }
-        fn window<'a>(
-            &'a self,
-            _: &'a WarehouseWindowQuery,
-            _: &'a CollectionCancellation,
-        ) -> culprit_engine::WarehouseWindowTask<'a> {
+        fn window<'a>(&'a self, _: &'a WarehouseWindowQuery, _: &'a CollectionCancellation) -> WarehouseWindowTask<'a> {
             Box::pin(async { Err::<WarehouseWindowReport, _>(Error::not_found("none")) })
         }
         fn artifacts<'a>(
             &'a self,
             _: &'a WarehouseArtifactQuery,
             _: &'a CollectionCancellation,
-        ) -> culprit_engine::WarehouseArtifactsTask<'a> {
+        ) -> WarehouseArtifactsTask<'a> {
             Box::pin(async { Err::<WarehouseArtifactReport, _>(Error::not_found("none")) })
         }
         fn incident<'a>(
@@ -624,7 +645,7 @@ mod tests {
             _: &'a PublishedResourceSelector,
             _: &'a str,
             _: &'a CollectionCancellation,
-        ) -> culprit_engine::WarehouseIncidentTask<'a> {
+        ) -> WarehouseIncidentTask<'a> {
             Box::pin(async { Err::<IncidentReadReport, _>(Error::not_found("none")) })
         }
     }
@@ -634,7 +655,7 @@ mod tests {
             &'a self,
             request: &'a WarehouseFleetRequest,
             _: &'a CollectionCancellation,
-        ) -> culprit_engine::WarehouseFleetTask<'a> {
+        ) -> WarehouseFleetTask<'a> {
             Box::pin(async move {
                 request.validate()?;
                 Ok(WarehouseFleetReport {

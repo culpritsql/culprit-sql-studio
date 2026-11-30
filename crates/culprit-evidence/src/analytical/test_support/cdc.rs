@@ -124,7 +124,7 @@ pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecor
             TelemetryRecord::Operational(OperationalObservation {
                 source: point.source().into(),
                 key: point.key().unwrap(),
-                fact: OperationalFact::MssqlCdc(Box::new(point)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(Box::new(point))),
             })
         })
         .collect::<Vec<_>>();

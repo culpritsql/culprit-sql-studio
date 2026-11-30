@@ -48,8 +48,10 @@ impl CompilationSnapshot {
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
             && self.observations.len() <= MAX_QUERY_COMPILATION_OBSERVATIONS
             && self.observations.iter().all(|row| {
-                matches!(&row.fact, OperationalFact::MssqlQueryCompilation(_))
-                    && row.is_valid()
+                matches!(
+                    &row.fact,
+                    OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(_))
+                ) && row.is_valid()
                     && row.source == self.source
                     && keys.insert(&row.key)
             })
@@ -244,7 +246,8 @@ mod tests {
             crate::Engine::Mssql,
         );
         let key = native.key().unwrap();
-        let mut fact = OperationalFact::MssqlQueryCompilation(Box::new(native));
+        let mut fact =
+            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(native)));
         fact.redact(crate::Engine::Mssql);
         let record = TelemetryRecord::Operational(OperationalObservation {
             source: "query-compilation".into(),
@@ -258,7 +261,7 @@ mod tests {
         assert!(!text.contains("912345"));
         assert!(text.contains("OPTION (RECOMPILE)"));
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlQueryCompilation(native),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
             ..
         }) = &record
         else {
@@ -282,7 +285,9 @@ mod tests {
             observations: vec![OperationalObservation {
                 source: source.into(),
                 key: native.key().unwrap(),
-                fact: OperationalFact::MssqlQueryCompilation(Box::new(native)),
+                fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(
+                    native,
+                ))),
             }],
         }
     }
@@ -294,7 +299,11 @@ mod tests {
         let restored: CompilationSnapshot = serde_json::from_value(serde_json::to_value(&value).unwrap()).unwrap();
         assert_eq!(restored, value);
         let mut skewed = value.clone();
-        let OperationalFact::MssqlQueryCompilation(native) = &mut skewed.observations[0].fact else { panic!() };
+        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+            &mut skewed.observations[0].fact
+        else {
+            panic!()
+        };
         native.last_compile_at = "2020-01-01T12:00:02Z".into();
         native.seconds_since_first_compile = -1;
         assert!(skewed.is_valid(), "native clock skew remains recorded, not replaced by the collector clock");
@@ -315,7 +324,11 @@ mod tests {
         assert!(!changed.is_valid());
         changed = value.clone();
         let mut later = changed.observations[0].clone();
-        let OperationalFact::MssqlQueryCompilation(native) = &mut later.fact else { panic!() };
+        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+            &mut later.fact
+        else {
+            panic!()
+        };
         native.compilations = "9007199254740994".into();
         assert!(later.is_valid());
         changed.observations.push(later);

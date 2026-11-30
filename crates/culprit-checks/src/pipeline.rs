@@ -567,7 +567,9 @@ mod tests {
             observations: vec![OperationalObservation {
                 source: source.into(),
                 key: native.key().unwrap(),
-                fact: OperationalFact::MssqlQueryCompilation(Box::new(native)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
+                    Box::new(native),
+                )),
             }],
         });
         snapshot.sources.push(SourceOutcome {
@@ -586,7 +588,9 @@ mod tests {
         let source = snapshot.sources.iter().find(|source| source.source == native.source).unwrap();
         assert!(native.is_valid());
         let point = ObservationBounds::new(&native.observed_from, &native.observed_until).unwrap();
-        let culprit_core::telemetry::OperationalFact::MssqlQueryCompilation(compilation) = &native.observations[0].fact
+        let culprit_core::telemetry::OperationalFact::Mssql(
+            culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(compilation),
+        ) = &native.observations[0].fact
         else {
             panic!()
         };
@@ -677,7 +681,12 @@ mod tests {
                 "clock" => native.observed_until = "2026-11-13T09:59:59Z".into(),
                 "duplicate" => {
                     let mut repeated = native.observations[0].clone();
-                    let OperationalFact::MssqlQueryCompilation(compilation) = &mut repeated.fact else { panic!() };
+                    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
+                        compilation,
+                    )) = &mut repeated.fact
+                    else {
+                        panic!()
+                    };
                     compilation.compilations = "9007199254740994".into();
                     assert!(repeated.is_valid());
                     native.observations.push(repeated);

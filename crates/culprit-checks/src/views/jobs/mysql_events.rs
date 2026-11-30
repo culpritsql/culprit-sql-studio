@@ -66,7 +66,10 @@ fn setting(setting: Option<MysqlEventSchedulerSetting>) -> String {
     }
 }
 fn entry(row: &OperationalObservation) -> Result<JobEntry> {
-    let OperationalFact::MysqlScheduledEvent(event) = &row.fact else { return Err(invalid()) };
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) = &row.fact
+    else {
+        return Err(invalid());
+    };
     let unknown = t!("view.mysql_events.unknown");
     let event_type = match event.event_type {
         Some(MysqlEventType::OneTime) => t!("view.mysql_events.type.one_time"),

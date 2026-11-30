@@ -58,7 +58,11 @@ async fn a_multi_statement_object_reports_one_whole_footprint_without_charging_e
     assert_eq!(analysis.report.entries.len(), 1);
     assert_eq!(analysis.context.records.len(), 1);
     let TelemetryRecord::Operational(original) = &analysis.context.records[0].row.record else { panic!() };
-    let OperationalFact::MssqlCacheEntryMemory(entry) = &original.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+        &original.fact
+    else {
+        panic!()
+    };
     assert_eq!(entry.statements.len(), 2);
     assert_eq!(analysis.report.entries[0].observation_key, original.key);
     let metrics = &analysis.report.entries[0].metrics;
@@ -104,8 +108,16 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
             let entries = observations(&records);
             let left = entries.iter().find(|row| row.key == difference.left_observation_key).unwrap();
             let right = entries.iter().find(|row| row.key == difference.right_observation_key).unwrap();
-            let OperationalFact::MssqlCacheEntryMemory(left) = &left.fact else { panic!() };
-            let OperationalFact::MssqlCacheEntryMemory(right) = &right.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(left)) =
+                &left.fact
+            else {
+                panic!()
+            };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(right)) =
+                &right.fact
+            else {
+                panic!()
+            };
             let options = if left.plan_handle == "0x0506" {
                 t!("view.cache_entry_memory.context.set_option_on_off", option = "ARITH_ABORT")
             } else {
@@ -125,7 +137,11 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
             assert_eq!(difference.investigation, t!("view.cache_entry_memory.context.set_options_investigation"));
             assert_eq!(difference.attributes, ["set_options"]);
             for row in entries {
-                let OperationalFact::MssqlCacheEntryMemory(entry) = &row.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+                    &row.fact
+                else {
+                    panic!()
+                };
                 let rendered = analysis.report.entries.iter().find(|entry| entry.observation_key == row.key).unwrap();
                 assert_eq!(
                     rendered.metrics.iter().filter(|metric| metric.is("view.cache_entry_memory.metric.bytes")).count(),
@@ -166,7 +182,11 @@ async fn unknown_cache_keys_and_unavailable_sql_keep_the_original_positive_objec
         assert!(analysis.report.context_differences.is_empty());
         assert_eq!(analysis.context.source, source);
         let TelemetryRecord::Operational(row) = &analysis.context.records[0].row.record else { panic!() };
-        let OperationalFact::MssqlCacheEntryMemory(entry) = &row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+            &row.fact
+        else {
+            panic!()
+        };
         match case {
             CacheEntryMemoryCase::UnknownCacheKeys => {
                 assert!(entry.cache_keys[0].native_type.is_none() && entry.cache_keys[0].value.is_none());

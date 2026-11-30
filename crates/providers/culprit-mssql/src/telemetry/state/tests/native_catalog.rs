@@ -85,7 +85,10 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
         let rows = drain(&mut source).await;
         assert_eq!(rows.len(), 1);
         let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-        let OperationalFact::MssqlMissingIndex(hint) = &row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlMissingIndex(hint)) = &row.fact
+        else {
+            panic!()
+        };
         assert_eq!(hint.table.database_id, 5);
         assert_eq!(hint.equality, ["tenant]id", "owner, name"]);
         assert_eq!(hint.query_hashes, Some(vec![]));

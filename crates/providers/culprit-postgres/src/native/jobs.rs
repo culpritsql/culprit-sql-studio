@@ -82,7 +82,10 @@ pub(crate) async fn capture_with_objectives<R: NativeRead>(
     }
     if materialization_catalog != final_materialization_catalog {
         for observation in &mut observations {
-            if let OperationalFact::TimescaleContinuousAggregate(point) = &mut observation.fact {
+            if let OperationalFact::Postgres(
+                culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point),
+            ) = &mut observation.fact
+            {
                 point.materialization = None;
                 observation.key = point.key()?;
             }
@@ -133,7 +136,9 @@ async fn read_states<R: QueryRead>(
         output.push(OperationalObservation {
             source: TIMESCALE_JOBS_SOURCE.into(),
             key: point.key()?,
-            fact: OperationalFact::TimescaleJobState(Box::new(point)),
+            fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(
+                Box::new(point),
+            )),
         });
     }
     let mut coverage =
@@ -180,7 +185,9 @@ async fn read_runs<R: QueryRead>(
         output.push(OperationalObservation {
             source: TIMESCALE_JOB_RUNS_SOURCE.into(),
             key: point.key()?,
-            fact: OperationalFact::TimescaleJobRun(Box::new(point)),
+            fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(
+                Box::new(point),
+            )),
         });
     }
     // Public history is retention-, logging- and owner-filtered even when this selected response drained.

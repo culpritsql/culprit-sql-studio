@@ -5,7 +5,7 @@ fn point() -> CompilationCounterPoint {
     let row = OperationalObservation {
         source: "original-compiler-read".into(),
         key: native.key().unwrap(),
-        fact: OperationalFact::MssqlQueryCompilation(Box::new(native)),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(native))),
     };
     CompilationCounterPoint::from_observation(&row).unwrap()
 }

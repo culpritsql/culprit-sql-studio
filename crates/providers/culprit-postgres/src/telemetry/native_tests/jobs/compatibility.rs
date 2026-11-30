@@ -29,7 +29,9 @@ async fn installed_public_job_views_retain_paused_states_actual_failures_and_exa
         .observations
         .iter()
         .filter_map(|row| match &row.fact {
-            OperationalFact::TimescaleContinuousAggregate(point) => Some(point.as_ref()),
+            OperationalFact::Postgres(
+                culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point),
+            ) => Some(point.as_ref()),
             _ => None,
         })
         .collect::<Vec<_>>();

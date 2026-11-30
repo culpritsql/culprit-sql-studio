@@ -27,9 +27,11 @@ impl EngineSpec for ClickHouse {
             label: key!("core.engines.clickhouse.inspect_query"),
         }
     }
+    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ClickHouseSystemTables
     }
+    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::Unavailable { explanation: key!("core.engines.clickhouse.waits"), source: None }
     }
@@ -176,6 +178,7 @@ impl EngineSpec for ClickHouse {
     fn change_setting(&self, _: &ServerInfo, name: &str, value: &str) -> SettingChange {
         SettingChange { how: t!("core.engines.clickhouse.setting", name = name, value = value), sql: None }
     }
+    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         ExistingIndexAdvice::Refused(t!("core.engines.clickhouse.sort_key"))
     }
@@ -184,6 +187,15 @@ impl EngineSpec for ClickHouse {
     }
     fn wait_not_per_statement(&self, _: &ServerInfo, _: &str) -> String {
         t!("core.engines.clickhouse.waits")
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_scope_and_source(
+        &self,
+        _snapshot: &crate::Snapshot,
+        _attributed: bool,
+    ) -> (crate::WaitScope, String) {
+        (crate::WaitScope::Statements, t!("core.engines.clickhouse.waits"))
     }
 }
 

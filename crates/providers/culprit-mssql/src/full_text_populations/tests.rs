@@ -121,7 +121,11 @@ async fn original_native_scope_nulls_zero_and_unknown_status_are_retained_withou
         assert_eq!(read.coverage.state, culprit_core::SourceState::Collected);
         let records = read.records(&context, &selected).unwrap();
         let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-        let OperationalFact::MssqlFullTextPopulation(point) = &row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)) =
+            &row.fact
+        else {
+            panic!()
+        };
         assert_eq!(point.status, status.map(|value| value as i32));
         assert_eq!(point.outstanding_batch_count, Some(0));
         assert_eq!(point.started_without_offset.as_deref(), Some("2020-01-01T00:00:00.007"));

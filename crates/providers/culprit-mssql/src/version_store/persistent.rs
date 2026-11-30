@@ -104,7 +104,9 @@ pub(crate) fn observation(sample: MssqlPersistentVersionStore) -> OperationalObs
     OperationalObservation {
         source: crate::sources::PERSISTENT_VERSION_STORE.name.into(),
         key: "persistent-version-store".into(),
-        fact: OperationalFact::MssqlPersistentVersionStore(Box::new(sample)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
+            Box::new(sample),
+        )),
     }
 }
 pub(crate) fn signal(sample: &MssqlPersistentVersionStore) -> Option<culprit_core::Signal> {

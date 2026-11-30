@@ -6,7 +6,10 @@ fn pair(left: u32, right: u32) -> (OperationalObservation, OperationalObservatio
 }
 
 fn entry(row: &OperationalObservation) -> &MssqlCacheEntryMemory {
-    let OperationalFact::MssqlCacheEntryMemory(entry) = &row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) = &row.fact
+    else {
+        panic!()
+    };
     entry
 }
 

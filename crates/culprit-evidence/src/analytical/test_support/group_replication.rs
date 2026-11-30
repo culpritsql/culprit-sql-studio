@@ -107,7 +107,9 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
             TelemetryRecord::Operational(OperationalObservation {
                 source: point.source().into(),
                 key: point.key().unwrap(),
-                fact: OperationalFact::MysqlGroupReplication(Box::new(point)),
+                fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(
+                    Box::new(point),
+                )),
             })
         })
         .collect::<Vec<_>>();
@@ -143,7 +145,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
         },
         source: MYSQL_GROUP_REPLICATION_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::GroupReplication {
+        observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
             metadata: Box::new(metadata),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::GroupReplication,
@@ -152,7 +154,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
                 records: records.len() as u32,
                 sources,
             },
-        },
+        }),
     };
     assert!(group_replication_context(&description).is_ok());
     for record in &records {

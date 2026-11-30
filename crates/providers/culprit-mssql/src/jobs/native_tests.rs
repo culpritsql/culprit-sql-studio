@@ -294,7 +294,7 @@ fn assert_native_metadata(
     assert_eq!(context.records, 2, "both original context points remain explicit even when Agent is off");
     if read.observations.iter().any(|row| {
         matches!(&row.fact,
-            OperationalFact::MssqlAgentContext(point) if point.session.is_none()
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) if point.session.is_none()
         )
     }) {
         assert!(!context.complete_scope, "missing Agent startup-session authority stays unknown");
@@ -304,18 +304,18 @@ fn assert_native_metadata(
 fn assert_owned_history(read: &MssqlAgentJobsSnapshot, owned: &str) {
     assert!(
         read.observations.iter().any(|row| matches!(&row.fact,
-            OperationalFact::MssqlAgentHistory(point)
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point))
                 if point.job_id == owned && point.step_id == "1" && point.run_status == 0
                     && point.stored_step_name.as_deref() == Some("owned failure") && point.sql_message_id == "51000"
         )),
         "the planted THROW must be the original recorded failure"
     );
     assert!(read.observations.iter().any(|row| matches!(&row.fact,
-        OperationalFact::MssqlAgentHistory(point)
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point))
             if point.job_id == owned && point.step_id == "1" && point.run_status == 1
                 && point.stored_step_name.as_deref() == Some("owned healthy")
     )));
     assert!(read.observations.iter().any(|row| matches!(&row.fact,
-        OperationalFact::MssqlAgentStep(point) if point.job_id == owned && point.name == "owned healthy"
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(point)) if point.job_id == owned && point.name == "owned healthy"
     )));
 }

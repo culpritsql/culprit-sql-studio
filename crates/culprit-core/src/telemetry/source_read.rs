@@ -484,7 +484,7 @@ impl SourceReadFocus {
             SourceReadPrerequisite::ObservedQueryHistoryFailure { query } => match record {
                 TelemetryRecord::Operational(OperationalObservation {
                     source,
-                    fact: OperationalFact::MssqlQueryCompilation(point),
+                    fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(point)),
                     ..
                 }) if source == crate::source_id::QUERY_COMPILATION => point.identity.query_id == query.query_id,
                 // Omit only known unrelated queries. A foreign family/source survives selection for refusal.
@@ -614,7 +614,7 @@ impl SourceObservation {
 }
 fn cleanup_attention(row: &TelemetryRecord) -> bool {
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlCleanupHorizon(horizon),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
         ..
     }) = row
     else {

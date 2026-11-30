@@ -36,7 +36,7 @@ async fn jobs_reconstruct_from_the_existing_operational_projection_with_original
                 };
                 assert_eq!(*actual, expected);
                 if matches!(&expected.record, TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::TimescaleJobState(point), ..
+                    fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point)), ..
                 }) if point.configuration_check.is_some())
                 {
                     let mut altered = values.clone();

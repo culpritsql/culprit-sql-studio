@@ -24,9 +24,15 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
             .map(|record| {
                 let TelemetryRecord::Operational(observation) = record else { panic!() };
                 match &observation.fact {
-                    OperationalFact::MysqlErrorLog(row) => NativeFailureRecord::MysqlErrorLog(row.as_ref().clone()),
-                    OperationalFact::PostgresLog(row) => NativeFailureRecord::PostgresLog(row.clone()),
-                    OperationalFact::MssqlExtendedEvent(row) => NativeFailureRecord::MssqlExtendedEvent(row.clone()),
+                    OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlErrorLog(row)) => {
+                        NativeFailureRecord::MysqlErrorLog(row.as_ref().clone())
+                    }
+                    OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresLog(row)) => {
+                        NativeFailureRecord::PostgresLog(row.clone())
+                    }
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)) => {
+                        NativeFailureRecord::MssqlExtendedEvent(row.clone())
+                    }
                     _ => panic!("native fixture fact"),
                 }
             })

@@ -1,5 +1,8 @@
 //! Current catalog context is independent of an original module declaration or compilation schema.
-use super::super::{CachedStatementContext, MssqlCatalogIndexColumn, MssqlModuleParameters, MssqlObjectIdentity};
+use crate::telemetry::{
+    CachedStatementContext, MssqlCatalogIndexColumn, MssqlModuleParameters, MssqlObjectIdentity, valid_local_time,
+    valid_utc_instant,
+};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{SeqAccess, Visitor},
@@ -114,7 +117,7 @@ impl MssqlCurrentTypeSchema {
     }
 
     pub fn is_valid(&self) -> bool {
-        if !super::super::identity::valid_utc_instant(&self.observed_at)
+        if !valid_utc_instant(&self.observed_at)
             || crate::serialization::json_size(self, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES).is_err()
         {
             return false;
@@ -178,7 +181,7 @@ impl MssqlCurrentTypeModule {
         self.identity.is_valid()
             && name(&self.schema)
             && name(&self.name)
-            && super::super::catalog::local_time(&self.modified_without_offset)
+            && valid_local_time(&self.modified_without_offset)
     }
 }
 
@@ -190,7 +193,7 @@ impl MssqlCurrentTableType {
             || !name(&self.name)
             || !self.backing_object.is_valid()
             || self.backing_object.database_id != database_id
-            || !super::super::catalog::local_time(&self.modified_without_offset)
+            || !valid_local_time(&self.modified_without_offset)
             || !(1..=MAX_MSSQL_CURRENT_TYPE_COLUMNS).contains(&self.columns.len())
             || self.indexes.len() > MAX_MSSQL_CURRENT_TYPE_INDEXES
             || self.indexes.iter().map(|index| index.columns.len()).sum::<usize>()
@@ -276,5 +279,5 @@ where
     deserializer.deserialize_seq(Values::<T, LIMIT>(PhantomData))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 pub(crate) mod tests;

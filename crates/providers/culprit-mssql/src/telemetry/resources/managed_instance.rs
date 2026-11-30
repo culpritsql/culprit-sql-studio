@@ -142,18 +142,20 @@ impl<R: NativeStreamRead> culprit_read::ObservationReader for Reader<R> {
             source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
             partition: SourcePartition::Target,
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::MssqlManagedInstanceResources(Box::new(
-                MssqlManagedInstanceResourceHistory {
-                    from: selected.from.to_rfc3339(),
-                    until: selected.until.to_rfc3339(),
-                    native_engine_edition: before.edition,
-                    observed_at,
-                    current_reader,
-                    coverage,
-                    native_rows,
-                    layout: layout.native,
-                },
-            )),
+            observation: SourceObservation::Mssql(
+                culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(Box::new(
+                    MssqlManagedInstanceResourceHistory {
+                        from: selected.from.to_rfc3339(),
+                        until: selected.until.to_rfc3339(),
+                        native_engine_edition: before.edition,
+                        observed_at,
+                        current_reader,
+                        coverage,
+                        native_rows,
+                        layout: layout.native,
+                    },
+                )),
+            ),
         };
         json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
@@ -168,7 +170,10 @@ impl<R: NativeStreamRead> culprit_read::ObservationReader for Reader<R> {
             return Ok(false);
         }
         let after = instance::observe(&mut self.io).await?;
-        let SourceObservation::MssqlManagedInstanceResources(history) = &description.observation else {
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+            history,
+        )) = &description.observation
+        else {
             return Err(invalid_data());
         };
         if connection(&self.io)? != before.connection

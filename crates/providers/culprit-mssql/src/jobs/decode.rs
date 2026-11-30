@@ -47,34 +47,38 @@ pub(super) fn job(row: &Rec) -> Result<OperationalFact> {
         modified_without_offset: optional_text(row, "modified_without_offset")?,
         activity,
     };
-    valid(OperationalFact::MssqlAgentJob(Box::new(point)))
+    valid(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentJob(Box::new(point))))
 }
 pub(super) fn step(row: &Rec) -> Result<OperationalFact> {
-    valid(OperationalFact::MssqlAgentStep(Box::new(MssqlAgentStep {
-        observed_at: at(row)?,
-        job_id: text(row, "job_id")?,
-        step_id: count(row, "step_id")?,
-        name: text(row, "step_name")?,
-        subsystem: text(row, "subsystem")?,
-        database_name: optional_text(row, "database_name")?,
-    })))
+    valid(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentStep(Box::new(
+        MssqlAgentStep {
+            observed_at: at(row)?,
+            job_id: text(row, "job_id")?,
+            step_id: count(row, "step_id")?,
+            name: text(row, "step_name")?,
+            subsystem: text(row, "subsystem")?,
+            database_name: optional_text(row, "database_name")?,
+        },
+    ))))
 }
 pub(super) fn history(row: &Rec) -> Result<OperationalFact> {
-    valid(OperationalFact::MssqlAgentHistory(Box::new(MssqlAgentHistory {
-        observed_at: at(row)?,
-        job_id: text(row, "job_id")?,
-        instance_id: count(row, "instance_id")?,
-        step_id: count(row, "step_id")?,
-        stored_step_name: optional_text(row, "step_name")?,
-        run_status: i32::try_from(signed_integer(row, "run_status")?).map_err(|_| invalid_data())?,
-        run_date: count(row, "run_date")?,
-        run_time: count(row, "run_time")?,
-        run_duration: count(row, "run_duration")?,
-        sql_message_id: signed_code(row, "sql_message_id")?,
-        sql_severity: signed_code(row, "sql_severity")?,
-        retries_attempted: count(row, "retries_attempted")?,
-        reported_server: optional_text(row, "server")?,
-    })))
+    valid(OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
+        MssqlAgentHistory {
+            observed_at: at(row)?,
+            job_id: text(row, "job_id")?,
+            instance_id: count(row, "instance_id")?,
+            step_id: count(row, "step_id")?,
+            stored_step_name: optional_text(row, "step_name")?,
+            run_status: i32::try_from(signed_integer(row, "run_status")?).map_err(|_| invalid_data())?,
+            run_date: count(row, "run_date")?,
+            run_time: count(row, "run_time")?,
+            run_duration: count(row, "run_duration")?,
+            sql_message_id: signed_code(row, "sql_message_id")?,
+            sql_severity: signed_code(row, "sql_severity")?,
+            retries_attempted: count(row, "retries_attempted")?,
+            reported_server: optional_text(row, "server")?,
+        },
+    ))))
 }
 pub(super) fn context(rows: &[Rec], bound: MssqlAgentContextBound) -> Result<MssqlAgentContext> {
     let first = rows.first().ok_or_else(invalid_data)?;

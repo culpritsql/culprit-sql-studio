@@ -60,7 +60,10 @@ async fn cdc_local_mcp_caps_original_errors_at_five_without_new_error_or_event_f
     for position in 1..=7 {
         let mut row = template.clone();
         let TelemetryRecord::Operational(record) = &mut row else { unreachable!() };
-        let OperationalFact::MssqlCdc(point) = &mut record.fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCdc(point)) = &mut record.fact
+        else {
+            unreachable!()
+        };
         point.position = position;
         record.key = point.key().unwrap();
         rows.push(row);

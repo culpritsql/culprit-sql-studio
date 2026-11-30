@@ -61,7 +61,12 @@ pub fn transaction_metadata_continuation_result(
     };
     let (source, mut records) = transaction_metadata_result_at(focus, execution, source_case, from, at, until);
     if let Some(TelemetryRecord::Operational(row)) = records.first_mut() {
-        let OperationalFact::PostgresTransactionMetadata(point) = &mut row.fact else { unreachable!() };
+        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
+            point,
+        )) = &mut row.fact
+        else {
+            unreachable!()
+        };
         if continued {
             for counter in &mut point.slrus {
                 counter.blocks_read = Some("45".into());

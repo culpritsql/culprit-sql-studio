@@ -27,7 +27,9 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: MSSQL_READABLE_RESOURCE_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlReadableResources(Box::new(history)),
+        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(
+            Box::new(history),
+        )),
     }
 }
 fn sample() -> ResourceMeasurement {
@@ -61,7 +63,11 @@ fn readable_history_roundtrip_preserves_separate_current_reader_and_unknown_hist
     assert_eq!(decoded, source);
     assert_eq!(original.record_id, ExportedRecord::new(&decoded, &capture, original.record.clone()).unwrap().record_id);
     assert_eq!(source.observation.native_coverage_state().unwrap(), Some(crate::SourceState::Partial));
-    let SourceObservation::MssqlReadableResources(history) = &source.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(history)) =
+        &source.observation
+    else {
+        panic!()
+    };
     assert!(history.limitations().contains(&MssqlReadableResourceLimitation::CurrentMemberUnknown));
     assert_eq!(history.history.nominal_period_ms, Some(15000));
 }
@@ -88,18 +94,27 @@ fn current_member_primary_role_scope_alias_and_sample_identity_cannot_repair_his
     generic.observation = SourceObservation::RetainedSamples(source.observation.sample_history().unwrap().clone());
     assert!(!generic.partition_is_consistent());
     let mut changed = source.clone();
-    let SourceObservation::MssqlReadableResources(history) = &mut changed.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(history)) =
+        &mut changed.observation
+    else {
+        panic!()
+    };
     history.current_reader.database_writable = Some(true);
     assert!(!changed.partition_is_consistent());
 }
 #[test]
 fn native_window_bounds_do_not_invent_sample_continuity_or_erase_retention_and_freshness_gaps() {
     let source = source();
-    let SourceObservation::MssqlReadableResources(mut history) = source.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(mut history)) =
+        source.observation
+    else {
+        panic!()
+    };
     assert!(history.history.covers_request());
     history.history.available_from = Some("2020-01-01T06:00:15Z".into());
     assert_eq!(history.history.coverage_stop(), Some(CollectionStop::RetentionGap));
-    let observation = SourceObservation::MssqlReadableResources(history.clone());
+    let observation =
+        SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(history.clone()));
     assert!(!observation.can_advance_history_window());
     history.history.available_from = None;
     history.history.available_until = None;
@@ -125,7 +140,11 @@ fn capture_observation_identity_never_aliases_same_clock_members_or_claims_disti
     assert_eq!(a.record.stream(), TelemetryStream::ResourceSamples);
     assert_eq!(a.record, b.record);
     let mut other = source.clone();
-    let SourceObservation::MssqlReadableResources(history) = &mut other.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(history)) =
+        &mut other.observation
+    else {
+        panic!()
+    };
     history.current_reader.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
             engine: crate::Engine::Mssql,

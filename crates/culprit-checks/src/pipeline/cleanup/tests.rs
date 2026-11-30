@@ -35,7 +35,12 @@ fn persistent() -> CleanupSnapshot {
         "aborted_cleanup": {}
     }))
     .unwrap();
-    native_read(source_id::PERSISTENT_VERSION_STORE, OperationalFact::MssqlPersistentVersionStore(Box::new(store)))
+    native_read(
+        source_id::PERSISTENT_VERSION_STORE,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(Box::new(
+            store,
+        ))),
+    )
 }
 
 fn transaction() -> MssqlCleanupTransaction {
@@ -62,10 +67,12 @@ fn transaction() -> MssqlCleanupTransaction {
 fn horizon(empty: bool) -> CleanupSnapshot {
     let mut read = native_read(
         source_id::OPEN_TRANSACTIONS,
-        OperationalFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
-            oldest_confirmed: (!empty).then(|| Box::new(transaction())),
-            oldest_unattributed_versioning: None,
-        }),
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
+            MssqlCleanupHorizon {
+                oldest_confirmed: (!empty).then(|| Box::new(transaction())),
+                oldest_unattributed_versioning: None,
+            },
+        )),
     );
     read.observed_from = "2026-11-13T10:05:00Z".into();
     read.observed_until = "2026-11-13T10:05:01Z".into();
@@ -183,7 +190,10 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
             "duplicate-key" => invalid.observations.push(invalid.observations[0].clone()),
             "foreign-source" => invalid.observations[0].source = "different-native-source".into(),
             "column-unavailable" => {
-                let OperationalFact::MssqlPersistentVersionStore(store) = &mut invalid.observations[0].fact else {
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
+                    store,
+                )) = &mut invalid.observations[0].fact
+                else {
                     unreachable!()
                 };
                 store.available_columns.retain(|column| column != "persistent_version_store_size_kb");

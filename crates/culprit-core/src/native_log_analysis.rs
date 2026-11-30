@@ -1,4 +1,5 @@
 //! Local supplied-log analysis is neither a verified external feed nor a database snapshot.
+#[cfg(feature = "telemetry")]
 use crate::{RetainedFailureReport, SourceOutcome, SourceState, telemetry::NativeFailureSnapshot};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -86,6 +87,7 @@ pub struct NativeLogArtifact {
     pub limitation: Option<NativeLogProblem>,
 }
 
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct NativeLogAnalysis {
@@ -101,6 +103,7 @@ pub struct NativeLogAnalysis {
     /// Supplied XML is an unverified artifact, not a qualified native feed or current database owner.
     pub native_events: Option<ImportedNativeEvents>,
 }
+#[cfg(feature = "telemetry")]
 impl NativeLogAnalysis {
     /// Only the requested local intake/decoding is complete. Native retention, incident counts and ownership remain
     /// unqualified even when this is true or the supplied artifact has no failure rows.
@@ -113,6 +116,7 @@ impl NativeLogAnalysis {
 }
 
 /// UTC placement uses only the event's own explicit offset or session clock. Unplaced positions retain their native clock in evidence.
+#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct ImportedNativeEvents {

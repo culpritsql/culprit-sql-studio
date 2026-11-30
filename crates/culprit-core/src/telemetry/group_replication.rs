@@ -161,7 +161,11 @@ impl MysqlGroupReplicationPoint {
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let Ok(context) = group_replication_context(source) else { return false };
-        let SourceObservation::GroupReplication { metadata, .. } = &source.observation else { return false };
+        let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { metadata, .. }) =
+            &source.observation
+        else {
+            return false;
+        };
         self.is_valid()
             && metadata.available(self.source())
             && metadata.group_id.as_deref() == Some(self.group_id())
@@ -186,7 +190,11 @@ pub fn group_replication_header_is_valid(snapshot: &StateSnapshotDescription) ->
         && snapshot.sources[0].source != snapshot.sources[1].source
 }
 pub fn group_replication_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::GroupReplication { snapshot, metadata } = &source.observation else { return Err(invalid()) };
+    let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { snapshot, metadata }) =
+        &source.observation
+    else {
+        return Err(invalid());
+    };
     let context = NativeReadContext {
         target: source.target.clone(),
         partition: source.partition.clone(),

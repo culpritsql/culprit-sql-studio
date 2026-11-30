@@ -289,7 +289,9 @@ pub fn transaction_metadata_result_at(
     let mut records = vec![TelemetryRecord::Operational(OperationalObservation {
         source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::PostgresTransactionMetadata(Box::new(point)),
+        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
+            Box::new(point),
+        )),
     })];
     if matches!(case, Empty | Unavailable) {
         records.clear();
@@ -394,7 +396,10 @@ pub fn transaction_metadata_answer(
     .unwrap();
     let point = exports.first().map(|row| {
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::PostgresTransactionMetadata(point),
+            fact:
+                OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
+                    point,
+                )),
             ..
         }) = &row.record
         else {
@@ -476,7 +481,11 @@ pub fn transaction_metadata_slru_pair(
         execution.database_writable = Some(false);
     }
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let OperationalFact::PostgresTransactionMetadata(point) = &mut row.fact else { unreachable!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)) =
+        &mut row.fact
+    else {
+        unreachable!()
+    };
     point.observed_at = at.into();
     // Another point's actor/xmin evidence is deliberately distinguishable and must never be projected as
     // the answered request's candidate/retainer population by an SLRU-only comparison.
@@ -509,7 +518,7 @@ pub fn transaction_metadata_slru_pair(
     row.key = point.key().unwrap();
     assert!(rows.iter().all(TelemetryRecord::is_valid));
     assert!(
-        matches!(&rows[0],TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::PostgresTransactionMetadata(point),..}) if point.fits_source_scope(&earlier))
+        matches!(&rows[0],TelemetryRecord::Operational(OperationalObservation{fact:OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)),..}) if point.fits_source_scope(&earlier))
     );
     [(earlier, rows), (later, current)]
 }

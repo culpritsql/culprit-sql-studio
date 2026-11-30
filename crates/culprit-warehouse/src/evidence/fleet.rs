@@ -165,7 +165,7 @@ async fn evaluate_fleet(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: page.charged_candidate_rows,
-        archive_work: crate::collected_context::read_metrics(&metrics),
+        archive_work: culprit_synthesis::collected_context::read_metrics(&metrics),
         qualifications,
         collector_targets: None,
     };

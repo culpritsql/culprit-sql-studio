@@ -35,7 +35,10 @@ impl<'a> CapturedEntries<'a> {
     fn new(capture: &'a EvidenceCapture) -> Result<Self> {
         let input = CapturedState::new(capture, SnapshotDataset::CacheEntryMemory)?;
         input.database()?;
-        let SourceObservation::CacheEntryMemory { focus, .. } = &capture.source().observation else {
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
+            focus, ..
+        }) = &capture.source().observation
+        else {
             return Err(invalid());
         };
         let mut context = NativeReadContext::from_snapshot(capture.source())?;
@@ -44,7 +47,11 @@ impl<'a> CapturedEntries<'a> {
         context.database_writable = focus.context.database_writable;
         let observations = input.rows()?;
         for observation in &observations {
-            let OperationalFact::MssqlCacheEntryMemory(entry) = &observation.fact else { return Err(invalid()) };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+                &observation.fact
+            else {
+                return Err(invalid());
+            };
             if !focus.accepts_entry(entry) {
                 return Err(invalid());
             }

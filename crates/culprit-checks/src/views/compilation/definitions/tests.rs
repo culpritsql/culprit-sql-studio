@@ -39,7 +39,11 @@ impl Fixture {
                 native_properties: Default::default(),
             }),
         };
-        let OperationalFact::MssqlQueryCompilation(native) = &row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+            &row.fact
+        else {
+            panic!()
+        };
         let sql = "SELECT id FROM dbo.original_compile_input WHERE tenant_id=81724 OPTION(RECOMPILE)";
         let mut fixture = Self {
             context,
@@ -165,7 +169,11 @@ fn an_exact_original_definition_supplies_policy_without_rewriting_counter_origin
     assert_eq!((selection.selected_rows, selection.observed_rows), (1, 1));
     assert!(selection.read_complete);
     assert_eq!(row, before);
-    let OperationalFact::MssqlQueryCompilation(native) = &row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+        &row.fact
+    else {
+        panic!()
+    };
     assert_eq!(native.origin, StatementOrigin::Unknown);
     assert_eq!(native.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
 }

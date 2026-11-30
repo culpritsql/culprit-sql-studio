@@ -35,7 +35,11 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 9);
     let description = manifest.description.as_ref().unwrap();
-    let SourceObservation::MssqlReadableResources(history) = &description.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlReadableResources(history)) =
+        &description.observation
+    else {
+        panic!()
+    };
     assert_eq!(history.observed_role, Some(MssqlResourceReplicaRole::HighAvailabilitySecondary));
     assert_eq!(description.observation.native_coverage_state().unwrap(), Some(culprit_core::SourceState::Partial));
     let attempt = outbox.attempt_receipt(&manifest.capture, None).await.unwrap();

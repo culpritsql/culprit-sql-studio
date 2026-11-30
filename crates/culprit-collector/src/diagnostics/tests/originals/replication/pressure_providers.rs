@@ -9,11 +9,18 @@ fn timestamps(index: u32) -> (String, String) {
 
 pub(super) fn galera(index: u32, queue: u64) -> Frame {
     let (mut source, mut records) = galera_evidence(GaleraCase::Queued);
-    let SourceObservation::Galera { snapshot, metadata } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
     (snapshot.observed_from, snapshot.observed_until) = timestamps(index);
     metadata.observed_at.clone_from(&snapshot.observed_from);
     let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else { unreachable!() };
-    let OperationalFact::MariadbGalera(point) = &mut row.fact else { unreachable!() };
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &mut row.fact
+    else {
+        unreachable!()
+    };
     point.observed_from.clone_from(&snapshot.observed_from);
     point.observed_until.clone_from(&snapshot.observed_until);
     point.send_queue = Some(queue.to_string());
@@ -23,12 +30,22 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
 
 pub(super) fn group(index: u32, queue: u64) -> Frame {
     let (mut source, mut records) = group_replication_evidence(GroupReplicationCase::Queued);
-    let SourceObservation::GroupReplication { snapshot, metadata } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
+        snapshot,
+        metadata,
+    }) = &mut source.observation
+    else {
+        unreachable!()
+    };
     (snapshot.observed_from, snapshot.observed_until) = timestamps(index);
     metadata.observed_at.clone_from(&snapshot.observed_from);
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        let OperationalFact::MysqlGroupReplication(point) = &mut row.fact else { unreachable!() };
+        let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) =
+            &mut row.fact
+        else {
+            unreachable!()
+        };
         match point.as_mut() {
             MysqlGroupReplicationPoint::Member(member) => member.observed_at.clone_from(&metadata.observed_at),
             MysqlGroupReplicationPoint::Statistics(stats) => {

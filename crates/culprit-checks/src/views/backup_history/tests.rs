@@ -39,14 +39,16 @@ fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
     let row = OperationalObservation {
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlBackupHistory(Box::new(point)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(
+            point,
+        ))),
     };
     let source = CollectionDescription {
         target: context.target,
         partition: context.partition,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::BackupHistory {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: context.observed_from,
@@ -56,7 +58,7 @@ fn original() -> (CollectionDescription, Vec<OperationalObservation>) {
             },
             scope: Box::new(scope),
             database_writable: true,
-        },
+        }),
     };
     (source, vec![row])
 }
@@ -71,7 +73,11 @@ fn report(
 fn retained_native_record_preserves_exact_fields_and_informational_advice_without_restore_or_io_cause_claim() {
     let (source, rows) = original();
     let report = report(&source, &rows, true).unwrap();
-    let OperationalFact::MssqlBackupHistory(point) = &rows[0].fact else { unreachable!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlBackupHistory(point)) =
+        &rows[0].fact
+    else {
+        unreachable!()
+    };
     assert_eq!(report.entries[0].native, point.record);
     assert_eq!(report.entries[0].observation_key, rows[0].key);
     assert_eq!(report.entries[0].title, t!("view.backup_history.entry.database"));
@@ -94,7 +100,14 @@ fn retained_native_record_preserves_exact_fields_and_informational_advice_withou
 fn empty_partial_denied_and_hyperscale_keep_distinct_native_qualifications() {
     for state in ["empty", "warehouse-gap", "denied", "hyperscale", "unknown-tier"] {
         let (mut source, _) = original();
-        let SourceObservation::BackupHistory { snapshot, scope, .. } = &mut source.observation else { unreachable!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+            snapshot,
+            scope,
+            ..
+        }) = &mut source.observation
+        else {
+            unreachable!()
+        };
         if state != "warehouse-gap" {
             snapshot.records = 0;
             snapshot.sources[0].records = 0;
@@ -150,7 +163,12 @@ fn foreign_header_duplicate_native_keys_or_missing_complete_body_cannot_lend_adv
     assert!(report(&source, &repeated, false).is_err());
     for change in ["scope", "bounds", "source", "dataset", "role"] {
         let mut foreign = source.clone();
-        let SourceObservation::BackupHistory { snapshot, scope, database_writable } = &mut foreign.observation else {
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::BackupHistory {
+            snapshot,
+            scope,
+            database_writable,
+        }) = &mut foreign.observation
+        else {
             unreachable!()
         };
         match change {

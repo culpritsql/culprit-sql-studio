@@ -965,13 +965,16 @@ dependencies = [
 name = "culprit-archive-web"
 version = "0.6.5"
 dependencies = [
+ "async-trait",
+ "chrono",
  "clap",
  "culprit-auth",
  "culprit-core",
- "culprit-engine",
  "culprit-evidence",
  "culprit-plans",
  "culprit-read",
+ "culprit-warehouse",
+ "process-wrap",
  "serde",
  "serde_json",
  "tokio",
@@ -1200,6 +1203,7 @@ dependencies = [
  "culprit-store-adx",
  "culprit-store-clickhouse",
  "culprit-synthesis",
+ "culprit-warehouse",
  "culprit-yugabyte",
  "dirs",
  "keyring",
@@ -1524,6 +1528,31 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "culprit-warehouse"
+version = "0.6.5"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "culprit-auth",
+ "culprit-auth-aws",
+ "culprit-auth-azure",
+ "culprit-blob-azure",
+ "culprit-blob-s3",
+ "culprit-checks",
+ "culprit-core",
+ "culprit-evidence",
+ "culprit-plans",
+ "culprit-read",
+ "culprit-store-adx",
+ "culprit-store-clickhouse",
+ "culprit-synthesis",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]

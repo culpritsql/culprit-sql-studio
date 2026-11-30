@@ -44,7 +44,10 @@ pub fn explain(evidence: super::table_catalog::MssqlCatalogEvidence<'_>) -> Resu
         .observations
         .iter()
         .map(|row| {
-            let OperationalFact::MssqlTable(table) = &row.fact else { return Err(invalid()) };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &row.fact
+            else {
+                return Err(invalid());
+            };
             entry(&table.schema, &table.name, Some(row.key.clone()), &table.full_text)
         })
         .collect::<Result<Vec<_>>>()?;

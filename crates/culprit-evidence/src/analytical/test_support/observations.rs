@@ -56,7 +56,9 @@ pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>
             TelemetryRecord::Operational(OperationalObservation {
                 source: source.into(),
                 key: row.key().unwrap(),
-                fact: OperationalFact::MssqlOutOfMemory(Box::new(row)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlOutOfMemory(
+                    Box::new(row),
+                )),
             })
         })
         .collect();

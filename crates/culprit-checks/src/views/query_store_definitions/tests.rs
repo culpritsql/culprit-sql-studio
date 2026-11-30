@@ -61,7 +61,9 @@ impl Fixture {
         let compilation = OperationalObservation {
             source: "original-compiler-source".into(),
             key: native.key().unwrap(),
-            fact: OperationalFact::MssqlQueryCompilation(Box::new(native)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
+                Box::new(native),
+            )),
         };
         let runtime = RuntimeMeasurement {
             key: NativeMeasurementKey {

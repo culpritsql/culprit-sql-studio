@@ -36,12 +36,21 @@ impl MssqlCatalogEvidence<'_> {
         for row in self.observations {
             let typed = matches!(
                 (expected, &row.fact),
-                (SnapshotDataset::Tables, OperationalFact::MssqlTable(_))
-                    | (SnapshotDataset::Indexes, OperationalFact::MssqlIndex(_))
+                (
+                    SnapshotDataset::Tables,
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(_))
+                ) | (
+                    SnapshotDataset::Indexes,
+                    OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(_))
+                )
             );
             let row_database = match &row.fact {
-                OperationalFact::MssqlTable(table) => Some(table.identity.database_id),
-                OperationalFact::MssqlIndex(index) => Some(index.parent_object.database_id),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) => {
+                    Some(table.identity.database_id)
+                }
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) => {
+                    Some(index.parent_object.database_id)
+                }
                 _ => None,
             };
             let Some(row_database) = row_database else { return Err(invalid()) };
@@ -54,7 +63,9 @@ impl MssqlCatalogEvidence<'_> {
         }
         if expected == SnapshotDataset::Indexes
             && !mssql_index_rows_are_consistent(self.observations.iter().filter_map(|row| match &row.fact {
-                OperationalFact::MssqlIndex(index) => Some(index.as_ref()),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) => {
+                    Some(index.as_ref())
+                }
                 _ => None,
             }))
         {

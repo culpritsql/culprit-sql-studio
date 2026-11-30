@@ -16,7 +16,7 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
     let (source, mut records) = temporary_resource_basis();
     for record in &mut records {
         if let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlCleanupHorizon(horizon),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
             ..
         }) = record
             && let Some(transaction) = &mut horizon.oldest_confirmed
@@ -27,7 +27,7 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
     if !boundary {
         for record in &mut records {
             if let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::MssqlCleanupHorizon(row),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(row)),
                 ..
             }) = record
             {
@@ -149,7 +149,7 @@ async fn recover(runtime: &mut Runtime) {
     let activity = &mut runtime.fixture.backend.activity;
     for record in &mut activity.records {
         if let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlCleanupHorizon(row),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(row)),
             ..
         }) = record
         {
@@ -166,7 +166,10 @@ async fn recover(runtime: &mut Runtime) {
     activity.records.retain(|record| {
         matches!(
             record,
-            TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::MssqlCleanupHorizon(_), .. })
+            TelemetryRecord::Operational(OperationalObservation {
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_)),
+                ..
+            })
         )
     });
     snapshot.records = activity.records.len() as u32;

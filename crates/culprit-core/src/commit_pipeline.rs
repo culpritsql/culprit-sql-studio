@@ -69,6 +69,35 @@ pub struct CommitPipelineOriginal {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+pub enum MssqlCommitPipelineFact {
+    CatalogLogFile {
+        original: CommitPipelineOriginal,
+        point: Box<MssqlDatabaseFile>,
+    },
+    /// One selected native transaction's lifetime totals, not a producer roster or rate.
+    Transaction {
+        original: CommitPipelineOriginal,
+        point: Box<MssqlCleanupTransaction>,
+    },
+    HyperscaleComponent {
+        original: CommitPipelineOriginal,
+        point: Box<HyperscaleLogComponent>,
+    },
+}
+
+impl MssqlCommitPipelineFact {
+    pub fn original(&self) -> &CommitPipelineOriginal {
+        match self {
+            Self::CatalogLogFile { original, .. }
+            | Self::Transaction { original, .. }
+            | Self::HyperscaleComponent { original, .. } => original,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export)]
 pub enum CommitPipelineFact {
     Counters {
         original: CommitPipelineOriginal,
@@ -82,15 +111,6 @@ pub enum CommitPipelineFact {
         original: CommitPipelineOriginal,
         point: Box<OperationalSpace>,
     },
-    CatalogLogFile {
-        original: CommitPipelineOriginal,
-        point: Box<MssqlDatabaseFile>,
-    },
-    /// One selected native transaction's lifetime totals, not a producer roster or rate.
-    Transaction {
-        original: CommitPipelineOriginal,
-        point: Box<MssqlCleanupTransaction>,
-    },
     Replica {
         original: CommitPipelineOriginal,
         entry: Box<ReplicationEntry>,
@@ -103,10 +123,8 @@ pub enum CommitPipelineFact {
         original: CommitPipelineOriginal,
         point: Box<ConfiguredLogRateLimits>,
     },
-    HyperscaleComponent {
-        original: CommitPipelineOriginal,
-        point: Box<HyperscaleLogComponent>,
-    },
+    #[serde(untagged)]
+    Mssql(MssqlCommitPipelineFact),
 }
 impl CommitPipelineFact {
     pub fn original(&self) -> &CommitPipelineOriginal {
@@ -114,12 +132,10 @@ impl CommitPipelineFact {
             Self::Counters { original, .. }
             | Self::FileIo { original, .. }
             | Self::Allocation { original, .. }
-            | Self::CatalogLogFile { original, .. }
-            | Self::Transaction { original, .. }
             | Self::Replica { original, .. }
             | Self::Maintenance { original, .. }
-            | Self::ConfiguredRates { original, .. }
-            | Self::HyperscaleComponent { original, .. } => original,
+            | Self::ConfiguredRates { original, .. } => original,
+            Self::Mssql(mssql) => mssql.original(),
         }
     }
 }

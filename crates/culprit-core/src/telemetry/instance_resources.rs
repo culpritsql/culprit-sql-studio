@@ -256,7 +256,9 @@ impl InstanceResourceRead {
                 if !row.is_valid() {
                     return Err(invalid());
                 }
-                let OperationalFact::MssqlInstanceResources(point) = &row.fact else {
+                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlInstanceResources(point)) =
+                    &row.fact
+                else {
                     return Err(invalid());
                 };
                 Ok(point.clone())

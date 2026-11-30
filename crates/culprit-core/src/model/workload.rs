@@ -9,34 +9,7 @@ use crate::plan::Plan;
 use crate::t;
 use crate::telemetry::{NativePlanIdentity, NativeQueryIdentity};
 
-use super::WaitStat;
-
-#[cfg(test)]
-#[path = "workload/variant_tests.rs"]
-mod variant_tests;
-
-/// What a workload was read from. The rules that depend on it ask this, never the name in `Workload::source`: a slow
-/// query log keeps only the runs it logged, performance_schema's histograms count from the server's start, the plan
-/// cache forgets what it evicts. A provider sets it; [`Workload::kind`] reads it.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum WorkloadKind {
-    /// Initial terminal events from the selected node and database in system.query_log.
-    ClickHouseQueryLog,
-    /// SQL Server's Query Store: runtime statistics by interval, so a scan picks its window.
-    QueryStore,
-    /// SQL Server's plan cache: totals since each plan was cached.
-    PlanCache,
-    /// PostgreSQL's pg_stat_statements: totals since its last reset.
-    StatementStats,
-    /// MySQL and MariaDB's performance_schema statement digests: totals since the server started or they were reset.
-    PerformanceSchema,
-    /// MySQL and MariaDB's slow query log table: the runs it logged, one by one.
-    SlowLog,
-    /// An application's own log of its statements (a Rails or Django log), for an engine that keeps none.
-    QueryLog,
-}
+use super::{WaitStat, WorkloadKind, moments, span_when};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -1012,28 +985,9 @@ impl StatementActivity {
     }
 }
 
-/// Two moments (ISO 8601) as UTC dates and times: (day, time) of each, "Oct 11" and "13:58".
-fn moments(from: &str, to: &str) -> Option<((String, String), (String, String))> {
-    let (a, b) = (format::epoch_seconds(from)?, format::epoch_seconds(to)?);
-    let (a, b) = (format::iso_from_epoch(a), format::iso_from_epoch(b));
-    let at = |iso: &str| (format::friendly_date(iso, iso), iso.get(11..16).unwrap_or_default().to_string());
-    Some((at(&a), at(&b)))
-}
-
-/// When runs came, from `from` to `to` (ISO 8601): "on Oct 11 at 13:58 UTC" for one moment, "on Oct 11, 15:51–15:55
-/// UTC" within a day, "between Oct 11, 22:10 and Oct 12, 03:10 UTC" across midnight.
-pub fn span_when(from: &str, to: &str) -> String {
-    let Some(((day_a, time_a), (day_b, time_b))) = moments(from, to) else {
-        return t!("model.when.between", from = from, to = to);
-    };
-    if time_a == time_b && day_a == day_b {
-        t!("model.when.at", day = day_a, time = time_a)
-    } else if day_a == day_b {
-        t!("model.when.within_day", day = day_a, from = time_a, to = time_b)
-    } else {
-        t!("model.when.across_days", from_day = day_a, from = time_a, to_day = day_b, to = time_b)
-    }
-}
+#[cfg(test)]
+#[path = "workload/variant_tests.rs"]
+mod variant_tests;
 
 /// When one run came, from the bounds that hold it: "on Oct 11 at 13:58 UTC" where they meet, else "sometime between
 /// 08:41 and 09:28 UTC on Oct 11" ("sometime between Oct 11, 23:10 and Oct 12, 00:40 UTC" across midnight).

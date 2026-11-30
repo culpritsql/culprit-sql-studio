@@ -8,7 +8,11 @@ fn component_originals(count: usize) -> (CollectionDescription, Vec<TelemetryRec
     let rows = (0..count)
         .map(|index| {
             let mut row = template.clone();
-            let OperationalFact::HyperscaleLogComponent(point) = &mut row.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
+                &mut row.fact
+            else {
+                panic!()
+            };
             point.component_id = format!("{index:08x}-2222-3333-4444-555555555555");
             row.key = point.key().unwrap();
             TelemetryRecord::Operational(row)

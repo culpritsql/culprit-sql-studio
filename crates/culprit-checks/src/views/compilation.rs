@@ -76,7 +76,7 @@ pub(crate) fn limitations(
         t!("view.compilation.limit.stage_timings"),
     ];
     if observations.iter().any(|row| {
-        matches!(&row.fact, OperationalFact::MssqlQueryCompilation(native) if native.seconds_since_first_compile < 0)
+        matches!(&row.fact, OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) if native.seconds_since_first_compile < 0)
     }) {
         limitations.push(t!("view.compilation.limit.clock"));
     }
@@ -127,7 +127,11 @@ fn qualified_cases<'a>(
             if !observation.is_valid() || !keys.insert(&observation.key) {
                 return Err(invalid());
             }
-            let OperationalFact::MssqlQueryCompilation(native) = &observation.fact else { return Err(invalid()) };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+                &observation.fact
+            else {
+                return Err(invalid());
+            };
             let statement = definitions
                 .map(|definitions| definitions.resolve(native))
                 .transpose()?

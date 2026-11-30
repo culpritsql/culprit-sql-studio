@@ -88,7 +88,9 @@ fn census<'a>(read: &'a StorageRead, source: &StateSourceCoverage) -> Option<Cen
     let files = rows
         .iter()
         .filter_map(|row| match &row.fact {
-            OperationalFact::MssqlDatabaseFile(file) => Some(file.as_ref()),
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => {
+                Some(file.as_ref())
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -103,7 +105,7 @@ fn census<'a>(read: &'a StorageRead, source: &StateSourceCoverage) -> Option<Cen
     }
     for row in rows {
         match &row.fact {
-            OperationalFact::MssqlDatabaseFile(_) => (),
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(_)) => (),
             OperationalFact::Space(space)
                 if space.population == StoragePopulation::WritableOnlineDataFilegroups
                     && canonical_time(&space.observed_at).ok().as_deref() == Some(observed_at.as_str()) => {}

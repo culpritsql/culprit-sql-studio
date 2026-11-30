@@ -9,11 +9,19 @@ async fn installed_columns_and_exact_native_facts_survive_one_bounded_owner_with
     assert_eq!(captured.metadata.successful_runs_logged, Some(false));
     assert!(!captured.context.has_qualified_local_owner());
     assert!(!captured.sources[1].complete_scope);
-    let OperationalFact::TimescaleJobState(state) = &captured.observations[0].fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(state)) =
+        &captured.observations[0].fact
+    else {
+        panic!()
+    };
     assert_eq!(state.statistics.as_ref().unwrap().total_runs.as_deref(), Some("9007199254740993"));
     assert_eq!(state.initial_start, Some(TimescaleJobTimestamp::NegativeInfinity));
     assert_eq!(state.next_start, Some(TimescaleJobTimestamp::PositiveInfinity));
-    let OperationalFact::TimescaleJobRun(run) = &captured.observations[1].fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(run)) =
+        &captured.observations[1].fact
+    else {
+        panic!()
+    };
     assert_eq!(run.failure_kind(), None);
     assert_eq!(run.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::StoredOrCurrent);
     for sql in &io.calls[2..4] {
@@ -181,14 +189,22 @@ async fn only_the_verified_interface_strengthens_reported_procedure_label_proven
     );
     io.replies[3] = Ok(vec![row]);
     let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
-    let OperationalFact::TimescaleJobRun(point) = &captured.observations[1].fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
+        &captured.observations[1].fact
+    else {
+        panic!()
+    };
     assert_eq!(point.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::Stored);
     let mut io = reader();
     let unknown = catalog().iter().map(|row| replace(row, "extension_version", Some("2.99.0"))).collect::<Vec<_>>();
     io.replies[1] = Ok(unknown.clone());
     io.replies[5] = Ok(unknown);
     let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
-    let OperationalFact::TimescaleJobRun(point) = &captured.observations[1].fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
+        &captured.observations[1].fact
+    else {
+        panic!()
+    };
     assert_eq!(point.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::Unknown);
 }
 

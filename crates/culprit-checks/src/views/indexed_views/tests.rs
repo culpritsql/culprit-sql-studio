@@ -46,7 +46,7 @@ fn original() -> (CollectionDescription, OperationalObservation) {
     let row = OperationalObservation {
         source: source_id::INDEXES.into(),
         key: index.key().unwrap(),
-        fact: OperationalFact::MssqlIndex(Box::new(index)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(index))),
     };
     let description = CollectionDescription {
         target: DatabaseIdentity::server(Engine::Mssql, "original-db", "original.invalid", 1433, None).into(),
@@ -180,11 +180,19 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
                 header.sources[0].records = 2;
             }
             "generation" => {
-                let OperationalFact::MssqlIndex(index) = &mut changed.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
+                    &mut changed.fact
+                else {
+                    panic!()
+                };
                 index.parent_object.created_without_offset = "2026-11-10T07:00:00.124".into();
             }
             "kind" => {
-                let OperationalFact::MssqlIndex(index) = &mut changed.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) =
+                    &mut changed.fact
+                else {
+                    panic!()
+                };
                 index.parent_kind = MssqlIndexParentKind::Table;
             }
             "engine" => {

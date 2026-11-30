@@ -6,7 +6,8 @@ const DATA_FILES_LARGE: u32 = 300;
 pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, original) = storage_evidence(StorageCase::Exact);
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlDatabaseFile(template), ..
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(template)),
+        ..
     }) = &original[1]
     else {
         unreachable!()
@@ -111,7 +112,9 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
             rows.push(point(
                 culprit_core::source_id::FILE_CAPACITY,
                 file.key().unwrap(),
-                OperationalFact::MssqlDatabaseFile(Box::new(file)),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(Box::new(
+                    file,
+                ))),
             ));
         }
     }

@@ -8,10 +8,9 @@ fn captured() -> CleanupSnapshot {
         observations: vec![OperationalObservation {
             source: "native cleanup".into(),
             key: "oldest-cleanup-transaction".into(),
-            fact: OperationalFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
-                oldest_confirmed: None,
-                oldest_unattributed_versioning: None,
-            }),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
+                MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None },
+            )),
         }],
     }
 }

@@ -149,22 +149,25 @@ pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame
         profile: failure.profile.clone(),
     });
     let mut source = original.source.clone();
-    source.observation = SourceObservation::ClickHouseInvestigation {
-        focus: Box::new(focus.clone()),
-        snapshot: StateSnapshotDescription {
-            observed_from: "2025-01-01T12:02:00Z".into(),
-            observed_until: "2025-01-01T12:02:01Z".into(),
-            dataset: SnapshotDataset::Operational,
-            records: 1,
-            sources: vec![StateSourceCoverage::collected(point.source_name().into(), 1)],
-        },
-    };
+    source.observation =
+        SourceObservation::ClickHouse(culprit_core::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation {
+            focus: Box::new(focus.clone()),
+            snapshot: StateSnapshotDescription {
+                observed_from: "2025-01-01T12:02:00Z".into(),
+                observed_until: "2025-01-01T12:02:01Z".into(),
+                dataset: SnapshotDataset::Operational,
+                records: 1,
+                sources: vec![StateSourceCoverage::collected(point.source_name().into(), 1)],
+            },
+        });
     Frame {
         source,
         records: vec![TelemetryRecord::Operational(OperationalObservation {
             key: point.identity().key().unwrap(),
             source: point.source_name().into(),
-            fact: OperationalFact::ClickHouse(Box::new(point)),
+            fact: OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(
+                Box::new(point),
+            )),
         })],
     }
 }

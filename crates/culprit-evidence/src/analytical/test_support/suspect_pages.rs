@@ -54,7 +54,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
         vec![TelemetryRecord::Operational(OperationalObservation {
             source: culprit_core::source_id::SUSPECT_PAGES.into(),
             key: point.key().unwrap(),
-            fact: OperationalFact::SuspectPages(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(Box::new(point))),
         })]
     };
     snapshot.dataset = SnapshotDataset::SuspectPages;
@@ -77,7 +77,11 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
         )
     }];
     source.source = "suspect-page-history-state".into();
-    source.observation = SourceObservation::SuspectPages { snapshot, native_database, database_writable };
+    source.observation = SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::SuspectPages {
+        snapshot,
+        native_database,
+        database_writable,
+    });
     assert!(source.partition_is_consistent());
     (source, rows)
 }
@@ -90,7 +94,10 @@ pub fn assert_suspect_page_history_capture(
     assert!(suspect_page_context(capture.source()).is_ok());
     for row in capture.records() {
         let TelemetryRecord::Operational(row) = &row.row().record else { panic!() };
-        let OperationalFact::SuspectPages(point) = &row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(point)) = &row.fact
+        else {
+            panic!()
+        };
         assert!(point.fits_source(source));
     }
 }

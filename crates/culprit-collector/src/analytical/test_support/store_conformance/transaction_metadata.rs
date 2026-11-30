@@ -28,7 +28,10 @@ pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_n
         assert!(!serde_json::to_string(&capture).unwrap().contains("transaction-private-canary"));
         if let Some(row) = capture.records().first() {
             let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::PostgresTransactionMetadata(point),
+                fact:
+                    OperationalFact::Postgres(
+                        culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point),
+                    ),
                 ..
             }) = &row.row().record
             else {
@@ -102,7 +105,10 @@ pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independe
             test_support::assert_operational_capture(&capture, &source, &records);
             assert!(capture.is_read_complete());
             let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::PostgresTransactionMetadata(point),
+                fact:
+                    OperationalFact::Postgres(
+                        culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point),
+                    ),
                 ..
             }) = &capture.records()[0].row().record
             else {

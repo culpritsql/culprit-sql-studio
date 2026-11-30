@@ -94,10 +94,14 @@ fn operational(input: &mut Value, row: &OperationalObservation) -> Result<()> {
     if let OperationalFact::ReadableSecondaryRecovery(point) = &row.fact {
         super::worker_contexts::project_recovery(input, point)?;
     }
-    if let OperationalFact::MssqlCurrentExecutionProfile(point) = &row.fact {
+    if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)) =
+        &row.fact
+    {
         super::worker_contexts::project_execution_profile(input, point)?;
     }
-    if let OperationalFact::MssqlWorkerStarvation(point) = &row.fact {
+    if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)) =
+        &row.fact
+    {
         super::worker_contexts::project(input.pointer_mut("/record/data/fact/data").ok_or_else(invalid)?, point)?;
     }
     if let OperationalFact::CounterSet(sample) = &row.fact

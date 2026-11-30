@@ -128,7 +128,10 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
     assert_eq!(records.len(), 1);
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    assert!(matches!(row.fact, OperationalFact::MssqlQueryCompilation(_)));
+    assert!(matches!(
+        row.fact,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(_))
+    ));
     let completion = source.finish().await.unwrap();
     let final_source = initial.completed(completion).unwrap().unwrap();
     assert!(matches!(final_source.observation, SourceObservation::SourceRead { .. }));

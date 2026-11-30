@@ -98,7 +98,9 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
             matches!(
                 row,
                 TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MssqlPersistentVersionStore(_),
+                    fact: OperationalFact::Mssql(
+                        culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)
+                    ),
                     ..
                 })
             )
@@ -119,7 +121,9 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
             matches!(
                 &row.row().record,
                 TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::MssqlPersistentVersionStore(_),
+                    fact: OperationalFact::Mssql(
+                        culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)
+                    ),
                     ..
                 })
             )

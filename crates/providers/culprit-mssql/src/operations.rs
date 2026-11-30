@@ -176,8 +176,12 @@ async fn read_kind<R: crate::read::NativeRead>(
     let observations = facts.clone().observations(kind)?;
     if observations.iter().any(|row| match &row.fact {
         OperationalFact::Space(point) => point.database.as_deref().is_some_and(|name| name != database),
-        OperationalFact::MssqlDatabaseFile(point) => point.database != database,
-        OperationalFact::SuspectPages(point) => point.database != database,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(point)) => {
+            point.database != database
+        }
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::SuspectPages(point)) => {
+            point.database != database
+        }
         _ => false,
     }) {
         return Err(CollectionStop::SourceChanged.error());

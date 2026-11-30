@@ -5,6 +5,7 @@ use crate::dialect::{NewIndex, included, keys, unique};
 
 /// Source-owned token bytes shared by PostgreSQL Activity and selected current-request readers.
 /// The caller validates native PID and generation facts; no SQL text or query hash establishes this token.
+#[cfg(feature = "telemetry")]
 pub fn activity_statement_identity(
     pid: &str,
     backend_start: &str,
@@ -22,6 +23,7 @@ pub(super) fn session_reset_advice(command: &str) -> Option<String> {
     matches!(command, "discard" | "reset").then(|| t!("core.engines.postgres.session_reset"))
 }
 
+#[cfg(feature = "telemetry")]
 pub(super) fn postgres_wait_class(
     mechanism: Option<crate::telemetry::WaitMechanism>,
     native_type: &str,
@@ -100,6 +102,7 @@ impl EngineSpec for Postgres {
         Some(EDITOR_CATALOG)
     }
 
+    #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
         source: &str,
@@ -108,6 +111,7 @@ impl EngineSpec for Postgres {
     ) -> Option<crate::CommitPipelineCounterKind> {
         commit_pipeline::counter_kind(source, set, counter)
     }
+    #[cfg(feature = "telemetry")]
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
             Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
@@ -117,10 +121,12 @@ impl EngineSpec for Postgres {
         })
     }
 
+    #[cfg(feature = "telemetry")]
     fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
         (native_type == "Client: ClientWrite").then_some(crate::telemetry::WaitMechanism::ClientResultOutput)
     }
 
+    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
     }
@@ -139,12 +145,14 @@ impl EngineSpec for Postgres {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         Some(UuidStorage { data_type: "uuid", cost_context: "postgres" })
     }
+    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
             empty_message: key!("view.dashboard.replication.none_postgres"),
         }
     }
+    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::SampledSessions
     }
@@ -158,6 +166,7 @@ impl EngineSpec for Postgres {
         Some(5432)
     }
 
+    #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
@@ -178,6 +187,7 @@ impl EngineSpec for Postgres {
         })
     }
 
+    #[cfg(feature = "telemetry")]
     fn connection_outcome_profile(
         &self,
         source: &str,
@@ -368,6 +378,7 @@ impl EngineSpec for Postgres {
         })
     }
 
+    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
@@ -405,6 +416,124 @@ impl EngineSpec for Postgres {
 
     fn index_advice_sources(&self, _server: &ServerInfo, _has_workload: bool) -> Option<String> {
         Some(t!("core.engines.postgres.index_advice_sources"))
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn storage_file_label(&self, kind: crate::FileKind, _database: Option<&str>, _name: &str) -> String {
+        match kind {
+            crate::FileKind::Log => t!("view.dashboard.storage.file.wal"),
+            crate::FileKind::Temp => t!("view.dashboard.storage.file.temp"),
+            _ => t!("view.dashboard.storage.file.data"),
+        }
+    }
+
+    fn missing_storage_latency_reason(
+        &self,
+        track_io_timing_off: bool,
+        _has_performance_schema: bool,
+        _family: &str,
+    ) -> String {
+        if track_io_timing_off {
+            t!("view.dashboard.storage.postgres_untimed")
+        } else {
+            t!("view.dashboard.storage.none")
+        }
+    }
+
+    fn missing_connection_signal_reason(&self, version: &str) -> String {
+        if !crate::version_at_least(version, [14, 0, 0]) {
+            t!("view.dashboard.connections.postgres_old")
+        } else {
+            t!("view.dashboard.connections.none")
+        }
+    }
+
+    fn missing_unfinished_runs_reason(&self, _is_slow_log: bool, _app_log: Option<&str>, _family: &str) -> String {
+        t!("view.dashboard.failures.postgres")
+    }
+
+    fn workload_window_start_is_exact_reset(&self) -> bool {
+        true
+    }
+
+    fn online_index_ddl(&self) -> super::OnlineIndexDdlKind {
+        super::OnlineIndexDdlKind::PostgresConcurrently
+    }
+
+    fn supports_vacuum_and_not_valid_constraints(&self) -> bool {
+        true
+    }
+
+    fn metadata_only_type_widening(
+        &self,
+        old_base: &str,
+        old_params: Option<(u32, Option<u32>)>,
+        new_base: &str,
+        new_params: Option<(u32, Option<u32>)>,
+    ) -> bool {
+        postgres_compatible_type_widening(old_base, old_params, new_base, new_params)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_scope_and_source(
+        &self,
+        snapshot: &crate::Snapshot,
+        _attributed: bool,
+    ) -> (crate::WaitScope, String) {
+        let hours = snapshot.workload.as_ref().map(|w| w.measurement_hours());
+        (
+            crate::WaitScope::Statements,
+            match hours {
+                Some(hours) => {
+                    t!("view.waits.source.pg_stat_statements_since_reset", window = crate::since_reset_span(hours))
+                }
+                None => t!("view.waits.source.pg_stat_statements"),
+            },
+        )
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        _snapshot: &crate::Snapshot,
+        _scope: crate::WaitScope,
+        io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        let mut notes = vec![t!("view.waits.note.postgres", now = t!("core.dashboard.tile.now"))];
+        if let Some(change) = io_timing_change {
+            notes.push(match &change.sql {
+                Some(sql) => t!("view.waits.note.track_io_timing_sql", how = &change.how, sql = sql.replace('\n', " ")),
+                None => t!("view.waits.note.track_io_timing", how = &change.how),
+            });
+        }
+        notes
+    }
+}
+
+pub(super) fn postgres_compatible_type_widening(
+    old_base: &str,
+    old_params: Option<(u32, Option<u32>)>,
+    new_base: &str,
+    new_params: Option<(u32, Option<u32>)>,
+) -> bool {
+    match (old_base, new_base) {
+        ("varchar", "varchar") => match (old_params, new_params) {
+            (Some((old_len, None)), Some((new_len, None))) => new_len >= old_len,
+            (_, None) => true,
+            _ => false,
+        },
+        ("varchar" | "text", "text") => new_params.is_none(),
+        ("numeric", "numeric") => match (old_params, new_params) {
+            (Some((old_p, old_s)), Some((new_p, new_s))) => new_p >= old_p && old_s.unwrap_or(0) == new_s.unwrap_or(0),
+            (_, None) => true,
+            _ => false,
+        },
+        ("varbit", "varbit") => match (old_params, new_params) {
+            (Some((old_len, None)), Some((new_len, None))) => new_len >= old_len,
+            (_, None) => true,
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -494,4 +623,5 @@ pub(super) fn connection_security() -> crate::ConnectionSecuritySpec {
     }
 }
 
+#[cfg(feature = "telemetry")]
 mod commit_pipeline;

@@ -12,7 +12,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: MSSQL_POOL_SETTINGS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlPoolSettings {
+        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings {
             membership: Box::new(MssqlPoolSettingsMembership {
                 database: {
                     let mut database = member_database("logical-server");
@@ -40,7 +40,7 @@ fn source() -> CollectionDescription {
                 records: 6,
                 sources: vec![StateSourceCoverage::collected(MSSQL_POOL_SETTINGS_SOURCE.into(), 6)],
             },
-        },
+        }),
     }
 }
 fn setting(name: &str, value: Option<&str>) -> SettingObservation {
@@ -150,7 +150,13 @@ fn native_member_guids_selected_point_role_and_clock_are_required_without_target
             }
             "partition" => value.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
             _ => {
-                let SourceObservation::MssqlPoolSettings { membership, .. } = &mut value.observation else { panic!() };
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+                    membership,
+                    ..
+                }) = &mut value.observation
+                else {
+                    panic!()
+                };
                 match mutation {
                     "logical" => {
                         membership.member.qualifiers.remove("logical_database_guid");
@@ -175,7 +181,11 @@ fn native_member_guids_selected_point_role_and_clock_are_required_without_target
 #[test]
 fn unavailable_layout_or_permission_keeps_original_membership_and_cannot_render_missing_point_as_empty() {
     let mut value = source();
-    let SourceObservation::MssqlPoolSettings { snapshot, membership } = &mut value.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { snapshot, membership }) =
+        &mut value.observation
+    else {
+        panic!()
+    };
     membership.point = None;
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::unavailable(
@@ -185,7 +195,11 @@ fn unavailable_layout_or_permission_keeps_original_membership_and_cannot_render_
     )];
     assert!(value.partition_is_consistent());
     assert!(!setting("min_cpu", None).fits_source(&value));
-    let SourceObservation::MssqlPoolSettings { snapshot, .. } = &mut value.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { snapshot, .. }) =
+        &mut value.observation
+    else {
+        panic!()
+    };
     snapshot.sources[0].state = SourceState::Empty;
     assert!(!value.partition_is_consistent());
 }
@@ -209,7 +223,12 @@ fn member_database(server: &str) -> crate::DatabaseIdentity {
 fn database_originals_keep_native_pool_scope_with_or_without_elastic_membership() {
     for pooled in [false, true] {
         let mut original = source();
-        let SourceObservation::MssqlPoolSettings { membership, .. } = &mut original.observation else { panic!() };
+        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings {
+            membership, ..
+        }) = &mut original.observation
+        else {
+            panic!()
+        };
         if !pooled {
             membership.elastic_pool = None;
         }
@@ -235,10 +254,18 @@ fn database_originals_keep_native_pool_scope_with_or_without_elastic_membership(
 #[test]
 fn absent_elastic_membership_cannot_authenticate_a_shared_pool_or_be_omitted_from_the_header() {
     let mut original = source();
-    let SourceObservation::MssqlPoolSettings { membership, .. } = &mut original.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { membership, .. }) =
+        &mut original.observation
+    else {
+        panic!()
+    };
     membership.elastic_pool = None;
     assert!(!original.partition_is_consistent());
-    let SourceObservation::MssqlPoolSettings { membership, .. } = &original.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { membership, .. }) =
+        &original.observation
+    else {
+        panic!()
+    };
     let mut encoded = serde_json::to_value(membership.as_ref()).unwrap();
     encoded.as_object_mut().unwrap().remove("elastic_pool");
     assert!(serde_json::from_value::<MssqlPoolSettingsMembership>(encoded).is_err());
@@ -251,7 +278,11 @@ fn absent_elastic_membership_cannot_authenticate_a_shared_pool_or_be_omitted_fro
 #[test]
 fn optional_visibility_failure_is_valid_only_for_a_database_target_without_an_asserted_elastic_pool() {
     let mut source = source();
-    let SourceObservation::MssqlPoolSettings { membership, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { membership, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     membership.elastic_pool_error = Some(crate::ErrorCode::PermissionDenied);
     assert!(!membership.is_valid());
     membership.elastic_pool = None;

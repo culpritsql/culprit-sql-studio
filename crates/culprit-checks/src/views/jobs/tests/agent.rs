@@ -67,7 +67,9 @@ fn native(status: i32) -> MssqlAgentJobsSnapshot {
         observations: vec![OperationalObservation {
             source: MSSQL_AGENT_HISTORY_SOURCE.into(),
             key: point.key().unwrap(),
-            fact: OperationalFact::MssqlAgentHistory(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
+                point,
+            ))),
         }],
     }
 }
@@ -127,7 +129,11 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
     let mut rows = vec![];
     for id in 1..=MAX_JOB_EXECUTION_ENTRIES + 1 {
         let mut row = read.observations[0].clone();
-        let OperationalFact::MssqlAgentHistory(point) = &mut row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) =
+            &mut row.fact
+        else {
+            panic!()
+        };
         point.instance_id = id.to_string();
         if id == MAX_JOB_EXECUTION_ENTRIES + 1 {
             point.run_status = 0;

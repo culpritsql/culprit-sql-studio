@@ -103,7 +103,9 @@ fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_findin
 fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_cost_suppression() {
     let mut snapshot = recorded();
     let identity = match &snapshot.operations.query_compilation.as_ref().unwrap().observations[0].fact {
-        OperationalFact::MssqlQueryCompilation(row) => row.identity.clone(),
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(row)) => {
+            row.identity.clone()
+        }
         _ => panic!(),
     };
     let mut workload = crate::waits::snapshot_with(Engine::Mssql).workload.unwrap();

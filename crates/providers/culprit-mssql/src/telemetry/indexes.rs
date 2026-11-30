@@ -24,11 +24,11 @@ impl SnapshotRecipe for Indexes {
         Ok(TelemetryRecord::Operational(OperationalObservation {
             source: Self::SOURCE.name.into(),
             key: index.key()?,
-            fact: OperationalFact::MssqlIndex(Box::new(index)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(index))),
         }))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::MssqlIndex(value),..})
+        matches!(record,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(value)),..})
             if value.configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete))
     }
 }

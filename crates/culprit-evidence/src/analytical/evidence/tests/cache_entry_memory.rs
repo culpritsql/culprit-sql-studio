@@ -42,7 +42,11 @@ async fn whole_entries_keep_all_selected_statements_exact_counts_unknowns_and_na
             };
             assert_eq!(*decoded, row);
             let TelemetryRecord::Operational(observation) = &row.record else { panic!() };
-            let OperationalFact::MssqlCacheEntryMemory(entry) = &observation.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+                &observation.fact
+            else {
+                panic!()
+            };
             assert_eq!(values["Details"]["size_bytes"], entry.size_bytes);
             assert_eq!(values["Details"]["reference_count"], "0");
             assert_eq!(values["DefinitionPayloads"].as_array().unwrap().len(), 2);
@@ -57,7 +61,11 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
     let (source, mut records) =
         test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::EightStatements);
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
-    let OperationalFact::MssqlCacheEntryMemory(entry) = &mut observation.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)) =
+        &mut observation.fact
+    else {
+        panic!()
+    };
     for (index, statement) in entry.statements.iter_mut().enumerate() {
         let text = format!("SELECT value_{index} FROM dbo.cache_input WHERE id=9264");
         statement.statement = DefinitionPayload::Available {
@@ -130,7 +138,11 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
     let capture = test_support::fixture().0.capture;
-    let SourceObservation::CacheEntryMemory { focus, .. } = &source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory { focus, .. }) =
+        &source.observation
+    else {
+        panic!()
+    };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         budget: CollectionBudget::default(),
@@ -139,7 +151,12 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     assert!(source.matches_request(&request));
     for mutation in 0..3 {
         let mut changed = source.clone();
-        let SourceObservation::CacheEntryMemory { focus, .. } = &mut changed.observation else { panic!() };
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
+            focus, ..
+        }) = &mut changed.observation
+        else {
+            panic!()
+        };
         match mutation {
             0 => focus.statements[0].identity.plan_generation = "2".into(),
             1 => {
@@ -165,7 +182,12 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let (empty, no_records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Empty);
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), empty, no_records, 270_003);
     let mut manifest = recovery.manifest.clone();
-    let SourceObservation::CacheEntryMemory { snapshot, .. } = &manifest.source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory {
+        snapshot, ..
+    }) = &manifest.source.observation
+    else {
+        panic!()
+    };
     manifest.source.observation = SourceObservation::Snapshot(snapshot.clone());
     assert!(!manifest.source.matches_request(&bare_request));
     assert!(manifest.validate().is_err());
@@ -188,7 +210,11 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
     member.namespace = NativeIdentity::new("private-instance-namespace");
     member.native = NativeIdentity::new("private-compute-member");
     *epoch = Some("private-process-generation".into());
-    let SourceObservation::CacheEntryMemory { focus, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::CacheEntryMemory { focus, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     focus.context.target = source.target.clone();
     focus.context.partition = source.partition.clone();
     let focus_key = focus.key().unwrap();

@@ -4,11 +4,13 @@ use super::*;
 use crate::dialect::{NewIndex, keys, unique};
 use crate::model::Capability;
 
+#[cfg(feature = "telemetry")]
 mod connection_outcomes;
 
 pub(super) struct Mysql;
 
 /// One Performance Schema event belongs to a physical thread and its native timer generation.
+#[cfg(feature = "telemetry")]
 pub fn activity_statement_identity(
     session: &crate::telemetry::NativeActivityIdentity,
     request: &crate::telemetry::NativeActivityIdentity,
@@ -48,6 +50,7 @@ fn index_hiding(server: &ServerInfo) -> Option<&'static str> {
 
 /// Performance Schema names encode their instrument class in the path. A lock protecting a redo
 /// structure measures synchronization, even when its object name contains "redo".
+#[cfg(feature = "telemetry")]
 fn wait_instrument(event: &str) -> Option<(crate::telemetry::WaitClass, &'static str)> {
     use crate::telemetry::WaitClass;
     let path = event.to_ascii_lowercase();
@@ -70,6 +73,7 @@ fn wait_instrument(event: &str) -> Option<(crate::telemetry::WaitClass, &'static
     };
     Some((class, category))
 }
+#[cfg(feature = "telemetry")]
 pub fn wait_category(event: &str) -> &'static str {
     wait_instrument(event).map_or("Other", |(_, category)| category)
 }
@@ -90,6 +94,7 @@ impl EngineSpec for Mysql {
         Some(EDITOR_CATALOG)
     }
 
+    #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
         source: &str,
@@ -111,12 +116,14 @@ impl EngineSpec for Mysql {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" })
     }
+    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
             empty_message: key!("view.dashboard.replication.none_mysql"),
         }
     }
+    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::InstrumentedWaits
     }
@@ -130,6 +137,7 @@ impl EngineSpec for Mysql {
         Some(3306)
     }
 
+    #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
@@ -180,6 +188,7 @@ impl EngineSpec for Mysql {
         }
     }
 
+    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         wait_instrument(native_type).map(|(class, _)| class)
     }
@@ -259,6 +268,7 @@ impl EngineSpec for Mysql {
         if key == "oldest-transaction" { crate::MeasurementScope::Database } else { crate::MeasurementScope::Server }
     }
 
+    #[cfg(feature = "telemetry")]
     fn connection_outcome_profile(
         &self,
         source: &str,
@@ -267,6 +277,7 @@ impl EngineSpec for Mysql {
         connection_outcomes::profile(source, counters)
     }
 
+    #[cfg(feature = "telemetry")]
     fn scoped_signal_label(&self, signal: &crate::Signal) -> Option<crate::i18n::Message> {
         Some(match signal.key.as_str() {
             "history-length" => crate::message!("provider.mysql.signal.history_length"),
@@ -345,6 +356,7 @@ impl EngineSpec for Mysql {
         }
     }
 
+    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
@@ -380,6 +392,76 @@ impl EngineSpec for Mysql {
         } else {
             t!("core.engines.mysql.index_advice_sources.logged", server = server.name())
         })
+    }
+
+    fn missing_storage_latency_reason(
+        &self,
+        _track_io_timing_off: bool,
+        has_performance_schema: bool,
+        family: &str,
+    ) -> String {
+        if !has_performance_schema {
+            t!("view.dashboard.storage.no_performance_schema", family = family)
+        } else {
+            t!("view.dashboard.storage.none")
+        }
+    }
+
+    fn foreign_key_requires_backing_index(&self) -> bool {
+        true
+    }
+
+    fn online_index_ddl(&self) -> super::OnlineIndexDdlKind {
+        super::OnlineIndexDdlKind::MysqlInplaceLockNone
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_scope_and_source(
+        &self,
+        snapshot: &crate::Snapshot,
+        _attributed: bool,
+    ) -> (crate::WaitScope, String) {
+        let hours = snapshot.workload.as_ref().map(|w| w.measurement_hours());
+        if !snapshot.server.has(Capability::PerformanceSchema) {
+            return (
+                crate::WaitScope::Statements,
+                t!("view.waits.source.slow_log_last", window = crate::last_span(hours.unwrap_or_default())),
+            );
+        }
+        let name = snapshot.server.name();
+        let uptime = snapshot.pressure.as_ref().and_then(|p| p.uptime_hours);
+        (
+            crate::WaitScope::SinceStartup,
+            match uptime {
+                Some(uptime) => {
+                    let keys = [
+                        key!("view.waits.source.performance_schema_days_ago"),
+                        key!("view.waits.source.performance_schema_hours_ago"),
+                        key!("view.waits.source.performance_schema_minutes_ago"),
+                    ];
+                    super::wait_per_unit(uptime, keys, &[("server", crate::i18n::Arg::from(name))])
+                }
+                None => t!("view.waits.source.performance_schema", server = name),
+            },
+        )
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        snapshot: &crate::Snapshot,
+        _scope: crate::WaitScope,
+        _io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        if !snapshot.server.has(Capability::PerformanceSchema) {
+            vec![t!(
+                "view.waits.note.mysql_no_performance_schema",
+                server = snapshot.server.name(),
+                now = t!("core.dashboard.tile.now")
+            )]
+        } else {
+            vec![t!("view.waits.note.mysql", server = snapshot.server.name())]
+        }
     }
 }
 
@@ -466,4 +548,5 @@ pub(super) fn connection_security() -> crate::ConnectionSecuritySpec {
     }
 }
 
+#[cfg(feature = "telemetry")]
 mod commit_pipeline;

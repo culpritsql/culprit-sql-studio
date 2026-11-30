@@ -75,7 +75,9 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         vec![TelemetryRecord::Operational(OperationalObservation {
             source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
             key: point.key().unwrap(),
-            fact: OperationalFact::MssqlFullTextPopulation(Box::new(point)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(
+                Box::new(point),
+            )),
         })]
     };
     let coverage = match case {
@@ -97,7 +99,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         partition: context.partition,
         source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FullTextPopulations {
+        observation: SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
             metadata: Box::new(MssqlFullTextPopulationMetadata {
                 observed_at: "2020-01-01T00:00:00.5Z".into(),
                 schema: Some("dbo".into()),
@@ -112,7 +114,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-        },
+        }),
     };
     assert!(source.partition_is_consistent());
     (source, rows)
@@ -191,7 +193,11 @@ fn incomplete_body_and_duplicate_foreign_or_changed_original_points_do_not_borro
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
     let mut foreign = row.clone();
-    let OperationalFact::MssqlFullTextPopulation(point) = &mut foreign.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)) =
+        &mut foreign.fact
+    else {
+        panic!()
+    };
     point.target.catalog_id += 1;
     foreign.key = point.key().unwrap();
     for observations in [vec![row, row], vec![&foreign]] {

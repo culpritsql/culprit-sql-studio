@@ -16,7 +16,10 @@ impl IndexedViewsCase {
 pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, records) = index_configuration_evidence(IndexConfigurationCase::Mixed);
     let TelemetryRecord::Operational(original) = &records[0] else { panic!() };
-    let OperationalFact::MssqlIndex(table) = &original.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(table)) = &original.fact
+    else {
+        panic!()
+    };
     let mut rows = vec![records[0].clone()];
     if !matches!(
         case,
@@ -60,7 +63,9 @@ pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription,
             let observation = OperationalObservation {
                 source: culprit_core::source_id::INDEXES.into(),
                 key: index.key().unwrap(),
-                fact: OperationalFact::MssqlIndex(Box::new(index)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(Box::new(
+                    index,
+                ))),
             };
             assert!(observation.is_valid());
             rows.push(TelemetryRecord::Operational(observation));

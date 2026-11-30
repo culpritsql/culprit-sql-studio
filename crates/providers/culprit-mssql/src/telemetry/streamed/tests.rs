@@ -265,7 +265,11 @@ async fn native_rows_stream_once_and_only_drained_final_counts_can_complete_cove
     };
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(value) = &records[0] else { panic!("operational record") };
-    let OperationalFact::MssqlStatementGrants(grants) = &value.fact else { panic!("grant record") };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grants)) =
+        &value.fact
+    else {
+        panic!("grant record")
+    };
     assert_eq!(grants.context.origin, StatementOrigin::Culprit, "raw overhead evidence remains present");
     assert_eq!(
         source.inner.reader().io.starts,
@@ -354,7 +358,10 @@ async fn unknown_local_grant_owner_keeps_raw_entries_and_partial_coverage_withou
     };
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(row) = &records[0] else { panic!("operational grant") };
-    let OperationalFact::MssqlStatementGrants(grant) = &row.fact else { panic!("cached grant") };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grant)) = &row.fact
+    else {
+        panic!("cached grant")
+    };
     assert_eq!(grant.as_ref(), &expected, "unknown ownership does not erase or synthesize native measurements");
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     let coverage = &completed.observation.snapshot().unwrap().sources[0];
@@ -426,7 +433,11 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
     assert!(next_cursor.is_none());
     assert_eq!(source.inner.reader().io.starts, 1);
     let TelemetryRecord::Operational(observation) = &records[0] else { panic!("operational") };
-    let OperationalFact::MssqlIndexOperations(index) = &observation.fact else { panic!("index") };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndexOperations(index)) =
+        &observation.fact
+    else {
+        panic!("index")
+    };
     assert!(index.is_valid());
     assert_eq!(observation.key, index.identity.key().unwrap());
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -457,7 +468,11 @@ async fn table_capture_shares_native_decoding_and_requires_full_metadata_visibil
         };
         assert!(next_cursor.is_none());
         let TelemetryRecord::Operational(observation) = &records[0] else { panic!("operational") };
-        let OperationalFact::MssqlTable(table) = &observation.fact else { panic!("table") };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) =
+            &observation.fact
+        else {
+            panic!("table")
+        };
         assert_eq!(table.estimated_rows.as_deref(), Some("9007199254740993"));
         assert_eq!(table.full_text.index.as_ref().unwrap().enabled, Some(false));
         assert_eq!(table.full_text.index.as_ref().unwrap().last_crawl_completed, Some(true));
@@ -490,7 +505,10 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         let bytes = serde_json::to_vec(&records[0]).unwrap();
         let retained: TelemetryRecord = serde_json::from_slice(&bytes).unwrap();
         let TelemetryRecord::Operational(observation) = retained else { panic!("operational") };
-        let OperationalFact::MssqlTable(table) = observation.fact else { panic!("table") };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = observation.fact
+        else {
+            panic!("table")
+        };
         assert_eq!(table.full_text.availability, expected);
         assert!(table.full_text.index.is_none());
         assert_eq!(table.estimated_rows.as_deref(), Some("9007199254740993"));
@@ -604,7 +622,11 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
         panic!("statistics page")
     };
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("observation") };
-    let OperationalFact::MssqlStatistics(statistics) = &record.fact else { panic!("statistics") };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatistics(statistics)) =
+        &record.fact
+    else {
+        panic!("statistics")
+    };
     assert!(!statistics.properties_available);
     assert!(statistics.rows.is_none() && statistics.modifications.is_none());
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -626,7 +648,9 @@ async fn index_capture_uses_native_column_identities_and_preserves_counter_avail
         panic!("index page")
     };
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("observation") };
-    let OperationalFact::MssqlIndex(index) = &record.fact else { panic!("index") };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) = &record.fact else {
+        panic!("index")
+    };
     assert_eq!(record.key, index.key().unwrap());
     assert_eq!(index.columns[0].name, "owner\u{1f}name");
     let MssqlIndexUsage::Observed(usage) = &index.usage else { panic!("usage") };
@@ -713,7 +737,11 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
     };
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("operational record") };
-    let OperationalFact::MssqlQueryCompilation(compilation) = &record.fact else { panic!("compilation") };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(compilation)) =
+        &record.fact
+    else {
+        panic!("compilation")
+    };
     assert_eq!(record.key, compilation.key().unwrap());
     assert_eq!(
         compilation.identity,
@@ -759,7 +787,11 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
         };
         assert!(next_cursor.is_none());
         let TelemetryRecord::Operational(record) = &records[0] else { panic!("runtime observation") };
-        let OperationalFact::MssqlCachedRuntime(runtime) = &record.fact else { panic!("cache runtime") };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
+            &record.fact
+        else {
+            panic!("cache runtime")
+        };
         assert_eq!(runtime.measured(), measured);
         assert_eq!(runtime.counters.contains_key(&CachedRuntimeMetric::SpilledPages), measured);
         assert_eq!(record.key, runtime.context.identity.key().unwrap());

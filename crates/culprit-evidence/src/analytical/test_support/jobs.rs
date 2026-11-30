@@ -52,7 +52,11 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
             metadata.views[2].state = TimescaleJobViewState::Missing;
             metadata.views[2].identity = None;
             let mut point = run(None, true);
-            let OperationalFact::TimescaleJobRun(run) = &mut point.fact else { panic!() };
+            let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(run)) =
+                &mut point.fact
+            else {
+                panic!()
+            };
             run.native_run_id = None;
             if let Some(procedure) = &mut run.procedure {
                 procedure.origin = TimescaleJobProcedureOrigin::Stored;
@@ -63,14 +67,23 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
         JobsCase::DuplicateState => {
             rows.push(state(1));
             let mut second = state(2);
-            let OperationalFact::TimescaleJobState(point) = &mut second.fact else { panic!() };
+            let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point)) =
+                &mut second.fact
+            else {
+                panic!()
+            };
             point.statistics.as_mut().unwrap().total_runs = Some("9".into());
             rows.push(second);
         }
         JobsCase::AggregateConfiguration => rows.push(aggregate()),
         JobsCase::MaterializationDeadline => {
             let mut row = aggregate();
-            let OperationalFact::TimescaleContinuousAggregate(point) = &mut row.fact else { unreachable!() };
+            let OperationalFact::Postgres(
+                culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point),
+            ) = &mut row.fact
+            else {
+                unreachable!()
+            };
             point.materialized_only = true;
             point.materialization = Some(TimescaleMaterialization {
                 boundary: "2026-11-15T07:00:00Z".into(),
@@ -87,7 +100,12 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
         }
         JobsCase::AggregateNameMatchesCurrentJob => {
             let mut aggregate = aggregate();
-            let OperationalFact::TimescaleContinuousAggregate(point) = &mut aggregate.fact else { unreachable!() };
+            let OperationalFact::Postgres(
+                culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point),
+            ) = &mut aggregate.fact
+            else {
+                unreachable!()
+            };
             point.materialization = Some(TimescaleMaterialization {
                 objective: None,
                 boundary: "2026-11-15T10:00:00Z".into(),
@@ -97,7 +115,11 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
                 }),
             });
             let mut current_job = state(1);
-            let OperationalFact::TimescaleJobState(job) = &mut current_job.fact else { unreachable!() };
+            let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(job)) =
+                &mut current_job.fact
+            else {
+                unreachable!()
+            };
             job.hypertable =
                 Some(TimescaleJobProcedure { schema: point.view.schema.clone(), name: point.view.name.clone() });
             current_job.key = job.key().unwrap();
@@ -145,7 +167,7 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Jobs {
+        observation: SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs {
             metadata: Box::new(metadata),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
@@ -154,7 +176,7 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
                 records: rows.len() as u32,
                 sources,
             },
-        },
+        }),
     };
     assert!(source.matches_request(&CollectionRequest {
         subject: CollectionSubject::Database,
@@ -232,7 +254,9 @@ fn state(position: u32) -> OperationalObservation {
     OperationalObservation {
         source: TIMESCALE_JOBS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleJobState(Box::new(point)),
+        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(Box::new(
+            point,
+        ))),
     }
 }
 fn run(succeeded: Option<bool>, finished: bool) -> OperationalObservation {
@@ -254,7 +278,9 @@ fn run(succeeded: Option<bool>, finished: bool) -> OperationalObservation {
     OperationalObservation {
         source: TIMESCALE_JOB_RUNS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleJobRun(Box::new(point)),
+        fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(Box::new(
+            point,
+        ))),
     }
 }
 pub fn assert_jobs_capture(
@@ -289,6 +315,8 @@ fn aggregate() -> OperationalObservation {
     OperationalObservation {
         source: TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleContinuousAggregate(Box::new(point)),
+        fact: OperationalFact::Postgres(
+            culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(Box::new(point)),
+        ),
     }
 }

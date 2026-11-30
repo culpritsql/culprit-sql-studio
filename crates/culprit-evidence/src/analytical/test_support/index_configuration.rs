@@ -35,7 +35,7 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
     } else {
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         match &mut row.fact {
-            OperationalFact::MssqlIndex(index) => {
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) => {
                 index.type_code = 2;
                 index.native_type = "NONCLUSTERED".into();
                 index.columnstore = None;
@@ -59,7 +59,7 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
                 )));
                 row.key = index.key().unwrap();
             }
-            OperationalFact::MssqlTable(table) => {
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) => {
                 table.is_heap = Some(true);
                 table.heap_configuration = Some(Box::new(configuration(
                     case,

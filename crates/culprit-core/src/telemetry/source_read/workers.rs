@@ -45,7 +45,7 @@ impl WorkerStarvationAnswer {
             return Err(invalid());
         }
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::MssqlWorkerStarvation(point),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
             ..
         }) = &row.record
         else {

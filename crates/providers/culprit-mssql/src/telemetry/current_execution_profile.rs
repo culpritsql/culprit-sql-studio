@@ -126,7 +126,9 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             records: vec![TelemetryRecord::Operational(OperationalObservation {
                 source: culprit_core::source_id::CURRENT_EXECUTION_PROFILE.into(),
                 key,
-                fact: OperationalFact::MssqlCurrentExecutionProfile(point),
+                fact: OperationalFact::Mssql(
+                    culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point),
+                ),
             })],
         })
     }

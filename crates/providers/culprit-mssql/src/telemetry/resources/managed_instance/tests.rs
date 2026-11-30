@@ -84,7 +84,12 @@ fn replies(rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     ]
 }
 fn history(description: &CollectionDescription) -> &MssqlManagedInstanceResourceHistory {
-    let SourceObservation::MssqlManagedInstanceResources(history) = &description.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+        history,
+    )) = &description.observation
+    else {
+        panic!()
+    };
     history
 }
 async fn drain(source: &mut ManagedInstanceResourceSource<ObservedRead>) -> Vec<TelemetryRecord> {

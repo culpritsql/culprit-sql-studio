@@ -190,7 +190,7 @@ impl OperationalFact {
                     &value.focus.original.statement,
                 )];
             }
-            Self::PostgresTransactionMetadata(value) => {
+            Self::Postgres(PostgresOperationalFact::PostgresTransactionMetadata(value)) => {
                 return value
                     .caches
                     .iter()
@@ -203,7 +203,7 @@ impl OperationalFact {
                     })
                     .collect();
             }
-            Self::MssqlCacheEntryMemory(value) => {
+            Self::Mssql(MssqlOperationalFact::MssqlCacheEntryMemory(value)) => {
                 return value
                     .statements
                     .iter()
@@ -216,7 +216,7 @@ impl OperationalFact {
                     })
                     .collect();
             }
-            Self::MssqlIndex(value) => value
+            Self::Mssql(MssqlOperationalFact::MssqlIndex(value)) => value
                 .filter
                 .as_ref()
                 .map(|value| expression_reference("/record/data/fact/data/filter/payload", &value.payload)),
@@ -267,7 +267,7 @@ impl OperationalFact {
                 }
                 return fields;
             }
-            Self::MssqlCurrentExecutionProfile(value) => {
+            Self::Mssql(MssqlOperationalFact::MssqlCurrentExecutionProfile(value)) => {
                 let mut fields = vec![sql_reference("/record/data/fact/data/statement", &value.statement)];
                 if let Some(work) = &value.work
                     && let MssqlCurrentRequestPlan::Observed { plan, .. } = &work.current_plan
@@ -292,7 +292,7 @@ impl OperationalFact {
                 }
                 return fields;
             }
-            Self::MssqlWorkerStarvation(value) => {
+            Self::Mssql(MssqlOperationalFact::MssqlWorkerStarvation(value)) => {
                 return value
                     .requests
                     .iter()
@@ -308,14 +308,16 @@ impl OperationalFact {
             Self::CompilerWaiter(value) => {
                 Some(sql_reference("/record/data/fact/data/request/statement", &value.request.statement))
             }
-            Self::PostgresLog(value) => Some(sql_reference("/record/data/fact/data/statement", &value.statement)),
-            Self::ClickHouse(point) => match point.as_ref() {
+            Self::Postgres(PostgresOperationalFact::PostgresLog(value)) => {
+                Some(sql_reference("/record/data/fact/data/statement", &value.statement))
+            }
+            Self::ClickHouse(ClickHouseOperationalFact::ClickHouse(point)) => match point.as_ref() {
                 ClickHouseObservation::QueryFamily(row) => {
                     Some(sql_reference("/record/data/fact/data/observation/sample", &row.sample))
                 }
                 _ => None,
             },
-            Self::MssqlExtendedEvent(value) => {
+            Self::Mssql(MssqlOperationalFact::MssqlExtendedEvent(value)) => {
                 Some(sql_reference("/record/data/fact/data/statement", &value.statement))
             }
             Self::CurrentRequestWork(value) => {
@@ -327,24 +329,14 @@ impl OperationalFact {
                 }
                 return fields;
             }
-            Self::MssqlStatementGrants(value) => {
+            Self::Mssql(MssqlOperationalFact::MssqlStatementGrants(value)) => {
                 Some(sql_reference("/record/data/fact/data/statement", &value.statement))
             }
-            Self::MssqlQueryCompilation(value) => {
+            Self::Mssql(MssqlOperationalFact::MssqlQueryCompilation(value)) => {
                 Some(sql_reference("/record/data/fact/data/statement", &value.statement))
             }
-            Self::MssqlInstanceResources(_)
-            | Self::MssqlDatabaseFile(_)
-            | Self::Space(_)
+            Self::Space(_)
             | Self::MaintenanceProgress(_)
-            | Self::MysqlScheduledEvent(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
-            | Self::TimescaleJobState(_)
-            | Self::TimescaleJobRun(_)
-            | Self::TimescaleContinuousAggregate(_)
             | Self::SessionMemory(_)
             | Self::Sequence(_)
             | Self::FileIo(_)
@@ -356,28 +348,12 @@ impl OperationalFact {
             | Self::Retention(_)
             | Self::RetentionCoverage(_)
             | Self::Queue(_)
-            | Self::MssqlCdc(_)
-            | Self::MssqlChangeFeed(_)
-            | Self::MssqlBackupHistory(_)
-            | Self::MssqlColumnstoreRowgroup(_)
-            | Self::MssqlTableMemory(_)
-            | Self::MysqlGroupReplication(_)
-            | Self::MariadbGalera(_)
-            | Self::MssqlFullTextPopulation(_)
-            | Self::MssqlCleanupHorizon(_)
             | Self::ConfiguredLogRateLimits(_)
-            | Self::HyperscaleLogComponent(_)
             | Self::DatabaseProperties(_)
-            | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlIndexOperations(_)
-            | Self::MssqlTable(_)
-            | Self::MssqlStatistics(_)
-            | Self::MssqlMissingIndex(_)
-            | Self::MssqlCachedRuntime(_)
-            | Self::MssqlOutOfMemory(_)
-            | Self::MysqlErrorLog(_)
-            | Self::SuspectPages(_)
-            | Self::YsqlTermination(_) => None,
+            | Self::Mssql(_)
+            | Self::Postgres(_)
+            | Self::Mysql(_)
+            | Self::Yugabyte(_) => None,
         };
         payload.into_iter().collect()
     }

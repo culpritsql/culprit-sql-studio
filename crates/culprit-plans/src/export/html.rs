@@ -3,7 +3,7 @@ use super::markdown::{change_word, rows_column};
 use super::svg::{Mark, diagram, escape, heat_class};
 use super::{
     ExportNote, ExportOptions, estimated_cost, kind_inline, kind_label, node_label, plan_engine_label, prepared,
-    rows_text, share, shares_note, top_costs, where_,
+    rows_text, share, shares_note_standalone, top_costs, where_,
 };
 use culprit_core::{ChangeKind, Plan, PlanDiff, PlanNode, ScenarioKind, format, t};
 use std::collections::HashMap;
@@ -155,7 +155,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
 fn strip(plan: &Plan) -> String {
     let costs = top_costs(plan, 6);
     // A plan that states no share for any step (no costs, or a step it doesn't cost) has no strip, only why.
-    let note = shares_note(plan, None)
+    let note = shares_note_standalone(plan)
         .or_else(|| (!plan.weighed()).then(|| t!("engine.export.page.no_costs")))
         .map(|n| format!(r#"<p class="note">{}</p>"#, escape(&n.replace('`', ""))))
         .unwrap_or_default();

@@ -14,7 +14,7 @@ use ts_rs::TS;
 use crate::finding::Severity;
 use crate::format;
 use crate::model::Engine;
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 use crate::model::{ColumnInfo, IndexStat, Snapshot};
 use crate::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use crate::sql::{clean_identifier, split_top_level_and as top_level_and};
@@ -35,16 +35,19 @@ mod relational_inputs;
 mod relational_loops;
 mod server;
 mod statistics;
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;
 
 pub use catalog::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
-    catalog_table_matches, mark_changed_columns, mark_parallel_settings, mark_plan, mark_possible_keys, mark_query,
-    mark_snapshot, mark_snapshot_index_kinds, mark_snapshot_keys, statistics_maintenance_note,
+    catalog_table_matches, mark_parallel_settings, mark_query, statistics_maintenance_note,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 use catalog::{CatalogTable, mark_index_kinds, mark_table_indexes};
+#[cfg(feature = "telemetry")]
+pub use catalog::{
+    mark_changed_columns, mark_plan, mark_possible_keys, mark_snapshot, mark_snapshot_index_kinds, mark_snapshot_keys,
+};
 use catalog::{table_indexes, updates_statistics};
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence};
 use index::*;
@@ -653,8 +656,30 @@ pub enum CheapPlanRuns {
     Slow(f64),
 }
 
+/// How a statement's runs compare with a plan that does no real work ([`CheapPlanRuns`]), without a statement's
+/// workload counters (portable plan analysis).
+pub fn cheap_plan_runs_standalone(plan: &Plan) -> CheapPlanRuns {
+    if !plan.weighed() || does_real_work(plan) {
+        return CheapPlanRuns::NotCheap;
+    }
+    if estimated_work_threshold(plan).is_none() {
+        return CheapPlanRuns::Unmeasured;
+    }
+    let scan = plan
+        .nodes()
+        .into_iter()
+        .filter(|n| whole_read_matters(plan, n))
+        .max_by(|a, b| a.self_cost.total_cmp(&b.self_cost))
+        .map(|n| n.id);
+    match scan {
+        Some(id) => CheapPlanRuns::ScansTable(id),
+        None => CheapPlanRuns::Cheap,
+    }
+}
+
 /// How a statement's runs compare with a plan that does no real work ([`CheapPlanRuns`]). Without the statement, only
 /// what the plan itself shows: a whole table read.
+#[cfg(feature = "telemetry")]
 pub fn cheap_plan_runs(plan: &Plan, q: Option<&crate::model::QueryStat>) -> CheapPlanRuns {
     if !plan.weighed() || does_real_work(plan) {
         return CheapPlanRuns::NotCheap;
@@ -719,6 +744,7 @@ pub fn does_real_work(plan: &Plan) -> bool {
 /// a B-tree is three or four pages, and a run makes one or two per row it reads (a seek, then a lookup) or, for a
 /// write, one per index it maintains and per foreign key it checks. MySQL counts rows examined instead, about one per
 /// row for a lookup, so the bar is generous there.
+#[cfg(feature = "telemetry")]
 const LOOKUP_PAGES_PER_ROW: f64 = 32.0;
 
 /// Whether a statement's runs are cheap, as measured: its plan does no real work ([`does_real_work`]), its runs take
@@ -731,6 +757,7 @@ const LOOKUP_PAGES_PER_ROW: f64 = 32.0;
 /// Any whole-table read keeps the runs from being called cheap here, a small table's too: what it reads grows with the
 /// table, so heavy-query weighs the scan as the step to fix. Only the note on a plan's shares
 /// ([`cheap_plan_runs`]) leaves out one that can't matter yet ([`whole_read_matters`]).
+#[cfg(feature = "telemetry")]
 pub fn runs_cheaply(plan: &Plan, q: &crate::model::QueryStat) -> bool {
     cheap_plan_runs(plan, Some(q)) == CheapPlanRuns::Cheap && !plan.nodes().iter().any(|n| n.reads_table_whole())
 }

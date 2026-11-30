@@ -23,7 +23,7 @@ fn row(point: HyperscaleLogComponent) -> OperationalObservation {
     OperationalObservation {
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::HyperscaleLogComponent(Box::new(point)),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(Box::new(point))),
     }
 }
 #[test]
@@ -68,7 +68,11 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     reference.validate_canonical_record(&source, &exported.record).unwrap();
     let mut changed = exported.record.clone();
     let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
-    let OperationalFact::HyperscaleLogComponent(changed_point) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(changed_point)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     changed_point.catchup_distance_bytes = "1".into();
     assert!(reference.validate_canonical_record(&source, &changed).is_err());
     let mut foreign = source.clone();

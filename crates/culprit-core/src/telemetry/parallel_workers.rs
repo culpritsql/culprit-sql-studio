@@ -12,6 +12,7 @@ pub struct ParallelWorkerCounts {
     pub launched: String,
 }
 impl ParallelWorkerCounts {
+    #[cfg(feature = "telemetry")]
     pub fn from_postgres_counters(counters: &[StatementCounter]) -> Option<Self> {
         let count = |name| {
             let counter =
@@ -30,7 +31,7 @@ impl ParallelWorkerCounts {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
     fn counter(key: &str, value: u64) -> StatementCounter {

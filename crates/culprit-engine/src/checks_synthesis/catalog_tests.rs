@@ -122,7 +122,11 @@ async fn foreign_scope_future_partial_and_changed_generation_catalogs_remain_raw
             }
             "changed-generation" => {
                 let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-                let OperationalFact::MssqlTable(table) = &mut row.fact else { panic!() };
+                let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) =
+                    &mut row.fact
+                else {
+                    panic!()
+                };
                 table.identity.created_without_offset = "2020-01-01T09:00:00.007".into();
                 row.key = table.identity.key().unwrap();
             }
@@ -316,7 +320,10 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
     for (created, expected) in [("2020-01-01T09:00:00.0030000", true), ("2020-01-01T09:00:00.0030001", false)] {
         let (source, mut rows) = table_rows(&primary, "2020-01-01T10:00:00Z", false);
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-        let OperationalFact::MssqlTable(table) = &mut row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &mut row.fact
+        else {
+            panic!()
+        };
         table.identity.created_without_offset = created.into();
         row.key = table.identity.key().unwrap();
         let table = capture(source, rows, 71, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;

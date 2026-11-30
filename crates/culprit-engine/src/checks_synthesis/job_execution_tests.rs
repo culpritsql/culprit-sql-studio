@@ -240,7 +240,12 @@ async fn missing_retained_history_body_does_not_become_zero_jobs_or_complete_nat
         .position(|row| {
             matches!(
                 row,
-                TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TimescaleJobRun(_), .. })
+                TelemetryRecord::Operational(OperationalObservation {
+                    fact: OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(
+                        _
+                    )),
+                    ..
+                })
             )
         })
         .unwrap();

@@ -216,7 +216,9 @@ impl Read {
                 Ok(TelemetryRecord::Operational(OperationalObservation {
                     source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
                     key,
-                    fact: OperationalFact::MssqlFullTextPopulation(Box::new(point)),
+                    fact: OperationalFact::Mssql(
+                        culprit_core::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(Box::new(point)),
+                    ),
                 }))
             })
             .collect()

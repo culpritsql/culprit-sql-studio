@@ -161,7 +161,11 @@ fn definitions(
         dimensions: Default::default(),
         native_properties: Default::default(),
     });
-    let OperationalFact::MssqlQueryCompilation(native) = &operational(&current.1[0]).fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
+        &operational(&current.1[0]).fact
+    else {
+        panic!()
+    };
     let sql = "SELECT id FROM dbo.original_compile_input WHERE tenant_id=81724 OPTION(RECOMPILE)";
     let record = TelemetryRecord::QueryDefinition(QueryDefinition {
         id: native.identity.definition_id(&source).unwrap(),
@@ -183,7 +187,7 @@ fn operational(record: &TelemetryRecord) -> &OperationalObservation {
 }
 fn native(record: &mut TelemetryRecord) -> &mut MssqlQueryCompilation {
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlQueryCompilation(value),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(value)),
         ..
     }) = record
     else {

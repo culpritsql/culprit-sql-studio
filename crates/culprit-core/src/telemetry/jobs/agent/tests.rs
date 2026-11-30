@@ -8,7 +8,7 @@ fn read() -> MssqlAgentJobsSnapshot {
         native: NativeIdentity::new("PRIVATE-agent-instance"),
     };
     let facts = [
-        OperationalFact::MssqlAgentJob(Box::new(MssqlAgentJob {
+        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentJob(Box::new(MssqlAgentJob {
             observed_at: FROM.into(),
             job_id: JOB.into(),
             name: "PRIVATE-current-job-name".into(),
@@ -18,22 +18,24 @@ fn read() -> MssqlAgentJobsSnapshot {
             created_without_offset: Some("2020-01-01T12:00:00.123".into()),
             modified_without_offset: None,
             activity: None,
-        })),
-        OperationalFact::MssqlAgentHistory(Box::new(MssqlAgentHistory {
-            observed_at: UNTIL.into(),
-            job_id: JOB.into(),
-            instance_id: "2147483647".into(),
-            step_id: "1".into(),
-            stored_step_name: Some("PRIVATE-original-stored-label".into()),
-            run_status: 0,
-            run_date: "20200101".into(),
-            run_time: "0".into(),
-            run_duration: "250101".into(),
-            sql_message_id: "0".into(),
-            sql_severity: "0".into(),
-            retries_attempted: "0".into(),
-            reported_server: Some("PRIVATE-historical-server".into()),
-        })),
+        }))),
+        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(Box::new(
+            MssqlAgentHistory {
+                observed_at: UNTIL.into(),
+                job_id: JOB.into(),
+                instance_id: "2147483647".into(),
+                step_id: "1".into(),
+                stored_step_name: Some("PRIVATE-original-stored-label".into()),
+                run_status: 0,
+                run_date: "20200101".into(),
+                run_time: "0".into(),
+                run_duration: "250101".into(),
+                sql_message_id: "0".into(),
+                sql_severity: "0".into(),
+                retries_attempted: "0".into(),
+                reported_server: Some("PRIVATE-historical-server".into()),
+            },
+        ))),
     ];
     MssqlAgentJobsSnapshot {
         context: NativeReadContext {
@@ -82,8 +84,12 @@ fn read() -> MssqlAgentJobsSnapshot {
             .enumerate()
             .map(|(index, fact)| {
                 let key = match &fact {
-                    OperationalFact::MssqlAgentJob(point) => point.key().unwrap(),
-                    OperationalFact::MssqlAgentHistory(point) => point.key().unwrap(),
+                    OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
+                        point.key().unwrap()
+                    }
+                    OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) => {
+                        point.key().unwrap()
+                    }
                     _ => panic!("the fixture contains only Agent jobs and retained history"),
                 };
                 OperationalObservation {
@@ -104,7 +110,7 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
         partition: read.context.partition.clone(),
         source: MSSQL_AGENT_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MssqlAgentJobs {
+        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
             metadata: Box::new(read.metadata.clone()),
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
@@ -113,7 +119,7 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
                 records: read.sources.iter().map(|source| source.records).sum(),
                 sources: read.sources.clone(),
             },
-        },
+        }),
     }
 }
 #[test]
@@ -132,7 +138,11 @@ fn canonical_native_groups_keep_local_tokens_nullable_values_and_original_counts
     assert_eq!(restored.context(), &read.context);
     assert_eq!(restored.sources(), read.sources.as_slice());
     assert_eq!(serde_json::from_slice::<JobsSnapshot>(&serde_json::to_vec(&restored).unwrap()).unwrap(), restored);
-    let OperationalFact::MssqlAgentHistory(point) = &restored.observations()[1].fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) =
+        &restored.observations()[1].fact
+    else {
+        panic!()
+    };
     assert_eq!(point.run_time, "0");
     assert_eq!(point.run_duration, "250101");
     assert_eq!(point.stored_step_name.as_deref(), Some("PRIVATE-original-stored-label"));
@@ -185,7 +195,11 @@ fn native_scope_profile_membership_duplicates_and_every_body_row_are_checked_bef
             }
             "undeclared" => changed.sources[0].source = "unreported-native-source".into(),
             _ => {
-                let OperationalFact::MssqlAgentHistory(point) = &mut changed.observations[1].fact else { panic!() };
+                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(point)) =
+                    &mut changed.observations[1].fact
+                else {
+                    panic!()
+                };
                 match change {
                     "guid" => point.job_id = JOB.to_uppercase(),
                     "clock" => point.observed_at = "2020-01-01T12:00:02Z".into(),
@@ -247,7 +261,9 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
     let read = read();
     let source = description(&read);
     let original = read.observations.last().unwrap();
-    let OperationalFact::MssqlAgentHistory(run) = &original.fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(run)) = &original.fact else {
+        panic!()
+    };
     for (step, status, expected) in [("1", 0, false), ("0", 0, true), ("0", 1, false), ("0", 2, false), ("0", 4, false)]
     {
         let mut run = run.clone();
@@ -256,7 +272,7 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
         let row = TelemetryRecord::Operational(OperationalObservation {
             source: MSSQL_AGENT_HISTORY_SOURCE.into(),
             key: run.key().unwrap(),
-            fact: OperationalFact::MssqlAgentHistory(run),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(run)),
         });
         assert_eq!(
             DiagnosticOriginalCondition::from_record(&source, &row).is_some(),
@@ -269,7 +285,11 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
 #[test]
 fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_server() {
     let read = read();
-    let OperationalFact::MssqlAgentHistory(history) = &read.observations[1].fact else { panic!() };
+    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(history)) =
+        &read.observations[1].fact
+    else {
+        panic!()
+    };
     let mut step = history.as_ref().clone();
     step.instance_id = "12".into();
     step.run_time = "235957".into();

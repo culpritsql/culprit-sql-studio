@@ -59,7 +59,11 @@ async fn local_mcp_change_feed_retains_original_counts_when_the_compact_entry_an
     for position in 1..=7 {
         let mut row = template.clone();
         let TelemetryRecord::Operational(record) = &mut row else { unreachable!() };
-        let OperationalFact::MssqlChangeFeed(point) = &mut record.fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlChangeFeed(point)) =
+            &mut record.fact
+        else {
+            unreachable!()
+        };
         point.position = position;
         record.key = point.key().unwrap();
         rows.push(row);

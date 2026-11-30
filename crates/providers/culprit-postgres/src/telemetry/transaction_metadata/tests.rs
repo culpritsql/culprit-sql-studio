@@ -144,7 +144,11 @@ async fn held_source_keeps_real_native_flag_and_separate_shared_counters_without
         panic!()
     };
     let [TelemetryRecord::Operational(row)] = records.as_slice() else { panic!() };
-    let OperationalFact::PostgresTransactionMetadata(point) = &row.fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)) =
+        &row.fact
+    else {
+        panic!()
+    };
     assert_eq!(point.caches[0].backend_id, 7);
     assert_eq!(point.caches[0].cached_subxids, Some(3));
     assert_eq!(point.caches[0].overflowed, Some(true));
@@ -387,7 +391,8 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     };
     assert_eq!(records.len(), 1);
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::PostgresTransactionMetadata(point),
+        fact:
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)),
         ..
     }) = &records[0]
     else {

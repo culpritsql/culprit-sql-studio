@@ -110,7 +110,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
             partition: captured.context.partition,
             source: TIMESCALE_JOBS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Jobs {
+            observation: SourceObservation::Postgres(culprit_core::telemetry::PostgresSourceObservation::Jobs {
                 metadata: Box::new(captured.metadata),
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::Jobs,
@@ -119,7 +119,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
                     records: captured.observations.len() as u32,
                     sources: captured.sources,
                 },
-            },
+            }),
         };
         if !description.matches_request(request) {
             return Err(CollectionStop::SourceChanged.error());

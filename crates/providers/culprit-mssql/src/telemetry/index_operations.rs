@@ -24,7 +24,9 @@ impl SnapshotRecipe for IndexOperations {
         Ok(TelemetryRecord::Operational(OperationalObservation {
             source: Self::SOURCE.name.into(),
             key: index.identity.key()?,
-            fact: OperationalFact::MssqlIndexOperations(Box::new(index)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndexOperations(
+                Box::new(index),
+            )),
         }))
     }
 }

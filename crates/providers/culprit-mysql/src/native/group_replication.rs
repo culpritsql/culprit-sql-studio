@@ -282,7 +282,9 @@ pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: 
             decoded.push(OperationalObservation {
                 source: kind.source().into(),
                 key,
-                fact: OperationalFact::MysqlGroupReplication(Box::new(point)),
+                fact: OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(
+                    Box::new(point),
+                )),
             });
         }
         let mut coverage = StateSourceCoverage::observed(kind.source().into(), decoded.len() as u32, complete);

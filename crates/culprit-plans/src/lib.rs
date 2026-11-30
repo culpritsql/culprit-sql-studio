@@ -8,7 +8,7 @@ use culprit_core::{Engine, Error, Plan, PlanNode, Result, t};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod availability_tests;
 mod compare;
 pub(crate) use compare::compare_redacted;
@@ -139,7 +139,7 @@ fn read_plan(input: &str, source_engine: Option<Engine>) -> Result<Plan> {
         plan.raw = Some(block.into());
     }
     culprit_core::insights::annotate(&mut plan);
-    crate::view::present_plan(&mut plan, None);
+    crate::view::present_plan_standalone(&mut plan);
     // A number past what a double holds (1e309) reads as infinity, which a saved plan writes as nothing: the scan or
     // file it's saved in would never read back.
     let kept = serde_json::to_value(&plan).ok().is_some_and(|saved| serde_json::from_value::<Plan>(saved).is_ok());

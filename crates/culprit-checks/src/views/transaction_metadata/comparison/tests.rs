@@ -166,7 +166,8 @@ fn one_point_ambiguous_clock_and_unread_body_do_not_invent_an_interval_or_choose
 fn edited_row_or_source_cannot_borrow_a_canonical_endpoint_reference() {
     let (answer, mut before, after) = pair(Case::Continued);
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::PostgresTransactionMetadata(point),
+        fact:
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)),
         ..
     }) = &mut before.row.record
     else {

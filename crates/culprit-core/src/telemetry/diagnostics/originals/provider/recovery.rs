@@ -31,7 +31,12 @@ impl ProviderIncidentSource {
     ) -> bool {
         match record {
             TelemetryRecord::Operational(row) => match (self, &row.fact) {
-                (Self::TimescaleJobs, OperationalFact::TimescaleContinuousAggregate(_)) => {
+                (
+                    Self::TimescaleJobs,
+                    OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+                        _,
+                    )),
+                ) => {
                     TimescaleContinuousAggregate::from_freshness_record(header, row)
                         .and_then(|point| point.behind_objective())
                         == Some(false)
@@ -40,14 +45,20 @@ impl ProviderIncidentSource {
                     MariadbThreadGroup::from_observation(header, row)
                         .is_some_and(|point| !point.stalled && point.queued == 0)
                 }
-                (Self::GaleraComponent, OperationalFact::MariadbGalera(point)) => {
+                (
+                    Self::GaleraComponent,
+                    OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point)),
+                ) => {
                     row.source == point.source()
                         && point.fits_source(header)
                         && point.ready == Some(true)
                         && point.connected == Some(true)
                         && point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
                 }
-                (Self::GroupMembership, OperationalFact::MysqlGroupReplication(point)) => {
+                (
+                    Self::GroupMembership,
+                    OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)),
+                ) => {
                     row.source == point.source()
                         && point.fits_source(header)
                         && matches!(point.as_ref(), MysqlGroupReplicationPoint::Member(member) if member.state == "ONLINE")

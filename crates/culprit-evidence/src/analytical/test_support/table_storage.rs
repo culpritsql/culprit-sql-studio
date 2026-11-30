@@ -30,7 +30,10 @@ pub fn table_storage_evidence(case: TableStorageCase) -> (CollectionDescription,
     let (source, mut records) = table_full_text_evidence(source_case);
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
-        let OperationalFact::MssqlTable(table) = &mut row.fact else { unreachable!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) = &mut row.fact
+        else {
+            unreachable!()
+        };
         let (memory_optimized, durability, description) = match case {
             TableStorageCase::Rowstore => (Some(false), Some(0), Some("SCHEMA_AND_DATA")),
             TableStorageCase::DurableMemoryOptimized => (Some(true), Some(0), Some("SCHEMA_AND_DATA")),

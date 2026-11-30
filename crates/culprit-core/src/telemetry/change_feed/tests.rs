@@ -45,7 +45,7 @@ fn row(point: MssqlChangeFeedObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(OperationalObservation {
         source: point.source().into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::MssqlChangeFeed(Box::new(point)),
+        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlChangeFeed(Box::new(point))),
     })
 }
 #[test]
@@ -106,7 +106,7 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
         let bad = TelemetryRecord::Operational(OperationalObservation {
             source: p.source().into(),
             key: format!("change-feed:{}:{}", p.source(), p.position),
-            fact: OperationalFact::MssqlChangeFeed(Box::new(p)),
+            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlChangeFeed(Box::new(p))),
         });
         assert!(ExportedRecord::new(&s, &capture, bad).is_err(), "{mutation}");
     }

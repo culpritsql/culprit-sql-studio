@@ -7,7 +7,11 @@ pub(super) use runtime::run as run_runtime;
 pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::BoxFuture<'a, Result<()>> {
     async move {
         let (_captures, original) = *capture(fixture).await?;
-        let SourceObservation::FullTextPopulations { snapshot, .. } = &original.source()?.observation else {
+        let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
+            snapshot,
+            ..
+        }) = &original.source()?.observation
+        else {
             return Err(crate::read::invalid_data());
         };
         assert_eq!(
@@ -36,7 +40,11 @@ async fn capture(
     captures.verify_retained(&original).boxed().await?;
     let source = original.source()?;
     let context = full_text_population_context(source)?;
-    let SourceObservation::FullTextPopulations { target: actual, .. } = &source.observation else {
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::FullTextPopulations {
+        target: actual,
+        ..
+    }) = &source.observation
+    else {
         return Err(crate::read::invalid_data());
     };
     assert_eq!(actual.as_ref(), &target);

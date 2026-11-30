@@ -4,7 +4,10 @@ use culprit_core::{Capability, WindowClickHouseCapture};
 pub(super) struct Projection;
 
 fn validated<'a>(row: &'a OperationalObservation, source: &CollectionDescription) -> Result<&'a ClickHouseObservation> {
-    let OperationalFact::ClickHouse(point) = &row.fact else { return Err(DeliveryProblem::Integrity.error()) };
+    let OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(point)) = &row.fact
+    else {
+        return Err(DeliveryProblem::Integrity.error());
+    };
     if point.is_valid()
         && point.fits_source(source)
         && row.source == point.source_name()
@@ -73,7 +76,12 @@ impl OperationalProjection for Projection {
             .records()
             .iter()
             .filter_map(|record| match &record.row().record {
-                TelemetryRecord::Operational(row) if matches!(row.fact, OperationalFact::ClickHouse(_)) => {
+                TelemetryRecord::Operational(row)
+                    if matches!(
+                        row.fact,
+                        OperationalFact::ClickHouse(culprit_core::telemetry::ClickHouseOperationalFact::ClickHouse(_))
+                    ) =>
+                {
                     Some(validated(row, source).cloned())
                 }
                 _ => None,

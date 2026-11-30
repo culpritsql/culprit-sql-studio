@@ -10,7 +10,11 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
         .rows()?
         .into_iter()
         .map(|observation| {
-            let OperationalFact::MssqlStatementGrants(grant) = &observation.fact else { return Err(invalid()) };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlStatementGrants(grant)) =
+                &observation.fact
+            else {
+                return Err(invalid());
+            };
             Ok(grant.as_ref().clone())
         })
         .collect::<Result<Vec<_>>>()?;

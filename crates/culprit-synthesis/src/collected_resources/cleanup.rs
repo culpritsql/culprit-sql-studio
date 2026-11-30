@@ -66,12 +66,22 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
                     return Err(invalid());
                 }
                 let expected = match coverage.source.as_str() {
-                    source_id::OPEN_TRANSACTIONS => {
-                        rows.iter().all(|row| matches!(row.fact, OperationalFact::MssqlCleanupHorizon(_)))
-                    }
-                    source_id::PERSISTENT_VERSION_STORE => {
-                        rows.iter().all(|row| matches!(row.fact, OperationalFact::MssqlPersistentVersionStore(_)))
-                    }
+                    source_id::OPEN_TRANSACTIONS => rows.iter().all(|row| {
+                        matches!(
+                            row.fact,
+                            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
+                                _
+                            ))
+                        )
+                    }),
+                    source_id::PERSISTENT_VERSION_STORE => rows.iter().all(|row| {
+                        matches!(
+                            row.fact,
+                            OperationalFact::Mssql(
+                                culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)
+                            )
+                        )
+                    }),
                     source_id::VERSION_STORE => rows.iter().all(|row| {
                         matches!(&row.fact, OperationalFact::Counter(counter)
                         if counter.scope == culprit_core::MeasurementScope::Database
@@ -132,5 +142,9 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
 }
 
 fn is_native_cleanup(fact: &OperationalFact) -> bool {
-    matches!(fact, OperationalFact::MssqlPersistentVersionStore(_) | OperationalFact::MssqlCleanupHorizon(_))
+    matches!(
+        fact,
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_))
+            | OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
+    )
 }

@@ -39,7 +39,11 @@ fn scheduled_event_brief_uses_canonical_status_and_escapes_native_controls_witho
             row
         })
         .collect::<Vec<_>>();
-    let OperationalFact::MysqlScheduledEvent(event) = &mut rows[0].fact else { unreachable!() };
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
+        &mut rows[0].fact
+    else {
+        unreachable!()
+    };
     event.name = "夜\\r\n\u{1b}[31m private-native-event".into();
     rows[0].key = event.key().unwrap();
     let read = JobsSnapshot::from_source(&source, rows, true).unwrap();

@@ -94,7 +94,10 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
         let description = source.describe().await.unwrap();
         let records = drain(&mut source).await;
         let [TelemetryRecord::Operational(row)] = records.as_slice() else { panic!() };
-        let OperationalFact::MssqlTableMemory(point) = &row.fact else { panic!() };
+        let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTableMemory(point)) = &row.fact
+        else {
+            panic!()
+        };
         assert!(point.fits_source(&description));
         assert_eq!(point.allocated_table_kibibytes.as_deref(), Some("9007199254740993"));
         assert_eq!(table_memory_context(&description).unwrap().database_writable, Some(writable));
@@ -120,7 +123,15 @@ async fn missing_dmv_row_preserves_original_selected_header_without_synthetic_me
     let (mut source, _) = memory_source(data, &request(), Some(1));
     let description = source.describe().await.unwrap();
     assert!(drain(&mut source).await.is_empty());
-    let SourceObservation::TableMemory { target, metadata, snapshot, .. } = &description.observation else { panic!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+        target,
+        metadata,
+        snapshot,
+        ..
+    }) = &description.observation
+    else {
+        panic!()
+    };
     assert_eq!(target.as_ref(), &rows::selection());
     assert!(metadata.available());
     assert_eq!(snapshot.sources[0].state, SourceState::Empty);

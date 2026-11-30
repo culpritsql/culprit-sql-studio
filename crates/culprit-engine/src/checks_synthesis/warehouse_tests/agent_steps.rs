@@ -8,7 +8,9 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     let mut summary = None;
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { continue };
-        if let OperationalFact::MssqlAgentHistory(step) = &mut row.fact {
+        if let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(step)) =
+            &mut row.fact
+        {
             let mut run = step.clone();
             run.step_id = "0".into();
             run.stored_step_name = None;
@@ -17,12 +19,16 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
             summary = Some(TelemetryRecord::Operational(OperationalObservation {
                 source: MSSQL_AGENT_HISTORY_SOURCE.into(),
                 key: run.key().unwrap(),
-                fact: OperationalFact::MssqlAgentHistory(run),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(run)),
             }));
         }
     }
     records.push(summary.unwrap());
-    let SourceObservation::MssqlAgentJobs { snapshot, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::MssqlAgentJobs { snapshot, .. }) =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
     snapshot.records += 1;
     snapshot.sources.iter_mut().find(|s| s.source == MSSQL_AGENT_HISTORY_SOURCE).unwrap().records += 1;
     let fixture =
@@ -55,7 +61,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     let [receipt] = result.context_evidence.as_slice() else { panic!("expected a single failed step") };
     let (owner, p) = incidents::resolve(originals, receipt.reference.as_ref().unwrap()).unwrap().unwrap();
     assert!(
-        matches!(&owner.records()[p].row().record,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::MssqlAgentHistory(h) if h.instance_id=="2147483646"))
+        matches!(&owner.records()[p].row().record,TelemetryRecord::Operational(row) if matches!(&row.fact,OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlAgentHistory(h)) if h.instance_id=="2147483646"))
     );
     assert_eq!(warehouse.work(), work);
 }

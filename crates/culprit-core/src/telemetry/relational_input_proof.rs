@@ -1,4 +1,5 @@
 //! Positive variable-input classifications retained before native plan privacy removes database namespaces.
+#[cfg(feature = "telemetry")]
 use super::cached_definitions::binding::{PayloadBinding, definition_dataset, definition_scope};
 use super::*;
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
@@ -8,7 +9,9 @@ use std::fmt;
 
 pub const MAX_MSSQL_RELATIONAL_INPUT_BINDINGS: usize = 64;
 pub const MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES: usize = 8 * 1024;
+#[cfg(feature = "telemetry")]
 const SCOPE_DOMAIN: &str = "mssql-relational-input-scope-v1";
+#[cfg(feature = "telemetry")]
 mod execution;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -30,9 +33,11 @@ pub struct MssqlRelationalInputProof {
 }
 
 impl MssqlRelationalInputProof {
+    #[cfg(feature = "telemetry")]
     pub fn supports_source(source: &CollectionDescription) -> bool {
         scope(source).is_ok()
     }
+    #[cfg(feature = "telemetry")]
     pub fn for_cached(
         source: &CollectionDescription,
         definition: &MssqlCachedDefinition,
@@ -50,6 +55,7 @@ impl MssqlRelationalInputProof {
         Ok(value)
     }
 
+    #[cfg(feature = "telemetry")]
     pub fn for_retained(
         source: &CollectionDescription,
         definition: &MssqlRetainedPlanDefinition,
@@ -84,30 +90,35 @@ impl MssqlRelationalInputProof {
             && crate::serialization::json_size(self, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES).is_ok()
     }
 
+    #[cfg(feature = "telemetry")]
     pub fn matches_cached(&self, source: &CollectionDescription, definition: &MssqlCachedDefinition) -> bool {
         definition_dataset(source) == Some(SnapshotDataset::CachedDefinitions)
             && scope(source).is_ok_and(|scope| scope == self.source_scope)
             && self.matches_cached_contents(definition)
     }
 
+    #[cfg(feature = "telemetry")]
     pub fn matches_retained(&self, source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) -> bool {
         definition_dataset(source) == Some(SnapshotDataset::RetainedPlans)
             && scope(source).is_ok_and(|scope| scope == self.source_scope)
             && self.matches_retained_contents(definition)
     }
 
+    #[cfg(feature = "telemetry")]
     pub(super) fn matches_cached_contents(&self, definition: &MssqlCachedDefinition) -> bool {
         self.inputs_available(&definition.statement, &definition.estimated_plan, definition.module_parameters.as_ref())
             && cached_input(&self.source_scope, definition, &self.bindings)
                 .is_ok_and(|expected| expected == self.input_sha256)
     }
 
+    #[cfg(feature = "telemetry")]
     pub(super) fn matches_retained_contents(&self, definition: &MssqlRetainedPlanDefinition) -> bool {
         self.inputs_available(&definition.statement, &definition.batch_plan, definition.module_parameters.as_ref())
             && retained_input(&self.source_scope, definition, &self.bindings)
                 .is_ok_and(|expected| expected == self.input_sha256)
     }
 
+    #[cfg(feature = "telemetry")]
     fn inputs_available(
         &self,
         statement: &MssqlCachedPayload,
@@ -122,6 +133,7 @@ impl MssqlRelationalInputProof {
     }
 }
 
+#[cfg(feature = "telemetry")]
 impl ObjectDefinitionFact {
     pub fn native_plan_proofs_match(&self, source: &CollectionDescription) -> bool {
         match self {
@@ -132,6 +144,7 @@ impl ObjectDefinitionFact {
     }
 }
 
+#[cfg(feature = "telemetry")]
 impl MssqlCachedDefinition {
     pub fn native_plan_proofs_match(&self, source: &CollectionDescription) -> bool {
         self.relational_input_proof.as_ref().is_none_or(|proof| proof.matches_cached(source, self))
@@ -143,6 +156,7 @@ impl MssqlCachedDefinition {
     }
 }
 
+#[cfg(feature = "telemetry")]
 impl MssqlRetainedPlanDefinition {
     pub fn native_plan_proofs_match(&self, source: &CollectionDescription) -> bool {
         self.relational_input_proof.as_ref().is_none_or(|proof| proof.matches_retained(source, self))
@@ -151,6 +165,7 @@ impl MssqlRetainedPlanDefinition {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn current_schema_matches_source(
     source: &CollectionDescription,
     schema: Option<&MssqlCurrentTypeSchema>,
@@ -174,10 +189,12 @@ fn current_schema_matches_source(
     })
 }
 
+#[cfg(feature = "telemetry")]
 fn scope(source: &CollectionDescription) -> Result<String> {
     definition_scope(source, SCOPE_DOMAIN)
 }
 
+#[cfg(feature = "telemetry")]
 fn cached_input(
     scope: &str,
     value: &MssqlCachedDefinition,
@@ -194,6 +211,7 @@ fn cached_input(
         bindings,
     ))
 }
+#[cfg(feature = "telemetry")]
 fn retained_input(
     scope: &str,
     value: &MssqlRetainedPlanDefinition,
@@ -209,9 +227,11 @@ fn retained_input(
         bindings,
     ))
 }
+#[cfg(feature = "telemetry")]
 fn encoded_digest(value: &impl Serialize) -> Result<String> {
     serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| invalid())
 }
+#[cfg(feature = "telemetry")]
 fn available_native(value: &MssqlCachedPayload) -> bool {
     value.is_valid()
         && value.payload.is_available()
@@ -240,9 +260,10 @@ fn bindings<'de, D: Deserializer<'de>>(
     }
     deserializer.deserialize_seq(Bindings)
 }
+#[cfg(feature = "telemetry")]
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;

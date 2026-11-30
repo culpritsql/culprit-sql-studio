@@ -159,7 +159,9 @@ impl Kind {
                     records.push(TelemetryRecord::Operational(OperationalObservation {
                         source: source.into(),
                         key,
-                        fact: OperationalFact::YsqlTermination(Box::new(observation)),
+                        fact: OperationalFact::Yugabyte(
+                            culprit_core::telemetry::YugabyteOperationalFact::YsqlTermination(Box::new(observation)),
+                        ),
                     }));
                 }
             }

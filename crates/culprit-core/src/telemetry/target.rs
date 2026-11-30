@@ -82,6 +82,7 @@ impl CollectionTarget {
 
     /// Compare one declared database namespace with its enclosing scan. Unknown identity establishes neither
     /// attribution nor source continuity; independent archive analysis does not require an enclosing scan.
+    #[cfg(feature = "telemetry")]
     pub fn snapshot_namespace_comparison(&self, snapshot: &crate::Snapshot) -> crate::Comparison {
         use crate::{Comparison, ComparisonReason};
         if self.engine() != snapshot.server.engine {
@@ -103,6 +104,7 @@ impl CollectionTarget {
     /// Match a captured database to a scan using its known native incarnation. Endpoint aliases and
     /// renamed labels may identify the same native database; unknown identity never establishes a match.
     /// Original body and provenance validation remain the captured input owner's responsibility.
+    #[cfg(feature = "telemetry")]
     pub fn matches_native_database(&self, snapshot: &crate::Snapshot) -> bool {
         let (Some(original), Some(current)) = (self.database(), snapshot.identity.as_ref()) else {
             return false;

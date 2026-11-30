@@ -41,7 +41,14 @@ async fn original_receipts_refuse_saved_object_reuse_foreign_clock_scope_or_edit
         if change == "scope" {
             altered.partition = SourcePartition::Target;
         } else {
-            let SourceObservation::TableMemory { target, snapshot, .. } = &mut altered.observation else { panic!() };
+            let SourceObservation::Mssql(culprit_core::telemetry::MssqlSourceObservation::TableMemory {
+                target,
+                snapshot,
+                ..
+            }) = &mut altered.observation
+            else {
+                panic!()
+            };
             match change {
                 "object" => target.object_id += 1,
                 "creation" => target.created_without_offset = "2020-01-01T00:00:00.0000000".into(),

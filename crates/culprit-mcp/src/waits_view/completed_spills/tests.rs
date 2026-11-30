@@ -58,7 +58,9 @@ fn data(count: usize) -> Box<Report> {
             OperationalObservation {
                 source: SOURCE.into(),
                 key: point.context.identity.key().unwrap(),
-                fact: OperationalFact::MssqlCachedRuntime(Box::new(point)),
+                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(
+                    Box::new(point),
+                )),
             }
         })
         .collect();
@@ -179,7 +181,11 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     assert_eq!(value["completed_spills"]["entries"], json!([]));
     let mut zero = data(1);
     let row = &mut zero.snapshot.operations.cached_runtime.as_deref_mut().unwrap().observations[0];
-    let OperationalFact::MssqlCachedRuntime(sample) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     sample.counters.insert(
         CachedRuntimeMetric::SpilledPages,
         CachedCounterDistribution { total: "0".into(), last: "0".into(), minimum: "0".into(), maximum: "0".into() },
@@ -189,7 +195,11 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     assert_eq!(value["completed_spills"]["entries"][0]["metrics"][0]["text"], "0");
     let mut missing = data(1);
     let row = &mut missing.snapshot.operations.cached_runtime.as_deref_mut().unwrap().observations[0];
-    let OperationalFact::MssqlCachedRuntime(sample) = &mut row.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(sample)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     sample.counters.remove(&CachedRuntimeMetric::SpilledPages);
     let value = compact(&missing);
     assert_eq!(value["completed_spills"]["entries"][0]["state"], "unavailable");

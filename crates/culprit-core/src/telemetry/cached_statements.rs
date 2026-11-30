@@ -172,7 +172,7 @@ impl CachedStatementRuntime {
             } else {
                 self.counters.is_empty()
             }
-            && self.last_execution_without_offset.as_deref().is_none_or(super::catalog::local_time)
+            && self.last_execution_without_offset.as_deref().is_none_or(valid_local_time)
             && valid_reset(&self.reset)
     }
 }

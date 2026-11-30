@@ -8,12 +8,19 @@ fn galera_sample(
     let (mut source, mut rows) = test_support::galera_evidence(case);
     let from = format!("2020-01-01T00:{minute:02}:00Z");
     let until = format!("2020-01-01T00:{minute:02}:01Z");
-    let SourceObservation::Galera { snapshot, metadata } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
     metadata.observed_at.clone_from(&from);
     snapshot.observed_from.clone_from(&from);
     snapshot.observed_until.clone_from(&until);
     let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { unreachable!() };
-    let OperationalFact::MariadbGalera(point) = &mut row.fact else { unreachable!() };
+    let OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MariadbGalera(point)) = &mut row.fact
+    else {
+        unreachable!()
+    };
     point.observed_from.clone_from(&from);
     point.observed_until.clone_from(&until);
     point.receive_queue = Some(queue.to_string());
@@ -122,12 +129,20 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     assert_eq!(tied.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
 
     let mut overlapping = baseline.clone();
-    let SourceObservation::Galera { snapshot, .. } = &mut overlapping.observation else { unreachable!() };
+    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, .. }) =
+        &mut overlapping.observation
+    else {
+        unreachable!()
+    };
     snapshot.observed_until = "2020-01-01T00:03:00.500Z".into();
     assert!(history(&[&overlapping, &increase]).preceding.is_empty());
 
     let mut crossing = anchor.clone();
-    let SourceObservation::Galera { snapshot, metadata } = &mut crossing.observation else { unreachable!() };
+    let SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::Galera { snapshot, metadata }) =
+        &mut crossing.observation
+    else {
+        unreachable!()
+    };
     snapshot.observed_from = "2020-01-01T00:04:00.500Z".into();
     snapshot.observed_until = "2020-01-01T00:04:02Z".into();
     metadata.observed_at.clone_from(&snapshot.observed_from);

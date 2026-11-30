@@ -8,7 +8,6 @@ pub use mssql::*;
 mod postgres;
 pub use postgres::*;
 
-pub const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
 const MAX_NATIVE_MESSAGE_BYTES: usize = 65_535;
 
 /// The error-log buffer exposes connection identifiers, not Performance Schema thread identifiers.
@@ -160,17 +159,6 @@ impl NativeFailureSnapshot {
             row.redact();
         }
     }
-}
-
-fn position_key(native: &str, position: u32) -> Result<String> {
-    if position as usize >= MAX_NATIVE_FAILURE_OBSERVATIONS {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    serde_json::to_vec(&(native, position)).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
-}
-
-fn unsigned_decimal(value: &str) -> bool {
-    value.len() <= 20 && value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
 }
 
 fn bounded_label(value: &str, max_characters: usize) -> bool {

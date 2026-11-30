@@ -55,7 +55,11 @@ pub fn explain(read: &HyperscaleLogComponentRead) -> Result<HyperscaleLogCompone
         .iter()
         .take(MAX_HYPERSCALE_LOG_COMPONENT_ENTRIES)
         .map(|row| {
-            let OperationalFact::HyperscaleLogComponent(point) = &row.fact else { return Err(invalid()) };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
+                &row.fact
+            else {
+                return Err(invalid());
+            };
             Ok(HyperscaleLogComponentEntry {
                 observation_key: row.key.clone(),
                 component_id: point.component_id.clone(),

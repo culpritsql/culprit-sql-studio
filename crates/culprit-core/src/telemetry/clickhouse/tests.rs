@@ -98,7 +98,12 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::ClickHouseInvestigation { snapshot: window.clone(), focus: Box::new(scope) },
+        observation: SourceObservation::ClickHouse(
+            crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation {
+                snapshot: window.clone(),
+                focus: Box::new(scope),
+            },
+        ),
     };
     let event = ClickHousePartEvent {
         node: failure.node.clone(),
@@ -266,7 +271,9 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
         let record = TelemetryRecord::Operational(OperationalObservation {
             source: point.source_name().into(),
             key: point.identity().key().unwrap(),
-            fact: OperationalFact::ClickHouse(Box::new(point.clone())),
+            fact: OperationalFact::ClickHouse(crate::telemetry::ClickHouseOperationalFact::ClickHouse(Box::new(
+                point.clone(),
+            ))),
         });
         assert!(
             matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse {incident,subject:Some(_)} ) if incident.is_shared_node())

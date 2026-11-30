@@ -229,7 +229,9 @@ async fn capture<R: NativeRead>(
             Ok(TelemetryRecord::Operational(OperationalObservation {
                 source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
                 key: point.key()?,
-                fact: OperationalFact::PostgresTransactionMetadata(point),
+                fact: OperationalFact::Postgres(
+                    culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point),
+                ),
             }))
         })
         .transpose()?

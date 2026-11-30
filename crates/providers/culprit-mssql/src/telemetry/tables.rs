@@ -21,11 +21,11 @@ impl SnapshotRecipe for Tables {
         Ok(TelemetryRecord::Operational(OperationalObservation {
             source: Self::SOURCE.name.into(),
             key: table.identity.key()?,
-            fact: OperationalFact::MssqlTable(Box::new(table)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(Box::new(table))),
         }))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::MssqlTable(value),..})
+        matches!(record,TelemetryRecord::Operational(OperationalObservation {fact:OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(value)),..})
             if value.heap_configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete))
     }
 }

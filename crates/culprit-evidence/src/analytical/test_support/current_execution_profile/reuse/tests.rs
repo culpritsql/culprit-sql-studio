@@ -50,7 +50,11 @@ fn missing_changed_or_truncated_selected_context_cannot_suppress_the_retained_qu
     let fixture = current_execution_profile_context_reuse_fixture(ExecutionProfileCase::Observed);
     let mut row = fixture.row.record.clone();
     let TelemetryRecord::Operational(observation) = &mut row else { panic!() };
-    let OperationalFact::MssqlCurrentExecutionProfile(point) = &mut observation.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)) =
+        &mut observation.fact
+    else {
+        panic!()
+    };
     point.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
     assert!(!point.is_valid(), "truncated required payload cannot retain a complete-context capsule");
     assert!(ExportedRecord::new(&fixture.source, &fixture.capture.capture, row).is_err());
@@ -69,7 +73,11 @@ fn a_genuinely_different_current_cache_incarnation_is_complementary_instead_of_r
         ExecutionProfileCase::Observed,
     );
     let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
-    let OperationalFact::MssqlCurrentExecutionProfile(point) = &mut observation.fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)) =
+        &mut observation.fact
+    else {
+        panic!()
+    };
     let inputs = point.relational_inputs.as_mut().unwrap();
     inputs.context.identity.plan_generation = "2".into();
     let MssqlCurrentRequestPlan::Observed { context, .. } = &mut point.work.as_mut().unwrap().current_plan else {

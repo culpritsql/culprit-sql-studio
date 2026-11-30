@@ -387,7 +387,7 @@ fn apply_mssql_cleanup_facts(observations: &[OperationalObservation], snapshot: 
         _ => None,
     });
     let oldest = observations.iter().find_map(|row| match &row.fact {
-        OperationalFact::MssqlCleanupHorizon(horizon) => {
+        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) => {
             let candidate = horizon.oldest_confirmed.as_ref()?;
             let seconds = candidate.age_seconds.as_deref()?.parse::<u64>().ok()? as f64;
             let wrote = candidate

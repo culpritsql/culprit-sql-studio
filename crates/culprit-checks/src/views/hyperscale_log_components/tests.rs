@@ -11,7 +11,9 @@ fn read() -> HyperscaleLogComponentRead {
     let row = OperationalObservation {
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::HyperscaleLogComponent(Box::new(point)),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(Box::new(
+            point,
+        ))),
     };
     let source = CollectionDescription {
         target: database.into(),
@@ -69,7 +71,11 @@ fn invalid_component_tail_and_duplicate_ids_cannot_hide_behind_presentation_limi
     read.observations = (0..257)
         .map(|index| {
             let mut row = original.clone();
-            let OperationalFact::HyperscaleLogComponent(point) = &mut row.fact else { panic!() };
+            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
+                &mut row.fact
+            else {
+                panic!()
+            };
             point.component_id = format!("{index:08x}-2222-3333-4444-555555555555");
             row.key = point.key().unwrap();
             row
@@ -86,7 +92,11 @@ fn invalid_component_tail_and_duplicate_ids_cannot_hide_behind_presentation_limi
 #[test]
 fn unknown_native_role_and_null_metadata_remain_visible_without_role_or_cause_invention() {
     let mut read = read();
-    let OperationalFact::HyperscaleLogComponent(point) = &mut read.observations[0].fact else { panic!() };
+    let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
+        &mut read.observations[0].fact
+    else {
+        panic!()
+    };
     point.role = 255;
     point.role_desc = None;
     point.replica_id = None;

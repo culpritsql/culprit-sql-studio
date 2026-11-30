@@ -60,7 +60,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             },
             source: MYSQL_GROUP_REPLICATION_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::GroupReplication {
+            observation: SourceObservation::Mysql(culprit_core::telemetry::MysqlSourceObservation::GroupReplication {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::GroupReplication,
                     observed_from: from.clone(),
@@ -69,10 +69,10 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
                     sources: observed.coverage,
                 },
                 metadata: Box::new(context.metadata.clone()),
-            },
+            }),
         };
         group_replication_context(&description)?;
-        if observed.rows.iter().any(|row| !matches!(&row.fact, OperationalFact::MysqlGroupReplication(point) if point.fits_source(&description))) {
+        if observed.rows.iter().any(|row| !matches!(&row.fact, OperationalFact::Mysql(culprit_core::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) if point.fits_source(&description))) {
             return Err(native::invalid());
         }
         self.context = Some(context);

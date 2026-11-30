@@ -30,7 +30,8 @@ pub(super) fn redact(snapshot: &mut Snapshot, mut read: Box<CachedRuntimeRead>) 
     }
     for row in &mut read.observations {
         row.source = source_label(&row.source);
-        let OperationalFact::MssqlCachedRuntime(runtime) = &mut row.fact else {
+        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) = &mut row.fact
+        else {
             return Err(CollectionStop::InvalidPage.error());
         };
         if let ResetMarker::Generation(generation) = &mut runtime.reset {

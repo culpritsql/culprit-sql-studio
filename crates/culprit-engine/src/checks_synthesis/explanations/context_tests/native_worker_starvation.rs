@@ -91,7 +91,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
     let answer = build_worker_answer(r_basis, r_worker, &focus)?;
     let w_orig = r_worker.verified_original()?;
     let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::MssqlWorkerStarvation(point),
+        fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
         ..
     }) = &w_orig.records()[0].row().record
     else {

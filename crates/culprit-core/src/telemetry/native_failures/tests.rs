@@ -112,7 +112,7 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
     let record = TelemetryRecord::Operational(OperationalObservation {
         source: crate::source_id::NATIVE_FAILURES.into(),
         key: native.key().unwrap(),
-        fact: OperationalFact::MysqlErrorLog(Box::new(native.clone())),
+        fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlErrorLog(Box::new(native.clone()))),
     });
     let source = CollectionDescription {
         partition: crate::telemetry::SourcePartition::Target,
@@ -131,7 +131,9 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
     let exported = ExportedRecord::new(&source, &capture, record).unwrap();
     assert!(!serde_json::to_string(&exported).unwrap().contains("private-application-value-canary"));
     let TelemetryRecord::Operational(observation) = &exported.record else { panic!() };
-    let OperationalFact::MysqlErrorLog(safe) = &observation.fact else { panic!() };
+    let OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlErrorLog(safe)) = &observation.fact else {
+        panic!()
+    };
     assert_eq!(safe.message, None);
     assert_eq!(safe.thread_id, native.thread_id);
     assert_eq!(safe.logged_at, native.logged_at);

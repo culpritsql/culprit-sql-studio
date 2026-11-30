@@ -256,7 +256,10 @@ impl ProviderIncident {
                 ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
                 OperationalFact::CounterSet(point),
             ) => Self::postgres_event(family, header, row, point)?,
-            (ProviderIncidentSource::TimescaleJobs, OperationalFact::TimescaleContinuousAggregate(_)) => {
+            (
+                ProviderIncidentSource::TimescaleJobs,
+                OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(_)),
+            ) => {
                 let point = TimescaleContinuousAggregate::from_freshness_record(header, row)?;
                 if !point.behind_objective()? {
                     return None;
@@ -266,8 +269,17 @@ impl ProviderIncident {
                     max_lag_minutes: point.objective()?.max_lag_minutes,
                 }
             }
-            (ProviderIncidentSource::TimescaleJobs, OperationalFact::TimescaleJobRun(run)) => {
-                let SourceObservation::Jobs { metadata, snapshot } = &header.observation else { return None };
+            (
+                ProviderIncidentSource::TimescaleJobs,
+                OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(run)),
+            ) => {
+                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs {
+                    metadata,
+                    snapshot,
+                }) = &header.observation
+                else {
+                    return None;
+                };
                 if !metadata.accepts(snapshot, row)
                     || row.key != run.key().ok()?
                     || run.succeeded != Some(false)
@@ -284,8 +296,17 @@ impl ProviderIncident {
                     extension: metadata.extension.as_ref()?.key().ok()?,
                 }
             }
-            (ProviderIncidentSource::AgentJobs, OperationalFact::MssqlAgentHistory(run)) => {
-                let SourceObservation::MssqlAgentJobs { metadata, snapshot } = &header.observation else { return None };
+            (
+                ProviderIncidentSource::AgentJobs,
+                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(run)),
+            ) => {
+                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+                    metadata,
+                    snapshot,
+                }) = &header.observation
+                else {
+                    return None;
+                };
                 if !metadata.accepts(snapshot, row)
                     || row.key != run.key().ok()?
                     || run.step_id != "0"
@@ -303,14 +324,16 @@ impl ProviderIncident {
             {
                 Self::tracked_memory_limit(header, point)?
             }
-            (ProviderIncidentSource::YsqlOperational, OperationalFact::YsqlTermination(point))
-                if row.source == YB_TERMINATED_QUERIES_SOURCE && point.key().ok()? == row.key =>
-            {
+            (
+                ProviderIncidentSource::YsqlOperational,
+                OperationalFact::Yugabyte(YugabyteOperationalFact::YsqlTermination(point)),
+            ) if row.source == YB_TERMINATED_QUERIES_SOURCE && point.key().ok()? == row.key => {
                 Self::termination(header, point)?
             }
-            (ProviderIncidentSource::GaleraComponent, OperationalFact::MariadbGalera(point))
-                if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) =>
-            {
+            (
+                ProviderIncidentSource::GaleraComponent,
+                OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point)),
+            ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
                 let status = point.component_status.as_deref()?;
                 if status.eq_ignore_ascii_case("non-primary") {
                     Self::GaleraNonPrimary
@@ -320,9 +343,10 @@ impl ProviderIncident {
                     return None;
                 }
             }
-            (ProviderIncidentSource::GroupMembership, OperationalFact::MysqlGroupReplication(point))
-                if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) =>
-            {
+            (
+                ProviderIncidentSource::GroupMembership,
+                OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)),
+            ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
                 let MysqlGroupReplicationPoint::Member(member) = point.as_ref() else { return None };
                 match member.state.as_str() {
                     "ERROR" => Self::GroupMemberError { member: member.member_id.clone() },

@@ -29,8 +29,12 @@ async fn original_index_and_heap_configuration_keeps_each_partition_and_native_a
                 })
                 .unwrap();
             let native = match &original.fact {
-                OperationalFact::MssqlIndex(index) => index.configuration.as_ref().unwrap(),
-                OperationalFact::MssqlTable(table) => table.heap_configuration.as_ref().unwrap(),
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index)) => {
+                    index.configuration.as_ref().unwrap()
+                }
+                OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlTable(table)) => {
+                    table.heap_configuration.as_ref().unwrap()
+                }
                 _ => panic!(),
             };
             assert_eq!(entry.parent_object, native.parent_object);

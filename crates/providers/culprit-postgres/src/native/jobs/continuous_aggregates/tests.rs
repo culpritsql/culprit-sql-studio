@@ -62,7 +62,12 @@ async fn original_public_configuration_uses_one_paid_select_and_preserves_unknow
         assert_eq!(io.calls.len(), 7);
         assert_eq!(read.sources[2].records, 1);
         assert!(read.sources[2].complete_scope);
-        let OperationalFact::TimescaleContinuousAggregate(point) = &read.observations[2].fact else { panic!() };
+        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+            point,
+        )) = &read.observations[2].fact
+        else {
+            panic!()
+        };
         assert_eq!(point.view.name, "hourly readings");
         assert_eq!(point.source_hypertable.name, "raw readings");
         assert_eq!(point.materialization_hypertable.name, "_materialized_hypertable_2");
@@ -203,7 +208,12 @@ async fn a_qualified_materialization_read_preserves_the_finite_pending_range_but
             cat[4] = replace(&cat[4], "materialization_catalog", (stable || index == 1).then_some("18001.1"));
         }
         let snapshot = captured(&mut io).await.unwrap();
-        let OperationalFact::TimescaleContinuousAggregate(point) = &snapshot.observations[2].fact else { panic!() };
+        let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+            point,
+        )) = &snapshot.observations[2].fact
+        else {
+            panic!()
+        };
         assert_eq!(io.calls.len(), 7);
         assert!(io.calls[4].contains("ORDER BY i.lowest_modified_value LIMIT 1"));
         assert_eq!(point.materialization.is_some(), stable);
@@ -236,7 +246,12 @@ async fn losing_optional_catalog_access_retries_only_the_public_configuration() 
     assert!(io.calls[4].contains("continuous_aggs_watermark"));
     assert!(!io.calls[5].contains("continuous_aggs_watermark"));
     assert_eq!(io.calls.len(), 8);
-    let OperationalFact::TimescaleContinuousAggregate(aggregate) = &snapshot.observations[2].fact else { panic!() };
+    let OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+        aggregate,
+    )) = &snapshot.observations[2].fact
+    else {
+        panic!()
+    };
     assert_eq!(aggregate.view.name, "hourly readings");
     assert!(aggregate.materialization.is_none());
 }

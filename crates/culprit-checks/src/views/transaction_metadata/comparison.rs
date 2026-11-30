@@ -26,7 +26,10 @@ impl SlruOriginal<'_> {
     fn point(&self) -> Result<Point<'_>> {
         self.reference.validate_canonical_record(self.source, self.record)?;
         let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::PostgresTransactionMetadata(point),
+            fact:
+                OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
+                    point,
+                )),
             ..
         }) = self.record
         else {

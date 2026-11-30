@@ -13,7 +13,9 @@ fn state_point(captured: &TimescaleJobsSnapshot) -> &TimescaleJobState {
         .observations
         .iter()
         .find_map(|row| match &row.fact {
-            OperationalFact::TimescaleJobState(point) => Some(point.as_ref()),
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point)) => {
+                Some(point.as_ref())
+            }
             _ => None,
         })
         .unwrap()
@@ -102,7 +104,10 @@ async fn denied_wrong_type_or_half_column_capability_never_starts_the_job_state_
             snapshot.sources[0].error_code,
             Some(if shape == "denied" { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })
         );
-        assert!(snapshot.observations.iter().all(|row| !matches!(row.fact, OperationalFact::TimescaleJobState(_))));
+        assert!(snapshot.observations.iter().all(|row| !matches!(
+            row.fact,
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(_))
+        )));
     }
 }
 

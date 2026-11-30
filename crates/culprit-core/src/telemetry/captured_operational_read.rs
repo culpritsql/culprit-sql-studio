@@ -75,7 +75,7 @@ impl CapturedOperationalRead {
                 return false;
             };
             if !row.is_valid()
-                || matches!(&self.description.observation, SourceObservation::MssqlPoolCurrent { authority, .. }
+                || matches!(&self.description.observation, SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. })
                     if authority.native.is_some() && !authority.accepts_operational(header, row))
                 || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
                 || !keys.insert((row.source.as_str(), row.key.as_str()))

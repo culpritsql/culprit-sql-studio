@@ -19,10 +19,16 @@ fn fixture() -> (CollectionDescription, OperationalObservation) {
     let row = OperationalObservation {
         source: TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
         key: point.key().unwrap(),
-        fact: OperationalFact::TimescaleContinuousAggregate(Box::new(point)),
+        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
+            Box::new(point),
+        )),
     };
     let mut source = source(&[]);
-    let SourceObservation::Jobs { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 1;
     snapshot.sources[2] = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 1);
     (source, row)
@@ -36,7 +42,11 @@ fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_so
     let capture = CaptureIdentity { observation_id: "original-aggregate".into(), revision: None };
     let original = ExportedRecord::new(&source, &capture, record).unwrap();
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&original).unwrap()).unwrap(), original);
-    let OperationalFact::TimescaleContinuousAggregate(point) = &read.observations[0].fact else { panic!() };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point)) =
+        &read.observations[0].fact
+    else {
+        panic!()
+    };
     assert!(point.granular_refresh_enabled.is_none());
     assert!(!point.materialized_only);
 }
@@ -47,18 +57,30 @@ fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_ope
         let mut source = source.clone();
         match change {
             "denied" => {
-                let SourceObservation::Jobs { metadata, .. } = &mut source.observation else { panic!() };
+                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 metadata.views[4].state = TimescaleJobViewState::PermissionDenied;
             }
             "time" => {
-                let SourceObservation::Jobs { snapshot, .. } = &mut source.observation else { panic!() };
+                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 snapshot.observed_until = snapshot.observed_from.clone();
             }
             "engine" => {
                 source.target = DatabaseIdentity::server(Engine::Mssql, "owned-db", "owned.invalid", 1433, None).into()
             }
             "ordinary" => {
-                let SourceObservation::Jobs { snapshot, .. } = source.observation.clone() else { panic!() };
+                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
+                    source.observation.clone()
+                else {
+                    panic!()
+                };
                 source.observation = SourceObservation::Snapshot(snapshot);
             }
             _ => unreachable!(),
@@ -84,7 +106,11 @@ fn invalid_native_position_or_coverage_is_rejected_without_an_invented_empty_cat
         assert!(point.key().is_err());
     }
     let (mut source, row) = fixture();
-    let SourceObservation::Jobs { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS + 1;
     snapshot.sources[2] =
         StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), snapshot.records);
@@ -94,8 +120,16 @@ fn invalid_native_position_or_coverage_is_rejected_without_an_invented_empty_cat
 #[test]
 fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective() {
     let (source, mut row) = fixture();
-    let SourceObservation::Jobs { metadata, .. } = &source.observation else { panic!() };
-    let OperationalFact::TimescaleContinuousAggregate(aggregate) = &mut row.fact else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+        &source.observation
+    else {
+        panic!()
+    };
+    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(aggregate)) =
+        &mut row.fact
+    else {
+        panic!()
+    };
     aggregate.materialized_only = true;
     let objective = TimescaleMaterializationObjective {
         max_lag_minutes: 60,
@@ -129,7 +163,11 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     row.key = subject;
     assert!(TimescaleContinuousAggregate::from_freshness_record(&source, &row).is_some());
     let mut foreign = source.clone();
-    let SourceObservation::Jobs { metadata, .. } = &mut foreign.observation else { panic!() };
+    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
+        &mut foreign.observation
+    else {
+        panic!()
+    };
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.32.0".into());
     assert!(TimescaleContinuousAggregate::from_freshness_record(&foreign, &row).is_none());
 }

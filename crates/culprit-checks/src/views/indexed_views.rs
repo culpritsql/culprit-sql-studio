@@ -34,7 +34,9 @@ pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexedViewsReport>
         .observations
         .iter()
         .filter_map(|row| match &row.fact {
-            OperationalFact::MssqlIndex(index) if index.parent_kind == MssqlIndexParentKind::IndexedView => {
+            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlIndex(index))
+                if index.parent_kind == MssqlIndexParentKind::IndexedView =>
+            {
                 Some((index.as_ref(), Some(row.key.as_str())))
             }
             _ => None,

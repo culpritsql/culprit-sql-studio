@@ -8,7 +8,9 @@ use ts_rs::TS;
 
 use crate::SqlSyntax;
 use crate::i18n::Message;
-use crate::model::{ColumnInfo, Engine, ForeignKey, IndexStat, Snapshot, TableStat, strip_direction};
+use crate::model::Engine;
+#[cfg(feature = "telemetry")]
+use crate::model::{ColumnInfo, ForeignKey, IndexStat, Snapshot, TableStat, strip_direction};
 
 /// Whether an index can be built while the table stays writable, as far as the caller knows. SQL Server needs an
 /// edition that has it; the other engines always can.
@@ -71,10 +73,12 @@ pub struct TableDdlItem {
 }
 
 impl TableDdlItem {
+    #[cfg(feature = "telemetry")]
     fn sql(sql: String) -> Self {
         Self { sql: Some(sql), note: None }
     }
 
+    #[cfg(feature = "telemetry")]
     fn note(note: Message) -> Self {
         Self { sql: None, note: Some(note) }
     }
@@ -103,6 +107,7 @@ pub struct TableDdl {
 }
 
 impl TableDdl {
+    #[cfg(feature = "telemetry")]
     fn from_items(schema: &str, table: &str, original: bool, items: Vec<TableDdlItem>) -> Self {
         let text = items.iter().map(TableDdlItem::render).collect::<Vec<_>>().join("\n\n");
         Self { schema: schema.into(), table: table.into(), original, text, items }
@@ -129,6 +134,7 @@ pub fn quote_strict(engine: Engine, name: &str) -> String {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn bare_column(column: &str) -> String {
     strip_direction(column)
         .trim_end_matches(|c: char| c.is_ascii_whitespace())
@@ -139,6 +145,7 @@ fn bare_column(column: &str) -> String {
         .to_ascii_lowercase()
 }
 
+#[cfg(feature = "telemetry")]
 fn strip_asc_desc(column: &str) -> (&str, bool) {
     let trimmed = column.trim_end();
     if let Some(prefix) = trimmed.strip_suffix(" DESC").or_else(|| trimmed.strip_suffix(" desc")).or_else(|| {
@@ -156,6 +163,7 @@ fn strip_asc_desc(column: &str) -> (&str, bool) {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn ysql_native_keys(index: &IndexStat, quote: impl Fn(&str) -> String) -> String {
     let hashes = index.docdb.as_ref().map(|d| d.hash_columns.as_slice()).unwrap_or(&[]);
     let mut parts = Vec::new();
@@ -177,6 +185,7 @@ fn ysql_native_keys(index: &IndexStat, quote: impl Fn(&str) -> String) -> String
 }
 
 /// Build `TableDdl` for every table in `snapshot`, sorted in `snapshot.tables` order.
+#[cfg(feature = "telemetry")]
 pub fn snapshot_table_ddls(snapshot: &Snapshot) -> Vec<TableDdl> {
     let engine = snapshot.server.engine;
     snapshot
@@ -207,6 +216,7 @@ pub fn snapshot_table_ddls(snapshot: &Snapshot) -> Vec<TableDdl> {
 }
 
 /// Rebuild approximate or captured DDL for one table from its catalog metadata.
+#[cfg(feature = "telemetry")]
 pub fn table_ddl(
     engine: Engine,
     table: &TableStat,
@@ -220,6 +230,7 @@ pub fn table_ddl(
     table_ddl_refs(engine, table, &col_refs, &idx_refs, &fk_refs)
 }
 
+#[cfg(feature = "telemetry")]
 fn table_ddl_refs(
     engine: Engine,
     table: &TableStat,
@@ -424,6 +435,7 @@ pub(crate) fn unique(index: &NewIndex) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "telemetry")]
     use crate::signals::{DocdbIndex, DocdbTable, TableStorage};
 
     #[test]
@@ -477,6 +489,7 @@ mod tests {
         assert!(Engine::Sqlite.dialect().end_session("1").is_none());
     }
 
+    #[cfg(feature = "telemetry")]
     fn base_table(schema: &str, name: &str) -> TableStat {
         TableStat {
             schema: schema.into(),
@@ -512,6 +525,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "telemetry")]
     #[test]
     fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_sharding() {
         let pg_table = base_table("public", "orders");

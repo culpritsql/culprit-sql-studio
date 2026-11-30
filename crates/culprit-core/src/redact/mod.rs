@@ -4,23 +4,37 @@
 //! Server's `[names]` and `N'…'`, Postgres's `"names"`, `E'…'` and `$$…$$`, MySQL's `` `names` ``, `"…"` strings and
 //! backslash escapes.
 
+#[cfg(feature = "telemetry")]
 use crate::finding::Finding;
-use crate::model::{Engine, Snapshot};
+use crate::model::Engine;
+#[cfg(feature = "telemetry")]
+use crate::model::Snapshot;
 
+#[cfg(feature = "telemetry")]
 mod cached_runtime;
+#[cfg(feature = "telemetry")]
 mod configured_log_rates;
+#[cfg(feature = "telemetry")]
 mod connection_outcomes;
+#[cfg(feature = "telemetry")]
 mod instance_resources;
+#[cfg(feature = "telemetry")]
 mod jobs;
+#[cfg(feature = "telemetry")]
 mod page_server_reads;
 mod plan;
+#[cfg(feature = "telemetry")]
 mod replication;
+#[cfg(feature = "telemetry")]
 mod resource_counters;
+#[cfg(feature = "telemetry")]
 mod resources;
 mod sql;
+#[cfg(feature = "telemetry")]
 mod statement_work;
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;
+#[cfg(feature = "telemetry")]
 mod wait_counters;
 
 pub use plan::{redact_native, redact_parameter_context, redact_plan};
@@ -96,6 +110,7 @@ fn redact_native_qualifiers(identity: &mut crate::telemetry::NativeIdentity) {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn redact_page_target(target: &mut crate::telemetry::MappedPageTarget) -> bool {
     use crate::telemetry::{PageTargetIdentityBasis, PageTargetScope};
     if !target.is_valid() {
@@ -125,6 +140,7 @@ fn redact_page_target(target: &mut crate::telemetry::MappedPageTarget) -> bool {
     target.is_valid()
 }
 
+#[cfg(feature = "telemetry")]
 fn redact_qualifiers_except(identity: &mut crate::telemetry::NativeIdentity, structural: &[&str]) {
     for (key, value) in &mut identity.qualifiers {
         if !structural.contains(&key.as_str()) {
@@ -134,6 +150,7 @@ fn redact_qualifiers_except(identity: &mut crate::telemetry::NativeIdentity, str
 }
 
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
+#[cfg(feature = "telemetry")]
 fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
     observation.client = None;
     if let Some(crate::telemetry::SessionNativeContext::Mssql(native)) =
@@ -143,6 +160,7 @@ fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::Activ
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn redact_target(target: &mut crate::telemetry::CollectionTarget) {
     match target {
         crate::telemetry::CollectionTarget::Database(identity) => redact_identity(identity),
@@ -151,6 +169,7 @@ fn redact_target(target: &mut crate::telemetry::CollectionTarget) {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn redact_partition(partition: &mut crate::telemetry::SourcePartition) {
     if let crate::telemetry::SourcePartition::InstanceLocal { member, epoch } = partition {
         if let Some(member) = member {
@@ -160,6 +179,7 @@ fn redact_partition(partition: &mut crate::telemetry::SourcePartition) {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn redact_read_context(context: &mut crate::telemetry::NativeReadContext) {
     redact_target(&mut context.target);
     redact_partition(&mut context.partition);
@@ -205,6 +225,7 @@ fn redact_scope(text: &str) -> String {
 }
 
 // Retained observation labels carry private scope identifiers separately from translated words.
+#[cfg(feature = "telemetry")]
 fn redact_scoped_message(message: &mut crate::i18n::Message) {
     use crate::i18n::{Message, MessageValue};
     match message {
@@ -242,6 +263,7 @@ pub fn redact_baseline(reference: &mut crate::BaselineReference) {
 }
 
 /// Only fixed, argument-free evidence rejection messages may survive sharing unchanged.
+#[cfg(feature = "telemetry")]
 fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -> bool {
     let Some(crate::i18n::Message::Catalog { key, arguments }) = message else { return false };
     arguments.is_empty()
@@ -277,6 +299,7 @@ fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -
         )
 }
 
+#[cfg(feature = "telemetry")]
 fn admit_shared_evidence<T>(
     snapshot: &mut Snapshot,
     source: &str,
@@ -296,6 +319,7 @@ fn admit_shared_evidence<T>(
 /// query samples and deadlock statements go through the SQL lexer, so their literals become placeholders, and the
 /// parameter values plans were compiled for are dropped. Findings checked from it can only quote what is left, so
 /// nothing has to be picked back out of their prose: re-check this, don't redact the findings of the original.
+#[cfg(feature = "telemetry")]
 pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     let engine = snapshot.server.engine;
     let mut s = snapshot.clone();
@@ -977,6 +1001,7 @@ fn is_iso_date_or_timestamp(s: &str) -> bool {
 /// A second layer over [`redact_snapshot`], for text from a finding that wasn't checked from a redacted snapshot (a
 /// plug-in check an export can't re-run): its prose redacted with [`redact_prose`], which reads SQL out of prose by
 /// heuristics and so can't be the only layer. Fix SQL can also quote catalog predicates or plugin-supplied values.
+#[cfg(feature = "telemetry")]
 pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
     let prose = |t: &str| redact_prose(t, engine);
     let mut f = finding.clone();

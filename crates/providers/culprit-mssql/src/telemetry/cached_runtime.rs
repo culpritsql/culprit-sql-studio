@@ -20,10 +20,12 @@ impl SnapshotRecipe for CachedRuntime {
         Ok(TelemetryRecord::Operational(OperationalObservation {
             source: Self::SOURCE.name.into(),
             key: runtime.context.identity.key()?,
-            fact: OperationalFact::MssqlCachedRuntime(Box::new(runtime)),
+            fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(Box::new(
+                runtime,
+            ))),
         }))
     }
     fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::MssqlCachedRuntime(runtime),.. }) if runtime.measured())
+        matches!(record,TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)),.. }) if runtime.measured())
     }
 }

@@ -97,7 +97,9 @@ impl Compilation {
         Ok(culprit_core::telemetry::OperationalObservation {
             source: crate::sources::QUERY_COMPILATION.name.into(),
             key: observed.key()?,
-            fact: culprit_core::telemetry::OperationalFact::MssqlQueryCompilation(Box::new(observed)),
+            fact: culprit_core::telemetry::OperationalFact::Mssql(
+                culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(observed)),
+            ),
         })
     }
     pub fn within_window(&self, minutes: u32) -> bool {

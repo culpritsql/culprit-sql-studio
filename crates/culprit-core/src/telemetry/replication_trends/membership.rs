@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn samples(source: &CollectionDescription, row: &OperationalObservation) -> Vec<ReplicationGaugeSample> {
     match &row.fact {
-        OperationalFact::MysqlGroupReplication(point) => {
+        OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) => {
             let Some(stats) = group_statistics(source, row, point) else { return vec![] };
             let Some(view) = stats.view_id.as_deref().filter(|v| !v.is_empty()) else { return vec![] };
             let binding = NativeIdentity::new(&stats.member_id)
@@ -18,7 +18,7 @@ pub(super) fn samples(source: &CollectionDescription, row: &OperationalObservati
                 ],
             )
         }
-        OperationalFact::MariadbGalera(point) => {
+        OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point)) => {
             let Some((node, cluster)) = galera_member(source, row, point) else { return vec![] };
             let binding = NativeIdentity::new(node).qualified("cluster", cluster);
             gauges(

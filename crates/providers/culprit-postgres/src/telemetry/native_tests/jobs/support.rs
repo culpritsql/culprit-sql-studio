@@ -125,7 +125,11 @@ pub(super) fn assert_settled(metrics: &ReadWorkMetrics, queries: u32) {
 
 pub(super) fn state<'a>(snapshot: &'a TimescaleJobsSnapshot, id: &str) -> &'a TimescaleJobState {
     let mut matches = snapshot.observations.iter().filter_map(|row| match &row.fact {
-        OperationalFact::TimescaleJobState(point) if point.job_id == id => Some(point.as_ref()),
+        OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobState(point))
+            if point.job_id == id =>
+        {
+            Some(point.as_ref())
+        }
         _ => None,
     });
     let point = matches.next().expect("original fixture job state");
@@ -138,7 +142,11 @@ pub(super) fn runs<'a>(snapshot: &'a TimescaleJobsSnapshot, id: &str) -> Vec<&'a
         .observations
         .iter()
         .filter_map(|row| match &row.fact {
-            OperationalFact::TimescaleJobRun(point) if point.job_id == id => Some(point.as_ref()),
+            OperationalFact::Postgres(culprit_core::telemetry::PostgresOperationalFact::TimescaleJobRun(point))
+                if point.job_id == id =>
+            {
+                Some(point.as_ref())
+            }
             _ => None,
         })
         .collect()
