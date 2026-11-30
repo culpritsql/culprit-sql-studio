@@ -152,11 +152,11 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     let work = ExportedRecord::new(
         &work_source,
         &capture("current-native-point", "2"),
-        TelemetryRecord::Operational(OperationalObservation {
-            source: work_source.source.clone(),
+        TelemetryRecord::Operational(crate::Observation::sample(
+            work_source.source.clone(),
             key,
-            fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-        }),
+            crate::ObservationBody::CurrentRequestWork(Box::new(point)),
+        )),
     )
     .unwrap();
     let work_ref =
@@ -243,7 +243,9 @@ fn result(
             let record = TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(
                     crate::source_id::RETAINED_PLANS.into(),
-                    ObjectDefinitionFact::MssqlRetainedPlan(Box::new(definition)),
+                    ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
+                    )),
                 )
                 .unwrap(),
             );

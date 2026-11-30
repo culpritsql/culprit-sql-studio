@@ -45,16 +45,16 @@ impl MariadbThreadGroup {
             ratio_gaps: vec![],
             properties: Default::default(),
         };
-        Ok(TelemetryRecord::Operational(OperationalObservation::from_counters(MARIADB_THREAD_POOL_GROUPS, set)?))
+        Ok(TelemetryRecord::Operational(crate::Observation::from_counters(MARIADB_THREAD_POOL_GROUPS, set)?))
     }
 
-    pub(crate) fn from_observation(header: &CollectionDescription, row: &OperationalObservation) -> Option<Self> {
+    pub(crate) fn from_observation(header: &CollectionDescription, row: &crate::Observation) -> Option<Self> {
         let snapshot = header.observation.snapshot()?;
         let [scope] = snapshot.sources.as_slice() else { return None };
         if row.source != MARIADB_THREAD_POOL_GROUPS || scope.source != row.source || !scope.complete_scope {
             return None;
         }
-        let OperationalFact::CounterSet(set) = &row.fact else { return None };
+        let crate::ObservationBody::CounterSet(set) = &row.body else { return None };
         let group: u32 = set.identity.id.parse().ok()?;
         let group_count: u32 = set.identity.qualifiers.get("configured_groups")?.parse().ok()?;
         if group_count != scope.records

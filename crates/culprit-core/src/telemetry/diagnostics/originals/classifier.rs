@@ -31,8 +31,11 @@ impl<'a> OriginalCaptureClassifier<'a> {
             }
             DiagnosticSourceKind::TaskSpace => CaptureContext::TemporaryAllocations(
                 ActivityEvidence::observed_session_generation_refusals(rows.iter().filter_map(|row| {
-                    let TelemetryRecord::Operational(OperationalObservation {
-                        fact: OperationalFact::TaskSpace(task),
+                    let TelemetryRecord::Operational(crate::Observation {
+                        body:
+                            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                                crate::facts::MssqlFact::TaskSpace(task),
+                            )),
                         ..
                     }) = row.record
                     else {

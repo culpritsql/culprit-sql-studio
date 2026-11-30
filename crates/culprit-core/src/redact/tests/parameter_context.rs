@@ -59,9 +59,7 @@ fn native_xml_and_typed_parameter_context_share_one_qualified_type_privacy_polic
         );
         let shared = redact_native(&xml, Engine::Mssql);
         assert!(!shared.contains("private_database_canary"), "{shared}");
-        let retained = crate::xml::read(&shared, |document| {
-            document.unwrap().root_element().attribute("ParameterDataType").unwrap().to_owned()
-        });
+        let retained = super::super::plan::test_xml_attribute(&shared, "ColumnReference", "ParameterDataType").unwrap();
         assert_eq!(retained, *expected);
         assert_eq!(redact_native(&shared, Engine::Mssql), shared);
     }
@@ -86,9 +84,8 @@ fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
         let xml = format!(r#"<ColumnReference ParameterDataType='{data_type}'/>"#);
         let shared_xml = redact_native(&xml, Engine::Mssql);
         assert!(!shared_xml.contains("private_database_canary"));
-        let retained = crate::xml::read(&shared_xml, |document| {
-            document.unwrap().root_element().attribute("ParameterDataType").unwrap().to_owned()
-        });
+        let retained =
+            super::super::plan::test_xml_attribute(&shared_xml, "ColumnReference", "ParameterDataType").unwrap();
         assert!(retained.is_empty());
         assert_eq!(redact_native(&shared_xml, Engine::Mssql), shared_xml);
     }

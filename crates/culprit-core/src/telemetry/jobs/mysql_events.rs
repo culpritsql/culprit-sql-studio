@@ -141,8 +141,10 @@ impl MysqlScheduledEvent {
             && self.event_type.is_some_and(|kind| kind != MysqlEventType::Unknown)
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents { snapshot, metadata }) =
-            &source.observation
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata }),
+        } = &source.observation
         else {
             return false;
         };
@@ -162,12 +164,14 @@ pub struct MysqlEventsSnapshot {
     pub context: NativeReadContext,
     pub metadata: MysqlEventsMetadata,
     pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
 }
 impl MysqlEventsSnapshot {
-    pub fn from_source(source: &CollectionDescription, observations: Vec<OperationalObservation>) -> Result<Self> {
-        let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents { snapshot, metadata }) =
-            &source.observation
+    pub fn from_source(source: &CollectionDescription, observations: Vec<crate::Observation>) -> Result<Self> {
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata }),
+        } = &source.observation
         else {
             return Err(invalid());
         };
@@ -196,10 +200,12 @@ impl MysqlEventsSnapshot {
             partition: self.context.partition.clone(),
             source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: snapshot.clone(),
-                metadata: Box::new(self.metadata.clone()),
-            }),
+                scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope {
+                    metadata: Box::new(self.metadata.clone()),
+                }),
+            },
         };
         if self.context.database_writable != Some(self.metadata.database_writable)
             || !self.metadata.matches_source(&source, &snapshot)
@@ -211,7 +217,9 @@ impl MysqlEventsSnapshot {
         }
         let mut keys = BTreeSet::new();
         self.observations.iter().all(|row| {
-            let OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) = &row.fact
+            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                crate::facts::MysqlFact::MysqlScheduledEvent(event),
+            )) = &row.body
             else {
                 return false;
             };

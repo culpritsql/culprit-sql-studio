@@ -16,11 +16,11 @@ fn source() -> CollectionDescription {
     source
 }
 
-fn row() -> OperationalObservation {
+fn row() -> crate::Observation {
     let mut row = rows().remove(0);
     row.source = crate::source_id::LOG_CAPACITY.into();
     row.key = "shared-tempdb-log".into();
-    let OperationalFact::Space(space) = &mut row.fact else { unreachable!() };
+    let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { unreachable!() };
     space.population = StoragePopulation::SharedTempdbTransactionLog;
     space.kind = FileKind::Log;
     space.scope = FileScope::Server;
@@ -43,7 +43,7 @@ fn original_shared_owner_and_exact_log_values_survive_export_and_offline_storage
         assert!(encoded.contains("shared-tempdb-transaction-log"));
         let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
         assert_eq!(restored, read);
-        let OperationalFact::Space(space) = &restored.observations[0].fact else { unreachable!() };
+        let crate::ObservationBody::OperationalSpace(space) = &restored.observations[0].body else { unreachable!() };
         assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
         assert_eq!(space.used_bytes.as_deref(), Some("0"));
         assert_eq!(space.database, None);
@@ -153,12 +153,12 @@ fn log_point_must_fit_the_original_native_read_and_unknown_is_not_a_measured_zer
     }
 }
 
-fn row_space(row: &OperationalObservation) -> &OperationalSpace {
-    let OperationalFact::Space(space) = &row.fact else { unreachable!() };
+fn row_space(row: &crate::Observation) -> &OperationalSpace {
+    let crate::ObservationBody::OperationalSpace(space) = &row.body else { unreachable!() };
     space
 }
 
-fn row_space_mut(row: &mut OperationalObservation) -> &mut OperationalSpace {
-    let OperationalFact::Space(space) = &mut row.fact else { unreachable!() };
+fn row_space_mut(row: &mut crate::Observation) -> &mut OperationalSpace {
+    let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { unreachable!() };
     space
 }

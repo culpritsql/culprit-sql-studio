@@ -116,13 +116,13 @@ fn duplicate_thread_ids_and_multiple_runtime_populations_cannot_choose_a_represe
 #[test]
 fn redaction_preserves_valid_exact_pages_but_discards_invalid_direct_saved_runtime() {
     let actual = plan(&thread("0", r#"ActualPageServerReads="9007199254740993" ActualPageServerReadAheads="0""#));
-    let shared = culprit_core::redact::redact_plan(&actual);
+    let shared = crate::redact_plan(&actual);
     assert_eq!(io(&actual), io(&shared));
     assert!(shared.raw.is_none());
     let mut malformed = actual;
     malformed.root.runtime.as_mut().unwrap().page_server_io.as_mut().unwrap().reads =
         Some("private-saved-counter".into());
-    let shared = culprit_core::redact::redact_plan(&malformed);
+    let shared = crate::redact_plan(&malformed);
     assert!(shared.root.runtime.as_ref().unwrap().page_server_io.is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-saved-counter"));
 }

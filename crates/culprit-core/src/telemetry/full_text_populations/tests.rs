@@ -85,13 +85,13 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
             outstanding_batch_count: (!null).then_some(0),
             started_without_offset: (!null).then(|| "2019-12-31T18:00:00.007".into()),
         };
-        vec![TelemetryRecord::Operational(OperationalObservation {
-            source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(Box::new(
-                point,
-            ))),
-        })]
+        vec![TelemetryRecord::Operational(crate::Observation::sample(
+            MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+            point.key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlFullTextPopulation(Box::new(point)),
+            )),
+        ))]
     };
     let coverage = match case {
         FullTextPopulationCase::Denied => StateSourceCoverage::unavailable(
@@ -112,14 +112,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         partition: context.partition,
         source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations {
-            metadata: Box::new(MssqlFullTextPopulationMetadata {
-                observed_at: "2020-01-01T00:00:00.5Z".into(),
-                schema: Some("dbo".into()),
-                table: Some("OriginalDocuments".into()),
-            }),
-            target: Box::new(target),
-            database_writable: true,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::FullTextPopulations,
                 observed_from: context.observed_from,
@@ -127,7 +120,16 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-        }),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
+                metadata: Box::new(MssqlFullTextPopulationMetadata {
+                    observed_at: "2020-01-01T00:00:00.5Z".into(),
+                    schema: Some("dbo".into()),
+                    table: Some("OriginalDocuments".into()),
+                }),
+                target: Box::new(target),
+                database_writable: true,
+            }),
+        },
     };
     assert!(source.partition_is_consistent());
     (source, rows)
@@ -154,7 +156,9 @@ fn original_nullable_runtime_rows_and_availability_survive_the_same_authenticate
 fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_original_authority() {
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(original)) = &row.fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlFullTextPopulation(original),
+    )) = &row.body
     else {
         panic!()
     };
@@ -192,7 +196,9 @@ fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_o
 fn runtime_nulls_are_required_and_unknown_codes_are_not_rewritten_as_known_states() {
     let (_, rows) = full_text_population_evidence(FullTextPopulationCase::NativeNull);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)) = &row.fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlFullTextPopulation(point),
+    )) = &row.body
     else {
         panic!()
     };
@@ -226,8 +232,10 @@ fn runtime_nulls_are_required_and_unknown_codes_are_not_rewritten_as_known_state
 #[test]
 fn a_selected_runtime_recipe_cannot_be_invoked_by_an_unqualified_broad_snapshot_request() {
     let (source, _) = full_text_population_evidence(FullTextPopulationCase::Empty);
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations { target, .. }) =
-        &source.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope { target, .. }),
+        ..
+    } = &source.observation
     else {
         panic!()
     };

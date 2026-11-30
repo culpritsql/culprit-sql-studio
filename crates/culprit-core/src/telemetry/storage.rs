@@ -147,13 +147,13 @@ pub struct StorageRead {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,
     pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
     pub read_complete: bool,
 }
 impl StorageRead {
     pub fn from_source(
         source: &CollectionDescription,
-        observations: Vec<OperationalObservation>,
+        observations: Vec<crate::Observation>,
         read_complete: bool,
     ) -> Result<Self> {
         let header = source.observation.snapshot().ok_or_else(storage_invalid)?;
@@ -198,8 +198,8 @@ impl StorageRead {
             if !row.is_valid() || !sources.contains(row.source.as_str()) || !keys.insert((&row.source, &row.key)) {
                 return false;
             }
-            let (at, database) = match &row.fact {
-                OperationalFact::Space(space) => {
+            let (at, database) = match &row.body {
+                crate::ObservationBody::OperationalSpace(space) => {
                     if space.population == StoragePopulation::SharedTempdbTransactionLog
                         && (row.source != crate::source_id::LOG_CAPACITY
                             || !space.has_shared_tempdb_log_owner(self.context.native()))
@@ -208,7 +208,9 @@ impl StorageRead {
                     }
                     (&space.observed_at, space.database.as_deref())
                 }
-                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => {
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlDatabaseFile(file),
+                )) => {
                     if !file.fits_target(&self.target) {
                         return false;
                     }
@@ -239,14 +241,14 @@ impl StorageRead {
             return None;
         }
         let row = self.observations.iter().find(|row| row.source == reference.source && row.key == reference.key)?;
-        let OperationalFact::Space(space) = &row.fact else { return None };
+        let crate::ObservationBody::OperationalSpace(space) = &row.body else { return None };
         Some(space)
     }
 }
-pub(super) fn storage_time(at: &str) -> bool {
+pub(crate) fn storage_time(at: &str) -> bool {
     at.len() <= 64 && ObservationBounds::new(at, at).is_some()
 }
-pub(super) fn storage_name(name: &str) -> bool {
+pub(crate) fn storage_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 512
 }
 fn storage_positive(value: &str) -> bool {

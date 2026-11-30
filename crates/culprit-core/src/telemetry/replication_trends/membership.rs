@@ -1,8 +1,10 @@
 use super::*;
 
-pub(super) fn samples(source: &CollectionDescription, row: &OperationalObservation) -> Vec<ReplicationGaugeSample> {
-    match &row.fact {
-        OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)) => {
+pub(super) fn samples(source: &CollectionDescription, row: &crate::Observation) -> Vec<ReplicationGaugeSample> {
+    match &row.body {
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            crate::facts::MysqlFact::MysqlGroupReplication(point),
+        )) => {
             let Some(stats) = group_statistics(source, row, point) else { return vec![] };
             let Some(view) = stats.view_id.as_deref().filter(|v| !v.is_empty()) else { return vec![] };
             let binding = NativeIdentity::new(&stats.member_id)
@@ -18,7 +20,9 @@ pub(super) fn samples(source: &CollectionDescription, row: &OperationalObservati
                 ],
             )
         }
-        OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point)) => {
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+            point,
+        ))) => {
             let Some((node, cluster)) = galera_member(source, row, point) else { return vec![] };
             let binding = NativeIdentity::new(node).qualified("cluster", cluster);
             gauges(
@@ -50,7 +54,7 @@ fn gauges(
 
 pub(super) fn group_statistics<'a>(
     source: &CollectionDescription,
-    row: &OperationalObservation,
+    row: &crate::Observation,
     point: &'a MysqlGroupReplicationPoint,
 ) -> Option<&'a MysqlGroupStatistics> {
     let MysqlGroupReplicationPoint::Statistics(stats) = point else { return None };
@@ -64,7 +68,7 @@ pub(super) fn member_guid(id: &str) -> bool {
 
 pub(super) fn galera_member<'a>(
     source: &CollectionDescription,
-    row: &OperationalObservation,
+    row: &crate::Observation,
     point: &'a MariadbGaleraPoint,
 ) -> Option<(&'a str, &'a str)> {
     if !point.fits_source(source)

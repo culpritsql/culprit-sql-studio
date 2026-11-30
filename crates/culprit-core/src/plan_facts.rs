@@ -455,21 +455,19 @@ mod percentage_number {
 }
 
 /// The pages a node spilled, by its runtime counters.
-pub(crate) fn spill_pages(node: &crate::PlanNode) -> Option<f64> {
+pub fn spill_pages(node: &crate::PlanNode) -> Option<f64> {
     node.runtime.as_ref().and_then(|r| r.spill_pages).and_then(nonnegative)
 }
 
 /// Number of participating workers/processes, their total rows and the busiest worker's rows, from the actual worker
 /// vector in NodeRuntime.
-pub(crate) fn parallel_distribution(node: &crate::PlanNode, engine: crate::Engine) -> Option<(usize, f64, f64)> {
-    if !matches!(engine, crate::Engine::Mssql | crate::Engine::Postgres) {
-        return None;
-    }
+pub fn parallel_distribution(node: &crate::PlanNode, engine: crate::Engine) -> Option<(usize, f64, f64)> {
+    let includes_leader = engine.spec().parallel_thread_rows_include_leader()?;
     let mut rows = node.runtime.as_ref().map(|r| r.thread_rows.clone()).filter(|rows| rows.len() >= 2)?;
     if rows.iter().any(|v| nonnegative(*v).is_none()) {
         return None;
     }
-    if engine == crate::Engine::Postgres {
+    if !includes_leader {
         let worker_total: f64 = rows.iter().sum();
         let leader = (node.act_rows.unwrap_or(worker_total) - worker_total).max(0.0);
         rows.push(leader);

@@ -42,11 +42,13 @@ fn source(point: &MssqlChangeFeedObservation) -> CollectionDescription {
     }
 }
 fn row(point: MssqlChangeFeedObservation) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation {
-        source: point.source().into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlChangeFeed(Box::new(point))),
-    })
+    TelemetryRecord::Operational(crate::Observation::sample(
+        point.source(),
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlChangeFeed(
+            Box::new(point),
+        ))),
+    ))
 }
 #[test]
 fn either_documented_permission_preserves_false_null_and_unknown_separately() {
@@ -103,11 +105,13 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
             "point-clock" => p.observed_at = "2020-01-01T12:00:02Z".into(),
             _ => p.position = 2,
         }
-        let bad = TelemetryRecord::Operational(OperationalObservation {
-            source: p.source().into(),
-            key: format!("change-feed:{}:{}", p.source(), p.position),
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlChangeFeed(Box::new(p))),
-        });
+        let bad = TelemetryRecord::Operational(crate::Observation::sample(
+            p.source(),
+            format!("change-feed:{}:{}", p.source(), p.position),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlChangeFeed(
+                Box::new(p),
+            ))),
+        ));
         assert!(ExportedRecord::new(&s, &capture, bad).is_err(), "{mutation}");
     }
 }

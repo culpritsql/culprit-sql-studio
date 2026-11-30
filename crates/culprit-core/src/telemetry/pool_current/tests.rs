@@ -27,12 +27,7 @@ fn source() -> CollectionDescription {
         source: MSSQL_POOL_CURRENT_SOURCE.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
-            authority: Box::new(MssqlPoolCurrentAuthority {
-                before,
-                after: point("2026-11-21T00:00:02Z"),
-                native: None,
-            }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::WaitCounters,
                 observed_from: "2026-11-21T00:00:01Z".into(),
@@ -40,7 +35,14 @@ fn source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(crate::source_id::WAITS.into(), 1)],
             },
-        }),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope {
+                authority: Box::new(MssqlPoolCurrentAuthority {
+                    before,
+                    after: point("2026-11-21T00:00:02Z"),
+                    native: None,
+                }),
+            }),
+        },
     }
 }
 fn row() -> WaitCounterObservation {
@@ -95,16 +97,20 @@ fn native_tier_and_visibility_are_independent_of_engine_edition_and_unknown_is_n
 fn unqualified_pool_visibility_must_be_unavailable_and_cannot_publish_rows_or_healthy_empty() {
     for visibility in [None, Some(false)] {
         let mut source = source();
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. }) =
-            &mut source.observation
+        let SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. }),
+            ..
+        } = &mut source.observation
         else {
             panic!()
         };
         authority.before.server_performance_state = visibility;
         authority.after.server_performance_state = visibility;
         assert!(!source.partition_is_consistent());
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { snapshot, .. }) =
-            &mut source.observation
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { .. }),
+        } = &mut source.observation
         else {
             panic!()
         };
@@ -124,8 +130,10 @@ fn unqualified_pool_visibility_must_be_unavailable_and_cannot_publish_rows_or_he
 fn changed_native_member_pool_role_database_and_clock_refuse_one_original_authority() {
     for index in 0..8 {
         let mut source = source();
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. }) =
-            &mut source.observation
+        let SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. }),
+            ..
+        } = &mut source.observation
         else {
             panic!()
         };

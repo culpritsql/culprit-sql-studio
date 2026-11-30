@@ -15,12 +15,14 @@ pub const MAX_REPLICATION_COMPARISON_MINUTES: i64 = 60;
 
 pub fn replication_trend_context(source: &CollectionDescription) -> Option<NativeReadContext> {
     match &source.observation {
-        SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { .. }) => {
-            group_replication_context(source).ok()
-        }
-        SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { .. }) => {
-            galera_context(source).ok()
-        }
+        SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { .. }),
+            ..
+        } => group_replication_context(source).ok(),
+        SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope { .. }),
+            ..
+        } => galera_context(source).ok(),
         SourceObservation::SnapshotAcquisition { snapshot, execution, .. }
             if snapshot.dataset == SnapshotDataset::Replication
                 && matches!(

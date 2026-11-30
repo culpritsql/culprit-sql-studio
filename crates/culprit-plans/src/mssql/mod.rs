@@ -1,7 +1,7 @@
 //! Pure SQL Server Showplan parsing and original-input consistency checks.
 //! Native acquisition, permissions, budgets and receipt authentication remain with callers.
 
-use culprit_core::insights::EXCHANGE_SPILL;
+use crate::insights::EXCHANGE_SPILL;
 use culprit_core::{
     Engine, Error, NodeKind, NodeRuntime, PARALLEL_THREADS, Plan, PlanIndexHint, PlanKind, PlanNode, PlanWarning,
     Properties, Result,
@@ -78,7 +78,7 @@ const MAX_LIST_PROP_LEN: usize = 600;
 /// Every statement in a showplan document, by the type SQL Server gives it (`SELECT`, `COMMIT TRANSACTION`, `COND`…),
 /// nested ones included (the branches of an IF are statements of their own).
 pub fn statement_types(xml: &str) -> Result<Vec<String>> {
-    culprit_core::xml::read(xml, |doc| {
+    crate::xml::read(xml, |doc| {
         let doc = doc.map_err(unreadable)?;
         Ok(doc
             .descendants()
@@ -100,7 +100,7 @@ pub fn runtime_input_pair<'a>(a: &'a Plan, b: &'a Plan) -> crate::plan_compare::
 /// Query Store also keeps valid empty showplans for maintenance such as UPDATE STATISTICS. They provide no
 /// operator tree; that is absent plan data, not a parser failure. Malformed or nonempty unsupported XML is not empty.
 pub fn is_empty(xml: &str) -> bool {
-    culprit_core::xml::read(xml, |doc| doc.is_ok_and(|doc| empty_showplan(&doc)))
+    crate::xml::read(xml, |doc| doc.is_ok_and(|doc| empty_showplan(&doc)))
 }
 
 fn empty_showplan(doc: &Document) -> bool {
@@ -119,7 +119,7 @@ fn empty_showplan(doc: &Document) -> bool {
 /// Parse the statement whose `QueryHash` matches (a batch or procedure plan holds every statement), or the most
 /// expensive statement when none matches.
 pub fn parse_statement(xml: &str, query_hash: Option<&str>) -> Result<Plan> {
-    culprit_core::xml::read(xml, |doc| {
+    crate::xml::read(xml, |doc| {
         let doc = doc.map_err(unreadable)?;
         read_statement(&doc, xml, StatementSelection::Pasted(query_hash), None)
     })
@@ -127,7 +127,7 @@ pub fn parse_statement(xml: &str, query_hash: Option<&str>) -> Result<Plan> {
 
 /// Native progress cannot substitute a different statement when its selected hash is absent or ambiguous.
 pub fn parse_native_statement(xml: &str, query_hash: Option<&str>) -> Result<Plan> {
-    culprit_core::xml::read(xml, |doc| {
+    crate::xml::read(xml, |doc| {
         let doc = doc.map_err(unreadable)?;
         read_statement(&doc, xml, StatementSelection::Native(query_hash), None)
     })
@@ -190,7 +190,7 @@ pub fn parse_cached_statement(xml: &str, context: CachedInputContext<'_>) -> Res
     if !context.is_valid() {
         return Err(invalid_data());
     }
-    culprit_core::xml::read(xml, |doc| {
+    crate::xml::read(xml, |doc| {
         let doc = doc.map_err(unreadable)?;
         let hash = context.statement.query_hash.as_deref();
         read_statement(&doc, xml, StatementSelection::Native(hash), Some(context))
@@ -253,7 +253,7 @@ pub fn original_statement_evidence(xml: &str, context: CachedInputContext<'_>) -
     if !context.is_valid() || matches!(context.origin, PlanInputOrigin::StoredRedacted { .. }) {
         return None;
     }
-    culprit_core::xml::read(xml, |doc| {
+    crate::xml::read(xml, |doc| {
         let doc = doc.ok()?;
         let statement =
             select_statement(&doc, StatementSelection::Native(context.statement.query_hash.as_deref())).ok()?;
@@ -1031,7 +1031,7 @@ fn warnings_of(warnings: Node) -> Vec<PlanWarning> {
             // SQL Server warns about every conversion that may sway the plan, including ones the query writes itself.
             "PlanAffectingConvert" => w
                 .attribute("Expression")
-                .is_some_and(culprit_core::insights::converts_column)
+                .is_some_and(crate::insights::converts_column)
                 .then_some(PlanWarning::ImplicitConversion),
             // A sort or hash that ran out of memory. An exchange spill is told apart (`EXCHANGE_SPILL`): it resolves a
             // deadlock between parallel threads, and memory advice doesn't apply to it.
@@ -1325,7 +1325,7 @@ mod tests {
         assert_eq!(plan.root.children[1].facts().output_columns, Some(vec!["Body".into()]));
         assert_eq!(plan.root.children[0].facts().output_columns, Some(vec![]));
         assert_eq!(culprit_core::signals::plan_row_bytes(&plan), Some(100.0));
-        let expected = serde_json::to_value(culprit_core::insights::insights(&plan)).unwrap();
+        let expected = serde_json::to_value(crate::insights::insights(&plan)).unwrap();
         fn clear(n: &mut PlanNode) {
             n.props.clear();
             for c in &mut n.children {
@@ -1334,7 +1334,7 @@ mod tests {
         }
         clear(&mut plan.root);
         plan.props.clear();
-        assert_eq!(serde_json::to_value(culprit_core::insights::insights(&plan)).unwrap(), expected);
+        assert_eq!(serde_json::to_value(crate::insights::insights(&plan)).unwrap(), expected);
         assert_eq!(culprit_core::signals::plan_row_bytes(&plan), Some(100.0));
     }
 

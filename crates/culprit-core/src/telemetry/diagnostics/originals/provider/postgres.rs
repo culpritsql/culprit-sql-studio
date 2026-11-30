@@ -5,7 +5,7 @@ impl ProviderIncident {
     pub(super) fn postgres_event(
         family: ProviderIncidentSource,
         header: &CollectionDescription,
-        row: &OperationalObservation,
+        row: &crate::Observation,
         point: &NativeCounterSet,
     ) -> Option<Self> {
         if point.identity.id != row.source || point.key().ok()? != row.key {

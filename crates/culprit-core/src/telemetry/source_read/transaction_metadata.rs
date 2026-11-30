@@ -53,9 +53,11 @@ impl TransactionMetadataAnswer {
         let mut overflowed_backends = vec![];
         if let Some((reference, row)) = rows.first() {
             reference.validate_canonical_record(source, &row.record)?;
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact:
-                    OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)),
+            let TelemetryRecord::Operational(crate::Observation {
+                body:
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                        crate::facts::PostgresFact::PostgresTransactionMetadata(point),
+                    )),
                 ..
             }) = &row.record
             else {

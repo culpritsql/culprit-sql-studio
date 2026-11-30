@@ -48,7 +48,14 @@ pub fn plan_page_task_holder_focus(
     else {
         return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
     };
-    if let SourceObservation::PageWaitTargets { original_activity: Some(activity), .. } = &page_source.observation
+    if let SourceObservation::EngineSnapshot {
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(activity),
+                ..
+            }),
+        ..
+    } = &page_source.observation
         && (*activity != parent.capture_ref() || frame.source().captured_range()?.scope_id != activity.source_scope_id)
     {
         return Err(invalid());

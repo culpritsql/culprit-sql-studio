@@ -20,7 +20,7 @@ pub struct CompilationSnapshot {
     pub context: Option<NativeReadContext>,
     pub observed_from: String,
     pub observed_until: String,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
 }
 
 impl CompilationSnapshot {
@@ -49,8 +49,10 @@ impl CompilationSnapshot {
             && self.observations.len() <= MAX_QUERY_COMPILATION_OBSERVATIONS
             && self.observations.iter().all(|row| {
                 matches!(
-                    &row.fact,
-                    OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(_))
+                    &row.body,
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::MssqlQueryCompilation(_)
+                    ))
                 ) && row.is_valid()
                     && row.source == self.source
                     && keys.insert(&row.key)
@@ -246,22 +248,22 @@ mod tests {
             crate::Engine::Mssql,
         );
         let key = native.key().unwrap();
-        let mut fact =
-            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(native)));
+        let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
+        ));
         fact.redact(crate::Engine::Mssql);
-        let record = TelemetryRecord::Operational(OperationalObservation {
-            source: "query-compilation".into(),
-            key: key.clone(),
-            fact,
-        });
+        let record = TelemetryRecord::Operational(crate::Observation::sample("query-compilation", key.clone(), fact));
         let fields = record.definition_payloads().collect::<Vec<_>>();
         assert_eq!(fields.len(), 1);
-        assert_eq!(fields[0].pointer, "/record/data/fact/data/statement");
+        assert_eq!(fields[0].pointer, "/record/data/body/data/fact/data/statement");
         let DefinitionPayload::Available { text, .. } = fields[0].payload else { panic!() };
         assert!(!text.contains("912345"));
         assert!(text.contains("OPTION (RECOMPILE)"));
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)),
+        let TelemetryRecord::Operational(crate::Observation {
+            body:
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlQueryCompilation(native),
+                )),
             ..
         }) = &record
         else {
@@ -282,13 +284,13 @@ mod tests {
             source: source.into(),
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
-            observations: vec![OperationalObservation {
-                source: source.into(),
-                key: native.key().unwrap(),
-                fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(
-                    native,
-                ))),
-            }],
+            observations: vec![crate::Observation::sample(
+                source,
+                native.key().unwrap(),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
+                )),
+            )],
         }
     }
 
@@ -299,8 +301,9 @@ mod tests {
         let restored: CompilationSnapshot = serde_json::from_value(serde_json::to_value(&value).unwrap()).unwrap();
         assert_eq!(restored, value);
         let mut skewed = value.clone();
-        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-            &mut skewed.observations[0].fact
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &mut skewed.observations[0].body
         else {
             panic!()
         };
@@ -326,8 +329,9 @@ mod tests {
         assert!(!changed.is_valid());
         changed = value.clone();
         let mut later = changed.observations[0].clone();
-        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) =
-            &mut later.fact
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &mut later.body
         else {
             panic!()
         };
@@ -352,7 +356,7 @@ mod tests {
         };
         changed = value;
         changed.observations[0].key = counters.key().unwrap();
-        changed.observations[0].fact = OperationalFact::CounterSet(Box::new(counters));
+        changed.observations[0].body = crate::ObservationBody::CounterSet(Box::new(counters));
         assert!(changed.observations[0].is_valid());
         assert!(!changed.is_valid(), "shared compiler admission is a different native fact");
     }

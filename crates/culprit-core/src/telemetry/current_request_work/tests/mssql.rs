@@ -42,11 +42,11 @@ fn request_native_identity_and_signed_time_preserve_independent_unknowns_without
     assert!(native["work"]["logical_reads"].is_null());
     let source = source(&input);
     assert!(input.observations[0].fits_source_scope(&source));
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: input.source.clone(),
-        key: input.observations[0].key().unwrap(),
-        fact: OperationalFact::CurrentRequestWork(Box::new(input.observations[0].clone())),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        input.source.clone(),
+        input.observations[0].key().unwrap(),
+        crate::ObservationBody::CurrentRequestWork(Box::new(input.observations[0].clone())),
+    ));
     assert_eq!(record.definition_payloads().count(), 1);
 }
 #[test]
@@ -122,11 +122,11 @@ fn selected_cache_payload_keeps_both_payload_owners_and_requires_ordered_request
         ),
     };
     assert!(input.is_valid());
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: input.source.clone(),
-        key: input.observations[0].key().unwrap(),
-        fact: OperationalFact::CurrentRequestWork(Box::new(input.observations[0].clone())),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        input.source.clone(),
+        input.observations[0].key().unwrap(),
+        crate::ObservationBody::CurrentRequestWork(Box::new(input.observations[0].clone())),
+    ));
     assert_eq!(record.definition_payloads().count(), 2);
     for (from, until) in [
         ("2020-01-01T11:59:59Z", "2020-01-01T12:00:00.6Z"),

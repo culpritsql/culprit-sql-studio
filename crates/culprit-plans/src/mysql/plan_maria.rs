@@ -400,11 +400,11 @@ fn table_node(
     node.est_executions = loops;
     node.est_rows = read.map(|r| r * filtered / 100.0).unwrap_or(0.0);
     // A fixed guess for a condition without statistics says nothing about how much the filter keeps.
-    let conditions = node.predicate.as_deref().map_or(1, culprit_core::insights::condition_count);
+    let conditions = node.predicate.as_deref().map_or(1, crate::insights::condition_count);
     if (kind == NodeKind::Scan || (kind == NodeKind::Seek && node.predicate.is_some()))
         && read.is_some_and(|r| r >= 1_000.0)
         && filtered < 10.0
-        && !culprit_core::insights::mysql_guessed_filtered(filtered, conditions)
+        && !crate::insights::mysql_guessed_filtered(filtered, conditions)
     {
         node.warnings.push(PlanWarning::ResidualPredicate);
     }

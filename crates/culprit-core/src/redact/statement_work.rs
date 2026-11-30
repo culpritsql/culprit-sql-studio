@@ -10,7 +10,7 @@ pub(super) fn redact(mut read: Box<StatementCounterSnapshot>) -> Result<Box<Stat
         redact_read_context(context);
     }
     for row in &mut read.observations {
-        let OperationalFact::StatementCounters(sample) = &mut row.fact else {
+        let crate::ObservationBody::StatementCounters(sample) = &mut row.body else {
             return Err(CollectionStop::InvalidPage.error());
         };
         if let Some(member) = &mut sample.member {

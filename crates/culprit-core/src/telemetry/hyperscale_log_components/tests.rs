@@ -19,12 +19,14 @@ fn source() -> CollectionDescription {
         }),
     }
 }
-fn row(point: HyperscaleLogComponent) -> OperationalObservation {
-    OperationalObservation {
-        source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(Box::new(point))),
-    }
+fn row(point: HyperscaleLogComponent) -> crate::Observation {
+    crate::Observation::sample(
+        HYPERSCALE_LOG_COMPONENTS_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
+        )),
+    )
 }
 #[test]
 fn exact_signed_native_values_and_independent_offset_free_report_clock_survive_roundtrip() {
@@ -68,8 +70,9 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     reference.validate_canonical_record(&source, &exported.record).unwrap();
     let mut changed = exported.record.clone();
     let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(changed_point)) =
-        &mut row.fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::HyperscaleLogComponent(changed_point),
+    )) = &mut row.body
     else {
         panic!()
     };

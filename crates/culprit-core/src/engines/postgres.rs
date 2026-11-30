@@ -97,6 +97,12 @@ impl EngineSpec for Postgres {
     fn connection_option(&self, normalized: &str) -> Option<&'static str> {
         (normalized == "culpritaggregatefreshness").then_some(crate::telemetry::TIMESCALE_FRESHNESS_OPTION)
     }
+    fn plan_work_threshold(&self, _is_mariadb: bool, _has_row_cost_basis: bool) -> Option<f64> {
+        Some(250.0)
+    }
+    fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
+        Some(false)
+    }
 
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(EDITOR_CATALOG)

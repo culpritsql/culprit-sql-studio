@@ -351,7 +351,10 @@ impl DiagnosticRecoveryProof {
                     )
             }),
             Self::FocusedParticipantGone { parent, .. } => match &source.observation {
-                SourceObservation::FocusedPageWait { result, .. } => {
+                SourceObservation::EngineSnapshot {
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+                    ..
+                } => {
                     result.is_valid()
                         && ObservationBounds::new(&episode.last_seen_at, &result.observed_until).is_some()
                         && result.source == FocusSourceState::Matched
@@ -385,7 +388,7 @@ impl DiagnosticRecoveryProof {
             && intent.matches_result_source(source)
             && source.captured_range().ok().map(|range| range.scope_id).as_deref()
                 == Some(capture.source_scope_id.as_str())
-            && matches!(&source.observation, SourceObservation::FocusedPageWait { result, .. }
+            && matches!(&source.observation, SourceObservation::EngineSnapshot { scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }), .. }
                 if result.source == FocusSourceState::Matched
                     && result.request == PageWaitRequestState::Missing
                     && result.wait == PageWaitRelation::Unqualified
@@ -814,9 +817,18 @@ impl CompilationAdmissionReport {
     pub fn matches_input<'a>(
         &self,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        let SourceObservation::FocusedCompilationAdmission { result, .. } = &source.observation else { return false };
+        let SourceObservation::EngineSnapshot {
+            scope:
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    result, ..
+                }),
+            ..
+        } = &source.observation
+        else {
+            return false;
+        };
         let rows = rows.into_iter().take(MAX_FOCUSED_COMPILER_GATEWAYS + 2).collect::<Vec<_>>();
         let mut references = BTreeSet::new();
         self.is_valid()
@@ -824,7 +836,12 @@ impl CompilationAdmissionReport {
             && result.matches_observations(rows.iter().map(|(_, row)| *row))
             && rows.iter().all(|(reference, row)| {
                 reference.key().is_ok_and(|key| references.insert(key))
-                    && if matches!(row.fact, OperationalFact::CompilerWaiter(_)) {
+                    && if matches!(
+                        row.body,
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::CompilerWaiter(_)
+                        ))
+                    ) {
                         *reference == &self.observation
                     } else {
                         self.gateways.contains(reference)
@@ -918,8 +935,8 @@ impl DiagnosticReport {
             (
                 Self::CurrentRequestWork { .. },
                 SourceObservation::CurrentRequestWork { snapshot, result, .. },
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::CurrentRequestWork(point),
+                TelemetryRecord::Operational(crate::Observation {
+                    body: crate::ObservationBody::CurrentRequestWork(point),
                     ..
                 }),
             ) => {
@@ -931,9 +948,15 @@ impl DiagnosticReport {
             }
             (
                 Self::PageWaitWriters { page, candidates, .. },
-                SourceObservation::PageWaitWriters { focus, .. },
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::PageWaitWriters(point),
+                SourceObservation::EngineSnapshot {
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+                    ..
+                },
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::PageWaitWriters(point),
+                        )),
                     ..
                 }),
             ) => {
@@ -945,9 +968,15 @@ impl DiagnosticReport {
             }
             (
                 Self::PageTaskHolders { page, parent, .. },
-                SourceObservation::PageTaskHolders { focus, .. },
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::PageTaskHolders(point),
+                SourceObservation::EngineSnapshot {
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+                    ..
+                },
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::PageTaskHolders(point),
+                        )),
                     ..
                 }),
             ) => {
@@ -959,18 +988,38 @@ impl DiagnosticReport {
             }
             (
                 Self::CompilationAdmission { .. },
-                SourceObservation::FocusedCompilationAdmission { result, .. },
+                SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                            result,
+                            ..
+                        }),
+                    ..
+                },
                 TelemetryRecord::Operational(observation),
             ) => {
-                matches!(observation.fact, OperationalFact::CompilerWaiter(_))
-                    && episode.matches_compilation_admission_focus(&result.focus)
+                matches!(
+                    observation.body,
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::CompilerWaiter(_)
+                    ))
+                ) && episode.matches_compilation_admission_focus(&result.focus)
                     && result.focus.matches_capture_scope(source)
                     && result.accepts_observation(observation)
             }
             (
                 Self::PageWait { .. },
-                SourceObservation::FocusedPageWait { result, .. },
-                TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::PageWait(page), .. }),
+                SourceObservation::EngineSnapshot {
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+                    ..
+                },
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                            page,
+                        ))),
+                    ..
+                }),
             ) => {
                 episode.matches_page_wait_focus(&result.focus)
                     && result.focus.matches_capture_scope(source)
@@ -979,8 +1028,8 @@ impl DiagnosticReport {
             (
                 Self::RequestMemory { .. },
                 SourceObservation::FocusedRequestMemory { result, .. },
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ExecutionGrant(grant),
+                TelemetryRecord::Operational(crate::Observation {
+                    body: crate::ObservationBody::ExecutionGrant(grant),
                     ..
                 }),
             ) => {
@@ -1115,10 +1164,16 @@ impl DiagnosticReport {
     pub fn matches_writer_input<'a>(
         &self,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let Self::PageWaitWriters { observation, page, candidates, .. } = self else { return false };
-        let SourceObservation::PageWaitWriters { snapshot, focus, .. } = &source.observation else { return false };
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+        } = &source.observation
+        else {
+            return false;
+        };
         let Ok(context) = NativeReadContext::from_snapshot(source) else { return false };
         let mut rows = rows.into_iter();
         let Some((reference, row)) = rows.next() else { return false };
@@ -1129,16 +1184,22 @@ impl DiagnosticReport {
             && reference == observation
             && page.as_ref() == &focus.page
             && candidates.iter().eq(focus.candidates.iter().map(|candidate| &candidate.parent))
-            && matches!(&row.fact, OperationalFact::PageWaitWriters(point) if focus.accepts_observation(&context, point))
+            && matches!(&row.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(point))) if focus.accepts_observation(&context, point))
     }
 
     pub fn matches_task_holder_input<'a>(
         &self,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let Self::PageTaskHolders { observation, page, parent } = self else { return false };
-        let SourceObservation::PageTaskHolders { snapshot, focus, .. } = &source.observation else { return false };
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+        } = &source.observation
+        else {
+            return false;
+        };
         let Ok(context) = NativeReadContext::from_snapshot(source) else { return false };
         let mut rows = rows.into_iter();
         let Some((reference, row)) = rows.next() else { return false };
@@ -1149,13 +1210,13 @@ impl DiagnosticReport {
             && reference == observation
             && page.as_ref() == &focus.page
             && parent.as_ref() == &focus.participant.parent
-            && matches!(&row.fact, OperationalFact::PageTaskHolders(point) if focus.accepts_observation(&context, point))
+            && matches!(&row.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(point))) if focus.accepts_observation(&context, point))
     }
 
     pub fn matches_compiler_admission_input<'a>(
         &self,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let Self::CompilationAdmission { report } = self else { return false };
         report.matches_input(source, rows)
@@ -1183,7 +1244,7 @@ impl DiagnosticReport {
     pub fn matches_current_request_work_input<'a>(
         &self,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let Self::CurrentRequestWork { observation } = self else { return false };
         let SourceObservation::CurrentRequestWork { snapshot, result, .. } = &source.observation else { return false };
@@ -1198,7 +1259,7 @@ impl DiagnosticReport {
             && rows.next().is_none()
             && reference == observation
             && row.is_valid()
-            && matches!(&row.fact, OperationalFact::CurrentRequestWork(point) if point.fits_source_scope(source))
+            && matches!(&row.body, crate::ObservationBody::CurrentRequestWork(point) if point.fits_source_scope(source))
     }
 }
 

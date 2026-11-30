@@ -12,27 +12,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: MSSQL_POOL_SETTINGS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings {
-            membership: Box::new(MssqlPoolSettingsMembership {
-                database: {
-                    let mut database = member_database("logical-server");
-                    database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
-                    database
-                },
-                elastic_pool: Some(SharedResourceIdentity {
-                    engine: Engine::Mssql,
-                    kind: SharedResourceKind::Pool,
-                    namespace: NativeIdentity::new("logical-server").qualified("kind", "azure-sql-logical-server"),
-                    native: NativeIdentity::new("original-pool"),
-                }),
-                elastic_pool_error: None,
-                member: NativeIdentity::new("logical-server")
-                    .qualified("logical_database_guid", "11111111-1111-1111-1111-111111111111")
-                    .qualified("physical_database_guid", "22222222-2222-2222-2222-222222222222"),
-                member_observed_at: "2020-01-01T00:00:00Z".into(),
-                database_writable: true,
-                point: Some(MssqlPoolSettingsPoint { database_id: 7, observed_at: "2020-01-01T00:00:02Z".into() }),
-            }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: "2020-01-01T00:00:01Z".into(),
@@ -40,7 +20,29 @@ fn source() -> CollectionDescription {
                 records: 6,
                 sources: vec![StateSourceCoverage::collected(MSSQL_POOL_SETTINGS_SOURCE.into(), 6)],
             },
-        }),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope {
+                membership: Box::new(MssqlPoolSettingsMembership {
+                    database: {
+                        let mut database = member_database("logical-server");
+                        database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
+                        database
+                    },
+                    elastic_pool: Some(SharedResourceIdentity {
+                        engine: Engine::Mssql,
+                        kind: SharedResourceKind::Pool,
+                        namespace: NativeIdentity::new("logical-server").qualified("kind", "azure-sql-logical-server"),
+                        native: NativeIdentity::new("original-pool"),
+                    }),
+                    elastic_pool_error: None,
+                    member: NativeIdentity::new("logical-server")
+                        .qualified("logical_database_guid", "11111111-1111-1111-1111-111111111111")
+                        .qualified("physical_database_guid", "22222222-2222-2222-2222-222222222222"),
+                    member_observed_at: "2020-01-01T00:00:00Z".into(),
+                    database_writable: true,
+                    point: Some(MssqlPoolSettingsPoint { database_id: 7, observed_at: "2020-01-01T00:00:02Z".into() }),
+                }),
+            }),
+        },
     }
 }
 fn setting(name: &str, value: Option<&str>) -> SettingObservation {
@@ -150,10 +152,13 @@ fn native_member_guids_selected_point_role_and_clock_are_required_without_target
             }
             "partition" => value.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
             _ => {
-                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings {
-                    membership,
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope {
+                            membership, ..
+                        }),
                     ..
-                }) = &mut value.observation
+                } = &mut value.observation
                 else {
                     panic!()
                 };
@@ -181,8 +186,10 @@ fn native_member_guids_selected_point_role_and_clock_are_required_without_target
 #[test]
 fn unavailable_layout_or_permission_keeps_original_membership_and_cannot_render_missing_point_as_empty() {
     let mut value = source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { snapshot, membership }) =
-        &mut value.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { membership }),
+    } = &mut value.observation
     else {
         panic!()
     };
@@ -195,8 +202,10 @@ fn unavailable_layout_or_permission_keeps_original_membership_and_cannot_render_
     )];
     assert!(value.partition_is_consistent());
     assert!(!setting("min_cpu", None).fits_source(&value));
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { snapshot, .. }) =
-        &mut value.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { .. }),
+    } = &mut value.observation
     else {
         panic!()
     };
@@ -223,9 +232,10 @@ fn member_database(server: &str) -> crate::DatabaseIdentity {
 fn database_originals_keep_native_pool_scope_with_or_without_elastic_membership() {
     for pooled in [false, true] {
         let mut original = source();
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings {
-            membership, ..
-        }) = &mut original.observation
+        let SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { membership, .. }),
+            ..
+        } = &mut original.observation
         else {
             panic!()
         };
@@ -254,15 +264,19 @@ fn database_originals_keep_native_pool_scope_with_or_without_elastic_membership(
 #[test]
 fn absent_elastic_membership_cannot_authenticate_a_shared_pool_or_be_omitted_from_the_header() {
     let mut original = source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { membership, .. }) =
-        &mut original.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { membership, .. }),
+        ..
+    } = &mut original.observation
     else {
         panic!()
     };
     membership.elastic_pool = None;
     assert!(!original.partition_is_consistent());
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { membership, .. }) =
-        &original.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { membership, .. }),
+        ..
+    } = &original.observation
     else {
         panic!()
     };
@@ -278,8 +292,10 @@ fn absent_elastic_membership_cannot_authenticate_a_shared_pool_or_be_omitted_fro
 #[test]
 fn optional_visibility_failure_is_valid_only_for_a_database_target_without_an_asserted_elastic_pool() {
     let mut source = source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { membership, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { membership, .. }),
+        ..
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -290,6 +306,9 @@ fn optional_visibility_failure_is_valid_only_for_a_database_target_without_an_as
     assert!(source.partition_is_consistent());
     assert!(setting("min_cpu", Some("0")).fits_source(&source));
     let mut encoded = serde_json::to_value(&source).unwrap();
-    encoded["observation"]["data"]["membership"].as_object_mut().unwrap().remove("elastic_pool_error");
+    encoded["observation"]["data"]["scope"]["fact"]["data"]["membership"]
+        .as_object_mut()
+        .unwrap()
+        .remove("elastic_pool_error");
     assert!(serde_json::from_value::<CollectionDescription>(encoded).is_err());
 }

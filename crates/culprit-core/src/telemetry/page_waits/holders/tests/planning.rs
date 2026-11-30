@@ -46,9 +46,7 @@ impl Scenario {
             partition: source.partition.clone(),
             source: page.source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PageWaitTargets {
-                database_writable: Some(true),
-                original_activity: None,
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: page.observed_from.clone(),
@@ -56,6 +54,10 @@ impl Scenario {
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                    database_writable: Some(true),
+                    original_activity: None,
+                }),
             },
         };
         let rows = vec![original];
@@ -70,7 +72,11 @@ impl Scenario {
     }
 
     fn rebind_page_as(&mut self, observation_id: &str) {
-        if let SourceObservation::PageWaitTargets { original_activity, .. } = &mut self.page_source.observation
+        if let SourceObservation::EngineSnapshot {
+            scope:
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { original_activity, .. }),
+            ..
+        } = &mut self.page_source.observation
             && let Some(reference) = self.refs.first()
         {
             *original_activity = Some(reference.capture_ref());
@@ -83,11 +89,13 @@ impl Scenario {
                 sequence: "2".into(),
             }),
         };
-        let row = TelemetryRecord::Operational(OperationalObservation {
-            source: self.page.source.clone(),
-            key: self.page.key().unwrap(),
-            fact: OperationalFact::PageWait(Box::new(self.page.clone())),
-        });
+        let row = TelemetryRecord::Operational(crate::Observation::sample(
+            self.page.source.clone(),
+            self.page.key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                Box::new(self.page.clone()),
+            ))),
+        ));
         let exported = ExportedRecord::new(&self.page_source, &capture, row).unwrap();
         self.page_ref = DiagnosticEvidenceRef::from_export(
             &self.page_source,
@@ -250,7 +258,12 @@ fn original_page_role_is_native_context_and_cannot_be_filled_by_an_activity_or_h
     assert_eq!(NativeReadContext::from_snapshot(&scenario.page_source).unwrap().database_writable, Some(true));
     for role in [None, Some(false)] {
         let mut changed = Scenario::new();
-        let SourceObservation::PageWaitTargets { database_writable, .. } = &mut changed.page_source.observation else {
+        let SourceObservation::EngineSnapshot {
+            scope:
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { database_writable, .. }),
+            ..
+        } = &mut changed.page_source.observation
+        else {
             panic!("typed native role")
         };
         *database_writable = role;
@@ -271,11 +284,13 @@ fn original_page_role_is_native_context_and_cannot_be_filled_by_an_activity_or_h
     let mut generic = scenario.page_source.clone();
     generic.observation = SourceObservation::Snapshot(generic.observation.snapshot().unwrap().clone());
     assert!(!generic.observation.covers_request(), "a current page source requires its typed context");
-    let row = TelemetryRecord::Operational(OperationalObservation {
-        source: scenario.page.source.clone(),
-        key: scenario.page.key().unwrap(),
-        fact: OperationalFact::PageWait(Box::new(scenario.page.clone())),
-    });
+    let row = TelemetryRecord::Operational(crate::Observation::sample(
+        scenario.page.source.clone(),
+        scenario.page.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+            scenario.page.clone(),
+        )))),
+    ));
     assert!(ExportedRecord::new(&generic, &scenario.page_ref.capture, row).is_err());
 }
 
@@ -288,7 +303,15 @@ fn a_shared_page_header_cannot_borrow_the_application_databases_role_or_claim_a_
     };
     shared.target = CollectionTarget::Shared(member.clone());
     assert!(!shared.partition_is_consistent(), "application updateability is not shared-tempdb authority");
-    let SourceObservation::PageWaitTargets { database_writable, original_activity, .. } = &mut shared.observation
+    let SourceObservation::EngineSnapshot {
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                database_writable,
+                original_activity,
+                ..
+            }),
+        ..
+    } = &mut shared.observation
     else {
         panic!()
     };
@@ -296,7 +319,13 @@ fn a_shared_page_header_cannot_borrow_the_application_databases_role_or_claim_a_
     *original_activity = None;
     assert!(shared.partition_is_consistent());
     assert_eq!(NativeReadContext::from_snapshot(&shared).unwrap().database_writable, None);
-    let SourceObservation::PageWaitTargets { snapshot, .. } = &mut shared.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. }),
+    } = &mut shared.observation
+    else {
+        panic!()
+    };
     snapshot.sources[0] = StateSourceCoverage::collected(snapshot.sources[0].source.clone(), 1);
     assert!(!shared.observation.covers_request(), "the bounded non-atomic task sample is never a full population");
 }

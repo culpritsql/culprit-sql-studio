@@ -238,8 +238,9 @@ impl DiagnosticOriginalCondition {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
-                let OperationalFact::ClickHouse(crate::telemetry::ClickHouseOperationalFact::ClickHouse(point)) =
-                    &row.fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
+                    crate::facts::ClickhouseFact::Observation(point),
+                )) = &row.body
                 else {
                     return None;
                 };
@@ -265,29 +266,41 @@ impl DiagnosticOriginalCondition {
             }
             (
                 DiagnosticSourceKind::MemoryFailures,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(_)),
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::MssqlOutOfMemory(_),
+                        )),
                     ..
                 }),
             ) if source.target.engine() == crate::Engine::Mssql => Self::MssqlOutOfMemory,
             (
                 DiagnosticSourceKind::NativeFailures,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlErrorLog(row)),
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                            crate::facts::MysqlFact::MysqlErrorLog(row),
+                        )),
                     ..
                 }),
             ) if source.target.engine() == crate::Engine::Mysql && row.priority == "Error" => Self::MysqlError,
             (
                 DiagnosticSourceKind::NativeFailures,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresLog(_)),
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                            crate::facts::PostgresFact::PostgresLog(_),
+                        )),
                     ..
                 }),
             ) if source.target.engine() == crate::Engine::Postgres => Self::PostgresFailure,
             (
                 DiagnosticSourceKind::NativeFailures,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlExtendedEvent(row)),
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::MssqlExtendedEvent(row),
+                        )),
                     ..
                 }),
             ) if source.target.engine() == crate::Engine::Mssql && mssql_event_is_incident_condition(row) => {
@@ -295,8 +308,11 @@ impl DiagnosticOriginalCondition {
             }
             (
                 DiagnosticSourceKind::Cleanup,
-                TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(row)),
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::MssqlCleanupHorizon(row),
+                        )),
                     ..
                 }),
             ) if source.target.engine() == crate::Engine::Mssql => {
@@ -308,7 +324,13 @@ impl DiagnosticOriginalCondition {
             }
             (
                 DiagnosticSourceKind::TaskSpace,
-                TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(row), .. }),
+                TelemetryRecord::Operational(crate::Observation {
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
+                            row,
+                        ))),
+                    ..
+                }),
             ) if source.target.engine() == crate::Engine::Mssql
                 && row.request_context() == TaskRequestContext::CheckedAtBounds
                 && retained_temporary_pages(row).is_some_and(|pages| pages > 0) =>

@@ -55,11 +55,11 @@ fn independent_native_populations_clocks_scopes_and_qualifiers_have_distinct_key
 #[test]
 fn operational_wrapper_requires_the_exact_declared_native_source_and_population_key() {
     let point = sample();
-    let mut row = OperationalObservation {
-        source: point.distribution.source.clone(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::RuntimeDistribution(Box::new(point)),
-    };
+    let mut row = crate::Observation::sample(
+        point.distribution.source.clone(),
+        point.key().unwrap(),
+        crate::ObservationBody::RuntimeDistribution(Box::new(point)),
+    );
     assert!(row.is_valid());
     row.source = "another-native-source".into();
     assert!(!row.is_valid());

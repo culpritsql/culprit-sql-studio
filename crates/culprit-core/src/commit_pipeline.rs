@@ -69,62 +69,14 @@ pub struct CommitPipelineOriginal {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-pub enum MssqlCommitPipelineFact {
-    CatalogLogFile {
-        original: CommitPipelineOriginal,
-        point: Box<MssqlDatabaseFile>,
-    },
-    /// One selected native transaction's lifetime totals, not a producer roster or rate.
-    Transaction {
-        original: CommitPipelineOriginal,
-        point: Box<MssqlCleanupTransaction>,
-    },
-    HyperscaleComponent {
-        original: CommitPipelineOriginal,
-        point: Box<HyperscaleLogComponent>,
-    },
-}
-
-impl MssqlCommitPipelineFact {
-    pub fn original(&self) -> &CommitPipelineOriginal {
-        match self {
-            Self::CatalogLogFile { original, .. }
-            | Self::Transaction { original, .. }
-            | Self::HyperscaleComponent { original, .. } => original,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 pub enum CommitPipelineFact {
-    Counters {
-        original: CommitPipelineOriginal,
-        values: Vec<CommitPipelineCounter>,
-    },
-    FileIo {
-        original: CommitPipelineOriginal,
-        point: Box<FileIoCounters>,
-    },
-    Allocation {
-        original: CommitPipelineOriginal,
-        point: Box<OperationalSpace>,
-    },
-    Replica {
-        original: CommitPipelineOriginal,
-        entry: Box<ReplicationEntry>,
-    },
-    Maintenance {
-        original: CommitPipelineOriginal,
-        point: Box<MaintenanceProgressObservation>,
-    },
-    ConfiguredRates {
-        original: CommitPipelineOriginal,
-        point: Box<ConfiguredLogRateLimits>,
-    },
-    #[serde(untagged)]
-    Mssql(MssqlCommitPipelineFact),
+    Counters { original: CommitPipelineOriginal, values: Vec<CommitPipelineCounter> },
+    FileIo { original: CommitPipelineOriginal, point: Box<FileIoCounters> },
+    Allocation { original: CommitPipelineOriginal, point: Box<OperationalSpace> },
+    Replica { original: CommitPipelineOriginal, entry: Box<ReplicationEntry> },
+    Maintenance { original: CommitPipelineOriginal, point: Box<MaintenanceProgressObservation> },
+    ConfiguredRates { original: CommitPipelineOriginal, point: Box<ConfiguredLogRateLimits> },
+    Engine { original: CommitPipelineOriginal, fact: crate::facts::EngineFact },
 }
 impl CommitPipelineFact {
     pub fn original(&self) -> &CommitPipelineOriginal {
@@ -134,8 +86,8 @@ impl CommitPipelineFact {
             | Self::Allocation { original, .. }
             | Self::Replica { original, .. }
             | Self::Maintenance { original, .. }
-            | Self::ConfiguredRates { original, .. } => original,
-            Self::Mssql(mssql) => mssql.original(),
+            | Self::ConfiguredRates { original, .. }
+            | Self::Engine { original, .. } => original,
         }
     }
 }

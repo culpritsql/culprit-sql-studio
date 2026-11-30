@@ -58,11 +58,11 @@ fn native_copy_counts_zero_total_and_query_relation_survive_exact_export_and_rea
     let row = ExportedRecord::new(
         &descriptor,
         &CaptureIdentity { observation_id: "copy-point".into(), revision: None },
-        TelemetryRecord::Operational(OperationalObservation {
-            source: input.source.clone(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::CurrentRequestWork(Box::new(point.clone())),
-        }),
+        TelemetryRecord::Operational(crate::Observation::sample(
+            input.source.clone(),
+            point.key().unwrap(),
+            crate::ObservationBody::CurrentRequestWork(Box::new(point.clone())),
+        )),
     )
     .unwrap();
     assert!(row.record.is_valid());

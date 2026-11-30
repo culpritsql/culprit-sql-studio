@@ -65,7 +65,7 @@ pub(crate) fn source(point: &MssqlBackupHistoryObservation) -> CollectionDescrip
         partition: point.context.partition.clone(),
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: point.context.observed_from.clone(),
@@ -73,17 +73,21 @@ pub(crate) fn source(point: &MssqlBackupHistoryObservation) -> CollectionDescrip
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(MSSQL_BACKUP_HISTORY_SOURCE.into(), 1, false)],
             },
-            scope: Box::new(point.scope.clone()),
-            database_writable: point.context.database_writable.unwrap(),
-        }),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope {
+                scope: Box::new(point.scope.clone()),
+                database_writable: point.context.database_writable.unwrap(),
+            }),
+        },
     }
 }
 fn row(point: MssqlBackupHistoryObservation) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation {
-        source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlBackupHistory(Box::new(point))),
-    })
+    TelemetryRecord::Operational(crate::Observation::sample(
+        MSSQL_BACKUP_HISTORY_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlBackupHistory(
+            Box::new(point),
+        ))),
+    ))
 }
 fn exported(source: &CollectionDescription, point: MssqlBackupHistoryObservation) -> Result<ExportedRecord> {
     ExportedRecord::new(
@@ -123,11 +127,14 @@ fn raw_history_rows_require_exact_original_source_database_role_member_and_nativ
                 *epoch = Some("other-process".into());
             }
             _ => {
-                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
+                let SourceObservation::EngineSnapshot {
                     snapshot,
-                    scope,
-                    database_writable,
-                }) = &mut changed.observation
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope {
+                            scope,
+                            database_writable,
+                        }),
+                } = &mut changed.observation
                 else {
                     unreachable!()
                 };
@@ -181,8 +188,10 @@ fn empty_or_unavailable_header_still_requires_original_database_epoch_and_refuse
     let point = point();
     for state in [SourceState::Partial, SourceState::Unavailable] {
         let mut source = source(&point);
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. }) =
-            &mut source.observation
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { .. }),
+        } = &mut source.observation
         else {
             unreachable!()
         };
@@ -195,11 +204,10 @@ fn empty_or_unavailable_header_still_requires_original_database_epoch_and_refuse
         assert!(backup_history_context(&source).is_ok());
         for change in ["guid", "fork", "epoch", "complete", "bare"] {
             let mut wrong = source.clone();
-            let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
+            let SourceObservation::EngineSnapshot {
                 snapshot,
-                scope,
-                ..
-            }) = &mut wrong.observation
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+            } = &mut wrong.observation
             else {
                 unreachable!()
             };
@@ -251,8 +259,10 @@ fn azure_requires_native_logical_guid_and_known_conventional_deployment_for_ever
         unknown.scope.hyperscale = hyperscale;
         assert!(!unknown.is_valid());
         let mut unavailable = source(&unknown);
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. }) =
-            &mut unavailable.observation
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { .. }),
+        } = &mut unavailable.observation
         else {
             unreachable!()
         };
@@ -312,8 +322,10 @@ fn specialized_backup_header_matches_only_its_declared_snapshot_request_and_orig
     };
     assert!(!original.matches_request(&wrong));
     let mut too_many = original.clone();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. }) =
-        &mut too_many.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { .. }),
+    } = &mut too_many.observation
     else {
         unreachable!()
     };
@@ -322,8 +334,10 @@ fn specialized_backup_header_matches_only_its_declared_snapshot_request_and_orig
     assert!(too_many.partition_is_consistent());
     assert!(!too_many.matches_request(&request));
     let mut bare = original;
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. }) =
-        bare.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { .. }),
+    } = bare.observation
     else {
         unreachable!()
     };

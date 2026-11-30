@@ -16,11 +16,13 @@ fn read() -> MysqlEventsSnapshot {
         created_without_offset: Some("2026-11-20T10:00:00".into()),
         altered_without_offset: None,
     };
-    let row = OperationalObservation {
-        source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(Box::new(point))),
-    };
+    let row = crate::Observation::sample(
+        MYSQL_SCHEDULED_EVENTS_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
+            Box::new(point),
+        ))),
+    );
     MysqlEventsSnapshot {
         context: NativeReadContext {
             target: crate::DatabaseIdentity::server(crate::Engine::Mysql, "shop", "fixture.invalid", 3306, None).into(),
@@ -56,8 +58,7 @@ fn source(read: &MysqlEventsSnapshot) -> CollectionDescription {
         partition: read.context.partition.clone(),
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
-            metadata: Box::new(read.metadata.clone()),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: read.context.observed_from.clone(),
@@ -65,7 +66,10 @@ fn source(read: &MysqlEventsSnapshot) -> CollectionDescription {
                 records: read.sources.iter().map(|coverage| coverage.records).sum(),
                 sources: read.sources.clone(),
             },
-        }),
+            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope {
+                metadata: Box::new(read.metadata.clone()),
+            }),
+        },
     }
 }
 
@@ -112,26 +116,29 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
             "source" => {
                 source.source = "foreign".into();
                 row.source = "foreign".into();
-                let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
-                    snapshot, ..
-                }) = &mut source.observation
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { .. }),
+                } = &mut source.observation
                 else {
                     unreachable!()
                 };
                 snapshot.sources[0].source = "foreign".into();
             }
             "dataset" => {
-                let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
-                    snapshot, ..
-                }) = &mut source.observation
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { .. }),
+                } = &mut source.observation
                 else {
                     unreachable!()
                 };
                 snapshot.dataset = SnapshotDataset::Operational;
             }
             "schema" | "clock" => {
-                let OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(point)) =
-                    &mut row.fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                    crate::facts::MysqlFact::MysqlScheduledEvent(point),
+                )) = &mut row.body
                 else {
                     unreachable!()
                 };
@@ -188,8 +195,9 @@ fn unproven_visibility_unknown_native_states_and_denial_remain_distinct_from_kno
 #[test]
 fn local_catalog_timestamps_never_accept_utc_offsets_and_native_nulls_are_not_zero_dates() {
     let mut read = read();
-    let OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event)) =
-        &mut read.observations[0].fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
+        event,
+    ))) = &mut read.observations[0].body
     else {
         unreachable!()
     };

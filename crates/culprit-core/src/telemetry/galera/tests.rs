@@ -35,11 +35,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::InstanceLocal { member: Some(instance), epoch: Some("original-process".into()) },
         source: MARIADB_GALERA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera {
-            metadata: Box::new(MariadbGaleraMetadata {
-                observed_at: "2020-01-01T00:00:00Z".into(),
-                enabled: Some(true),
-            }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Galera,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -47,15 +43,23 @@ fn source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MARIADB_GALERA_SOURCE.into(), 1)],
             },
-        }),
+            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope {
+                metadata: Box::new(MariadbGaleraMetadata {
+                    observed_at: "2020-01-01T00:00:00Z".into(),
+                    enabled: Some(true),
+                }),
+            }),
+        },
     }
 }
 fn record(point: MariadbGaleraPoint) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation {
-        source: MARIADB_GALERA_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(Box::new(point))),
-    })
+    TelemetryRecord::Operational(crate::Observation::sample(
+        MARIADB_GALERA_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+            Box::new(point),
+        ))),
+    ))
 }
 #[test]
 fn native_point_preserves_wide_totals_current_queues_nulls_and_required_availability() {
@@ -137,8 +141,10 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
             }
             "source" => source.source = "status".into(),
             _ => {
-                let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { metadata, snapshot }) =
-                    &mut source.observation
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope { metadata }),
+                } = &mut source.observation
                 else {
                     panic!()
                 };
@@ -182,8 +188,10 @@ fn galera_requires_explicit_shared_instance_selection_and_stays_an_unverified_sn
 #[test]
 fn enabled_missing_status_cannot_be_sealed_as_an_empty_or_complete_healthy_population() {
     let mut description = source();
-    let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { snapshot, .. }) =
-        &mut description.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope { .. }),
+    } = &mut description.observation
     else {
         panic!()
     };
@@ -207,8 +215,10 @@ fn incident_verdict_requires_an_enabled_member_in_a_non_primary_component() {
         DiagnosticOriginalCondition::from_record(&header, &record(p.clone())),
         Some(DiagnosticOriginalCondition::Provider { incident: ProviderIncident::GaleraNonPrimary })
     );
-    let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { metadata, .. }) =
-        &mut header.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope { metadata, .. }),
+        ..
+    } = &mut header.observation
     else {
         panic!()
     };

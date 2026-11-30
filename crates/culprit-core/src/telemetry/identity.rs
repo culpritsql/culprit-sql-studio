@@ -7,8 +7,8 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 89;
-pub const REPRESENTATION_VERSION: u32 = 3;
+pub const EXPORT_FORMAT_VERSION: u32 = 90;
+pub const REPRESENTATION_VERSION: u32 = 4;
 pub(super) use super::primitives::{parse_utc_instant, valid_utc_instant};
 
 impl CollectionDescription {
@@ -164,7 +164,9 @@ impl ExportedRecord {
             TelemetryRecord::ResourceSample(row)
                 if matches!(
                     source.observation,
-                    SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(_))
+                    SourceObservation::EngineSamples(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::MssqlReadableResources(_)
+                    ))
                 ) =>
             {
                 Some(source.scoped_id("readable-resource-observation-v1", &(capture, &row.at))?)

@@ -1,6 +1,6 @@
 //! Same native runtime inputs permit an observed operator-work comparison, never an exclusive parameter cause.
 use super::*;
-use culprit_core::insights::{LookupReadComparison, lookup_read_comparison};
+use crate::insights::{LookupReadComparison, lookup_read_comparison};
 
 pub(super) fn scenario(pair: &NativeRuntimeInputPair<'_>, name_a: &str, name_b: &str) -> Option<Scenario> {
     if pair.relation != NativeRuntimeInputRelation::Same

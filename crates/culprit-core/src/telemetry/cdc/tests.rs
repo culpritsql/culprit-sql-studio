@@ -42,11 +42,13 @@ fn description(point: &MssqlCdcObservation) -> CollectionDescription {
     }
 }
 fn row(point: MssqlCdcObservation) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation {
-        source: point.source().into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCdc(Box::new(point))),
-    })
+    TelemetryRecord::Operational(crate::Observation::sample(
+        point.source(),
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(Box::new(
+            point,
+        )))),
+    ))
 }
 #[test]
 fn native_permission_boundary_and_null_status_remain_explicit() {

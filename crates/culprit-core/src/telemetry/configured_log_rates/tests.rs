@@ -46,11 +46,11 @@ fn exact_native_rates_keep_zero_null_and_distinct_scopes_without_approximation()
 #[test]
 fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limits() {
     let source = source();
-    let original = TelemetryRecord::Operational(OperationalObservation {
-        source: CONFIGURED_LOG_RATES_SOURCE.into(),
-        key: point().key().unwrap(),
-        fact: OperationalFact::ConfiguredLogRateLimits(Box::new(point())),
-    });
+    let original = TelemetryRecord::Operational(crate::Observation::sample(
+        CONFIGURED_LOG_RATES_SOURCE,
+        point().key().unwrap(),
+        crate::ObservationBody::ConfiguredLogRateLimits(Box::new(point())),
+    ));
     let capture = CaptureIdentity {
         observation_id: "configured-limits-original".into(),
         revision: Some(CaptureRevision {
@@ -64,7 +64,7 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
     reference.validate_canonical_record(&source, &exported.record).unwrap();
     let mut changed = exported.record.clone();
     let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
-    let OperationalFact::ConfiguredLogRateLimits(changed_point) = &mut row.fact else { panic!() };
+    let crate::ObservationBody::ConfiguredLogRateLimits(changed_point) = &mut row.body else { panic!() };
     changed_point.resource_pool_bytes_per_second = Some("1".into());
     assert!(reference.validate_canonical_record(&source, &changed).is_err());
     for (incarnation, at) in

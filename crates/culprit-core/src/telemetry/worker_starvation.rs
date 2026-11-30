@@ -287,17 +287,17 @@ fn address(value: &str) -> bool {
 
 /// Closed native descriptor validation precedes the positive condition. Counter names, totals on another
 /// population, missing/NULL fields and a task count cannot become worker queue pressure.
-pub(super) fn positive_worker_queue(row: &OperationalObservation) -> bool {
+pub(super) fn positive_worker_queue(row: &crate::Observation) -> bool {
     if !row.is_valid() {
         return false;
     }
-    match &row.fact {
-        OperationalFact::Queue(queue) => {
+    match &row.body {
+        crate::ObservationBody::Queue(queue) => {
             row.source == crate::source_id::WORKER_QUEUE
                 && queue.kind == QueueKind::WorkerTasks
                 && queue.count.parse::<u64>().is_ok_and(|count| count > 0)
         }
-        OperationalFact::CounterSet(sample) if row.source == crate::source_id::SCHEDULERS => {
+        crate::ObservationBody::CounterSet(sample) if row.source == crate::source_id::SCHEDULERS => {
             let Ok(point) = MssqlSchedulerPoint::from_sample(sample) else { return false };
             let value = |name| {
                 MSSQL_SCHEDULER_FIELDS.iter().find(|field| field.name == name).and_then(|field| point.field(field).ok())

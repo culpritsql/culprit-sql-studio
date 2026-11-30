@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::insights::PlanInsights;
+use crate::finding::Severity;
 use crate::model::{Engine, Properties};
 
 /// A captured comparison bundled with the app, independently of live connections.
@@ -215,9 +215,8 @@ impl PlanNode {
         if self.act_rows.is_none()
             && let Some(filtered) = self.facts().estimated_filtered_percent.and_then(crate::plan_facts::percentage)
         {
-            let conditions = self.predicate.as_deref().map_or(1, crate::insights::condition_count);
-            return (!crate::insights::mysql_guessed_filtered(filtered, conditions))
-                .then_some((filtered / 100.0).clamp(0.0, 1.0));
+            let conditions = self.predicate.as_deref().map_or(1, condition_count);
+            return (!mysql_guessed_filtered(filtered, conditions)).then_some((filtered / 100.0).clamp(0.0, 1.0));
         }
         if self.act_rows.is_none() && self.facts().estimated_rows_unavailable {
             return None;
@@ -279,7 +278,7 @@ impl PlanNode {
         Some(if actual >= estimated { actual / estimated } else { -(estimated / actual) })
     }
 
-    pub(crate) fn has_unique_node_ids(&self) -> bool {
+    pub fn has_unique_node_ids(&self) -> bool {
         fn visit(node: &PlanNode, ids: &mut std::collections::BTreeSet<u32>) -> bool {
             ids.insert(node.id) && node.children.iter().all(|child| visit(child, ids))
         }
@@ -490,11 +489,11 @@ impl Plan {
     }
 
     /// Whether the plan states any step's share of its cost: it weighs its steps with costs, it does real work
-    /// ([`crate::insights::does_real_work`]: half of a point lookup's cost isn't where its statement's time goes), and
+    /// ([`does_real_work`]: half of a point lookup's cost isn't where its statement's time goes), and
     /// it puts a cost on every step doing work ([`Plan::uncosted_steps`]: next to MySQL's filesort a scan reads as
-    /// "100%"). A plan insight's share of the work follows the same rule ([`crate::insights::stated_share`]).
+    /// "100%"). A plan insight's share of the work follows the same rule (`culprit_plans::insights::stated_share`).
     pub fn states_shares(&self) -> bool {
-        self.weighed() && crate::insights::does_real_work(self) && self.uncosted_steps().is_empty()
+        self.weighed() && does_real_work(self) && self.uncosted_steps().is_empty()
     }
 
     /// How the cost of `node` rests on a default guess for a parameter ([`crate::GUESSED_SELECTIVITY`]), where it does:
@@ -592,6 +591,120 @@ impl Plan {
         }
         visit(&mut self.root);
     }
+}
+
+/// What kind of change fixes a plan insight, for grouping and icons.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum InsightArea {
+    /// An index would fix it.
+    Index,
+    /// The query text should change.
+    Query,
+    /// Row estimates are off: statistics.
+    Statistics,
+    /// Memory: grants, spills, work_mem.
+    Memory,
+    /// Parallelism.
+    Parallelism,
+    /// A server or database setting, or maintenance.
+    Server,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[ts(export)]
+pub struct PlanInsight {
+    /// Stable rule id, e.g. `key-lookups`.
+    pub rule: String,
+    pub area: InsightArea,
+    pub severity: Severity,
+    /// Share of the plan's work at the operators involved, 0–1. The ranking key after severity.
+    pub impact: f64,
+    /// `impact` is a weight the rule gives for ranking, not a measured share of the plan's work: the optimizer
+    /// stopped searching, a setting, a memory grant, a plan without a run time. It isn't shown as a share and doesn't
+    /// raise the severity; the rule's floor and cap set it.
+    pub fixed_weight: bool,
+    /// Operators this is about; the first one is the one to show.
+    pub nodes: Vec<u32>,
+    /// One plain sentence.
+    pub title: String,
+    /// Why it matters, with the plan's own numbers.
+    pub detail: String,
+    /// What to change.
+    pub fix: String,
+    /// Copy-ready SQL for the fix, when there is a statement to run. Culprit never runs it.
+    pub fix_sql: Option<String>,
+    /// How to tell the fix worked.
+    pub verify: String,
+    // The exact optimizer request: several requests can share a table/operator. Never infer keys from the node
+    // or the human title. Kept last so ts-rs exports it with the existing final field on one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub index_hint: Option<PlanIndexHint>,
+    // Advice restricted or rewritten using a selected scan. Missing provenance is treated conservatively.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scan_context: Option<bool>,
+}
+
+/// Insights for one plan plus what this plan can't tell (an estimated plan has no actual rows; MySQL keeps no memory
+/// grants), shown next to an empty list so "nothing found" is honest.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
+#[ts(export)]
+pub struct PlanInsights {
+    pub items: Vec<PlanInsight>,
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scan_context: Option<bool>,
+}
+
+/// Minimum measured execution duration (milliseconds) for a plan or problem to count as material work.
+pub const MATERIAL_MS: f64 = 10.0;
+
+fn plan_elapsed_ms(plan: &Plan) -> Option<f64> {
+    plan.facts()
+        .elapsed_ms
+        .or_else(|| plan.root.act_time_ms.filter(|_| plan.kind == PlanKind::Actual))
+        .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || crate::actual::self_times(plan).is_some()))
+}
+
+fn is_mariadb_plan(plan: &Plan) -> bool {
+    plan.facts().flavor.as_ref().is_some_and(|f| f.eq_ignore_ascii_case("MariaDB"))
+        || plan.facts().server_version.as_ref().is_some_and(|v| v.contains("MariaDB"))
+}
+
+/// Estimated cost of reading ~10,000 rows (`MANY_ROWS`) in each engine's native units, or `None` when uncalibrated.
+pub fn estimated_work_threshold(plan: &Plan) -> Option<f64> {
+    plan.engine.spec().plan_work_threshold(is_mariadb_plan(plan), plan.facts().cost_basis.is_some())
+}
+
+/// Whether the plan does real work: a measured run of at least [`MATERIAL_MS`], or, unmeasured, an estimated cost of at
+/// least [`estimated_work_threshold`].
+pub fn does_real_work(plan: &Plan) -> bool {
+    match plan_elapsed_ms(plan) {
+        Some(ms) => ms >= MATERIAL_MS,
+        None => estimated_work_threshold(plan)
+            .is_some_and(|threshold| plan.total_cost.max(plan.root.subtree_cost) >= threshold),
+    }
+}
+
+/// Whether `filtered` (0–100) matches one of MySQL's fixed selectivity guesses for `conditions` ANDed predicates.
+pub fn mysql_guessed_filtered(filtered: f64, conditions: usize) -> bool {
+    const GUESSES: [f64; 3] = [0.1, 1.0 / 9.0, 1.0 / 3.0];
+    let mut products = vec![1.0];
+    let mut all = Vec::new();
+    for _ in 0..conditions.clamp(1, 3) {
+        products = products.iter().flat_map(|p| GUESSES.iter().map(move |g| p * g)).collect();
+        all.extend(products.iter().copied());
+    }
+    all.into_iter().any(|g| (g * 100.0 - filtered).abs() < 0.006)
+}
+
+/// How many conditions a filter ANDs together, for [`mysql_guessed_filtered`].
+pub fn condition_count(filter: &str) -> usize {
+    crate::sql::split_top_level_and(filter).len().max(1)
 }
 
 #[cfg(test)]

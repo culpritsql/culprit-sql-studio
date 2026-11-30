@@ -46,7 +46,7 @@ pub fn parse_xml(input: &[u8], limits: NativeLogLimits) -> Parsed<ParsedEventXml
     if xml.len() > limits.input_bytes {
         return Err(NativeLogProblem::InputLimit);
     }
-    culprit_core::xml::read(&xml, |doc| {
+    crate::xml::read(&xml, |doc| {
         let doc = doc.map_err(|_| NativeLogProblem::MalformedRecord)?;
         parse_document(&doc, &xml, limits)
     })
@@ -158,7 +158,7 @@ pub(super) fn normalize_raw_event(
         },
         "xml_deadlock_report" | "database_xml_deadlock_report" => {
             let xml_report = raw.data.get("xml_report").ok_or(NativeLogProblem::NativeShape)?;
-            let parsed_graphs = culprit_core::xml::read(xml_report.trim_start_matches('\u{feff}'), |doc| {
+            let parsed_graphs = crate::xml::read(xml_report.trim_start_matches('\u{feff}'), |doc| {
                 let doc = doc.map_err(|_| NativeLogProblem::MalformedRecord)?;
                 let mut found = vec![];
                 for node in doc.descendants().filter(|node| node.has_tag_name("deadlock")) {

@@ -25,7 +25,7 @@ fn source() -> CollectionDescription {
         },
         source: "database-performance-counter-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::DatabasePerformanceCounters {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::DatabasePerformanceCounters,
                 observed_from: "2020-01-01T12:00:00.000000000Z".into(),
@@ -33,8 +33,10 @@ fn source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(crate::source_id::PERFORMANCE_COUNTERS.into(), 1)],
             },
-            native_database: Box::new(native),
-            database_writable: true,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
+                native_database: Box::new(native),
+                database_writable: true,
+            }),
         },
     }
 }
@@ -77,7 +79,7 @@ fn export(source: &CollectionDescription, sample: NativeCounterSet) -> Result<Ex
     ExportedRecord::new(
         source,
         &CaptureIdentity { observation_id: "original-db-counters".into(), revision: None },
-        TelemetryRecord::Operational(OperationalObservation::from_counters(
+        TelemetryRecord::Operational(crate::Observation::from_counters(
             crate::source_id::PERFORMANCE_COUNTERS,
             sample,
         )?),
@@ -178,8 +180,14 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
                 database.engine = Engine::Postgres;
             }
             _ => {
-                let SourceObservation::DatabasePerformanceCounters { native_database, database_writable, snapshot } =
-                    &mut source.observation
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
+                            native_database,
+                            database_writable,
+                        }),
+                } = &mut source.observation
                 else {
                     panic!()
                 };
@@ -203,7 +211,13 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
 #[test]
 fn unavailable_original_header_retains_known_database_and_never_establishes_zero_or_wide_name_binding() {
     let mut source = source();
-    let SourceObservation::DatabasePerformanceCounters { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope { .. }),
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::unavailable(
         crate::source_id::PERFORMANCE_COUNTERS.into(),

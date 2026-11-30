@@ -169,7 +169,7 @@ fn only_three_declared_cpu_populations_and_exact_instance_scope_accept_original_
     let source = description();
     assert!(cpu_profile_header_is_valid(&source));
     assert!(source.partition_is_consistent());
-    let row = OperationalObservation::from_counters(MSSQL_CPU_POOLS_SOURCE, pool()).unwrap();
+    let row = crate::Observation::from_counters(MSSQL_CPU_POOLS_SOURCE, pool()).unwrap();
     assert!(cpu_profile_observation_fits(&row, &source));
     let mut wrong = source.clone();
     let CollectionTarget::Shared(target) = &mut wrong.target else { panic!() };

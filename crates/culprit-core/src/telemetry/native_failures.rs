@@ -64,102 +64,65 @@ impl MysqlErrorLogObservation {
     }
 }
 
-/// A native-format discriminator selects native interpretation, not a guessed database engine or text pattern.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "native", content = "observation", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum NativeFailureRecord {
-    MysqlErrorLog(MysqlErrorLogObservation),
-    PostgresLog(Box<PostgresLogFailureObservation>),
-    MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
-}
-
-impl NativeFailureRecord {
-    pub fn position(&self) -> u32 {
-        match self {
-            Self::MysqlErrorLog(row) => row.position,
-            Self::PostgresLog(row) => row.position,
-            Self::MssqlExtendedEvent(row) => row.position,
+macro_rules! native_failure_snapshot {
+    ($name:ident, $row:ident, $engine:expr, $extra_sharing:expr) => {
+        /// Capture bounds qualify intake, not native event clocks or historical completeness.
+        #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+        #[serde(deny_unknown_fields)]
+        #[ts(export)]
+        pub struct $name {
+            pub source: String,
+            pub observed_from: String,
+            pub observed_until: String,
+            pub resource: Option<SharedResourceIdentity>,
+            pub observations: Vec<$row>,
         }
-    }
 
-    fn engine(&self) -> crate::Engine {
-        match self {
-            Self::MysqlErrorLog(_) => crate::Engine::Mysql,
-            Self::PostgresLog(_) => crate::Engine::Postgres,
-            Self::MssqlExtendedEvent(_) => crate::Engine::Mssql,
-        }
-    }
+        impl $name {
+            pub fn is_valid(&self) -> bool {
+                let mut positions = BTreeSet::new();
+                valid_key(&self.source)
+                    && self.observed_from.len() <= 64
+                    && self.observed_until.len() <= 64
+                    && matches!(
+                        (
+                            DateTime::parse_from_rfc3339(&self.observed_from),
+                            DateTime::parse_from_rfc3339(&self.observed_until),
+                        ),
+                        (Ok(from), Ok(until)) if from <= until
+                            && from.offset().local_minus_utc() == 0 && until.offset().local_minus_utc() == 0
+                    )
+                    && self.resource.as_ref().is_none_or(|resource| {
+                        resource.is_valid()
+                            && resource.kind == SharedResourceKind::Instance
+                            && resource.engine == $engine
+                    })
+                    && self.observations.len() <= MAX_NATIVE_FAILURE_OBSERVATIONS
+                    && self.observations.iter().all(|row| row.is_valid() && positions.insert(row.position))
+            }
 
-    fn is_valid(&self) -> bool {
-        match self {
-            Self::MysqlErrorLog(row) => row.is_valid(),
-            Self::PostgresLog(row) => row.is_valid(),
-            Self::MssqlExtendedEvent(row) => row.is_valid(),
-        }
-    }
+            pub fn redact_for_sharing(&mut self) {
+                self.redact();
+                let clear_extra: fn(&mut $row) = $extra_sharing;
+                for row in &mut self.observations {
+                    clear_extra(row);
+                }
+            }
 
-    pub(crate) fn redact(&mut self) {
-        match self {
-            Self::MysqlErrorLog(row) => row.redact(),
-            Self::PostgresLog(row) => row.redact(),
-            Self::MssqlExtendedEvent(row) => row.redact(),
-        }
-    }
-}
-
-/// The read bounds qualify capture, not native event times or historical completeness. These are hosting-level
-/// diagnostics: a native connection ID or database name does not establish a member database's resource ownership.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct NativeFailureSnapshot {
-    pub source: String,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub resource: Option<SharedResourceIdentity>,
-    pub observations: Vec<NativeFailureRecord>,
-}
-
-impl NativeFailureSnapshot {
-    pub fn is_valid(&self) -> bool {
-        let mut positions = BTreeSet::new();
-        let engine = self.observations.first().map(NativeFailureRecord::engine);
-        valid_key(&self.source)
-            && self.observed_from.len() <= 64
-            && self.observed_until.len() <= 64
-            && matches!(
-                (DateTime::parse_from_rfc3339(&self.observed_from), DateTime::parse_from_rfc3339(&self.observed_until)),
-                (Ok(from), Ok(until)) if from <= until
-                    && from.offset().local_minus_utc() == 0 && until.offset().local_minus_utc() == 0
-            )
-            && self.resource.as_ref().is_none_or(|resource| {
-                resource.is_valid()
-                    && resource.kind == SharedResourceKind::Instance
-                    && engine.is_none_or(|engine| resource.engine == engine)
-            })
-            && self.observations.len() <= MAX_NATIVE_FAILURE_OBSERVATIONS
-            && self
-                .observations
-                .iter()
-                .all(|row| row.is_valid() && Some(row.engine()) == engine && positions.insert(row.position()))
-    }
-
-    pub fn redact_for_sharing(&mut self) {
-        self.redact();
-        for row in &mut self.observations {
-            if let NativeFailureRecord::MssqlExtendedEvent(row) = row {
-                row.client = None;
+            pub fn redact(&mut self) {
+                for row in &mut self.observations {
+                    row.redact();
+                }
             }
         }
-    }
-
-    pub fn redact(&mut self) {
-        for row in &mut self.observations {
-            row.redact();
-        }
-    }
+    };
 }
+
+native_failure_snapshot!(MssqlExtendedEventsSnapshot, MssqlExtendedEventObservation, crate::Engine::Mssql, |row| {
+    row.client = None;
+});
+native_failure_snapshot!(PostgresLogFailuresSnapshot, PostgresLogFailureObservation, crate::Engine::Postgres, |_| {});
+native_failure_snapshot!(MysqlErrorLogSnapshot, MysqlErrorLogObservation, crate::Engine::Mysql, |_| {});
 
 fn bounded_label(value: &str, max_characters: usize) -> bool {
     value.len() <= max_characters * 4

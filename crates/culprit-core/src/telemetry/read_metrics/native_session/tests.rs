@@ -4,7 +4,7 @@ pub(super) fn work() -> NativeSessionReadWork {
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.database = "private-native-cost-db-canary".into();
-    NativeSessionReadWork::MssqlSession(Box::new(MssqlSessionReadWork {
+    crate::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: None,
@@ -29,10 +29,15 @@ pub(super) fn work() -> NativeSessionReadWork {
                 memory_pages: Some("20".into()),
             }),
         })),
-    }))
+    })
 }
 fn source(work: &NativeSessionReadWork) -> CollectionDescription {
-    let NativeSessionReadWork::MssqlSession(work) = work;
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(work),
+    )) = work
+    else {
+        unreachable!()
+    };
     let interval = work.interval.as_ref().unwrap();
     CollectionDescription {
         target: interval.context.target.clone(),
@@ -48,8 +53,8 @@ fn source(work: &NativeSessionReadWork) -> CollectionDescription {
         }),
     }
 }
-fn observed(summary: &NativeSessionReadSummary) -> &MssqlSessionIntervalSummary {
-    let NativeSessionReadSummary::MssqlSession { interval: Some(interval), .. } = summary else { panic!() };
+fn observed(summary: &NativeSessionReadSummary) -> &NativeSessionIntervalSummary {
+    let NativeSessionReadSummary { interval: Some(interval), .. } = summary else { panic!() };
     interval
 }
 
@@ -58,7 +63,7 @@ fn exact_session_deltas_keep_large_native_counts_and_decreasing_memory_as_a_gaug
     let work = work();
     assert!(work.is_valid());
     let summary = work.summary(Some(&source(&work))).unwrap();
-    let NativeSessionReadSummary::MssqlSession { state, binding, .. } = &summary;
+    let NativeSessionReadSummary { state, binding, .. } = &summary;
     assert_eq!(*state, NativeReadWorkState::Settled);
     assert_eq!(*binding, NativeReadOwnerBinding::Matched);
     let interval = observed(&summary);
@@ -75,7 +80,12 @@ fn exact_session_deltas_keep_large_native_counts_and_decreasing_memory_as_a_gaug
 #[test]
 fn an_initial_zero_dispatch_boundary_can_cover_the_whole_source_but_no_dispatch_cannot_settle() {
     let mut native = work();
-    let NativeSessionReadWork::MssqlSession(body) = &mut native;
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(body),
+    )) = &mut native
+    else {
+        unreachable!()
+    };
     body.interval.as_mut().unwrap().initial.query_ordinal = 0;
     assert!(native.is_valid());
     let summary = native.summary(Some(&source(&native))).unwrap();
@@ -83,7 +93,12 @@ fn an_initial_zero_dispatch_boundary_can_cover_the_whole_source_but_no_dispatch_
     assert_eq!(observed(&summary).last_query_ordinal, Some(9));
     assert_eq!(observed(&summary).cpu_ms.as_deref(), Some("5"));
 
-    let NativeSessionReadWork::MssqlSession(body) = &mut native;
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(body),
+    )) = &mut native
+    else {
+        unreachable!()
+    };
     body.interval.as_mut().unwrap().latest.as_mut().unwrap().query_ordinal = 0;
     assert!(!native.is_valid(), "a final zero boundary proves no original dispatch");
     assert!(native.summary(None).is_err());
@@ -93,7 +108,7 @@ fn an_initial_zero_dispatch_boundary_can_cover_the_whole_source_but_no_dispatch_
 fn public_summary_retains_an_opaque_original_proof_receipt_and_no_private_identity_or_preview_bytes() {
     let native = work();
     let raw = serde_json::to_value(&native).unwrap();
-    let NativeSessionReadSummary::MssqlSession { reference, .. } = native.summary(Some(&source(&native))).unwrap();
+    let NativeSessionReadSummary { reference, .. } = native.summary(Some(&source(&native))).unwrap();
     assert_eq!(reference, digest(&serde_json::to_vec(&native).unwrap()));
     let text = "authorization=private-source-template-canary";
     let metrics = ReadWorkMetrics {
@@ -146,12 +161,17 @@ fn public_summary_retains_an_opaque_original_proof_receipt_and_no_private_identi
 fn provisional_and_unconfirmed_source_work_never_exposes_native_deltas() {
     for settlement in [NativeReadSettlement::Pending, NativeReadSettlement::Unconfirmed] {
         let mut native = work();
-        let NativeSessionReadWork::MssqlSession(body) = &mut native;
+        let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlSessionReadWork(body),
+        )) = &mut native
+        else {
+            unreachable!()
+        };
         body.settlement = settlement;
         let summary = native.summary(Some(&source(&native))).unwrap();
         let interval = observed(&summary);
         assert!(interval.cpu_ms.is_none() && interval.reads.is_none() && interval.memory_pages_latest.is_none());
-        let NativeSessionReadSummary::MssqlSession { state, .. } = summary;
+        let NativeSessionReadSummary { state, .. } = summary;
         assert_eq!(
             state,
             if settlement == NativeReadSettlement::Pending {
@@ -167,11 +187,16 @@ fn provisional_and_unconfirmed_source_work_never_exposes_native_deltas() {
 #[test]
 fn source_poison_and_unconfirmed_shutdown_remain_independent_and_do_not_heal() {
     let mut native = work();
-    let NativeSessionReadWork::MssqlSession(body) = &mut native;
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(body),
+    )) = &mut native
+    else {
+        unreachable!()
+    };
     body.issue = Some(NativeReadWorkIssue::SourceChanged);
     body.settlement = NativeReadSettlement::Unconfirmed;
     let summary = native.summary(Some(&source(&native))).unwrap();
-    let NativeSessionReadSummary::MssqlSession { issue, settlement, state, .. } = &summary;
+    let NativeSessionReadSummary { issue, settlement, state, .. } = &summary;
     assert_eq!(*issue, Some(NativeReadWorkIssue::SourceChanged));
     assert_eq!(*settlement, NativeReadSettlement::Unconfirmed);
     assert_eq!(*state, NativeReadWorkState::Unavailable);
@@ -181,7 +206,12 @@ fn source_poison_and_unconfirmed_shutdown_remain_independent_and_do_not_heal() {
 #[test]
 fn a_missing_original_counter_is_unknown_even_when_the_final_counter_is_recorded() {
     let mut native = work();
-    let NativeSessionReadWork::MssqlSession(body) = &mut native;
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(body),
+    )) = &mut native
+    else {
+        unreachable!()
+    };
     body.interval.as_mut().unwrap().initial.cpu_ms = None;
     let summary = native.summary(Some(&source(&native))).unwrap();
     assert!(observed(&summary).cpu_ms.is_none());
@@ -191,10 +221,20 @@ fn a_missing_original_counter_is_unknown_even_when_the_final_counter_is_recorded
 #[test]
 fn a_counter_decrease_must_be_explicit_and_never_wraps_into_a_positive_delta() {
     let mut native = work();
-    let NativeSessionReadWork::MssqlSession(body) = &mut native;
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(body),
+    )) = &mut native
+    else {
+        unreachable!()
+    };
     body.interval.as_mut().unwrap().latest.as_mut().unwrap().cpu_ms = Some("1".into());
     assert!(!native.is_valid());
-    let NativeSessionReadWork::MssqlSession(body) = &mut native;
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(body),
+    )) = &mut native
+    else {
+        unreachable!()
+    };
     body.issue = Some(NativeReadWorkIssue::CounterDecreased);
     assert!(native.is_valid());
     let summary = native.summary(Some(&source(&native))).unwrap();
@@ -207,7 +247,7 @@ fn logical_or_unknown_dataset_mapping_does_not_become_a_false_session_owner_conf
     let mut original = source(&native);
     original.partition = SourcePartition::Target;
     let summary = native.summary(Some(&original)).unwrap();
-    let NativeSessionReadSummary::MssqlSession { binding, state, .. } = &summary;
+    let NativeSessionReadSummary { binding, state, .. } = &summary;
     assert_eq!(*binding, NativeReadOwnerBinding::Unverified);
     assert_eq!(*state, NativeReadWorkState::Settled);
     assert_eq!(observed(&summary).cpu_ms.as_deref(), Some("5"));
@@ -220,7 +260,7 @@ fn shared_dataset_and_application_database_session_remain_separate_scopes() {
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &original.partition else { panic!() };
     original.target = CollectionTarget::Shared(member.clone());
     let summary = native.summary(Some(&original)).unwrap();
-    let NativeSessionReadSummary::MssqlSession { binding, state, .. } = &summary;
+    let NativeSessionReadSummary { binding, state, .. } = &summary;
     assert_eq!(*binding, NativeReadOwnerBinding::Unverified);
     assert_eq!(*state, NativeReadWorkState::Settled);
     assert_eq!(observed(&summary).cpu_ms.as_deref(), Some("5"));
@@ -249,7 +289,7 @@ fn known_foreign_member_or_same_scope_epoch_withholds_native_values_without_rewr
             _ => unreachable!(),
         }
         let summary = native.summary(Some(&original)).unwrap();
-        let NativeSessionReadSummary::MssqlSession { binding, state, .. } = &summary;
+        let NativeSessionReadSummary { binding, state, .. } = &summary;
         assert_eq!(*binding, NativeReadOwnerBinding::Contradictory, "{field}");
         assert_eq!(*state, NativeReadWorkState::Unavailable);
         assert!(observed(&summary).cpu_ms.is_none());
@@ -261,7 +301,12 @@ fn known_foreign_member_or_same_scope_epoch_withholds_native_values_without_rewr
 fn native_signed_counter_bounds_and_canonical_integers_are_deliberate() {
     for field in ["cpu", "memory", "reads", "leading_zero", "negative", "ordinal", "session", "login", "generation"] {
         let mut native = work();
-        let NativeSessionReadWork::MssqlSession(body) = &mut native;
+        let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlSessionReadWork(body),
+        )) = &mut native
+        else {
+            unreachable!()
+        };
         let interval = body.interval.as_mut().unwrap();
         match field {
             "cpu" => interval.initial.cpu_ms = Some((i64::from(i32::MAX) + 1).to_string()),
@@ -286,7 +331,12 @@ fn native_signed_counter_bounds_and_canonical_integers_are_deliberate() {
 #[test]
 fn a_session_proof_requires_its_connected_database_context_independent_of_any_shared_dataset() {
     let mut native = work();
-    let NativeSessionReadWork::MssqlSession(body) = &mut native;
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(body),
+    )) = &mut native
+    else {
+        unreachable!()
+    };
     let interval = body.interval.as_mut().unwrap();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &interval.context.partition else { panic!() };
     interval.context.target = CollectionTarget::Shared(member.clone());

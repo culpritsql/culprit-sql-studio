@@ -26,10 +26,11 @@ pub use inspect::{
     creates_index, creates_unfiltered_index, cte_write_target, extract_call_site, has_limit, has_mssql_recompile_hint,
     isolated_counter_update, limit_count, mssql_statistics_target, offset_count, table_aliases, tables_in,
 };
-pub(crate) use lexer::{DoubleQuote, balanced_parens, split_top_level_and, strip_outer_parens};
+pub(crate) use lexer::{DoubleQuote, strip_outer_parens};
 pub use lexer::{
-    LexError, block_comment_end, block_comments, block_comments_in_prefix, clean_identifier, dollar_quoted_end,
-    dollar_tag, identifier_parts, line_end, quoted_end, skip_quoted_bytes, unquote_identifier,
+    LexError, balanced_parens, block_comment_end, block_comments, block_comments_in_prefix, clean_identifier,
+    dollar_quoted_end, dollar_tag, identifier_parts, line_end, quoted_end, skip_quoted_bytes, split_top_level_and,
+    unquote_identifier,
 };
 #[cfg(feature = "telemetry")]
 pub use maintenance::maintenance_statement;

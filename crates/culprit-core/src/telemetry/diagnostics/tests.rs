@@ -302,7 +302,7 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         target: episode.scope.target.clone(),
         source: "focused-page".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -310,7 +310,9 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
                 records: 0,
                 sources: vec![StateSourceCoverage::not_applicable("page wait targets".into())],
             },
-            result: Box::new(result),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     };
     let mut capture = reference("focused-gone").capture_ref();
@@ -325,13 +327,25 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
     assert!(episode.is_valid());
     for state in [FocusSourceState::Changed, FocusSourceState::Unverified] {
         let mut changed = source.clone();
-        let SourceObservation::FocusedPageWait { result, .. } = &mut changed.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            ..
+        } = &mut changed.observation
+        else {
+            panic!()
+        };
         result.source = state;
         result.request = PageWaitRequestState::Unverified;
         assert!(!proof.matches_source(&episode, &changed, &capture));
     }
     let mut changed = source.clone();
-    let SourceObservation::FocusedPageWait { result, .. } = &mut changed.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &mut changed.observation
+    else {
+        panic!()
+    };
     result.focus.participant_mut().epoch = "restarted".into();
     assert!(!proof.matches_source(&episode, &changed, &capture));
 }

@@ -58,7 +58,11 @@ fn analyze_focus(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    let SourceObservation::FocusedPageWait { snapshot, result } = &source.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result }),
+    } = &source.observation
+    else {
         return Err(invalid());
     };
     if !source.observation.covers_request()
@@ -78,11 +82,13 @@ fn analyze_focus(
         }
         row.reference.validate_canonical_record(
             source,
-            &TelemetryRecord::Operational(OperationalObservation {
-                source: row.observation.source.clone(),
-                key: row.observation.key()?,
-                fact: OperationalFact::PageWait(Box::new(row.observation.clone())),
-            }),
+            &TelemetryRecord::Operational(crate::Observation::sample(
+                row.observation.source.clone(),
+                row.observation.key()?,
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                    Box::new(row.observation.clone()),
+                ))),
+            )),
         )?;
     }
     let mut revisions = Vec::new();

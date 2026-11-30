@@ -30,44 +30,9 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
 }
 
 #[test]
-fn plan_redaction_keeps_scan_restrictions_from_facts_even_when_the_prose_matches() {
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    let mut plan = snapshot
-        .queries()
-        .iter()
-        .filter_map(|q| q.plan.clone())
-        .find(|p| crate::insights::insights(p).iter().any(|i| i.area == crate::insights::InsightArea::Index))
-        .expect("a plan with index advice");
-    crate::insights::annotate(&mut plan);
-    let source = plan.insights.as_mut().unwrap();
-    source.scan_context = Some(true);
-    for item in &mut source.items {
-        item.scan_context = Some(true);
-        item.severity = crate::Severity::Low;
-        item.fix_sql = None;
-    }
-    for language in ["en", "fr", "de"] {
-        crate::i18n::scope(language, || {
-            let redacted = redact_plan(&plan);
-            let insights = redacted.insights.unwrap();
-            assert_eq!(insights.scan_context, Some(true));
-            assert!(insights.note.unwrap().contains(&crate::t!("core.redact.plan.scan_context")));
-            for item in &insights.items {
-                assert_eq!(item.severity, crate::Severity::Low);
-                assert!(item.fix_sql.is_none());
-                assert_eq!(item.verify, crate::t!("core.redact.plan.verify_context"));
-                if item.area == crate::insights::InsightArea::Index {
-                    assert_eq!(item.fix, crate::t!("core.redact.plan.index_context"));
-                }
-            }
-        });
-    }
-}
-
-#[test]
 fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
-    let node = snapshot.node_resources().unwrap().nodes[0].node.clone();
+    let node = crate::facts::yugabyte::node_resources(&snapshot).unwrap().nodes[0].node.clone();
     let scope = format!("node {node}, role 4294000001 only");
     let w = snapshot.workload.as_mut().unwrap();
     w.source = scope.clone();
@@ -84,7 +49,7 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
             h.source = scope.clone().into();
         }
     }
-    let h = snapshot.activity_history_mut().unwrap();
+    let h = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
     h.period.source = scope.clone().into();
     h.period.source.set(crate::message!(
         "model.observation.source.ysql",
@@ -94,7 +59,7 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
         limited = "yes",
         role = "4294000001"
     ));
-    let h = snapshot.termination_history_mut().unwrap();
+    let h = crate::facts::yugabyte::termination_history_mut(&mut snapshot).unwrap();
     h.source = scope.clone().into();
     h.visibility = scope.into();
     h.visibility.set(crate::message!("provider.yugabyte.terminations.role_visibility", role = "4294000001"));
@@ -109,15 +74,15 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
     let shared = redact_snapshot(&snapshot);
     let text = serde_json::to_string(&shared).unwrap();
     assert!(!text.contains(&node) && !text.contains("4294000001"));
-    let masked = &shared.node_resources().unwrap().nodes[0].node;
+    let masked = &crate::facts::yugabyte::node_resources(&shared).unwrap().nodes[0].node;
     assert!(masked.starts_with("redacted-"));
     let w = shared.workload.as_ref().unwrap();
     assert!(w.source_label.is_none());
     assert!(w.counter_set.as_ref().unwrap().members.contains_key(masked));
     assert!(w.source.contains(masked) && w.source.contains("role [redacted] only"));
-    let h = shared.activity_history().unwrap();
+    let h = crate::facts::yugabyte::activity_history(&shared).unwrap();
     assert!(h.period.nodes.contains(masked) && h.events.iter().all(|e| e.node.as_ref() == Some(masked)));
-    let h = shared.termination_history().unwrap();
+    let h = crate::facts::yugabyte::termination_history(&shared).unwrap();
     assert!(h.nodes.contains(masked) && h.events.iter().all(|e| e.node.as_ref() == Some(masked)));
     assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_snapshot(&shared)).unwrap());
 }
@@ -178,10 +143,25 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
             plan.root.predicate = Some("[c] = N'PLANTED-predicate'".into());
             plan.props.insert("Parameters".into(), "@p0 = N'PLANTED-props'".into());
             // Insights written from the raw plan, as a collector leaves them.
-            crate::insights::annotate(plan);
-            if let Some(i) = plan.insights.as_mut() {
-                i.note = Some("seen N'PLANTED-insight'".into());
-            }
+            plan.insights = Some(crate::PlanInsights {
+                items: vec![crate::PlanInsight {
+                    rule: "scan-filter".into(),
+                    area: crate::InsightArea::Index,
+                    severity: crate::Severity::Medium,
+                    impact: 0.5,
+                    fixed_weight: false,
+                    nodes: vec![1],
+                    title: "seen N'PLANTED-insight'".into(),
+                    detail: "seen N'PLANTED-detail'".into(),
+                    fix: "seen N'PLANTED-fix'".into(),
+                    fix_sql: Some("SELECT N'PLANTED-fix-sql'".into()),
+                    verify: "seen N'PLANTED-verify'".into(),
+                    index_hint: None,
+                    scan_context: Some(false),
+                }],
+                note: Some("seen N'PLANTED-insight'".into()),
+                scan_context: Some(false),
+            });
         }
     }
     let deadlock: crate::deadlock::Deadlock = serde_json::from_value(serde_json::json!({
@@ -623,8 +603,10 @@ fn native_xml_redaction_handles_xml_syntax_and_fails_closed() {
         assert!(!redact_native(&format!("\u{feff}{xml}"), Engine::Mssql).contains("PLANTED"));
         assert!(!out.contains("PLANTED"), "{out}");
         assert!(out.starts_with("<?xml version=\"1.0\"?>"));
-        let doc = roxmltree::Document::parse(&out).unwrap();
-        assert_eq!(doc.root_element().attribute("StatementText"), Some("SELECT * FROM t WHERE token = '?'"));
+        assert_eq!(
+            super::plan::test_xml_attribute(&out, "StmtSimple", "StatementText").as_deref(),
+            Some("SELECT * FROM t WHERE token = '?'")
+        );
     }
     for xml in [
         "<StmtSimple StatementText='PLANTED",

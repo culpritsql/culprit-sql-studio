@@ -14,7 +14,6 @@ pub mod format;
 pub mod i18n;
 pub use i18n::LocalizedText;
 pub mod index_filter;
-pub mod insights;
 pub mod io_accounting;
 #[cfg(all(test, feature = "telemetry"))]
 mod label_tests;
@@ -24,8 +23,6 @@ pub mod model;
 pub mod native_log_analysis;
 pub mod plan;
 pub mod plan_facts;
-#[cfg(test)]
-mod plan_facts_tests;
 pub mod plan_format;
 pub mod plan_view;
 pub mod platform;
@@ -41,8 +38,6 @@ pub mod telemetry;
 pub mod telemetry;
 pub mod wait_resources;
 pub mod window;
-#[cfg(feature = "xml")]
-pub mod xml;
 
 pub use actual::page_server_io::{PlanPageServerIo, PlanPageServerIoIssue, PlanPageServerMetric};
 pub use actual::{ActualSummary, NodeProgress, NodeRuntime, NodeState, actual_summary, self_times};

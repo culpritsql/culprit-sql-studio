@@ -195,10 +195,12 @@ fn verify_page_reference(
     {
         return Err(invalid());
     }
-    let row = OperationalObservation {
-        source: page.source.clone(),
-        key: page.key()?,
-        fact: OperationalFact::PageWait(Box::new(page.clone())),
-    };
+    let row = crate::Observation::sample(
+        page.source.clone(),
+        page.key()?,
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+            page.clone(),
+        )))),
+    );
     reference.validate_canonical_record(source, &TelemetryRecord::Operational(row))
 }

@@ -87,14 +87,16 @@ fn retained_statement_and_plan_redact_together_and_have_two_exact_payload_refere
     let record = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             "retained-plan-source".into(),
-            ObjectDefinitionFact::MssqlRetainedPlan(Box::new(value)),
+            ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(
+                Box::new(value),
+            ))),
         )
         .unwrap(),
     );
     let fields = record.definition_payloads().collect::<Vec<_>>();
     assert_eq!(fields.len(), 2);
-    assert_eq!(fields[0].pointer, "/record/data/fact/data/statement/payload");
-    assert_eq!(fields[1].pointer, "/record/data/fact/data/batch_plan/payload");
+    assert_eq!(fields[0].pointer, "/record/data/fact/data/fact/data/statement/payload");
+    assert_eq!(fields[1].pointer, "/record/data/fact/data/fact/data/batch_plan/payload");
     let encoded = serde_json::json!({"record": &record});
     for field in fields {
         assert_eq!(encoded.pointer(field.pointer.as_ref()).unwrap(), &serde_json::to_value(field.payload).unwrap());

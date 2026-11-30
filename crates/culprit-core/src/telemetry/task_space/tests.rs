@@ -179,11 +179,13 @@ fn ordinary_task_redaction_preserves_native_client_context_and_redacts_only_qual
 #[test]
 fn task_outer_source_and_key_are_bound_and_payload_inventory_points_to_the_exact_nested_statement() {
     let row = checked();
-    let observation = OperationalObservation {
-        source: row.source.clone(),
-        key: row.key().unwrap(),
-        fact: OperationalFact::TaskSpace(Box::new(row)),
-    };
+    let observation = crate::Observation::sample(
+        row.source.clone(),
+        row.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(Box::new(
+            row,
+        )))),
+    );
     assert!(observation.is_valid());
     let mut wrong = observation.clone();
     wrong.source = "different-native-source".into();
@@ -220,15 +222,15 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
     });
     let mut evidence = snapshot();
     evidence.observations = vec![row.clone()];
-    scan.set_task_space(Some(evidence));
+    crate::facts::mssql::set_task_space(&mut scan, Some(evidence));
     let shared = crate::redact::redact_snapshot(&scan);
-    let task = &shared.task_space().unwrap().observations[0];
+    let task = &crate::facts::mssql::task_space(&shared).unwrap().observations[0];
     assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
     assert!(task.request.as_ref().unwrap().client.is_none());
     assert_eq!(task.task, row.task);
     assert_eq!(task.user_allocated_pages, row.user_allocated_pages);
     assert!(task.is_valid());
-    assert_eq!(scan.task_space().unwrap().observations[0], row);
+    assert_eq!(crate::facts::mssql::task_space(&scan).unwrap().observations[0], row);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()

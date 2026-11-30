@@ -12,7 +12,15 @@ pub fn observe_diagnostic_page_task(
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
     validate_previous(page_source, previous, analyzed_at)?;
-    let SourceObservation::PageWaitTargets { original_activity: Some(activity), .. } = &page_source.observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(activity),
+                ..
+            }),
+        ..
+    } = &page_source.observation
+    else {
         return Err(invalid());
     };
     if original.source().captured_range()?.scope_id != activity.source_scope_id

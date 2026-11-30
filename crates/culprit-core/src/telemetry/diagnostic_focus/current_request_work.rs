@@ -3,7 +3,7 @@ use super::*;
 
 pub struct DiagnosticCurrentRequestWorkRow<'a> {
     pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a OperationalObservation,
+    pub observation: &'a crate::Observation,
 }
 
 pub fn analyze_diagnostic_current_request_work(
@@ -34,7 +34,7 @@ pub fn analyze_diagnostic_current_request_work(
     for row in rows {
         if row.reference.capture_ref() != *input
             || !row.observation.is_valid()
-            || !matches!(&row.observation.fact, OperationalFact::CurrentRequestWork(point) if point.fits_source_scope(source))
+            || !matches!(&row.observation.body, crate::ObservationBody::CurrentRequestWork(point) if point.fits_source_scope(source))
         {
             return Err(invalid());
         }

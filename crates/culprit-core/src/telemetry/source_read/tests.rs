@@ -77,45 +77,49 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     // query-global history body or substitutes for the original Activity receipt.
     let TelemetryRecord::Activity(original_actor) = &row.record else { panic!() };
     let gateway = super::super::compiler_admission::tests::gateway("2", 3);
-    let OperationalFact::CounterSet(gateway_set) = &gateway.fact else { panic!() };
+    let crate::ObservationBody::CounterSet(gateway_set) = &gateway.body else { panic!() };
     let waiter = CompilerWaiterObservation {
         observed_at: "2020-01-01T12:00:02Z".into(),
         request: original_actor.as_ref().clone(),
     };
-    let waiter = OperationalObservation {
-        source: gateway.source.clone(),
-        key: waiter.key().unwrap(),
-        fact: OperationalFact::CompilerWaiter(Box::new(waiter)),
-    };
+    let waiter = crate::Observation::sample(
+        gateway.source.to_string(),
+        waiter.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
+            Box::new(waiter),
+        ))),
+    );
     let result_source = CollectionDescription {
-        observation: SourceObservation::FocusedCompilationAdmission {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 records: 2,
                 observed_from: "2020-01-01T12:00:02Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),
-                sources: vec![StateSourceCoverage::observed(gateway.source.clone(), 2, false)],
+                sources: vec![StateSourceCoverage::observed(gateway.source.to_string(), 2, false)],
             },
-            result: Box::new(ActivityCompilationAdmissionFocusResult {
-                focus: ActivityRequestFocus {
-                    parent: basis.clone(),
-                    target: source.target.clone(),
-                    partition: source.partition.clone(),
-                    database_writable: context.database_writable,
-                    source: source.source.clone(),
-                    epoch: context.partition.native_epoch().unwrap().into(),
-                    original_observed_at: context.observed_until.clone(),
-                    original: original_actor.as_ref().clone(),
-                    statement_identity: original_actor.statement_identity.clone().unwrap(),
-                },
-                observed_from: "2020-01-01T12:00:02Z".into(),
-                observed_until: "2020-01-01T12:00:02Z".into(),
-                source: FocusSourceState::Matched,
-                membership: CompilationAdmissionMembership::Observed,
-                gateways: vec![gateway_set.identity.clone()],
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result: Box::new(ActivityCompilationAdmissionFocusResult {
+                    focus: ActivityRequestFocus {
+                        parent: basis.clone(),
+                        target: source.target.clone(),
+                        partition: source.partition.clone(),
+                        database_writable: context.database_writable,
+                        source: source.source.clone(),
+                        epoch: context.partition.native_epoch().unwrap().into(),
+                        original_observed_at: context.observed_until.clone(),
+                        original: original_actor.as_ref().clone(),
+                        statement_identity: original_actor.statement_identity.clone().unwrap(),
+                    },
+                    observed_from: "2020-01-01T12:00:02Z".into(),
+                    observed_until: "2020-01-01T12:00:02Z".into(),
+                    source: FocusSourceState::Matched,
+                    membership: CompilationAdmissionMembership::Observed,
+                    gateways: vec![gateway_set.identity.clone()],
+                }),
             }),
         },
-        source: gateway.source.clone(),
+        source: gateway.source.to_string(),
         ..source.clone()
     };
     let result_capture = CaptureIdentity { observation_id: "original-gateway-answer".into(), ..capture };
@@ -603,7 +607,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
     );
 }
 
-fn prerequisite_rows(original: &Original) -> Vec<(&DiagnosticEvidenceRef, &OperationalObservation)> {
+fn prerequisite_rows(original: &Original) -> Vec<(&DiagnosticEvidenceRef, &crate::Observation)> {
     original
         .focus
         .prerequisite

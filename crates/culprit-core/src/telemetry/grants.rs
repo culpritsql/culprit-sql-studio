@@ -58,7 +58,7 @@ impl StatementGrantStatistics {
 }
 
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct StatementGrantSnapshot {
     /// Caller-owned read identity, distinct from native member/epoch authority. Archive reads use their capture ID.

@@ -2,8 +2,10 @@ use super::*;
 use crate::SourceState;
 fn source() -> CollectionDescription {
     let mut source = super::super::hyperscale_replicas::tests::source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication { snapshot, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReplicationScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -34,7 +36,9 @@ fn point() -> MssqlAzureReplicaState {
 fn row(point: MssqlAzureReplicaState) -> ReplicationObservation {
     ReplicationObservation {
         source: MSSQL_AZURE_REPLICA_STATE_SOURCE.into(),
-        fact: ReplicationFact::AzureReplicaState(Box::new(point)),
+        fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(
+            Box::new(point),
+        ))),
     }
 }
 #[test]
@@ -107,7 +111,12 @@ fn shared_progress_keeps_existing_ag_json_flat_and_ag_identity_requirements_unch
         progress,
         ..Default::default()
     };
-    assert!(ReplicationFact::AvailabilityGroup(Box::new(ag.clone())).is_valid());
+    assert!(
+        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(Box::new(
+            ag.clone()
+        ))))
+        .is_valid()
+    );
     let value = serde_json::to_value(&ag).unwrap();
     assert!(value.get("progress").is_none());
     assert_eq!(value["redo_queue_kb"], "0");

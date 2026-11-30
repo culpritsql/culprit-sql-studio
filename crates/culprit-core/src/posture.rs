@@ -183,13 +183,11 @@ pub fn mssql_integrity_check_age_days(
 mod tests {
     use super::*;
     use crate::telemetry::{
-        DatabasePropertiesObservation, DatabasePropertiesProfile, DatabasePropertyCode, MssqlDatabaseReplicaRole,
-        MssqlDatabaseReplicaRoleSource,
+        DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     };
 
     fn sample_properties() -> DatabasePropertiesObservation {
         DatabasePropertiesObservation {
-            profile: DatabasePropertiesProfile::MssqlSysDatabases,
             database: "orders".into(),
             native_database_id: "7".into(),
             catalog_database_id: "7".into(),

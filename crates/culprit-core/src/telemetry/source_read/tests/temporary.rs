@@ -45,16 +45,16 @@ fn fixture(snapshot_protector: bool) -> Fixture {
     let original = ExportedRecord::new(
         &source,
         &capture,
-        TelemetryRecord::Operational(OperationalObservation {
-            source: "native-cleanup-horizon".into(),
-            key: "native-oldest-boundary".into(),
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
-                MssqlCleanupHorizon {
+        TelemetryRecord::Operational(crate::Observation::sample(
+            "native-cleanup-horizon",
+            "native-oldest-boundary",
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
                     oldest_confirmed: Some(Box::new(transaction)),
                     oldest_unattributed_versioning: None,
-                },
+                }),
             )),
-        }),
+        )),
     )
     .unwrap();
     let reference =
@@ -164,11 +164,13 @@ fn result(
         .into_iter()
         .enumerate()
         .map(|(ordinal, task)| {
-            let record = TelemetryRecord::Operational(OperationalObservation {
-                source: task.source.clone(),
-                key: task.key().unwrap(),
-                fact: OperationalFact::TaskSpace(Box::new(task)),
-            });
+            let record = TelemetryRecord::Operational(crate::Observation::sample(
+                task.source.clone(),
+                task.key().unwrap(),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
+                    Box::new(task),
+                ))),
+            ));
             let row = ExportedRecord::new(&source, &capture, record).unwrap();
             let reference = DiagnosticEvidenceRef::from_export(&source, &manifest, &row, ordinal as u32).unwrap();
             (reference, row)
@@ -412,8 +414,11 @@ fn observed_boundary(
     snapshot.observed_from = at.into();
     snapshot.observed_until = at.into();
     let mut record = seed.original.record.clone();
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
+    let TelemetryRecord::Operational(crate::Observation {
+        body:
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
+                horizon,
+            ))),
         ..
     }) = &mut record
     else {

@@ -18,7 +18,7 @@ test-support = ["telemetry"]
 
 [dependencies]
 # Standalone consumers can select English only without changing native workspace defaults.
-culprit-core = { path = "../culprit-core", default-features = false, features = ["xml"] }
+culprit-core = { path = "../culprit-core", default-features = false }
 roxmltree.workspace = true
 serde_json.workspace = true
 serde.workspace = true

@@ -166,7 +166,7 @@ fn writer_read(
     scenario: &Scenario,
     target_state: PageWriterTargetState,
     complete: bool,
-) -> (CollectionDescription, DiagnosticCaptureRef, DiagnosticEvidenceRef, OperationalObservation) {
+) -> (CollectionDescription, DiagnosticCaptureRef, DiagnosticEvidenceRef, crate::Observation) {
     let focus = writer_focus(scenario);
     let mut page = scenario.page.clone();
     page.observed_from = "2020-01-01T00:03:00Z".into();
@@ -219,7 +219,7 @@ fn writer_read(
         partition: scenario.page_source.partition.clone(),
         source: scenario.page_source.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PageWaitWriters {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitWriters,
                 observed_from: point.observed_from.clone(),
@@ -227,8 +227,10 @@ fn writer_read(
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(scenario.page_source.source.clone(), 1, complete)],
             },
-            focus: Box::new(focus),
-            database_writable: Some(true),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope {
+                focus: Box::new(focus),
+                database_writable: Some(true),
+            }),
         },
     };
     let capture = CaptureIdentity {
@@ -239,11 +241,13 @@ fn writer_read(
             sequence: "3".into(),
         }),
     };
-    let row = OperationalObservation {
-        source: source.source.clone(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::PageWaitWriters(Box::new(point)),
-    };
+    let row = crate::Observation::sample(
+        source.source.clone(),
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+            Box::new(point),
+        ))),
+    );
     let exported = ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"writer-manifest"), &exported, 0).unwrap();
     (source, reference.capture_ref(), reference, row)
@@ -465,7 +469,12 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
     let scenario = scenario(2);
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let mut changed = row.clone();
-    let OperationalFact::PageWaitWriters(point) = &mut changed.fact else { panic!() };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+        point,
+    ))) = &mut changed.body
+    else {
+        panic!()
+    };
     point.candidates.swap(0, 1);
     assert!(
         analyze_diagnostic_page_writers(
@@ -497,8 +506,19 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
 fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_latch_owner() {
     let scenario = scenario(2);
     let (source, input, _, mut row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
-    let SourceObservation::PageWaitWriters { focus, .. } = &source.observation else { panic!() };
-    let OperationalFact::PageWaitWriters(point) = &mut row.fact else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+        ..
+    } = &source.observation
+    else {
+        panic!()
+    };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+        point,
+    ))) = &mut row.body
+    else {
+        panic!()
+    };
     let candidate = &mut point.candidates[1];
     candidate.request.as_mut().unwrap().command = Some("INSERT".into());
     candidate.request.as_mut().unwrap().statement =
@@ -538,7 +558,13 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
 fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_input_policy() {
     let scenario = scenario(crate::page_wait_report::MAX_PAGE_WAIT_BLOCKING_CONTEXTS + 1);
     let (source, _, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
-    let SourceObservation::PageWaitWriters { focus, .. } = &source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+        ..
+    } = &source.observation
+    else {
+        panic!()
+    };
     let mut report = DiagnosticReport::PageWaitWriters {
         observation: reference.clone(),
         page: Box::new(scenario.page_ref.clone()),

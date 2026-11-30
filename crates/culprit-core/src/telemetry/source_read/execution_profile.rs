@@ -41,8 +41,11 @@ impl CurrentExecutionProfileAnswer {
         };
         let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
         let [(reference, row)] = rows else { return Err(invalid()) };
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(point)),
+        let TelemetryRecord::Operational(crate::Observation {
+            body:
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                )),
             ..
         }) = &row.record
         else {
@@ -208,7 +211,7 @@ impl SourceReadFocus {
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let SourceReadPrerequisite::ObservedCurrentExecutionRequest { observation, request, observed_until, .. } =
             &self.prerequisite

@@ -89,7 +89,7 @@ impl Fixture {
             partition: self.original.partition.clone(),
             source: self.page.source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PageWaitTargets {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: self.page.observed_from.clone(),
@@ -97,8 +97,10 @@ impl Fixture {
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(self.page.source.clone(), 1, false)],
                 },
-                database_writable: None,
-                original_activity: None,
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                    database_writable: None,
+                    original_activity: None,
+                }),
             },
         }
     }
@@ -219,7 +221,11 @@ fn matching_numeric_actors_on_another_page_source_member_epoch_database_or_windo
                     crate::DatabaseIdentity::server(crate::Engine::Mssql, "other", "fixture.invalid", 1433, None).into()
             }
             _ => {
-                let SourceObservation::PageWaitTargets { snapshot: native, .. } = &mut source.observation else {
+                let SourceObservation::EngineSnapshot {
+                    snapshot: native,
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. }),
+                } = &mut source.observation
+                else {
                     unreachable!()
                 };
                 if field == "bounds" {
@@ -258,23 +264,40 @@ fn focused_result_must_name_the_same_original_receipt_and_cannot_precede_it() {
     let frame =
         ActivityFrameEvidence::new(&fixture.source, &borrowed(&fixture.rows, &fixture.references), true).unwrap();
     let mut source = fixture.page_source();
-    let SourceObservation::PageWaitTargets { snapshot, .. } = source.observation else { unreachable!() };
-    source.observation = SourceObservation::FocusedPageWait {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        result: Box::new(ActivityWaitFocusResult {
-            focus: ActivityWaitFocus { participant: fixture.original.clone(), resource: fixture.page.resource.clone() },
-            observed_from: fixture.page.observed_from.clone(),
-            observed_until: fixture.page.observed_until.clone(),
-            source: FocusSourceState::Matched,
-            request: PageWaitRequestState::SameStatement,
-            wait: PageWaitRelation::OriginalObserved,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. }),
+    } = source.observation
+    else {
+        unreachable!()
+    };
+    source.observation = SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+            result: Box::new(ActivityWaitFocusResult {
+                focus: ActivityWaitFocus {
+                    participant: fixture.original.clone(),
+                    resource: fixture.page.resource.clone(),
+                },
+                observed_from: fixture.page.observed_from.clone(),
+                observed_until: fixture.page.observed_until.clone(),
+                source: FocusSourceState::Matched,
+                request: PageWaitRequestState::SameStatement,
+                wait: PageWaitRelation::OriginalObserved,
+            }),
         }),
     };
     assert_eq!(
         page_wait_blocking_participation(&source, &fixture.page, &fixture.original, &frame).unwrap().contexts.len(),
         1
     );
-    let SourceObservation::FocusedPageWait { result, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
     result.focus.participant_mut().parent.manifest_sha256 = digest(b"another original receipt");
     assert!(page_wait_blocking_participation(&source, &fixture.page, &fixture.original, &frame).is_err());
     fixture.page.observed_from = "2026-11-13T09:59:59Z".into();
@@ -471,7 +494,15 @@ fn paired_task(fixture: &Fixture) -> (CollectionDescription, PageWaitObservation
         blocking_execution_context_id: None,
     });
     let mut source = fixture.page_source();
-    let SourceObservation::PageWaitTargets { database_writable, original_activity, .. } = &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                database_writable,
+                original_activity,
+                ..
+            }),
+        ..
+    } = &mut source.observation
     else {
         unreachable!()
     };
@@ -525,8 +556,14 @@ fn task_original_frame_requires_the_declared_capture_scope_owner_role_and_ordere
         ["capture", "manifest", "scope", "member", "epoch", "database", "role", "unknown-role", "clock", "unpaired"]
     {
         let mut changed = source.clone();
-        let SourceObservation::PageWaitTargets { snapshot, original_activity, database_writable } =
-            &mut changed.observation
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope:
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                    original_activity,
+                    database_writable,
+                }),
+        } = &mut changed.observation
         else {
             unreachable!()
         };

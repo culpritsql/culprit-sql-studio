@@ -251,14 +251,14 @@ impl ReadableSecondaryRecoveryPoint {
         if !self.fits_source(&description) {
             return Err(CollectionStop::InvalidPage.error());
         }
-        let record = TelemetryRecord::Operational(OperationalObservation {
+        let record = TelemetryRecord::Operational(crate::Observation::sample(
             source,
-            key: self.key()?,
-            fact: OperationalFact::ReadableSecondaryRecovery(Box::new(self)),
-        });
+            self.key()?,
+            crate::ObservationBody::ReadableSecondaryRecovery(Box::new(self)),
+        ));
         Ok((description, record))
     }
-    pub(super) fn redact(&mut self) {
+    pub(crate) fn redact(&mut self) {
         self.focus.original.redact(self.context.target.engine());
     }
 }

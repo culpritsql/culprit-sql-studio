@@ -36,11 +36,11 @@ fn read() -> Box<StatementCounterSnapshot> {
             database_writable: None,
         })),
         coverage: StateSourceCoverage::collected(source.into(), 1),
-        observations: vec![OperationalObservation {
-            source: source.into(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::StatementCounters(Box::new(point)),
-        }],
+        observations: vec![crate::Observation::sample(
+            source,
+            point.key().unwrap(),
+            crate::ObservationBody::StatementCounters(Box::new(point)),
+        )],
     })
 }
 
@@ -51,7 +51,9 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
         assert!(original.is_valid());
         match change {
             "empty-query" => {
-                let OperationalFact::StatementCounters(point) = &mut original.observations[0].fact else { panic!() };
+                let crate::ObservationBody::StatementCounters(point) = &mut original.observations[0].body else {
+                    panic!()
+                };
                 point.identity.query_id.clear();
                 original.observations[0].key = point.key().unwrap();
             }
@@ -72,7 +74,9 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
                     member: Some(member.clone()),
                     epoch: Some("private-process-canary".into()),
                 };
-                let OperationalFact::StatementCounters(point) = &mut original.observations[0].fact else { panic!() };
+                let crate::ObservationBody::StatementCounters(point) = &mut original.observations[0].body else {
+                    panic!()
+                };
                 point.scope = MeasurementScope::Node;
                 point.member = Some(member);
             }
@@ -121,7 +125,7 @@ fn a_genuine_partial_archive_roster_keeps_its_original_counts_and_exact_positive
     assert_eq!(shared.coverage.records, 2);
     assert_eq!(shared.observations.len(), 1);
     assert!(shared.is_valid_read(false) && !shared.is_valid());
-    let OperationalFact::StatementCounters(point) = &shared.observations[0].fact else { panic!() };
+    let crate::ObservationBody::StatementCounters(point) = &shared.observations[0].body else { panic!() };
     assert_eq!(point.outcomes().unwrap().errors.as_deref(), Some("9007199254740993"));
     assert_eq!(point.reset, ResetMarker::Unknown);
 }

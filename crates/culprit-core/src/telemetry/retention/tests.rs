@@ -147,14 +147,14 @@ fn empty_sources_preserve_database_qualification_without_claiming_shared_catalog
     assert!(empty.is_horizon_complete(CleanupHorizon::Data));
     assert!(empty.is_horizon_complete(CleanupHorizon::Catalog));
     assert!(!empty.is_horizon_complete(CleanupHorizon::SharedCatalog));
-    let metadata = OperationalObservation {
-        source: RetentionCoverage::SOURCE.into(),
-        key: empty.coverage.key().unwrap(),
-        fact: OperationalFact::RetentionCoverage(empty.coverage.clone()),
-    };
+    let metadata = crate::Observation::sample(
+        RetentionCoverage::SOURCE,
+        empty.coverage.key().unwrap(),
+        crate::ObservationBody::RetentionCoverage(empty.coverage.clone()),
+    );
     assert!(metadata.is_valid());
-    let restored: OperationalObservation = serde_json::from_str(&serde_json::to_string(&metadata).unwrap()).unwrap();
-    let OperationalFact::RetentionCoverage(coverage) = restored.fact else { panic!() };
+    let restored: crate::Observation = serde_json::from_str(&serde_json::to_string(&metadata).unwrap()).unwrap();
+    let crate::ObservationBody::RetentionCoverage(coverage) = restored.body else { panic!() };
     assert_eq!(coverage, empty.coverage);
     empty.coverage.qualified_horizons.clear();
     assert!(!empty.is_horizon_complete(CleanupHorizon::Data));
@@ -174,11 +174,11 @@ fn collection_keeps_native_client_context_while_shared_snapshots_remove_it_and_w
         user: Some("reader".into()),
         host: Some("127.0.0.1".into()),
     });
-    let mut fact = OperationalFact::Retention(Box::new(row.clone()));
+    let mut fact = crate::ObservationBody::Retention(Box::new(row.clone()));
     fact.redact(crate::Engine::Postgres);
-    let OperationalFact::Retention(retained) = &fact else { panic!() };
+    let crate::ObservationBody::Retention(retained) = &fact else { panic!() };
     assert_eq!(retained.client, row.client, "native collection follows the shared activity context policy");
-    let relabeled = OperationalObservation { source: "different-source".into(), key: row.key().unwrap(), fact };
+    let relabeled = crate::Observation::sample("different-source", row.key().unwrap(), fact);
     assert!(!relabeled.is_valid());
     let mut captured: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();

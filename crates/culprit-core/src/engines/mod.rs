@@ -345,6 +345,17 @@ pub trait EngineSpec: Send + Sync {
     fn page_size_kb(&self) -> Option<u32> {
         None
     }
+    /// Estimated plan cost of reading ~10,000 rows (`MANY_ROWS`) in this engine's native plan units, or `None` when
+    /// the engine's plan cost scale has no calibrated materiality threshold.
+    fn plan_work_threshold(&self, _is_mariadb: bool, _has_row_cost_basis: bool) -> Option<f64> {
+        None
+    }
+    /// Whether `NodeRuntime::thread_rows` records participating parallel workers (`Some(true)` when the vector already
+    /// includes all threads, `Some(false)` when the leader's rows must be derived from `act_rows - sum(workers)`, or
+    /// `None` when per-worker row skew is not modeled).
+    fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
+        None
+    }
     /// Whether un-incarnated database captures require an explicit local member/owner witness before pairing catalogs.
     fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
         false

@@ -14,7 +14,7 @@ pub fn parse_deadlock_xml(xml: &str, source: &str) -> Result<Vec<Deadlock>> {
 pub fn parse_with_time(xml: &str, source: &str, native_at: Option<&str>) -> Result<Vec<Deadlock>> {
     // The XEL reader supplies its documented UTC clock. Imported XML needs an explicit offset of its own.
     let native_at = native_at.map(canonical_time).transpose()?;
-    culprit_core::xml::read(xml.trim_start_matches('\u{feff}'), |doc| {
+    crate::xml::read(xml.trim_start_matches('\u{feff}'), |doc| {
         let doc = doc.map_err(|e| Error::invalid(t!("provider.mssql.deadlocks.unreadable", error = e.to_string())))?;
         deadlock_graphs(&doc, source, native_at.as_deref())
     })

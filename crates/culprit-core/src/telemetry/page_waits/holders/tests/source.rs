@@ -7,7 +7,7 @@ fn description(focus: &PageTaskHolderFocus, context: &NativeReadContext) -> Coll
         partition: context.partition.clone(),
         source: source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PageTaskHolders {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageTaskHolders,
                 observed_from: context.observed_from.clone(),
@@ -15,8 +15,10 @@ fn description(focus: &PageTaskHolderFocus, context: &NativeReadContext) -> Coll
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(source.clone(), 1, false)],
             },
-            focus: Box::new(focus.clone()),
-            database_writable: context.database_writable,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope {
+                focus: Box::new(focus.clone()),
+                database_writable: context.database_writable,
+            }),
         },
     }
 }
@@ -30,11 +32,13 @@ fn request(focus: &PageTaskHolderFocus) -> CollectionRequest {
 }
 
 fn record(source: &CollectionDescription, row: PageTaskHolderObservation) -> Result<TelemetryRecord> {
-    Ok(TelemetryRecord::Operational(OperationalObservation {
-        source: source.observation.snapshot().unwrap().sources[0].source.clone(),
-        key: row.key()?,
-        fact: OperationalFact::PageTaskHolders(Box::new(row)),
-    }))
+    Ok(TelemetryRecord::Operational(crate::Observation::sample(
+        source.observation.snapshot().unwrap().sources[0].source.clone(),
+        row.key()?,
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
+            Box::new(row),
+        ))),
+    )))
 }
 
 fn export(source: &CollectionDescription, row: PageTaskHolderObservation) -> Result<ExportedRecord> {
@@ -64,9 +68,9 @@ fn exact_holder_source_selection_and_export_preserve_original_receipts_and_all_s
     assert_eq!(
         payloads,
         [
-            "/record/data/fact/data/page/request/statement",
-            "/record/data/fact/data/before/holder/request/statement",
-            "/record/data/fact/data/after/holder/request/statement"
+            "/record/data/body/data/fact/data/page/request/statement",
+            "/record/data/body/data/fact/data/before/holder/request/statement",
+            "/record/data/body/data/fact/data/after/holder/request/statement"
         ]
     );
 }
@@ -101,7 +105,14 @@ fn plain_snapshot_shared_scope_wrong_role_owner_clock_or_source_cannot_admit_hol
                 changed.observation = SourceObservation::Snapshot(changed.observation.snapshot().unwrap().clone())
             }
             _ => {
-                if let SourceObservation::PageTaskHolders { snapshot, database_writable, .. } = &mut changed.observation
+                if let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope {
+                            database_writable,
+                            ..
+                        }),
+                } = &mut changed.observation
                 {
                     match field {
                         "role" => *database_writable = None,
@@ -136,9 +147,14 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     assert_ne!(native.source, holder_source.source);
 
     let mut undeclared = native.clone();
-    undeclared.source = holder_source.source.clone();
-    let OperationalFact::PageTaskHolders(point) = &mut undeclared.fact else { panic!("native holder row") };
-    point.page.as_mut().unwrap().source = undeclared.source.clone();
+    undeclared.source = holder_source.source.clone().into();
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
+        point,
+    ))) = &mut undeclared.body
+    else {
+        panic!("native holder row")
+    };
+    point.page.as_mut().unwrap().source = undeclared.source.to_string();
     assert!(undeclared.is_valid(), "the row is independently valid but absent from native coverage");
     assert!(
         ExportedRecord::new(&holder_source, &exported.capture, TelemetryRecord::Operational(undeclared)).is_err(),
@@ -150,23 +166,29 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     page_source.source = "logical-page-recipe".into();
     let mut snapshot = page_source.observation.snapshot().unwrap().clone();
     snapshot.dataset = SnapshotDataset::PageWaitTargets;
-    page_source.observation = SourceObservation::PageWaitTargets {
+    page_source.observation = SourceObservation::EngineSnapshot {
         snapshot,
-        database_writable: context.database_writable,
-        original_activity: None,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+            database_writable: context.database_writable,
+            original_activity: None,
+        }),
     };
     assert!(page_source.partition_is_consistent());
     assert!(page.fits_source_scope(&page_source));
-    let native = OperationalObservation {
-        source: page.source.clone(),
-        key: page.key().unwrap(),
-        fact: OperationalFact::PageWait(page),
-    };
+    let native = crate::Observation::sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))),
+    );
     assert!(ExportedRecord::new(&page_source, &exported.capture, TelemetryRecord::Operational(native.clone())).is_ok());
     let mut undeclared = native;
-    undeclared.source = page_source.source.clone();
-    let OperationalFact::PageWait(page) = &mut undeclared.fact else { panic!("native page row") };
-    page.source = undeclared.source.clone();
+    undeclared.source = page_source.source.clone().into();
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))) =
+        &mut undeclared.body
+    else {
+        panic!("native page row")
+    };
+    page.source = undeclared.source.to_string();
     undeclared.key = page.key().unwrap();
     assert!(undeclared.is_valid(), "a well-formed row still needs native coverage membership");
     assert!(

@@ -28,7 +28,7 @@ pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> PlanView {
 pub fn with_insights(
     plan: &Plan,
     query: Option<&QueryStat>,
-    insights: Option<&culprit_core::insights::PlanInsights>,
+    insights: Option<&crate::insights::PlanInsights>,
 ) -> PlanView {
     let query_ref = query
         .map(|q| culprit_core::plan_view::PlanMeasurementRef { query_id: q.id.clone(), plan_id: q.plan_id.clone() });
@@ -45,7 +45,7 @@ pub fn with_insights(
 fn build_plan_view(
     plan: &Plan,
     query: Option<culprit_core::plan_view::PlanMeasurementRef>,
-    insights: Option<&culprit_core::insights::PlanInsights>,
+    insights: Option<&crate::insights::PlanInsights>,
     no_share: impl Fn(&PlanNode) -> Option<String>,
     finding_no_share: impl Fn(&PlanNode) -> Option<String>,
     cost_note: impl FnOnce() -> Option<String>,
@@ -54,7 +54,7 @@ fn build_plan_view(
     let weighed = plan.weighed();
     let cost_basis = if weighed { crate::plan_cost_basis(plan) } else { 1.0 };
     let states_shares = plan.states_shares();
-    let real_work = culprit_core::insights::does_real_work(plan);
+    let real_work = crate::insights::does_real_work(plan);
     let guessed: BTreeMap<_, _> = plan.guesses().into_iter().collect();
     let uncosted: Vec<_> = plan.uncosted_steps().iter().map(|n| n.id).collect();
     let actual = culprit_core::actual_summary(plan);
@@ -148,7 +148,7 @@ fn build_plan_view(
             .map(|i| PlanInsightShare {
                 rule: i.rule.clone(),
                 nodes: i.nodes.clone(),
-                share: culprit_core::insights::stated_share(plan, i),
+                share: crate::insights::stated_share(plan, i),
             })
             .collect(),
     }

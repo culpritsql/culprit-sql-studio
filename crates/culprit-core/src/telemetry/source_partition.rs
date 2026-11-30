@@ -101,9 +101,11 @@ impl CollectionDescription {
         if self.observation.activity().is_some_and(|frame| frame.scope == crate::MeasurementScope::Server) {
             return self.has_qualified_instance_activity();
         }
+        use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
         if matches!(
-            self.observation,
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { .. })
+            &self.observation,
+            SourceObservation::EngineSnapshot { scope, .. }
+                if matches!(scope, EngineFact::Mssql(MssqlFact::MssqlPoolCurrentScope { .. }))
         ) {
             return mssql_pool_current_authority(self).is_ok_and(|authority| authority.is_some());
         }
@@ -121,19 +123,17 @@ impl CollectionDescription {
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NumaNodes) {
             return numa_node_header_is_valid(self);
         }
-        if let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(history)) =
-            &self.observation
-        {
-            return history.matches_source(self);
+        if let SourceObservation::EngineSamples(scope) = &self.observation {
+            return match scope {
+                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => history.matches_source(self),
+                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
+                    history.matches_source(self)
+                }
+                _ => false,
+            };
         }
         if self.source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE {
             return false;
-        }
-        if let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
-            history,
-        )) = &self.observation
-        {
-            return history.matches_source(self);
         }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::SuspectPages) {
             return suspect_page_context(self).is_ok();
@@ -144,15 +144,17 @@ impl CollectionDescription {
         }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::BackupHistory)
             && !matches!(
-                self.observation,
-                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { .. })
+                &self.observation,
+                SourceObservation::EngineSnapshot { scope, .. }
+                    if matches!(scope, EngineFact::Mssql(MssqlFact::BackupHistoryScope { .. }))
             )
         {
             return false;
         }
         if matches!(
-            self.observation,
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { .. })
+            &self.observation,
+            SourceObservation::EngineSnapshot { scope, .. }
+                if matches!(scope, EngineFact::Mssql(MssqlFact::BackupHistoryScope { .. }))
         ) {
             return backup_history_context(self).is_ok();
         }
@@ -212,22 +214,85 @@ impl CollectionDescription {
         {
             return false;
         }
-        if let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }) =
-            &self.observation
-        {
-            return metadata.matches_source(self, snapshot);
-        }
-        if let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents { snapshot, metadata }) =
-            &self.observation
-        {
-            return metadata.matches_source(self, snapshot);
-        }
-        if let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
-            snapshot,
-            metadata,
-        }) = &self.observation
-        {
-            return metadata.matches_source(self, snapshot);
+        if let SourceObservation::EngineSnapshot { snapshot, scope } = &self.observation {
+            match scope {
+                EngineFact::Postgres(PostgresFact::TimescaleJobsScope { metadata }) => {
+                    return metadata.matches_source(self, snapshot);
+                }
+                EngineFact::Mysql(MysqlFact::MysqlEventsScope { metadata }) => {
+                    return metadata.matches_source(self, snapshot);
+                }
+                EngineFact::Mssql(MssqlFact::MssqlAgentJobsScope { metadata }) => {
+                    return metadata.matches_source(self, snapshot);
+                }
+                EngineFact::Mssql(MssqlFact::PageWaitTargetsScope { database_writable, original_activity }) => {
+                    if !self.observation.covers_request()
+                        || self.target.database().is_none()
+                            && (database_writable.is_some() || original_activity.is_some())
+                    {
+                        return false;
+                    }
+                }
+                EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. }) => {
+                    return self.observation.covers_request()
+                        && self.target == focus.participant.target
+                        && self.partition == focus.participant.partition
+                        && matches!(
+                            (&focus.page.native_key, snapshot.sources.as_slice()),
+                            (NativeRecordIdentity::Operational { source, .. }, [coverage]) if coverage.source == *source
+                        )
+                        && matches!(
+                            self.partition,
+                            SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }
+                        );
+                }
+                EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. }) => {
+                    let original = &focus.waiter.participant;
+                    return self.observation.covers_request()
+                        && self.target == original.target
+                        && self.partition == original.partition
+                        && matches!(
+                            self.partition,
+                            SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }
+                        );
+                }
+                EngineFact::Mssql(MssqlFact::MssqlPoolSettingsScope { .. }) => {
+                    if mssql_pool_settings_membership(self).is_err() {
+                        return false;
+                    }
+                }
+                EngineFact::Mssql(MssqlFact::MssqlReplicationScope { .. }) => {
+                    if mssql_replication_scope(self).is_err() {
+                        return false;
+                    }
+                }
+                EngineFact::Mssql(MssqlFact::TableMemoryScope { .. }) => {
+                    if table_memory_context(self).is_err() {
+                        return false;
+                    }
+                }
+                EngineFact::Mssql(MssqlFact::ColumnstoreRowgroupsScope { .. }) => {
+                    if columnstore_rowgroup_context(self).is_err() {
+                        return false;
+                    }
+                }
+                EngineFact::Mssql(MssqlFact::FullTextPopulationsScope { .. }) => {
+                    if full_text_population_context(self).is_err() {
+                        return false;
+                    }
+                }
+                EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { focus })
+                    if !focus.is_valid()
+                        || focus.context.target != self.target
+                        || focus.context.partition != self.partition
+                        || !snapshot.is_valid()
+                        || snapshot.dataset != SnapshotDataset::CacheEntryMemory
+                        || ObservationBounds::new(&focus.context.observed_until, &snapshot.observed_from).is_none() =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
         }
         if let SourceObservation::FocusedBlocking { snapshot, result } = &self.observation {
             return result.is_valid_source(self, snapshot)
@@ -238,88 +303,21 @@ impl CollectionDescription {
         {
             return result.is_valid_source(self, snapshot);
         }
-        if let SourceObservation::PageWaitTargets { database_writable, original_activity, .. } = &self.observation
-            && (!self.observation.covers_request()
-                || self.target.database().is_none() && (database_writable.is_some() || original_activity.is_some()))
-        {
-            return false;
-        }
-        if let SourceObservation::PageTaskHolders { snapshot, focus, .. } = &self.observation {
-            return self.observation.covers_request()
-                && self.target == focus.participant.target
-                && self.partition == focus.participant.partition
-                && matches!(
-                    (&focus.page.native_key, snapshot.sources.as_slice()),
-                    (NativeRecordIdentity::Operational { source, .. }, [coverage]) if coverage.source == *source
-                )
-                && matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) });
-        }
-        if let SourceObservation::PageWaitWriters { focus, .. } = &self.observation {
-            let original = &focus.waiter.participant;
-            return self.observation.covers_request()
-                && self.target == original.target
-                && self.partition == original.partition
-                && matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) });
-        }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication)
             && (!matches!(
-                self.observation,
-                SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { .. })
+                &self.observation,
+                SourceObservation::EngineSnapshot { scope, .. }
+                    if matches!(scope, EngineFact::Mysql(MysqlFact::GroupReplicationScope { .. }))
             ) || group_replication_context(self).is_err())
-        {
-            return false;
-        }
-        if matches!(
-            self.observation,
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { .. })
-        ) && mssql_pool_settings_membership(self).is_err()
-        {
-            return false;
-        }
-        if matches!(
-            self.observation,
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication { .. })
-        ) && mssql_replication_scope(self).is_err()
         {
             return false;
         }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::Galera)
             && (!matches!(
-                self.observation,
-                SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { .. })
+                &self.observation,
+                SourceObservation::EngineSnapshot { scope, .. }
+                    if matches!(scope, EngineFact::Mysql(MysqlFact::GaleraScope { .. }))
             ) || galera_context(self).is_err())
-        {
-            return false;
-        }
-        if matches!(
-            self.observation,
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory { .. })
-        ) && table_memory_context(self).is_err()
-        {
-            return false;
-        }
-        if matches!(
-            self.observation,
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups { .. })
-        ) && columnstore_rowgroup_context(self).is_err()
-        {
-            return false;
-        }
-        if matches!(
-            self.observation,
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations { .. })
-        ) && full_text_population_context(self).is_err()
-        {
-            return false;
-        }
-        if let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::CacheEntryMemory { snapshot, focus }) =
-            &self.observation
-            && (!focus.is_valid()
-                || focus.context.target != self.target
-                || focus.context.partition != self.partition
-                || !snapshot.is_valid()
-                || snapshot.dataset != SnapshotDataset::CacheEntryMemory
-                || ObservationBounds::new(&focus.context.observed_until, &snapshot.observed_from).is_none())
         {
             return false;
         }
@@ -366,9 +364,11 @@ impl CollectionDescription {
         };
         match &self.observation {
             SourceObservation::Activity(frame) => partial(&frame.coverage),
-            SourceObservation::Snapshot(frame) | SourceObservation::PageWaitTargets { snapshot: frame, .. } => {
-                frame.sources.iter().all(partial)
-            }
+            SourceObservation::Snapshot(frame) => frame.sources.iter().all(partial),
+            SourceObservation::EngineSnapshot {
+                snapshot: frame,
+                scope: EngineFact::Mssql(MssqlFact::PageWaitTargetsScope { .. }),
+            } => frame.sources.iter().all(partial),
             SourceObservation::PagedSnapshot(_) => true,
             _ => false,
         }

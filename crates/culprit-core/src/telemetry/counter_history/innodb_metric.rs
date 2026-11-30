@@ -11,7 +11,7 @@ pub(super) struct InnodbMetric<'a> {
 impl<'a> InnodbMetric<'a> {
     pub(super) fn from_record(source: &CollectionDescription, record: &'a TelemetryRecord) -> Option<Self> {
         let TelemetryRecord::Operational(observation) = record else { return None };
-        let OperationalFact::CounterSet(set) = &observation.fact else { return None };
+        let crate::ObservationBody::CounterSet(set) = &observation.body else { return None };
         let header = source.observation.snapshot()?;
         if observation.source != INNODB_METRICS_SOURCE
             || set.scope != crate::MeasurementScope::Server

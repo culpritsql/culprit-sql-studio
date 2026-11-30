@@ -6,8 +6,9 @@ pub fn validate_managed_instance_resource_rows<'a>(
     rows: &[ResourceMeasurement],
     read_complete: bool,
 ) -> Result<&'a MssqlManagedInstanceResourceHistory> {
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(history)) =
-        &source.observation
+    let SourceObservation::EngineSamples(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+    )) = &source.observation
     else {
         return Err(invalid());
     };

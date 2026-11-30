@@ -102,7 +102,7 @@ fn status_value<'a>(
     if observation.source != SOURCE {
         return None;
     }
-    let OperationalFact::CounterSet(set) = &observation.fact else { return None };
+    let crate::ObservationBody::CounterSet(set) = &observation.body else { return None };
     if set.identity.id != name {
         return None;
     }

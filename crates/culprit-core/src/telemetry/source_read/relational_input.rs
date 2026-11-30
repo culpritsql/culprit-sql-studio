@@ -101,7 +101,10 @@ impl RelationalInputAnswer {
             [(reference, row)] => {
                 reference.validate_canonical_record(source, &row.record)?;
                 let TelemetryRecord::ObjectDefinition(definition) = &row.record else { return Err(invalid()) };
-                let ObjectDefinitionFact::MssqlRetainedPlan(retained) = &definition.fact else {
+                let ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlRetainedPlan(retained),
+                )) = &definition.fact
+                else {
                     return Err(invalid());
                 };
                 if row.capture != capture.capture
@@ -243,7 +246,7 @@ impl SourceReadFocus {
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let SourceReadPrerequisite::ObservedCurrentRequestPlan { observation, context, observed_from, observed_until } =
             &self.prerequisite
@@ -282,8 +285,9 @@ pub(super) fn current_plan_point<'a>(
     else {
         return None;
     };
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::CurrentRequestWork(point), ..
+    let TelemetryRecord::Operational(crate::Observation {
+        body: crate::ObservationBody::CurrentRequestWork(point),
+        ..
     }) = record
     else {
         return None;

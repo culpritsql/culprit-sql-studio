@@ -422,7 +422,7 @@ impl SourceReadFocus {
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         if let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } = &self.prerequisite {
             return continuation.matches_input(self, original_source, original_row, source, rows);
@@ -436,7 +436,14 @@ impl SourceReadFocus {
         let Some(prerequisite) = self.prerequisite.compilation_admission() else { return false };
         let (
             Ok(original),
-            SourceObservation::FocusedCompilationAdmission { result, .. },
+            SourceObservation::EngineSnapshot {
+                scope:
+                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                        result,
+                        ..
+                    }),
+                ..
+            },
             TelemetryRecord::Activity(actor),
         ) = (NativeReadContext::from_activity(original_source), &source.observation, &original_row.record)
         else {
@@ -482,9 +489,12 @@ impl SourceReadFocus {
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {
         match &self.prerequisite {
             SourceReadPrerequisite::ObservedQueryHistoryFailure { query } => match record {
-                TelemetryRecord::Operational(OperationalObservation {
+                TelemetryRecord::Operational(crate::Observation {
                     source,
-                    fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(point)),
+                    body:
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::MssqlQueryCompilation(point),
+                        )),
                     ..
                 }) if source == crate::source_id::QUERY_COMPILATION => point.identity.query_id == query.query_id,
                 // Omit only known unrelated queries. A foreign family/source survives selection for refusal.
@@ -613,8 +623,11 @@ impl SourceObservation {
     }
 }
 fn cleanup_attention(row: &TelemetryRecord) -> bool {
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)),
+    let TelemetryRecord::Operational(crate::Observation {
+        body:
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
+                horizon,
+            ))),
         ..
     }) = row
     else {

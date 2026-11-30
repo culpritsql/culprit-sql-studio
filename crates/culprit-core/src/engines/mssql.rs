@@ -99,6 +99,12 @@ impl EngineSpec for Mssql {
     fn default_port(&self) -> Option<u16> {
         Some(1433)
     }
+    fn plan_work_threshold(&self, _is_mariadb: bool, _has_row_cost_basis: bool) -> Option<f64> {
+        Some(0.1)
+    }
+    fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
+        Some(true)
+    }
 
     #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(

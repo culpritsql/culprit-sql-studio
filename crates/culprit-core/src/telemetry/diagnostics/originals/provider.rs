@@ -240,8 +240,8 @@ impl ProviderIncident {
         if !header.observation.snapshot()?.accepts(record.stream(), &row.source) {
             return None;
         }
-        let incident = match (family, &row.fact) {
-            (ProviderIncidentSource::MariaThreadPool, OperationalFact::CounterSet(_)) => {
+        let incident = match (family, &row.body) {
+            (ProviderIncidentSource::MariaThreadPool, crate::ObservationBody::CounterSet(_)) => {
                 let point = MariadbThreadGroup::from_observation(header, row)?;
                 if !point.stalled || point.queued == 0 {
                     return None;
@@ -250,15 +250,17 @@ impl ProviderIncident {
             }
             (
                 ProviderIncidentSource::PostgresSequences | ProviderIncidentSource::MysqlAllocators,
-                OperationalFact::CatalogCounters(point),
+                crate::ObservationBody::CatalogCounters(point),
             ) => sequences::boundary(family, header, row, point)?,
             (
                 ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
-                OperationalFact::CounterSet(point),
+                crate::ObservationBody::CounterSet(point),
             ) => Self::postgres_event(family, header, row, point)?,
             (
                 ProviderIncidentSource::TimescaleJobs,
-                OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(_)),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                    crate::facts::PostgresFact::TimescaleContinuousAggregate(_),
+                )),
             ) => {
                 let point = TimescaleContinuousAggregate::from_freshness_record(header, row)?;
                 if !point.behind_objective()? {
@@ -271,12 +273,15 @@ impl ProviderIncident {
             }
             (
                 ProviderIncidentSource::TimescaleJobs,
-                OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(run)),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                    crate::facts::PostgresFact::TimescaleJobRun(run),
+                )),
             ) => {
-                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs {
-                    metadata,
+                let SourceObservation::EngineSnapshot {
                     snapshot,
-                }) = &header.observation
+                    scope:
+                        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata }),
+                } = &header.observation
                 else {
                     return None;
                 };
@@ -298,12 +303,14 @@ impl ProviderIncident {
             }
             (
                 ProviderIncidentSource::AgentJobs,
-                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(run)),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlAgentHistory(run),
+                )),
             ) => {
-                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
-                    metadata,
+                let SourceObservation::EngineSnapshot {
                     snapshot,
-                }) = &header.observation
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope { metadata }),
+                } = &header.observation
                 else {
                     return None;
                 };
@@ -319,20 +326,24 @@ impl ProviderIncident {
             (ProviderIncidentSource::YsqlOperational, _) if row.source == YSQL_ASH_SOURCE => Self::YsqlStorageWait {
                 request: Box::new(YsqlStorageWaitEvidence::from_original(header, row)?.request),
             },
-            (ProviderIncidentSource::YsqlOperational, OperationalFact::CounterSet(point))
+            (ProviderIncidentSource::YsqlOperational, crate::ObservationBody::CounterSet(point))
                 if row.source == YB_SERVERS_METRICS_SOURCE && point.key().ok()? == row.key =>
             {
                 Self::tracked_memory_limit(header, point)?
             }
             (
                 ProviderIncidentSource::YsqlOperational,
-                OperationalFact::Yugabyte(YugabyteOperationalFact::YsqlTermination(point)),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(
+                    crate::facts::YugabyteFact::Termination(point),
+                )),
             ) if row.source == YB_TERMINATED_QUERIES_SOURCE && point.key().ok()? == row.key => {
                 Self::termination(header, point)?
             }
             (
                 ProviderIncidentSource::GaleraComponent,
-                OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point)),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                    crate::facts::MysqlFact::MariadbGalera(point),
+                )),
             ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
                 let status = point.component_status.as_deref()?;
                 if status.eq_ignore_ascii_case("non-primary") {
@@ -345,7 +356,9 @@ impl ProviderIncident {
             }
             (
                 ProviderIncidentSource::GroupMembership,
-                OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                    crate::facts::MysqlFact::MysqlGroupReplication(point),
+                )),
             ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
                 let MysqlGroupReplicationPoint::Member(member) = point.as_ref() else { return None };
                 match member.state.as_str() {

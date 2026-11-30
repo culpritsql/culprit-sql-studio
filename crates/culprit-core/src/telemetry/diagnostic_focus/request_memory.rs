@@ -35,11 +35,11 @@ pub fn analyze_diagnostic_memory(
         }
         row.reference.validate_canonical_record(
             source,
-            &TelemetryRecord::Operational(OperationalObservation {
-                source: row.observation.source.clone(),
-                key: row.observation.key()?,
-                fact: OperationalFact::ExecutionGrant(Box::new(row.observation.clone())),
-            }),
+            &TelemetryRecord::Operational(crate::Observation::sample(
+                row.observation.source.clone(),
+                row.observation.key()?,
+                crate::ObservationBody::ExecutionGrant(Box::new(row.observation.clone())),
+            )),
         )?;
     }
     let mut revisions = Vec::new();

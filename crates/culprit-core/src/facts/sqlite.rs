@@ -6,12 +6,26 @@ use crate::{Observation, ObservationBody, Snapshot, source_id};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// SQLite records carried on [`crate::Snapshot::observations`].
+/// Closed catalog of SQLite facts.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum SqliteFact {
     FileHealth(SqliteFileHealth),
+}
+
+impl SqliteFact {
+    pub(crate) fn is_valid_sample(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_sample_key(&self, _key: &str) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_sample_source(&self, _source: &str) -> bool {
+        false
+    }
 }
 
 pub fn file_health(snapshot: &Snapshot) -> Option<&SqliteFileHealth> {

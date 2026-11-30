@@ -101,17 +101,16 @@ fn valid_header(
     positions: &[CapturedSnapshotPosition],
     read_complete: bool,
 ) -> Result<TelemetryStream> {
-    let (stream, records) =
-        match &source.observation {
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
-                history,
-            )) if history.matches_source(source) => (TelemetryStream::ResourceSamples, history.coverage.records),
-            _ => {
-                let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
-                let [stream] = snapshot.dataset.streams() else { return Err(invalid()) };
-                (*stream, snapshot.records)
-            }
-        };
+    let (stream, records) = match &source.observation {
+        SourceObservation::EngineSamples(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+        )) if history.matches_source(source) => (TelemetryStream::ResourceSamples, history.coverage.records),
+        _ => {
+            let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
+            let [stream] = snapshot.dataset.streams() else { return Err(invalid()) };
+            (*stream, snapshot.records)
+        }
+    };
     let mut ordinals = BTreeSet::new();
     if !capture.is_valid()
         || !valid_digest(source_sha256)

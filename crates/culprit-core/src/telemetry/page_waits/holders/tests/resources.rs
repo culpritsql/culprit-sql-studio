@@ -116,9 +116,7 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
         partition: focus.participant.partition.clone(),
         source: original.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PageWaitTargets {
-            original_activity: Some(focus.participant.parent.capture_ref()),
-            database_writable: focus.participant.database_writable,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: original.observed_from.clone(),
@@ -126,16 +124,22 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(original.source.clone(), 1, false)],
             },
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(focus.participant.parent.capture_ref()),
+                database_writable: focus.participant.database_writable,
+            }),
         },
     };
     let exported = ExportedRecord::new(
         &source,
         &focus.page.capture,
-        TelemetryRecord::Operational(OperationalObservation {
-            source: original.source.clone(),
-            key: original.key().unwrap(),
-            fact: OperationalFact::PageWait(Box::new(original.clone())),
-        }),
+        TelemetryRecord::Operational(crate::Observation::sample(
+            original.source.clone(),
+            original.key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                Box::new(original.clone()),
+            ))),
+        )),
     )
     .unwrap();
     focus.page = DiagnosticEvidenceRef::from_export(&source, &focus.page.manifest_sha256, &exported, 0).unwrap();

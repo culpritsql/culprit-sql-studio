@@ -20,7 +20,7 @@ pub(in crate::mssql) fn compare<'a>(a: &'a Plan, b: &'a Plan) -> NativeRuntimeIn
 /// Display properties or a second statement selector cannot provide that bridge.
 #[cfg(any(test, feature = "test-support"))]
 pub fn original_plan_hash(plan: &Plan) -> Option<String> {
-    culprit_core::xml::read(plan.raw.as_deref()?, |document| {
+    crate::xml::read(plan.raw.as_deref()?, |document| {
         let document = document.ok()?;
         selected(&document, plan)?.attribute("QueryPlanHash").map(str::to_owned)
     })
@@ -34,10 +34,10 @@ fn relation(a: &Plan, b: &Plan) -> Option<Relation> {
     if raw_a.len() > MAX_COMPARISON_XML_BYTES || raw_b.len() > MAX_COMPARISON_XML_BYTES {
         return None;
     }
-    culprit_core::xml::read(raw_a, |document_a| {
+    crate::xml::read(raw_a, |document_a| {
         let document_a = document_a.ok()?;
         let statement_a = selected(&document_a, a)?;
-        culprit_core::xml::read(raw_b, |document_b| {
+        crate::xml::read(raw_b, |document_b| {
             let document_b = document_b.ok()?;
             let statement_b = selected(&document_b, b)?;
             if statement_a.attribute("StatementText")?.trim() != statement_b.attribute("StatementText")?.trim()

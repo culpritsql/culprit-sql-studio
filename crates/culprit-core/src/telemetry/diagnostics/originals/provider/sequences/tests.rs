@@ -81,11 +81,11 @@ fn classify(
         },
     };
     assert!(point.is_valid());
-    let row = TelemetryRecord::Operational(OperationalObservation {
-        source: physical.into(),
-        key: point.catalog.key().unwrap(),
-        fact: OperationalFact::CatalogCounters(Box::new(point)),
-    });
+    let row = TelemetryRecord::Operational(crate::Observation::sample(
+        physical,
+        point.catalog.key().unwrap(),
+        crate::ObservationBody::CatalogCounters(Box::new(point)),
+    ));
     DiagnosticOriginalCondition::from_record(&source, &row)
 }
 

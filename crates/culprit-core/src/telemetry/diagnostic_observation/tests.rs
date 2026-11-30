@@ -354,7 +354,7 @@ fn focus_frame(
     source.target = focus.participant().target.clone();
     source.partition = focus.participant().partition.clone();
     source.source = "page-wait-targets".into();
-    source.observation = SourceObservation::FocusedPageWait {
+    source.observation = SourceObservation::EngineSnapshot {
         snapshot: StateSnapshotDescription {
             dataset: SnapshotDataset::PageWaitTargets,
             observed_from: "2020-01-01T00:02:00Z".into(),
@@ -362,13 +362,15 @@ fn focus_frame(
             records: pages.len() as u32,
             sources: vec![StateSourceCoverage::observed("page-wait-targets".into(), pages.len() as u32, false)],
         },
-        result: Box::new(ActivityWaitFocusResult {
-            focus,
-            observed_from: "2020-01-01T00:02:00Z".into(),
-            observed_until: "2020-01-01T00:02:02Z".into(),
-            source: FocusSourceState::Matched,
-            request,
-            wait,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+            result: Box::new(ActivityWaitFocusResult {
+                focus,
+                observed_from: "2020-01-01T00:02:00Z".into(),
+                observed_until: "2020-01-01T00:02:02Z".into(),
+                source: FocusSourceState::Matched,
+                request,
+                wait,
+            }),
         }),
     };
     input.source_scope_id = source.captured_range().unwrap().scope_id;
@@ -376,11 +378,13 @@ fn focus_frame(
         .into_iter()
         .enumerate()
         .map(|(ordinal, page)| {
-            let record = TelemetryRecord::Operational(OperationalObservation {
-                source: page.source.clone(),
-                key: page.key().unwrap(),
-                fact: OperationalFact::PageWait(Box::new(page.clone())),
-            });
+            let record = TelemetryRecord::Operational(crate::Observation::sample(
+                page.source.clone(),
+                page.key().unwrap(),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                    Box::new(page.clone()),
+                ))),
+            ));
             let exported = ExportedRecord::new(&source, &input.capture, record).unwrap();
             (
                 DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, ordinal as u32).unwrap(),
@@ -453,7 +457,13 @@ fn focused_database_recovery_proof_checks_native_upper_bound_against_the_last_po
     assert!(!proof.matches_source(episode, &focused.0, &focused.1));
     let mut source = focused.0;
     for upper_bound in [episode.last_seen_at.as_str(), "2020-01-01T00:04:02Z"] {
-        let SourceObservation::FocusedPageWait { result, snapshot } = &mut source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result }),
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         result.observed_until = upper_bound.into();
         snapshot.observed_until = result.observed_until.clone();
         assert!(proof.matches_source(episode, &source, &focused.1));
@@ -461,7 +471,13 @@ fn focused_database_recovery_proof_checks_native_upper_bound_against_the_last_po
     let mut malformed = episode.clone();
     malformed.last_seen_at = "unrecorded-native-clock".into();
     assert!(!proof.matches_source(&malformed, &source, &focused.1));
-    let SourceObservation::FocusedPageWait { result, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     result.observed_until = "unrecorded-native-clock".into();
     assert!(!proof.matches_source(episode, &source, &focused.1));
 }

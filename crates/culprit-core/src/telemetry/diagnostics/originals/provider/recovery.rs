@@ -30,24 +30,26 @@ impl ProviderIncidentSource {
         record: &TelemetryRecord,
     ) -> bool {
         match record {
-            TelemetryRecord::Operational(row) => match (self, &row.fact) {
+            TelemetryRecord::Operational(row) => match (self, &row.body) {
                 (
                     Self::TimescaleJobs,
-                    OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-                        _,
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                        crate::facts::PostgresFact::TimescaleContinuousAggregate(_),
                     )),
                 ) => {
                     TimescaleContinuousAggregate::from_freshness_record(header, row)
                         .and_then(|point| point.behind_objective())
                         == Some(false)
                 }
-                (Self::MariaThreadPool, OperationalFact::CounterSet(_)) => {
+                (Self::MariaThreadPool, crate::ObservationBody::CounterSet(_)) => {
                     MariadbThreadGroup::from_observation(header, row)
                         .is_some_and(|point| !point.stalled && point.queued == 0)
                 }
                 (
                     Self::GaleraComponent,
-                    OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point)),
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                        crate::facts::MysqlFact::MariadbGalera(point),
+                    )),
                 ) => {
                     row.source == point.source()
                         && point.fits_source(header)
@@ -57,7 +59,9 @@ impl ProviderIncidentSource {
                 }
                 (
                     Self::GroupMembership,
-                    OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)),
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                        crate::facts::MysqlFact::MysqlGroupReplication(point),
+                    )),
                 ) => {
                     row.source == point.source()
                         && point.fits_source(header)
@@ -77,7 +81,12 @@ impl ProviderIncidentSource {
                                 .is_some_and(|state| state.eq_ignore_ascii_case("yes"))
                         })
                 }
-                (Self::AvailabilityGroups, ReplicationFact::AvailabilityGroup(point)) => {
+                (
+                    Self::AvailabilityGroups,
+                    ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::AvailabilityGroup(point),
+                    )),
+                ) => {
                     row.source == "availability-group-state"
                         && point.is_local == Some(true)
                         && point.progress.is_suspended == Some(false)

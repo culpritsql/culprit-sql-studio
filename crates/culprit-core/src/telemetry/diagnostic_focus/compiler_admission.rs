@@ -3,7 +3,7 @@ use super::*;
 
 pub struct DiagnosticCompilerRow<'a> {
     pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a OperationalObservation,
+    pub observation: &'a crate::Observation,
 }
 
 pub fn analyze_diagnostic_compilation_admission(
@@ -14,7 +14,11 @@ pub fn analyze_diagnostic_compilation_admission(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    let SourceObservation::FocusedCompilationAdmission { snapshot, result } = &source.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result }),
+    } = &source.observation
+    else {
         return Err(invalid());
     };
     if !source.observation.covers_request()
@@ -45,15 +49,20 @@ pub fn analyze_diagnostic_compilation_admission(
             && before.matches_compilation_admission_focus(&result.focus)
             && intent.is_none_or(|intent| intent.matches_episode(before))
         {
-            if let Some(waiter) =
-                rows.iter().find(|row| matches!(row.observation.fact, OperationalFact::CompilerWaiter(_)))
-            {
+            if let Some(waiter) = rows.iter().find(|row| {
+                matches!(
+                    row.observation.body,
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::CompilerWaiter(_)
+                    ))
+                )
+            }) {
                 next.report = Some(DiagnosticReport::CompilationAdmission {
                     report: Box::new(CompilationAdmissionReport {
                         observation: waiter.reference.clone(),
                         gateways: rows
                             .iter()
-                            .filter(|row| matches!(row.observation.fact, OperationalFact::CounterSet(_)))
+                            .filter(|row| matches!(row.observation.body, crate::ObservationBody::CounterSet(_)))
                             .map(|row| row.reference.clone())
                             .collect(),
                     }),

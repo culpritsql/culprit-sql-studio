@@ -195,7 +195,9 @@ fn select_original_query(
         previous = Some(reference.row_ordinal);
         reference.validate_canonical_record(source, &row.record)?;
         let TelemetryRecord::Operational(native) = &row.record else { return Err(invalid()) };
-        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(point)) = &native.fact
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(point),
+        )) = &native.body
         else {
             return Err(invalid());
         };

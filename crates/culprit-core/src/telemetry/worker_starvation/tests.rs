@@ -168,10 +168,10 @@ fn native_signed_ticks_unknown_states_and_complete_original_point_roundtrip_with
 }
 #[test]
 fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
-    let row = OperationalObservation {
-        source: crate::source_id::WORKER_QUEUE.into(),
-        key: "worker-tasks".into(),
-        fact: OperationalFact::Queue(QueueSample {
+    let row = crate::Observation::sample(
+        crate::source_id::WORKER_QUEUE,
+        "worker-tasks",
+        crate::ObservationBody::Queue(QueueSample {
             kind: QueueKind::WorkerTasks,
             count: "1".into(),
             scope: crate::MeasurementScope::Database,
@@ -179,16 +179,16 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
             longest_wait_ms: Some("100".into()),
             minimum_wait_ms: 100,
         }),
-    };
+    );
     assert!(positive_worker_queue(&row));
     let mut wrong = row.clone();
     wrong.source = crate::source_id::PENDING_GRANTS.into();
     assert!(!positive_worker_queue(&wrong));
-    let OperationalFact::Queue(queue) = &mut wrong.fact else { panic!() };
+    let crate::ObservationBody::Queue(queue) = &mut wrong.body else { panic!() };
     queue.kind = QueueKind::MemoryGrants;
     assert!(!positive_worker_queue(&wrong));
     let mut zero = row;
-    let OperationalFact::Queue(queue) = &mut zero.fact else { panic!() };
+    let crate::ObservationBody::Queue(queue) = &mut zero.body else { panic!() };
     queue.count = "0".into();
     queue.longest_wait_ms = None;
     assert!(!positive_worker_queue(&zero));
@@ -214,13 +214,13 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
             execution: Box::new(point.context.clone()),
         },
     };
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: source.source.clone(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(Box::new(
-            point.clone(),
-        ))),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        source.source.clone(),
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlWorkerStarvation(Box::new(point.clone())),
+        )),
+    ));
     let capture = CaptureIdentity { observation_id: "controlled-worker-point".into(), revision: None };
     assert!(ExportedRecord::new(&source, &capture, record.clone()).is_ok());
     let mut wrong = source.clone();

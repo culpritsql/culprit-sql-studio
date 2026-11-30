@@ -138,13 +138,13 @@ pub(super) fn point(
         retainer_limited: false,
     };
     assert!(point.fits_source_scope(&source));
-    let row = TelemetryRecord::Operational(OperationalObservation {
-        source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(
-            Box::new(point),
+    let row = TelemetryRecord::Operational(crate::Observation::sample(
+        POSTGRES_TRANSACTION_METADATA_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::facts::PostgresFact::PostgresTransactionMetadata(Box::new(point)),
         )),
-    });
+    ));
     let (row, reference) = exported(&source, row, sequence);
     (source, row, reference)
 }
@@ -173,8 +173,11 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
     let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
     let (point_source, mut point, _) =
         point(&focus, &source, &actor, "2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z", "2020-01-01T12:00:04Z", 2);
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(native)),
+    let TelemetryRecord::Operational(crate::Observation {
+        body:
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                crate::facts::PostgresFact::PostgresTransactionMetadata(native),
+            )),
         ..
     }) = &mut point.record
     else {

@@ -18,8 +18,17 @@ impl<'a> PageWaitActivityEvidence<'a> {
     /// A declared companion is an intake selector, never authentication of its header or body.
     pub fn declared_parent(source: &CollectionDescription) -> Option<DiagnosticCaptureRef> {
         match &source.observation {
-            SourceObservation::FocusedPageWait { result, .. } => Some(result.focus.participant().parent.capture_ref()),
-            SourceObservation::PageWaitTargets { original_activity, .. } => original_activity.clone(),
+            SourceObservation::EngineSnapshot {
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+                ..
+            } => Some(result.focus.participant().parent.capture_ref()),
+            SourceObservation::EngineSnapshot {
+                scope:
+                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                        original_activity, ..
+                    }),
+                ..
+            } => original_activity.clone(),
             _ => None,
         }
     }
@@ -81,7 +90,14 @@ impl<'a> PageWaitActivityEvidence<'a> {
 }
 
 fn validate_tasks(source: &CollectionDescription, frame: &ActivityFrameEvidence<'_>) -> Result<()> {
-    let SourceObservation::PageWaitTargets { snapshot, original_activity: Some(original), .. } = &source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: Some(original),
+                ..
+            }),
+    } = &source.observation
     else {
         return Err(CollectionStop::InvalidPage.error());
     };
@@ -116,7 +132,11 @@ fn validate_focused(
     {
         return Err(CollectionStop::InvalidPage.error());
     }
-    if let SourceObservation::FocusedPageWait { result, .. } = &source.observation {
+    if let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &source.observation
+    {
         let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
             .ok_or_else(|| CollectionStop::InvalidPage.error())?;
         if result.focus.participant() != original

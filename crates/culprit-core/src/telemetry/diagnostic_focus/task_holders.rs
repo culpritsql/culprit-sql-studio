@@ -3,7 +3,7 @@ use super::*;
 
 pub struct DiagnosticPageTaskHolderRow<'a> {
     pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a OperationalObservation,
+    pub observation: &'a crate::Observation,
 }
 
 pub fn analyze_diagnostic_page_task_holders(
@@ -14,7 +14,13 @@ pub fn analyze_diagnostic_page_task_holders(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    let SourceObservation::PageTaskHolders { snapshot, focus, .. } = &source.observation else { return Err(invalid()) };
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+    } = &source.observation
+    else {
+        return Err(invalid());
+    };
     let context = NativeReadContext::from_snapshot(source)?;
     if !source.observation.covers_request()
         || !input.is_valid()
@@ -29,7 +35,12 @@ pub fn analyze_diagnostic_page_task_holders(
         return Err(invalid());
     }
     let row = &rows[0];
-    let OperationalFact::PageTaskHolders(point) = &row.observation.fact else { return Err(invalid()) };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
+        point,
+    ))) = &row.observation.body
+    else {
+        return Err(invalid());
+    };
     if row.reference.row_ordinal != 0
         || !focus.accepts_observation(&context, point)
         || row.reference.capture_ref() != *input

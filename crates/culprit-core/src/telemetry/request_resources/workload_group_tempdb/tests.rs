@@ -132,11 +132,11 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
     let grant = grant();
     let original = context();
     let capture = CaptureIdentity { observation_id: "original-tempdb-group".into(), revision: None };
-    let row = TelemetryRecord::Operational(OperationalObservation {
-        source: grant.source.clone(),
-        key: grant.key().unwrap(),
-        fact: OperationalFact::ExecutionGrant(Box::new(grant.clone())),
-    });
+    let row = TelemetryRecord::Operational(crate::Observation::sample(
+        grant.source.clone(),
+        grant.key().unwrap(),
+        crate::ObservationBody::ExecutionGrant(Box::new(grant.clone())),
+    ));
     assert!(ExportedRecord::new(&source(original.clone()), &capture, row.clone()).is_ok());
     for invalid in ["node", "member", "epoch", "engine", "database", "clock", "dataset"] {
         let mut context = original.clone();

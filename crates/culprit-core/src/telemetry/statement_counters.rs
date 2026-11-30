@@ -154,7 +154,7 @@ pub struct StatementCounterSnapshot {
     pub source: String,
     pub context: Option<Box<NativeReadContext>>,
     pub coverage: StateSourceCoverage,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
 }
 
 impl StatementCounterSnapshot {
@@ -166,10 +166,7 @@ impl StatementCounterSnapshot {
             observations: vec![],
         }
     }
-    pub fn from_source(
-        source: &CollectionDescription,
-        observations: Vec<OperationalObservation>,
-    ) -> crate::Result<Self> {
+    pub fn from_source(source: &CollectionDescription, observations: Vec<crate::Observation>) -> crate::Result<Self> {
         let frame = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         if frame.dataset != SnapshotDataset::StatementCounters
             || frame.sources.len() != 1
@@ -230,7 +227,7 @@ impl StatementCounterSnapshot {
             {
                 return false;
             }
-            let OperationalFact::StatementCounters(sample) = &row.fact else { return false };
+            let crate::ObservationBody::StatementCounters(sample) = &row.body else { return false };
             bounds.contains(&sample.observed_at) && sample.matches_population(context)
         })
     }

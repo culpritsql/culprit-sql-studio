@@ -110,8 +110,8 @@ impl OutputGrantRetentionAnswer {
             {
                 return Err(invalid());
             }
-            let TelemetryRecord::Operational(OperationalObservation {
-                fact: OperationalFact::ExecutionGrant(grant),
+            let TelemetryRecord::Operational(crate::Observation {
+                body: crate::ObservationBody::ExecutionGrant(grant),
                 ..
             }) = &row.record
             else {

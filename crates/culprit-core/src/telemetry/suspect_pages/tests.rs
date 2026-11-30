@@ -23,9 +23,7 @@ fn fixture_source() -> CollectionDescription {
         },
         source: "suspect-page-history-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
-            native_database: Box::new(native),
-            database_writable: true,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::SuspectPages,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -33,7 +31,11 @@ fn fixture_source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(crate::source_id::SUSPECT_PAGES.into(), 1)],
             },
-        }),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
+                native_database: Box::new(native),
+                database_writable: true,
+            }),
+        },
     }
 }
 fn point() -> MssqlSuspectPageHistory {
@@ -48,12 +50,14 @@ fn point() -> MssqlSuspectPageHistory {
         reset: crate::ResetMarker::Unknown,
     }
 }
-fn row(point: MssqlSuspectPageHistory) -> OperationalObservation {
-    OperationalObservation {
-        source: crate::source_id::SUSPECT_PAGES.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::SuspectPages(Box::new(point))),
-    }
+fn row(point: MssqlSuspectPageHistory) -> crate::Observation {
+    crate::Observation::sample(
+        crate::source_id::SUSPECT_PAGES,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPageHistory(
+            Box::new(point),
+        ))),
+    )
 }
 #[test]
 fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_id() {
@@ -94,9 +98,10 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
                 }
             }
             "dataset" => {
-                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
-                    snapshot, ..
-                }) = &mut source.observation
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope { .. }),
+                } = &mut source.observation
                 else {
                     unreachable!()
                 };
@@ -122,8 +127,10 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
 #[test]
 fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_rejected() {
     let mut source = fixture_source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages { snapshot, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope { .. }),
+    } = &mut source.observation
     else {
         unreachable!()
     };

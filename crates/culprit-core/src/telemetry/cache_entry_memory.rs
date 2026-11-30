@@ -184,7 +184,7 @@ impl MssqlCacheEntryMemory {
             .map_err(|_| CollectionStop::InvalidPage.error())
     }
 
-    pub(super) fn redact(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact(&mut self, engine: crate::Engine) {
         for statement in &mut self.statements {
             if let DefinitionPayload::Available { text, .. } = &statement.statement {
                 statement.statement = DefinitionPayload::sql(text, engine);

@@ -388,7 +388,7 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
         partition: context.partition.clone(),
         source: "independent-shared-page-recipe".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PageWaitTargets {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: context.observed_from.clone(),
@@ -396,18 +396,22 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
             },
-            database_writable: None,
-            original_activity: None,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                database_writable: None,
+                original_activity: None,
+            }),
         },
     };
     assert!(page.fits_database_capture("sample"));
     assert!(!page.fits_database_lookup("sample"));
     assert!(page.fits_source_scope(&source));
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: page.source.clone(),
-        key: page.key().unwrap(),
-        fact: OperationalFact::PageWait(Box::new(page)),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+            page,
+        )))),
+    ));
     let capture = CaptureIdentity { observation_id: "independently-qualified-shared-page".into(), revision: None };
     assert!(ExportedRecord::new(&source, &capture, record).is_ok());
 }
@@ -461,7 +465,7 @@ fn a_parallel_task_page_cannot_be_reconstructed_as_a_coordinator_writer_question
         partition: context.partition,
         source: page.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PageWaitTargets {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: page.observed_from.clone(),
@@ -469,8 +473,10 @@ fn a_parallel_task_page_cannot_be_reconstructed_as_a_coordinator_writer_question
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
             },
-            database_writable: context.database_writable,
-            original_activity: None,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                database_writable: context.database_writable,
+                original_activity: None,
+            }),
         },
     };
     focus.page.source_scope_id = source.captured_range().unwrap().scope_id;

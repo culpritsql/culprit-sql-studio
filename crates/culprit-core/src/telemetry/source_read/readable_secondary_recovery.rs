@@ -102,8 +102,8 @@ impl ReadableSecondaryRecoveryAnswer {
             [] => None,
             [(reference, row)] => {
                 reference.validate_canonical_record(source, &row.record)?;
-                let TelemetryRecord::Operational(OperationalObservation {
-                    fact: OperationalFact::ReadableSecondaryRecovery(point),
+                let TelemetryRecord::Operational(crate::Observation {
+                    body: crate::ObservationBody::ReadableSecondaryRecovery(point),
                     ..
                 }) = &row.record
                 else {

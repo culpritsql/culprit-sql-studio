@@ -58,17 +58,21 @@ pub enum MssqlChangeCapturePoint<'a> {
     ChangeFeed(&'a MssqlChangeFeedObservation),
 }
 impl<'a> MssqlChangeCapturePoint<'a> {
-    pub fn from_row(row: &'a OperationalObservation, family: MssqlChangeCaptureFamily) -> Option<Self> {
+    pub fn from_row(row: &'a crate::Observation, family: MssqlChangeCaptureFamily) -> Option<Self> {
         if !row.is_valid() {
             return None;
         }
-        match (&row.fact, family) {
+        match (&row.body, family) {
             (
-                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCdc(point)),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(
+                    point,
+                ))),
                 MssqlChangeCaptureFamily::Cdc,
             ) => Some(Self::Cdc(point)),
             (
-                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlChangeFeed(point)),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlChangeFeed(point),
+                )),
                 MssqlChangeCaptureFamily::ChangeFeed,
             ) => Some(Self::ChangeFeed(point)),
             _ => None,

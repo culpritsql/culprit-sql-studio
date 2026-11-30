@@ -374,7 +374,7 @@ mod tests {
             &rows(&[(1, 0, "SCAN o"), (2, 0, "SEARCH i USING AUTOMATIC COVERING INDEX (order_id=?)")]),
         )
         .unwrap();
-        let expected = culprit_core::insights::engine_built_indexes(&plan);
+        let expected = crate::insights::engine_built_indexes(&plan);
         assert_eq!(expected.len(), 1);
         assert_eq!(plan.root.children[1].facts().automatic_index.as_ref().unwrap().table, "items");
         assert_eq!(
@@ -384,7 +384,7 @@ mod tests {
         for node in &mut plan.root.children {
             node.props.clear();
         }
-        assert_eq!(culprit_core::insights::engine_built_indexes(&plan), expected);
+        assert_eq!(crate::insights::engine_built_indexes(&plan), expected);
     }
 
     fn rows(lines: &[(i64, i64, &str)]) -> Vec<(i64, i64, String)> {

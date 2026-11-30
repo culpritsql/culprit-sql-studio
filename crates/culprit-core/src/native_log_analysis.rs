@@ -1,6 +1,6 @@
 //! Local supplied-log analysis is neither a verified external feed nor a database snapshot.
 #[cfg(feature = "telemetry")]
-use crate::{RetainedFailureReport, SourceOutcome, SourceState, telemetry::NativeFailureSnapshot};
+use crate::{RetainedFailureReport, SourceOutcome, SourceState, facts::EngineFact};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -93,7 +93,7 @@ pub struct NativeLogArtifact {
 pub struct NativeLogAnalysis {
     pub input: NativeLogArtifact,
     /// UTC capture bounds describe local intake, independently from each native event clock. Resource is unowned.
-    pub evidence: NativeFailureSnapshot,
+    pub evidence: EngineFact,
     pub source: SourceOutcome,
     pub records_examined: u32,
     pub non_failure_records: u32,

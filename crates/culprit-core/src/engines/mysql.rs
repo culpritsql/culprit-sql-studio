@@ -93,6 +93,15 @@ impl EngineSpec for Mysql {
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(EDITOR_CATALOG)
     }
+    fn plan_work_threshold(&self, is_mariadb: bool, has_row_cost_basis: bool) -> Option<f64> {
+        Some(if is_mariadb && has_row_cost_basis {
+            10_000.0
+        } else if is_mariadb {
+            1.0
+        } else {
+            1_000.0
+        })
+    }
 
     #[cfg(feature = "telemetry")]
     fn commit_counter_kind(

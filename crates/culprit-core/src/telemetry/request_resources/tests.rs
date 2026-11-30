@@ -177,11 +177,11 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
         user: Some("private-user".into()),
         host: None,
     });
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: value.source.clone(),
-        key: value.key().unwrap(),
-        fact: OperationalFact::ExecutionGrant(Box::new(value.clone())),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        value.source.clone(),
+        value.key().unwrap(),
+        crate::ObservationBody::ExecutionGrant(Box::new(value.clone())),
+    ));
     assert!(record.is_valid());
     let fields = record.definition_payloads().collect::<Vec<_>>();
     assert_eq!(fields.len(), 1);

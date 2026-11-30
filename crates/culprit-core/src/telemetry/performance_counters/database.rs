@@ -92,8 +92,14 @@ pub fn database_performance_header_is_valid(snapshot: &StateSnapshotDescription)
 }
 
 pub fn database_performance_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::DatabasePerformanceCounters { snapshot, native_database, database_writable } =
-        &source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
+                native_database,
+                database_writable,
+            }),
+    } = &source.observation
     else {
         return Err(invalid());
     };
@@ -124,7 +130,15 @@ pub fn database_performance_context(source: &CollectionDescription) -> Result<Na
 
 pub fn database_performance_sample_fits_source(sample: &NativeCounterSet, source: &CollectionDescription) -> bool {
     let Ok(context) = database_performance_context(source) else { return false };
-    let SourceObservation::DatabasePerformanceCounters { native_database, .. } = &source.observation else {
+    let SourceObservation::EngineSnapshot {
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
+                native_database,
+                ..
+            }),
+        ..
+    } = &source.observation
+    else {
         return false;
     };
     let Some(profile) = context.target.engine().spec().performance_counters() else { return false };

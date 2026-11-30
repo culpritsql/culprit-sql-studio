@@ -88,7 +88,7 @@ fn source(row: &PageWaitObservation) -> CollectionDescription {
         partition: context.partition.clone(),
         source: SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PageWaitTargets {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: context.observed_from.clone(),
@@ -96,8 +96,10 @@ fn source(row: &PageWaitObservation) -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(SOURCE.into(), 1, false)],
             },
-            database_writable: None,
-            original_activity: None,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                database_writable: None,
+                original_activity: None,
+            }),
         },
     }
 }
@@ -122,11 +124,13 @@ fn shared_target_authority_precedes_the_wait_without_moving_the_original_request
 fn export_binds_a_valid_shared_page_to_its_own_authenticated_owner_and_native_epoch() {
     let row = shared_observation();
     let capture = CaptureIdentity { observation_id: "shared-page-export".into(), revision: None };
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: SOURCE.into(),
-        key: row.key().unwrap(),
-        fact: OperationalFact::PageWait(Box::new(row.clone())),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        SOURCE,
+        row.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+            row.clone(),
+        )))),
+    ));
     assert!(ExportedRecord::new(&source(&row), &capture, record.clone()).is_ok());
     for changed in ["owner", "epoch", "bounds"] {
         let mut description = source(&row);
@@ -142,7 +146,11 @@ fn export_binds_a_valid_shared_page_to_its_own_authenticated_owner_and_native_ep
                 *epoch = Some("another-native-epoch".into());
             }
             "bounds" => {
-                let SourceObservation::PageWaitTargets { snapshot, .. } = &mut description.observation else {
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. }),
+                } = &mut description.observation
+                else {
                     panic!()
                 };
                 snapshot.observed_from = row.observed_from.clone();
@@ -202,7 +210,13 @@ fn shared_scope_and_original_native_bounds_must_match_the_actual_capture_not_an_
     }
     assert!(!row.fits_source_scope(&description));
     let mut description = source(&row);
-    let SourceObservation::PageWaitTargets { snapshot: frame, .. } = &mut description.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        snapshot: frame,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. }),
+    } = &mut description.observation
+    else {
+        panic!()
+    };
     frame.observed_from = row.observed_from.clone();
     assert!(
         !row.fits_source_scope(&description),
@@ -225,11 +239,15 @@ fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identit
             .unwrap();
     let mut pages = snapshot();
     pages.observations = vec![shared_observation()];
-    original.set_page_waits(Some(pages.clone()));
+    crate::facts::mssql::set_page_waits(&mut original, Some(pages.clone()));
     let shared = crate::redact::redact_snapshot(&original);
-    let public = shared.page_waits().unwrap();
+    let public = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(public.is_valid());
-    assert_eq!(original.page_waits().unwrap(), &pages, "sharing never mutates native archive evidence");
+    assert_eq!(
+        crate::facts::mssql::page_waits(&original).unwrap(),
+        &pages,
+        "sharing never mutates native archive evidence"
+    );
     let original_target = pages.observations[0].target.as_ref().unwrap();
     let shared_target = public.observations[0].target.as_ref().unwrap();
     let PageTargetScope::SharedResource { context: before } = &original_target.scope else { panic!() };
@@ -247,7 +265,7 @@ fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identit
         assert!(!encoded.contains(canary), "{canary}");
     }
     let twice = crate::redact::redact_snapshot(&shared);
-    assert_eq!(twice.page_waits(), Some(public));
+    assert_eq!(crate::facts::mssql::page_waits(&twice), Some(public));
 }
 
 #[test]
@@ -276,11 +294,13 @@ fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_o
             let encoded = serde_json::to_string(&row).unwrap();
             assert!(encoded.contains("local-tempdb-primary-file-epoch"));
             assert_eq!(serde_json::from_str::<PageWaitObservation>(&encoded).unwrap(), row);
-            let record = TelemetryRecord::Operational(OperationalObservation {
-                source: SOURCE.into(),
-                key: row.key().unwrap(),
-                fact: OperationalFact::PageWait(Box::new(row.clone())),
-            });
+            let record = TelemetryRecord::Operational(crate::Observation::sample(
+                SOURCE,
+                row.key().unwrap(),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                    Box::new(row.clone()),
+                ))),
+            ));
             let capture = CaptureIdentity { observation_id: "tempdb-primary-epoch".into(), revision: None };
             assert!(ExportedRecord::new(&source(&row), &capture, record).is_ok());
         }
@@ -454,11 +474,11 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
         .into_iter()
         .map(primary_file_observation)
         .collect();
-    original.set_page_waits(Some(pages.clone()));
+    crate::facts::mssql::set_page_waits(&mut original, Some(pages.clone()));
     let shared = crate::redact::redact_snapshot(&original);
-    let public = shared.page_waits().unwrap();
+    let public = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(public.is_valid());
-    assert_eq!(original.page_waits(), Some(&pages));
+    assert_eq!(crate::facts::mssql::page_waits(&original), Some(&pages));
     for row in &public.observations {
         let target = row.target.as_ref().unwrap();
         assert_eq!(target.identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch);
@@ -477,7 +497,7 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
     {
         assert!(!encoded.contains(canary), "{canary}");
     }
-    assert_eq!(crate::redact::redact_snapshot(&shared).page_waits(), Some(public));
+    assert_eq!(crate::facts::mssql::page_waits(&crate::redact::redact_snapshot(&shared)), Some(public));
 }
 
 #[test]
@@ -491,9 +511,9 @@ fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
         assert!(!row.target.as_ref().unwrap().is_valid());
         let mut pages = snapshot();
         pages.observations = vec![row];
-        original.set_page_waits(Some(pages));
+        crate::facts::mssql::set_page_waits(&mut original, Some(pages));
         let shared = crate::redact::redact_snapshot(&original);
-        let row = &shared.page_waits().unwrap().observations[0];
+        let row = &crate::facts::mssql::page_waits(&shared).unwrap().observations[0];
         assert!(row.target.is_none());
         assert_eq!(row.resolution, PageWaitResolution::UnverifiedSource);
         assert!(row.statement_identity.is_none());

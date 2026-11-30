@@ -124,7 +124,7 @@ impl PopulationCase {
             partition: self.source.partition.clone(),
             source: source.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PageWaitTargets {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: "2020-01-01T00:01:01Z".into(),
@@ -132,8 +132,10 @@ impl PopulationCase {
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source.into(), 0, false)],
                 },
-                database_writable: Some(true),
-                original_activity: Some(intent.focus.parent().capture_ref()),
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                    database_writable: Some(true),
+                    original_activity: Some(intent.focus.parent().capture_ref()),
+                }),
             },
         }
     }
@@ -214,8 +216,14 @@ fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_r
                 *epoch = Some("new-process".into());
             }
             _ => {
-                let SourceObservation::PageWaitTargets { snapshot, database_writable, original_activity } =
-                    &mut source.observation
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                            database_writable,
+                            original_activity,
+                        }),
+                } = &mut source.observation
                 else {
                     panic!()
                 };

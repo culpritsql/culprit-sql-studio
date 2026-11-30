@@ -3,7 +3,7 @@ use super::*;
 
 pub struct DiagnosticPageWriterRow<'a> {
     pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a OperationalObservation,
+    pub observation: &'a crate::Observation,
 }
 
 /// The caller authenticates the admitted intent and its exact original Activity/page prerequisites. This pure
@@ -16,7 +16,11 @@ pub fn analyze_diagnostic_page_writers(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    let SourceObservation::PageWaitWriters { snapshot, focus, .. } = &source.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+    } = &source.observation
+    else {
         return Err(invalid());
     };
     let context = NativeReadContext::from_snapshot(source)?;
@@ -29,7 +33,7 @@ pub fn analyze_diagnostic_page_writers(
         || rows.len() != snapshot.records as usize
         || rows.len() > 1
         || rows.iter().any(|row| {
-            !matches!(&row.observation.fact, OperationalFact::PageWaitWriters(point) if focus.accepts_observation(&context, point))
+            !matches!(&row.observation.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(point))) if focus.accepts_observation(&context, point))
         })
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
@@ -91,7 +95,12 @@ fn apply_writer_result(
         episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
         return;
     };
-    let OperationalFact::PageWaitWriters(point) = &row.observation.fact else { return };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+        point,
+    ))) = &row.observation.body
+    else {
+        return;
+    };
     let blocking_contexts = match &episode.report {
         Some(DiagnosticReport::PageWait { blocking_contexts, .. })
         | Some(DiagnosticReport::PageWaitWriters { blocking_contexts, .. }) => blocking_contexts.clone(),

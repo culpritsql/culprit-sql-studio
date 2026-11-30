@@ -10,7 +10,12 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
     // The private original selected DB/member proof is indivisible; sharing cannot recreate it from labels.
     read.mssql_scope = None;
     read.observations.retain(|row| {
-        !matches!(row.fact, ReplicationFact::HyperscaleReplica(_) | ReplicationFact::AzureReplicaState(_))
+        !matches!(
+            &row.fact,
+            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::HyperscaleReplica(_) | crate::facts::MssqlFact::AzureReplicaState(_)
+            ))
+        )
     });
     for source in &mut read.sources {
         if matches!(source.source.as_str(), MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE) {
@@ -22,15 +27,15 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
     }
     for row in &mut read.observations {
         match &mut row.fact {
-            ReplicationFact::AvailabilityGroup(sample) => availability(sample),
-            ReplicationFact::GeoLink(sample) => {
+            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
+                sample,
+            ))) => availability(sample),
+            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(sample))) => {
                 pseudonymize(&mut sample.partner_server);
                 pseudonymize(&mut sample.partner_database);
             }
             ReplicationFact::Native(sample) => native(sample)?,
-            ReplicationFact::HyperscaleReplica(_) | ReplicationFact::AzureReplicaState(_) => {
-                return Err(CollectionStop::InvalidPage.error());
-            }
+            _ => return Err(CollectionStop::InvalidPage.error()),
         }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())

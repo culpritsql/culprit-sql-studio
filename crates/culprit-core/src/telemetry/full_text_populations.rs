@@ -113,11 +113,13 @@ impl MssqlFullTextPopulation {
         serde_json::to_vec(&(&self.target, self.position)).map(|bytes| digest(&bytes)).map_err(|_| invalid())
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations {
-            target,
-            metadata,
+        let SourceObservation::EngineSnapshot {
+            scope:
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
+                    target, metadata, ..
+                }),
             ..
-        }) = &source.observation
+        } = &source.observation
         else {
             return false;
         };
@@ -140,12 +142,15 @@ pub fn full_text_population_header_is_valid(
         && matches!(snapshot.sources.as_slice(), [coverage] if coverage.source == MSSQL_FULL_TEXT_POPULATIONS_SOURCE)
 }
 pub fn full_text_population_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        target,
-        metadata,
-        database_writable,
-    }) = &source.observation
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
+                target,
+                metadata,
+                database_writable,
+            }),
+    } = &source.observation
     else {
         return Err(invalid());
     };

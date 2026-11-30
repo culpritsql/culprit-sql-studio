@@ -1,20 +1,9 @@
 //! Sharing a scan withholds the read endpoint and owner label while keeping native point measurements intact.
 use super::*;
+use crate::facts::{EngineFact, PostgresFact};
 use crate::telemetry::*;
-pub(super) fn redact(read: JobsSnapshot) -> crate::Result<Box<JobsSnapshot>> {
-    if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    match read {
-        JobsSnapshot::Timescale { snapshot, read_complete } => {
-            let snapshot = redact_timescale(snapshot, read_complete)?;
-            Ok(Box::new(JobsSnapshot::Timescale { snapshot, read_complete }))
-        }
-        // Job labels and immutable native grouping identities cannot be masked and reissued as original evidence.
-        JobsSnapshot::MssqlAgent { .. } | JobsSnapshot::MysqlEvents { .. } => Err(CollectionStop::InvalidPage.error()),
-    }
-}
-fn redact_timescale(
+
+pub(super) fn redact_timescale(
     mut read: Box<TimescaleJobsSnapshot>,
     read_complete: bool,
 ) -> crate::Result<Box<TimescaleJobsSnapshot>> {
@@ -23,8 +12,8 @@ fn redact_timescale(
     }
     redact_read_context(&mut read.context);
     for row in &mut read.observations {
-        match &mut row.fact {
-            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(point)) => {
+        match &mut row.body {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobState(point))) => {
                 point.owner = opaque(&point.owner);
                 procedure(&mut point.procedure);
                 if let Some(check) = &mut point.configuration_check {
@@ -43,15 +32,13 @@ fn redact_timescale(
                 }
                 row.key = point.key()?;
             }
-            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) => {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobRun(point))) => {
                 if let Some(reported) = &mut point.procedure {
                     procedure(&mut reported.label);
                 }
                 row.key = point.key()?;
             }
-            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-                point,
-            )) => {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleContinuousAggregate(point))) => {
                 point.owner = opaque(&point.owner);
                 for relation in [&mut point.view, &mut point.source_hypertable, &mut point.materialization_hypertable] {
                     relation.schema = shareable_name(&relation.schema);
@@ -64,6 +51,7 @@ fn redact_timescale(
     }
     read.is_valid_read(read_complete).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
+
 fn procedure(value: &mut TimescaleJobProcedure) {
     value.schema = shareable_name(&value.schema);
     value.name = shareable_name(&value.name);

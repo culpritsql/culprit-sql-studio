@@ -178,7 +178,7 @@ fn exact_native_statement_selection_refuses_hash_mismatch_and_ambiguous_duplicat
     assert!(native(&xml, OTHER_HASH).is_err());
     assert!(native(&document(&format!("{selected}{selected}")), HASH).is_err());
     // The public native DOM seam also refuses to pick one of several independent statement candidates.
-    culprit_core::xml::read(&document(&format!("{selected}{selected}")), |doc| {
+    crate::xml::read(&document(&format!("{selected}{selected}")), |doc| {
         assert!(crate::mssql::select_native_statement(&doc.unwrap(), None).is_err());
     });
 }

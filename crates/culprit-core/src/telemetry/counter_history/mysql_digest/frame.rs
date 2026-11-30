@@ -7,7 +7,7 @@ pub(super) fn read<'a>(
     row: &DiagnosticOriginalRow<'a>,
 ) -> Option<(&'a NativeQueryIdentity, MysqlDigestReading)> {
     let TelemetryRecord::Operational(op) = row.record else { return None };
-    let OperationalFact::StatementCounters(sample) = &op.fact else { return None };
+    let crate::ObservationBody::StatementCounters(sample) = &op.body else { return None };
     let schema = &source.target.database()?.database;
     if op.source != MYSQL_DIGEST_SOURCE
         || sample.scope != crate::MeasurementScope::Database

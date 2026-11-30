@@ -74,16 +74,16 @@ fn native_numbers_nulls_and_unclassified_outcomes_are_retained_without_generatio
 #[test]
 fn ordinary_canonical_redaction_retains_native_client_context_but_explicit_sharing_withdraws_it() {
     let row = row();
-    let mut snapshot = NativeFailureSnapshot {
+    let mut snapshot = MssqlExtendedEventsSnapshot {
         source: "supplied-mssql-event-xml".into(),
         observed_from: "2026-11-22T12:00:00Z".into(),
         observed_until: "2026-11-22T12:00:01Z".into(),
         resource: None,
-        observations: vec![NativeFailureRecord::MssqlExtendedEvent(Box::new(row))],
+        observations: vec![row],
     };
     assert!(snapshot.is_valid());
     snapshot.redact();
-    let NativeFailureRecord::MssqlExtendedEvent(row) = &snapshot.observations[0] else { panic!() };
+    let row = &snapshot.observations[0];
     assert_eq!(row.client.as_ref().unwrap().user.as_deref(), Some("private-user"));
     assert!(!serde_json::to_string(&snapshot).unwrap().contains("private-literal"));
     snapshot.redact_for_sharing();
@@ -95,7 +95,7 @@ fn ordinary_canonical_redaction_retains_native_client_context_but_explicit_shari
 
 #[test]
 fn imported_context_cannot_borrow_a_foreign_engine_or_a_pool_resource_owner() {
-    let mut snapshot = NativeFailureSnapshot {
+    let mut snapshot = MssqlExtendedEventsSnapshot {
         source: "supplied-mssql-event-xml".into(),
         observed_from: "2026-11-22T12:00:00Z".into(),
         observed_until: "2026-11-22T12:00:01Z".into(),
@@ -105,7 +105,7 @@ fn imported_context_cannot_borrow_a_foreign_engine_or_a_pool_resource_owner() {
             namespace: NativeIdentity::new("native-namespace"),
             native: NativeIdentity::new("native-instance"),
         }),
-        observations: vec![NativeFailureRecord::MssqlExtendedEvent(Box::new(row()))],
+        observations: vec![row()],
     };
     assert!(snapshot.resource.as_ref().unwrap().is_valid());
     assert!(!snapshot.is_valid());

@@ -122,7 +122,9 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
     let row = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             native_source.source.clone(),
-            ObjectDefinitionFact::MssqlCachedDefinition(Box::new(definition)),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
+            )),
         )
         .unwrap(),
     );
@@ -142,7 +144,12 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
     let exported = ExportedRecord::new(&source, &capture, row).unwrap();
     let restored: ExportedRecord = serde_json::from_slice(&serde_json::to_vec(&exported).unwrap()).unwrap();
     let TelemetryRecord::ObjectDefinition(row) = restored.record else { panic!() };
-    let ObjectDefinitionFact::MssqlCachedDefinition(definition) = row.fact else { panic!() };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+    )) = row.fact
+    else {
+        panic!()
+    };
     let parsed = crate::mssql::parse_cached_definition(&definition, &source).unwrap();
     assert_eq!(
         parsed.root.children[0].facts().relational_input.unwrap().qualified_kind(),

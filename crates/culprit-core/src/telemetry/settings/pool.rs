@@ -119,8 +119,10 @@ impl MssqlPoolSettingsMembership {
 }
 
 pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<Option<&MssqlPoolSettingsMembership>> {
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { snapshot, membership }) =
-        &source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { membership }),
+    } = &source.observation
     else {
         return Ok(None);
     };

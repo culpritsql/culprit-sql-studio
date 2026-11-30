@@ -1,6 +1,6 @@
 use super::*;
 
-pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> OperationalObservation {
+pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> crate::Observation {
     let counters = NativeCounterSet {
         ratios: Vec::new(),
         ratio_gaps: Vec::new(),
@@ -25,7 +25,7 @@ pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> OperationalObse
         ]
         .into(),
     };
-    OperationalObservation::from_counters(crate::source_id::COMPILATION_GATEWAYS, counters).unwrap()
+    crate::Observation::from_counters(crate::source_id::COMPILATION_GATEWAYS, counters).unwrap()
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn native_policy_counts_and_unknown_scan_context_round_trip_without_claiming_mem
     assert_eq!(facts.waiting_compilers, 9_007_199_254_740_993);
     assert!(!facts.required);
     assert_eq!(facts.threshold_bytes, None);
-    let snapshot = CompilerAdmissionSnapshot { source: row.source.clone(), context: None, observations: vec![row] };
+    let snapshot = CompilerAdmissionSnapshot { source: row.source.to_string(), context: None, observations: vec![row] };
     assert!(snapshot.is_valid());
     assert_eq!(
         serde_json::from_slice::<CompilerAdmissionSnapshot>(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
@@ -51,7 +51,7 @@ fn only_the_exact_native_gateway_schema_can_authorize_its_meaning() {
         if defect == "source" {
             row.source = "another-native-counter-source".into();
         }
-        let OperationalFact::CounterSet(counters) = &mut row.fact else { panic!() };
+        let crate::ObservationBody::CounterSet(counters) = &mut row.body else { panic!() };
         match defect {
             "object" => {
                 counters.identity.qualifiers.insert("native_object".into(), "another-native-object".into());
@@ -80,7 +80,7 @@ fn only_the_exact_native_gateway_schema_can_authorize_its_meaning() {
 fn snapshots_reject_duplicate_or_foreign_rows_without_merging_resource_pools() {
     let row = gateway("2", 1);
     let mut snapshot = CompilerAdmissionSnapshot {
-        source: row.source.clone(),
+        source: row.source.to_string(),
         context: None,
         observations: vec![row.clone(), gateway("3", 1)],
     };

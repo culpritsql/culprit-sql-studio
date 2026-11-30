@@ -79,12 +79,16 @@ impl ReplicationSnapshot {
                 return false;
             }
             let fits = match &row.fact {
-                ReplicationFact::HyperscaleReplica(point) => self
+                ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::HyperscaleReplica(point),
+                )) => self
                     .mssql_scope
                     .as_deref()
                     .zip(self.context.native())
                     .is_some_and(|(scope, context)| point.fits_read(scope, context)),
-                ReplicationFact::AzureReplicaState(point) => self
+                ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::AzureReplicaState(point),
+                )) => self
                     .mssql_scope
                     .as_deref()
                     .zip(self.context.native())

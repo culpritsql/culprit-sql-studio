@@ -48,14 +48,13 @@ fn run() -> TimescaleJobRun {
         sql_state: Some("53200".into()),
     }
 }
-fn source(rows: &[OperationalObservation]) -> CollectionDescription {
+fn source(rows: &[crate::Observation]) -> CollectionDescription {
     CollectionDescription {
         target: DatabaseIdentity::server(Engine::Postgres, "owned-db", "owned.invalid", 5432, None).into(),
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs {
-            metadata: Box::new(metadata()),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: "2020-01-02T12:00:00Z".into(),
@@ -67,15 +66,20 @@ fn source(rows: &[OperationalObservation]) -> CollectionDescription {
                     StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 0, true),
                 ],
             },
-        }),
+            scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+                metadata: Box::new(metadata()),
+            }),
+        },
     }
 }
-fn row(run: TimescaleJobRun) -> OperationalObservation {
-    OperationalObservation {
-        source: TIMESCALE_JOB_RUNS_SOURCE.into(),
-        key: run.key().unwrap(),
-        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(Box::new(run))),
-    }
+fn row(run: TimescaleJobRun) -> crate::Observation {
+    crate::Observation::sample(
+        TIMESCALE_JOB_RUNS_SOURCE,
+        run.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
+        )),
+    )
 }
 #[test]
 fn unfinished_runs_and_null_pids_never_become_native_failure_or_worker_proof() {
@@ -113,32 +117,49 @@ fn exact_original_view_window_and_source_are_required_at_export_even_with_no_row
         let mut changed = original.clone();
         match defect {
             "clock" => {
-                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
-                    &mut changed.observation
+                let SourceObservation::EngineSnapshot {
+                    snapshot,
+                    scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. }),
+                } = &mut changed.observation
                 else {
                     panic!()
                 };
                 snapshot.observed_until = "2020-01-02T12:00:00.1Z".into();
             }
             "window" => {
-                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
-                    &mut changed.observation
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+                            metadata, ..
+                        }),
+                    ..
+                } = &mut changed.observation
                 else {
                     panic!()
                 };
                 metadata.run_window.until = "2020-01-02T10:00:00Z".into();
             }
             "extension" => {
-                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
-                    &mut changed.observation
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+                            metadata, ..
+                        }),
+                    ..
+                } = &mut changed.observation
                 else {
                     panic!()
                 };
                 metadata.extension.as_mut().unwrap().id = "17001".into();
             }
             "view" => {
-                let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
-                    &mut changed.observation
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+                            metadata, ..
+                        }),
+                    ..
+                } = &mut changed.observation
                 else {
                     panic!()
                 };
@@ -179,8 +200,10 @@ fn missing_recovered_rows_stay_partial_and_duplicate_job_ids_are_not_merged() {
 #[test]
 fn inaccessible_or_absent_views_retain_coverage_without_inventing_empty_success() {
     let mut source = source(&[]);
-    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -190,8 +213,10 @@ fn inaccessible_or_absent_views_retain_coverage_without_inventing_empty_success(
         StateSourceCoverage::unavailable(TIMESCALE_JOB_RUNS_SOURCE.into(), ErrorCode::PermissionDenied, None);
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![]).unwrap().is_valid());
     assert_eq!(source.observation.snapshot().unwrap().sources[1].state, SourceState::Unavailable);
-    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. }),
+        ..
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -242,14 +267,18 @@ fn state() -> TimescaleJobState {
 #[test]
 fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact_native_measurements() {
     let point = state();
-    let row = OperationalObservation {
-        source: TIMESCALE_JOBS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(Box::new(point))),
-    };
+    let row = crate::Observation::sample(
+        TIMESCALE_JOBS_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::facts::PostgresFact::TimescaleJobState(Box::new(point)),
+        )),
+    );
     let mut source = source(&[]);
-    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -258,13 +287,10 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     let original = TimescaleJobsSnapshot::from_source(&source, vec![row]).unwrap();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    snapshot.set_jobs(Some(Box::new(JobsSnapshot::Timescale {
-        snapshot: Box::new(original.clone()),
-        read_complete: true,
-    })));
+    crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((Box::new(original.clone()), true)));
     let shared = crate::redact::redact_snapshot(&snapshot);
-    let read = shared.jobs().unwrap();
-    assert!(read.is_valid());
+    let (read, shared_complete) = crate::facts::postgres::timescale_jobs(&shared).unwrap();
+    assert!(read.is_valid_read(shared_complete));
     let json = serde_json::to_string(read).unwrap();
     for private in
         ["owned.invalid", "private-job-owner-canary", "/private/job-procedure-canary", "/private/job-check-canary"]
@@ -274,13 +300,14 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     assert!(json.contains("9007199254740993"));
     assert!(json.contains("1 mon"));
     assert!(json.contains("negative-infinity"));
+    let reshared = crate::redact::redact_snapshot(&shared);
     assert_eq!(
         serde_json::to_value(read).unwrap(),
-        serde_json::to_value(crate::redact::redact_snapshot(&shared).jobs().unwrap()).unwrap()
+        serde_json::to_value(crate::facts::postgres::timescale_jobs(&reshared).unwrap().0).unwrap()
     );
-    let JobsSnapshot::Timescale { snapshot: native, read_complete } = snapshot.jobs().unwrap() else { panic!() };
-    assert_eq!(native.as_ref(), &original);
-    assert!(*read_complete);
+    let (native, read_complete) = crate::facts::postgres::timescale_jobs(&snapshot).unwrap();
+    assert_eq!(native, &original);
+    assert!(read_complete);
 }
 
 #[test]
@@ -298,8 +325,10 @@ fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_rea
     assert!(!bare.observation.covers_request());
     assert!(!bare.matches_request(&request));
     let mut oversized = source.clone();
-    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, .. }) =
-        &mut oversized.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. }),
+    } = &mut oversized.observation
     else {
         panic!()
     };
@@ -331,23 +360,28 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
     });
     let original = row(point);
     let mut source = source(std::slice::from_ref(&original));
-    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. }),
+        ..
+    } = &mut source.observation
     else {
         panic!()
     };
     metadata.run_view = Some(TimescaleJobViewKind::Errors);
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![original.clone()]).is_ok());
-    let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. }),
+        ..
+    } = &mut source.observation
     else {
         panic!()
     };
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.99.0".into());
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![original.clone()]).is_err());
     let mut unknown = original;
-    let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) =
-        &mut unknown.fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::facts::PostgresFact::TimescaleJobRun(point),
+    )) = &mut unknown.body
     else {
         panic!()
     };

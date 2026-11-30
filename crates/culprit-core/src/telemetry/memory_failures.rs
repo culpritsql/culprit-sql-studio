@@ -116,34 +116,6 @@ impl MssqlOutOfMemoryObservation {
     }
 }
 
-/// A native-format discriminator selects native interpretation, never a guessed database engine.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "native", content = "observation", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MemoryFailureRecord {
-    MssqlOutOfMemory(MssqlOutOfMemoryObservation),
-}
-
-impl MemoryFailureRecord {
-    pub fn position(&self) -> u32 {
-        match self {
-            Self::MssqlOutOfMemory(row) => row.position,
-        }
-    }
-
-    pub fn engine(&self) -> crate::Engine {
-        match self {
-            Self::MssqlOutOfMemory(_) => crate::Engine::Mssql,
-        }
-    }
-
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::MssqlOutOfMemory(row) => row.is_valid(),
-        }
-    }
-}
-
 impl MemoryFailureSnapshot {
     pub fn is_valid(&self) -> bool {
         let resource_matches = match self.scope {
@@ -152,7 +124,6 @@ impl MemoryFailureSnapshot {
             _ => return false,
         };
         let mut positions = BTreeSet::new();
-        let engine = self.observations.first().map(MemoryFailureRecord::engine);
         valid_key(&self.source)
             && self.observed_from.len() <= 64
             && self.observed_until.len() <= 64
@@ -162,18 +133,12 @@ impl MemoryFailureSnapshot {
             )
             && match &self.resource {
                 Some(resource) => {
-                    resource.is_valid()
-                        && resource.kind == resource_matches
-                        && engine
-                            .map_or(resource.engine == crate::Engine::Mssql, |expected| resource.engine == expected)
+                    resource.is_valid() && resource.kind == resource_matches && resource.engine == crate::Engine::Mssql
                 }
                 None => self.scope == crate::MeasurementScope::Server,
             }
             && self.observations.len() <= MAX_MEMORY_FAILURE_OBSERVATIONS
-            && self
-                .observations
-                .iter()
-                .all(|row| row.is_valid() && Some(row.engine()) == engine && positions.insert(row.position()))
+            && self.observations.iter().all(|row| row.is_valid() && positions.insert(row.position))
     }
 }
 

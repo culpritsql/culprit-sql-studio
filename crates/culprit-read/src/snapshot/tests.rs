@@ -91,11 +91,11 @@ impl SnapshotReader for Reader {
         Ok(SnapshotRecord {
             source: row.source.into(),
             complete_scope: row.complete_scope,
-            record: TelemetryRecord::Operational(OperationalObservation {
-                source: row.source.into(),
-                key: counters.key()?,
-                fact: OperationalFact::CounterSet(Box::new(counters)),
-            }),
+            record: TelemetryRecord::Operational(culprit_core::Observation::sample(
+                row.source,
+                counters.key()?,
+                culprit_core::ObservationBody::CounterSet(Box::new(counters)),
+            )),
         })
     }
     async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {

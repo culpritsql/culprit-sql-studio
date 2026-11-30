@@ -58,9 +58,10 @@ impl MssqlSuspectPageHistory {
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let Ok(context) = suspect_page_context(source) else { return false };
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
-            native_database, ..
-        }) = &source.observation
+        let SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope { native_database, .. }),
+            ..
+        } = &source.observation
         else {
             return false;
         };
@@ -103,7 +104,7 @@ impl SuspectPageHistoryRead {
     }
     pub fn from_source(
         source: &CollectionDescription,
-        rows: &[&OperationalObservation],
+        rows: &[&crate::Observation],
         read_complete: bool,
     ) -> Result<Self> {
         let header = source.observation.snapshot().ok_or_else(invalid)?;
@@ -118,7 +119,9 @@ impl SuspectPageHistoryRead {
         let observation = match rows {
             [] => None,
             [row] if row.is_valid() && row.source == crate::source_id::SUSPECT_PAGES => {
-                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::SuspectPages(point)) = &row.fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::SuspectPageHistory(point),
+                )) = &row.body
                 else {
                     return Err(invalid());
                 };
@@ -147,11 +150,14 @@ pub fn suspect_pages_header_is_valid(snapshot: &StateSnapshotDescription) -> boo
         && matches!(snapshot.sources.as_slice(), [source] if source.source == crate::source_id::SUSPECT_PAGES && source.records == snapshot.records && source.state != SourceState::Empty)
 }
 pub fn suspect_page_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        native_database,
-        database_writable,
-    }) = &source.observation
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
+                native_database,
+                database_writable,
+            }),
+    } = &source.observation
     else {
         return Err(invalid());
     };

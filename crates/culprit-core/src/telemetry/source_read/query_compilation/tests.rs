@@ -34,13 +34,13 @@ impl Originals {
                 let row = ExportedRecord::new(
                     &self.source,
                     &self.capture.capture,
-                    TelemetryRecord::Operational(OperationalObservation {
-                        source: crate::source_id::QUERY_COMPILATION.into(),
-                        key: point.key().unwrap(),
-                        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
-                            Box::new(point),
+                    TelemetryRecord::Operational(crate::Observation::sample(
+                        crate::source_id::QUERY_COMPILATION,
+                        point.key().unwrap(),
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(point)),
                         )),
-                    }),
+                    )),
                 )
                 .unwrap();
                 (
@@ -340,19 +340,23 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let values = originals();
     let mut changed = point();
     changed.identity.qualifiers.insert("context_settings_id".into(), "6".into());
-    let candidate = TelemetryRecord::Operational(OperationalObservation {
-        source: crate::source_id::QUERY_COMPILATION.into(),
-        key: changed.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(changed))),
-    });
+    let candidate = TelemetryRecord::Operational(crate::Observation::sample(
+        crate::source_id::QUERY_COMPILATION,
+        changed.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(changed)),
+        )),
+    ));
     assert!(values.focus.retains_result_record(&candidate), "keep a changed native incarnation for explicit refusal");
     let mut other = point();
     other.identity.query_id = "99".into();
-    let unrelated = TelemetryRecord::Operational(OperationalObservation {
-        source: crate::source_id::QUERY_COMPILATION.into(),
-        key: other.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(other))),
-    });
+    let unrelated = TelemetryRecord::Operational(crate::Observation::sample(
+        crate::source_id::QUERY_COMPILATION,
+        other.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(other)),
+        )),
+    ));
     assert!(!values.focus.retains_result_record(&unrelated));
     let mut foreign = unrelated.clone();
     let TelemetryRecord::Operational(row) = &mut foreign else { panic!() };

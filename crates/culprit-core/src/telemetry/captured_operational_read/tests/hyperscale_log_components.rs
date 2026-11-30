@@ -18,11 +18,13 @@ fn component_read() -> CapturedOperationalRead {
             sources: vec![StateSourceCoverage::observed(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), 1, false)],
         }),
     };
-    let row = OperationalObservation {
-        source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(Box::new(point))),
-    };
+    let row = crate::Observation::sample(
+        HYPERSCALE_LOG_COMPONENTS_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
+        )),
+    );
     bind(source, vec![row], true)
 }
 
@@ -71,24 +73,27 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
                 header.observed_until = "2026-11-18T12:00:00.000000010Z".into();
             }
             "native-clock" => {
-                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
-                    &mut changed.observations[0].fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::HyperscaleLogComponent(point),
+                )) = &mut changed.observations[0].body
                 else {
                     panic!()
                 };
                 point.last_reported_time_without_offset = None;
             }
             "role" => {
-                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
-                    &mut changed.observations[0].fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::HyperscaleLogComponent(point),
+                )) = &mut changed.observations[0].body
                 else {
                     panic!()
                 };
                 point.role = 255;
             }
             "body" => {
-                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
-                    &mut changed.observations[0].fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::HyperscaleLogComponent(point),
+                )) = &mut changed.observations[0].body
                 else {
                     panic!()
                 };

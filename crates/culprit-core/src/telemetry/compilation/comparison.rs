@@ -26,11 +26,13 @@ pub struct CompilationCounterPoint {
 }
 
 impl CompilationCounterPoint {
-    pub fn from_observation(row: &OperationalObservation) -> Result<Self> {
+    pub fn from_observation(row: &crate::Observation) -> Result<Self> {
         if !row.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(native)) = &row.fact
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &row.body
         else {
             return Err(CollectionStop::InvalidPage.error());
         };
@@ -62,7 +64,7 @@ impl CompilationBaseline {
         source: &str,
         context: Option<NativeReadContext>,
         source_state: Option<crate::SourceState>,
-        observations: &[&OperationalObservation],
+        observations: &[&crate::Observation],
         reference: Option<crate::ScanReference>,
     ) -> Result<Self> {
         if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS

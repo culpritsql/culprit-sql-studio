@@ -59,11 +59,13 @@ fn read() -> CachedRuntimeRead {
         },
         read_complete: true,
         description,
-        observations: vec![OperationalObservation {
-            source: "native-plan-cache".into(),
-            key: runtime.context.identity.key().unwrap(),
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(Box::new(runtime))),
-        }],
+        observations: vec![crate::Observation::sample(
+            "native-plan-cache",
+            runtime.context.identity.key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlCachedRuntime(Box::new(runtime)),
+            )),
+        )],
     }
 }
 
@@ -73,8 +75,9 @@ fn exact_cache_entry_values_and_native_context_survive_without_an_archive_receip
     assert!(read.is_valid());
     let decoded: CachedRuntimeRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     assert_eq!(decoded, read);
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
-        &decoded.observations[0].fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+        runtime,
+    ))) = &decoded.observations[0].body
     else {
         panic!()
     };
@@ -106,7 +109,9 @@ fn missing_body_is_a_read_gap_and_never_rewrites_the_original_native_count() {
 fn a_query_hash_never_collapses_distinct_entries_or_repairs_a_duplicate_native_key() {
     let mut read = read();
     let mut next = read.observations[0].clone();
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) = &mut next.fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+        runtime,
+    ))) = &mut next.body
     else {
         panic!()
     };
@@ -127,7 +132,7 @@ fn foreign_facts_undeclared_sources_and_impossible_rosters_are_rejected() {
         let mut read = read();
         match change {
             "kind" => {
-                read.observations[0].fact = OperationalFact::Counter(NativeCounterSample::gauge(
+                read.observations[0].body = crate::ObservationBody::CounterSample(NativeCounterSample::gauge(
                     "unrelated-native-counter",
                     1,
                     CounterUnit::Count,
@@ -169,8 +174,9 @@ fn read_reference_changes_with_native_scope_and_clock_but_is_not_counter_continu
     let original = read();
     let key = original.read_key().unwrap();
     let mut changed = original.clone();
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
-        &mut changed.observations[0].fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+        runtime,
+    ))) = &mut changed.observations[0].body
     else {
         panic!()
     };
@@ -216,8 +222,9 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     let SourceObservation::Snapshot(header) = &mut read.description.observation else { panic!() };
     header.sources[0].source = "private-cache-native-label".into();
     read.observations[0].source = "private-cache-native-label".into();
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) =
-        &mut read.observations[0].fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+        runtime,
+    ))) = &mut read.observations[0].body
     else {
         panic!()
     };
@@ -249,8 +256,8 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         if malformed_key {
             read.observations[0].key = digest(b"changed-original-key");
         } else {
-            read.observations[0].fact = OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::SuspectPages(
-                Box::new(MssqlSuspectPageHistory {
+            read.observations[0].body = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::SuspectPageHistory(Box::new(MssqlSuspectPageHistory {
                     database: "shop".into(),
                     native_database_id: "7".into(),
                     observed_at: "2020-01-01T00:00:00Z".into(),
@@ -259,7 +266,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
                     retained_rows: "1".into(),
                     last_reported_time_without_offset: None,
                     reset: crate::ResetMarker::Generation("private-foreign-cache-fact".into()),
-                }),
+                })),
             ));
         }
         assert!(!read.is_valid());
@@ -291,7 +298,7 @@ fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overw
     ];
     read.observations[0].source = original_label.into();
     let mut second = read.observations[0].clone();
-    second.source = masked_label;
+    second.source = masked_label.into();
     read.observations.push(second);
     assert!(read.is_valid(), "independent original native namespaces remain distinct before sharing");
     let original = snapshot(read);

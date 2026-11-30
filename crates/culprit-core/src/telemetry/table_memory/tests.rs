@@ -27,19 +27,7 @@ fn source() -> CollectionDescription {
         },
         source: MSSQL_TABLE_MEMORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
-            target: Box::new(target()),
-            database_writable: true,
-            metadata: Box::new(MssqlTableMemoryMetadata {
-                observed_at: point().observed_at,
-                schema: "dbo".into(),
-                name: "Hot".into(),
-                memory_optimized: Some(true),
-                xtp_supported: Some(true),
-                dmv_permission: Some(true),
-                metadata_visible: Some(true),
-                layout_available: true,
-            }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::TableMemory,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -47,7 +35,21 @@ fn source() -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MSSQL_TABLE_MEMORY_SOURCE.into(), 1)],
             },
-        }),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope {
+                target: Box::new(target()),
+                database_writable: true,
+                metadata: Box::new(MssqlTableMemoryMetadata {
+                    observed_at: point().observed_at,
+                    schema: "dbo".into(),
+                    name: "Hot".into(),
+                    memory_optimized: Some(true),
+                    xtp_supported: Some(true),
+                    dmv_permission: Some(true),
+                    metadata_visible: Some(true),
+                    layout_available: true,
+                }),
+            }),
+        },
     }
 }
 #[test]
@@ -57,11 +59,13 @@ fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
     assert!(point.is_valid());
     assert!(point.fits_source(&source));
     assert_eq!(serde_json::from_value::<MssqlTableMemory>(serde_json::to_value(&point).unwrap()).unwrap(), point);
-    let row = TelemetryRecord::Operational(OperationalObservation {
-        source: MSSQL_TABLE_MEMORY_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlTableMemory(Box::new(point.clone()))),
-    });
+    let row = TelemetryRecord::Operational(crate::Observation::sample(
+        MSSQL_TABLE_MEMORY_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
+            Box::new(point.clone()),
+        ))),
+    ));
     let original = ExportedRecord::new(
         &source,
         &CaptureIdentity { observation_id: "original".into(), revision: None },
@@ -88,8 +92,10 @@ fn required_nullable_measurements_and_native_feature_facts_cannot_be_defaulted()
         json.as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<MssqlTableMemory>(json).is_err(), "{field}");
     }
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory { metadata, .. }) =
-        source().observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope { metadata, .. }),
+        ..
+    } = source().observation
     else {
         panic!()
     };
@@ -131,12 +137,13 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
                 db.engine = crate::Engine::Postgres;
             }
             _ => {
-                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
+                let SourceObservation::EngineSnapshot {
                     snapshot,
-                    target,
-                    metadata,
-                    ..
-                }) = &mut source.observation
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope {
+                            target, metadata, ..
+                        }),
+                } = &mut source.observation
                 else {
                     panic!()
                 };
@@ -153,11 +160,13 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
             }
         }
         assert!(!point().fits_source(&source), "{change}");
-        let row = TelemetryRecord::Operational(OperationalObservation {
-            source: MSSQL_TABLE_MEMORY_SOURCE.into(),
-            key: point().key().unwrap(),
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlTableMemory(Box::new(point()))),
-        });
+        let row = TelemetryRecord::Operational(crate::Observation::sample(
+            MSSQL_TABLE_MEMORY_SOURCE,
+            point().key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
+                Box::new(point()),
+            ))),
+        ));
         assert!(
             ExportedRecord::new(&source, &CaptureIdentity { observation_id: "original".into(), revision: None }, row)
                 .is_err(),
@@ -187,9 +196,10 @@ fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_a
 fn missing_permission_and_unsupported_metadata_preserve_a_valid_unavailable_header_without_quantities() {
     for flag in ["permission", "feature", "unknown", "layout"] {
         let mut source = source();
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
-            snapshot, metadata, ..
-        }) = &mut source.observation
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope { metadata, .. }),
+        } = &mut source.observation
         else {
             panic!()
         };
@@ -221,11 +231,13 @@ fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) ->
         manifest_sha256: digest(id.as_bytes()),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
-    let row = OperationalObservation {
-        source: MSSQL_TABLE_MEMORY_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlTableMemory(Box::new(point))),
-    };
+    let row = crate::Observation::sample(
+        MSSQL_TABLE_MEMORY_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
+            Box::new(point),
+        ))),
+    );
     let exported = ExportedRecord::new(&source, &identity, TelemetryRecord::Operational(row.clone())).unwrap();
     CapturedOperationalRead::captured(
         source,
@@ -250,8 +262,10 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
             let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
             member.native.id = "another-member".into();
         }
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory { target, .. }) =
-            &mut source.observation
+        let SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope { target, .. }),
+            ..
+        } = &mut source.observation
         else {
             panic!()
         };

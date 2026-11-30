@@ -2,16 +2,7 @@ use super::*;
 use crate::telemetry::DefinitionPayload;
 
 fn attribute(xml: &str, element: &str, name: &str) -> String {
-    crate::xml::read(xml, |document| {
-        document
-            .unwrap()
-            .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == element)
-            .unwrap()
-            .attribute(name)
-            .unwrap()
-            .to_owned()
-    })
+    super::super::plan::test_xml_attribute(xml, element, name).unwrap()
 }
 fn available(payload: &DefinitionPayload) -> &str {
     let DefinitionPayload::Available { text, .. } = payload else {
@@ -73,14 +64,7 @@ fn showplan_character_combinations_and_existing_entities_keep_their_decoded_valu
     let once = DefinitionPayload::plan(raw, Engine::Mssql);
     let xml = available(&once);
     assert_eq!(
-        crate::xml::read(xml, |document| document
-            .unwrap()
-            .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == "Detail")
-            .unwrap()
-            .text()
-            .unwrap()
-            .to_owned()),
+        super::super::plan::test_xml_element_text(xml, "Detail").unwrap(),
         "SELECT\r\n\t[kept&name] WHERE secret='?'"
     );
     assert!(!xml.contains("PRIVATE_TEXT"));

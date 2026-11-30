@@ -85,8 +85,7 @@ impl MssqlQualificationReadWork {
     }
 }
 fn native(metrics: &ReadWorkMetrics) -> Option<&MssqlSessionReadWork> {
-    let NativeSessionReadWork::MssqlSession(work) = metrics.native_session_work.as_deref()?;
-    Some(work)
+    metrics.native_session_work.as_deref()?.as_mssql()
 }
 fn unnested(metrics: &ReadWorkMetrics) -> bool {
     native(metrics).is_none_or(|work| work.qualification_work.is_none())

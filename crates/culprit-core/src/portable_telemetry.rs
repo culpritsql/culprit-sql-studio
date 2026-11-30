@@ -1,5 +1,5 @@
 //! Portable subset of `telemetry` compiled when the `telemetry` feature is disabled (WASM & leaf builds).
-//! Contains zero `OperationalFact`, zero `SourceObservation`, zero `TelemetryRecord`, and zero `TelemetrySource`.
+//! Contains zero `Observation`, zero `SourceObservation`, zero `TelemetryRecord`, and zero `TelemetrySource`.
 use crate::{Error, Result, t};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};

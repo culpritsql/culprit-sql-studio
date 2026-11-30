@@ -236,7 +236,7 @@ impl InstanceResourceRead {
 
     pub fn from_source(
         source: &CollectionDescription,
-        observations: &[OperationalObservation],
+        observations: &[crate::Observation],
         read_complete: bool,
     ) -> Result<Self> {
         let header = source.observation.snapshot().ok_or_else(invalid)?;
@@ -256,8 +256,9 @@ impl InstanceResourceRead {
                 if !row.is_valid() {
                     return Err(invalid());
                 }
-                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlInstanceResources(point)) =
-                    &row.fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlInstanceResources(point),
+                )) = &row.body
                 else {
                     return Err(invalid());
                 };

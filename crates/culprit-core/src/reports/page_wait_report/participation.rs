@@ -159,7 +159,7 @@ fn validate_source_binding(
         .is_some_and(|snapshot| snapshot.accepts(TelemetryStream::OperationalSamples, &page.source))
         || !page.fits_source_scope(source)
         || ObservationBounds::new(&original.original_observed_at, &page.observed_from).is_none()
-        || matches!(&source.observation, SourceObservation::FocusedPageWait { result, .. }
+        || matches!(&source.observation, SourceObservation::EngineSnapshot { scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }), .. }
             if !result.accepts_observation(page))
         || page.request.key != original.original.key
         || page.request.statement_identity.as_ref() != Some(&original.statement_identity)

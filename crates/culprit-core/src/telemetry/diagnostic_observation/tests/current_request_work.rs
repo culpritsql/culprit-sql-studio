@@ -87,7 +87,7 @@ fn result(
     binding: FocusedRequestBinding,
     membership: FocusedRequestMembership,
     complete: bool,
-) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, OperationalObservation)>) {
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>) {
     let request = focus.original.key.request.as_ref().unwrap();
     let point = CurrentRequestWorkObservation {
         observed_at: "2020-01-01T00:02:00Z".into(),
@@ -153,11 +153,11 @@ fn result(
     let rows = if count == 0 {
         vec![]
     } else {
-        let row = OperationalObservation {
-            source: source.source.clone(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::CurrentRequestWork(Box::new(point)),
-        };
+        let row = crate::Observation::sample(
+            source.source.clone(),
+            point.key().unwrap(),
+            crate::ObservationBody::CurrentRequestWork(Box::new(point)),
+        );
         let exported = ExportedRecord::new(&source, &input.capture, TelemetryRecord::Operational(row.clone())).unwrap();
         vec![(DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap(), row)]
     };
@@ -165,7 +165,7 @@ fn result(
 }
 
 fn apply(
-    input: &(CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, OperationalObservation)>),
+    input: &(CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>),
     previous: &DiagnosticCheckpoint,
 ) -> DiagnosticFocusUpdate {
     let rows = input
@@ -361,7 +361,7 @@ fn symptom_recovery_retains_native_work_debt_and_later_analysis_cannot_reopen_or
 fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complete_analysis() {
     let (first, focus) = original();
     let mut captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
-    let OperationalFact::CurrentRequestWork(point) = &mut captured.2[0].1.fact else { panic!() };
+    let crate::ObservationBody::CurrentRequestWork(point) = &mut captured.2[0].1.body else { panic!() };
     point.native.mysql_mut().unwrap().created_tmp_disk_tables = Some("999".into());
     let rows = captured
         .2

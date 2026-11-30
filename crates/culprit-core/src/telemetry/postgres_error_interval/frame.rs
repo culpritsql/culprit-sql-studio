@@ -35,7 +35,7 @@ impl CounterOwner {
         error: PostgresReplicationError,
     ) -> Option<(Self, PostgresErrorReading)> {
         let TelemetryRecord::Operational(observation) = row.record else { return None };
-        let OperationalFact::CounterSet(set) = &observation.fact else { return None };
+        let crate::ObservationBody::CounterSet(set) = &observation.body else { return None };
         let header = source.observation.snapshot()?;
         let native = error.native_source();
         let database = source.target.database()?;

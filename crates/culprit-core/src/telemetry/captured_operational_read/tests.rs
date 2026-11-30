@@ -47,18 +47,18 @@ fn read() -> CapturedOperationalRead {
                 ratio_gaps: vec![],
                 properties: Default::default(),
             };
-            OperationalObservation {
-                source: source.into(),
-                key: sample.key().unwrap(),
-                fact: OperationalFact::CounterSet(Box::new(sample)),
-            }
+            crate::Observation::sample(
+                source,
+                sample.key().unwrap(),
+                crate::ObservationBody::CounterSet(Box::new(sample)),
+            )
         })
         .collect::<Vec<_>>();
     bind(description, observations, true)
 }
 fn bind(
     description: CollectionDescription,
-    observations: Vec<OperationalObservation>,
+    observations: Vec<crate::Observation>,
     complete: bool,
 ) -> CapturedOperationalRead {
     let identity = CaptureIdentity {
@@ -69,7 +69,7 @@ fn bind(
 }
 fn bind_original(
     description: CollectionDescription,
-    observations: Vec<OperationalObservation>,
+    observations: Vec<crate::Observation>,
     complete: bool,
     identity: CaptureIdentity,
 ) -> CapturedOperationalRead {
@@ -112,7 +112,7 @@ fn all_original_sources_positions_and_exact_values_survive_roundtrip_without_nat
     assert_eq!(restored.source_coverage(crate::source_id::MEMORY_CLERKS).unwrap().records, 2);
     assert!(restored.memory_clerk_source().is_ok());
     assert!(!String::from_utf8(bytes).unwrap().contains("native-read"));
-    let OperationalFact::CounterSet(sample) = &restored.observations[0].fact else { panic!() };
+    let crate::ObservationBody::CounterSet(sample) = &restored.observations[0].body else { panic!() };
     assert_eq!(sample.counters[0].value.integer(), Some(9_007_199_254_740_993));
 }
 
@@ -194,7 +194,7 @@ fn undeclared_duplicate_or_changed_native_rows_are_refused_without_repair() {
             "source" => changed.observations[0].source = "undeclared-source".into(),
             "key" => changed.observations[0].key = digest(b"another-row"),
             "body" => {
-                let OperationalFact::CounterSet(sample) = &mut changed.observations[0].fact else { panic!() };
+                let crate::ObservationBody::CounterSet(sample) = &mut changed.observations[0].body else { panic!() };
                 sample.counters[0].value = MeasurementValue::Integer("9007199254740994".into());
             }
             "duplicate-row" => changed.observations[1] = changed.observations[0].clone(),
@@ -371,11 +371,11 @@ fn counters_only_projection_never_includes_captured_proof_or_rows() {
 #[test]
 fn a_numeric_equality_cannot_substitute_different_bytes_in_an_unrelated_original_row() {
     let mut original = read();
-    let OperationalFact::CounterSet(sample) = &mut original.observations[2].fact else { panic!() };
+    let crate::ObservationBody::CounterSet(sample) = &mut original.observations[2].body else { panic!() };
     sample.counters[0].value = MeasurementValue::Real(0.0);
     let original = bind(original.description, original.observations, true);
     let mut changed = original.clone();
-    let OperationalFact::CounterSet(sample) = &mut changed.observations[2].fact else { panic!() };
+    let crate::ObservationBody::CounterSet(sample) = &mut changed.observations[2].body else { panic!() };
     sample.counters[0].value = MeasurementValue::Real(-0.0);
     assert_eq!(changed.observations, original.observations);
     assert!(changed.observations[2].is_valid());
@@ -403,7 +403,9 @@ fn another_capture(original: &CapturedOperationalRead, ordinal: usize) -> Captur
 }
 fn conflicting_original(original: &CapturedOperationalRead) -> CapturedOperationalRead {
     let mut observations = original.observations.clone();
-    let OperationalFact::CounterSet(counters) = &mut observations[0].fact else { panic!("native gauge fixture") };
+    let crate::ObservationBody::CounterSet(counters) = &mut observations[0].body else {
+        panic!("native gauge fixture")
+    };
     counters.counters[0] = NativeCounterSample::gauge(
         "exact-native-count",
         17,

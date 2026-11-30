@@ -44,8 +44,11 @@ impl WorkerStarvationAnswer {
         if reference.capture_ref() != *capture || reference.validate_canonical_record(source, &row.record).is_err() {
             return Err(invalid());
         }
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
+        let TelemetryRecord::Operational(crate::Observation {
+            body:
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlWorkerStarvation(point),
+                )),
             ..
         }) = &row.record
         else {

@@ -176,9 +176,16 @@ fn availability_and_geo_names_and_complete_urls_are_private_without_changing_nat
     let rows = vec![
         ReplicationObservation {
             source: "availability-replicas".into(),
-            fact: ReplicationFact::AvailabilityGroup(Box::new(availability())),
+            fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
+                Box::new(availability()),
+            ))),
         },
-        ReplicationObservation { source: "geo-links".into(), fact: ReplicationFact::GeoLink(Box::new(geo())) },
+        ReplicationObservation {
+            source: "geo-links".into(),
+            fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(Box::new(
+                geo(),
+            )))),
+        },
     ];
     let read = carrier(native_context(Engine::Mssql), rows);
     assert!(read.is_valid());
@@ -195,7 +202,11 @@ fn availability_and_geo_names_and_complete_urls_are_private_without_changing_nat
     let context = read.context.native().unwrap();
     assert!(context.has_qualified_local_owner());
     assert_eq!(context.database_writable, Some(false));
-    let ReplicationFact::AvailabilityGroup(masked) = &read.observations[0].fact else { panic!() };
+    let ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(masked))) =
+        &read.observations[0].fact
+    else {
+        panic!()
+    };
     let mut expected = availability();
     expected.database_name = masked.database_name.clone();
     expected.native_name = masked.native_name.clone();
@@ -210,7 +221,11 @@ fn availability_and_geo_names_and_complete_urls_are_private_without_changing_nat
     replica.read_only_routing_url = masked.replica.as_ref().unwrap().read_only_routing_url.clone();
     replica.read_write_routing_url = masked.replica.as_ref().unwrap().read_write_routing_url.clone();
     assert_eq!(masked.as_ref(), &expected, "all counters, codes, clocks, visibility and GUID keys stay exact");
-    let ReplicationFact::GeoLink(masked) = &read.observations[1].fact else { panic!() };
+    let ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(masked))) =
+        &read.observations[1].fact
+    else {
+        panic!()
+    };
     let mut expected = geo();
     expected.partner_server = masked.partner_server.clone();
     expected.partner_database = masked.partner_database.clone();
@@ -588,9 +603,16 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
         vec![
             ReplicationObservation {
                 source: MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(),
-                fact: ReplicationFact::HyperscaleReplica(Box::new(point)),
+                fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::HyperscaleReplica(Box::new(point)),
+                )),
             },
-            ReplicationObservation { source: "geo-links".into(), fact: ReplicationFact::GeoLink(Box::new(geo())) },
+            ReplicationObservation {
+                source: "geo-links".into(),
+                fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(
+                    Box::new(geo()),
+                ))),
+            },
         ],
     );
     read.mssql_scope = Some(Box::new(MssqlReplicationScope { database_id: 7, replica_id: local.into() }));
@@ -601,7 +623,10 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
     assert!(redacted.is_valid());
     assert!(redacted.mssql_scope.is_none());
     assert_eq!(redacted.observations.len(), 1);
-    assert!(matches!(redacted.observations[0].fact, ReplicationFact::GeoLink(_)));
+    assert!(matches!(
+        redacted.observations[0].fact,
+        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(_)))
+    ));
     let source = redacted.sources.iter().find(|source| source.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE).unwrap();
     assert_eq!(source.state, crate::SourceState::Unavailable);
     assert_eq!(source.records, 0);
@@ -633,7 +658,9 @@ fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_t
         context,
         vec![ReplicationObservation {
             source: MSSQL_AZURE_REPLICA_STATE_SOURCE.into(),
-            fact: ReplicationFact::AzureReplicaState(Box::new(point)),
+            fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(
+                Box::new(point),
+            ))),
         }],
     );
     read.mssql_scope = Some(Box::new(MssqlReplicationScope { database_id: 7, replica_id: replica_id.into() }));

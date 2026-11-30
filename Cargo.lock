@@ -1161,7 +1161,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "icu_locale_core",
- "roxmltree",
  "serde",
  "serde_json",
  "sha2 0.11.1",

@@ -5,13 +5,16 @@ fn captured() -> CleanupSnapshot {
         source: "native cleanup".into(),
         observed_from: "2026-11-13T10:00:00Z".into(),
         observed_until: "2026-11-13T10:00:01Z".into(),
-        observations: vec![OperationalObservation {
-            source: "native cleanup".into(),
-            key: "oldest-cleanup-transaction".into(),
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(
-                MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None },
+        observations: vec![crate::Observation::sample(
+            "native cleanup",
+            "oldest-cleanup-transaction",
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
+                    oldest_confirmed: None,
+                    oldest_unattributed_versioning: None,
+                }),
             )),
-        }],
+        )],
     }
 }
 
@@ -61,11 +64,11 @@ fn bounded_empty_cleanup_points_do_not_authorize_unrelated_operational_facts() {
         "unrelated",
         "bytes",
     );
-    captured.observations.push(OperationalObservation {
-        source: captured.source.clone(),
-        key: sample.key.clone(),
-        fact: OperationalFact::Counter(sample),
-    });
+    captured.observations.push(crate::Observation::sample(
+        captured.source.clone(),
+        sample.key.clone(),
+        crate::ObservationBody::CounterSample(sample),
+    ));
     assert!(captured.observations[0].is_valid());
     assert!(!captured.is_valid(), "an arbitrary native counter does not establish a cleanup mechanism");
 }

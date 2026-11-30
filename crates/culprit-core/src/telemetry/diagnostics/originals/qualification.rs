@@ -126,9 +126,12 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
                     "clickhouse-system-tables-v1" | "clickhouse-system-tables-v2"
                 ) && matches!(
                     source.observation,
-                    SourceObservation::ClickHouse(
-                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { .. }
-                    )
+                    SourceObservation::EngineSnapshot {
+                        scope: crate::facts::EngineFact::Clickhouse(
+                            crate::facts::ClickhouseFact::ClickHouseInvestigationScope { .. }
+                        ),
+                        ..
+                    }
                 )))
                 && source.target.engine() == crate::Engine::Clickhouse
                 && is_clickhouse_operational_source(&source.source) =>

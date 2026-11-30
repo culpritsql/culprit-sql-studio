@@ -87,7 +87,7 @@ impl YsqlStorageWaitEvidence {
             if a < b && b < c && c - a >= chrono::Duration::seconds(MIN_SAMPLE_SPAN_SECONDS))
     }
 
-    pub fn observation(&self, from: &str, until: &str) -> Option<OperationalObservation> {
+    pub fn observation(&self, from: &str, until: &str) -> Option<crate::Observation> {
         if !self.is_valid() || !self.in_window(from, until) {
             return None;
         }
@@ -110,11 +110,11 @@ impl YsqlStorageWaitEvidence {
             ratio_gaps: vec![],
             properties,
         };
-        Some(OperationalObservation {
-            source: YSQL_ASH_SOURCE.into(),
-            key: point.key().ok()?,
-            fact: OperationalFact::CounterSet(Box::new(point)),
-        })
+        Some(crate::Observation::sample(
+            YSQL_ASH_SOURCE,
+            point.key().ok()?,
+            crate::ObservationBody::CounterSet(Box::new(point)),
+        ))
     }
 
     fn in_window(&self, from: &str, until: &str) -> bool {
@@ -123,8 +123,8 @@ impl YsqlStorageWaitEvidence {
             (Ok(from), Ok(until), Ok(first), Ok(last)) if from <= first && last < until && until - from <= chrono::Duration::minutes(5))
     }
 
-    pub fn from_original(header: &CollectionDescription, row: &OperationalObservation) -> Option<Self> {
-        let OperationalFact::CounterSet(point) = &row.fact else { return None };
+    pub fn from_original(header: &CollectionDescription, row: &crate::Observation) -> Option<Self> {
+        let crate::ObservationBody::CounterSet(point) = &row.body else { return None };
         let node = ysql_operational_node(&header.source)?;
         let fields = &point.properties;
         if row.source != YSQL_ASH_SOURCE

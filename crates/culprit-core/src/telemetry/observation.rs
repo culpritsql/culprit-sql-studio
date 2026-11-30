@@ -434,12 +434,7 @@ impl DiagnosticCaptureDescription {
     }
 }
 
-pub use crate::facts::clickhouse::ClickHouseSourceObservation;
-pub use crate::facts::mssql::MssqlSourceObservation;
-pub use crate::facts::mysql::MysqlSourceObservation;
-pub use crate::facts::postgres::PostgresSourceObservation;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum SourceObservation {
@@ -489,32 +484,6 @@ pub enum SourceObservation {
         execution: Box<NativeReadContext>,
         result: Box<MetadataLockContextDescription>,
     },
-    DatabasePerformanceCounters {
-        snapshot: StateSnapshotDescription,
-        native_database: Box<NativeIdentity>,
-        database_writable: bool,
-    },
-    /// Native page/task sample from one held source. Updateability belongs only to a database target.
-    PageWaitTargets {
-        snapshot: StateSnapshotDescription,
-        database_writable: Option<bool>,
-        /// Captured in the authenticated request before native work; None is an unpaired raw population.
-        original_activity: Option<DiagnosticCaptureRef>,
-    },
-    FocusedPageWait {
-        snapshot: StateSnapshotDescription,
-        result: Box<ActivityWaitFocusResult>,
-    },
-    PageTaskHolders {
-        snapshot: StateSnapshotDescription,
-        focus: Box<PageTaskHolderFocus>,
-        database_writable: Option<bool>,
-    },
-    PageWaitWriters {
-        snapshot: StateSnapshotDescription,
-        focus: Box<PageWaitWriterFocus>,
-        database_writable: Option<bool>,
-    },
     FocusedRequestMemory {
         snapshot: StateSnapshotDescription,
         result: Box<ActivityRequestMemoryFocusResult>,
@@ -528,26 +497,19 @@ pub enum SourceObservation {
         snapshot: StateSnapshotDescription,
         result: Box<FocusedRequestResult>,
     },
-    FocusedCompilationAdmission {
-        snapshot: StateSnapshotDescription,
-        result: Box<ActivityCompilationAdmissionFocusResult>,
-    },
     Diagnostics(DiagnosticCaptureDescription),
     DerivedDiagnosis(Box<DerivedDiagnosisDescription>),
     Snapshot(StateSnapshotDescription),
     PagedSnapshot(PagedSnapshotDescription),
-    #[serde(untagged)]
-    Mssql(MssqlSourceObservation),
-    #[serde(untagged)]
-    Postgres(PostgresSourceObservation),
-    #[serde(untagged)]
-    Mysql(MysqlSourceObservation),
-    #[serde(untagged)]
-    ClickHouse(ClickHouseSourceObservation),
+    EngineSnapshot {
+        snapshot: StateSnapshotDescription,
+        scope: crate::facts::EngineFact,
+    },
+    EngineSamples(crate::facts::EngineFact),
 }
 /// Closed envelope classification of [`SourceObservation`] so generic envelope, count, and timestamp consumers
-/// match the 10 structural observation families once instead of duplicating 28 per-engine snapshot arms.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// match the structural observation families once instead of duplicating per-engine snapshot arms.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SourceObservationEnvelope<'a> {
     StateSnapshot(&'a StateSnapshotDescription),
     PagedSnapshot(&'a PagedSnapshotDescription),
@@ -562,40 +524,37 @@ pub enum SourceObservationEnvelope<'a> {
 }
 
 impl SourceObservation {
+    pub fn mssql_snapshot(snapshot: StateSnapshotDescription, scope: crate::facts::MssqlFact) -> Self {
+        Self::EngineSnapshot { snapshot, scope: crate::facts::EngineFact::Mssql(scope) }
+    }
+
+    pub fn postgres_snapshot(snapshot: StateSnapshotDescription, scope: crate::facts::PostgresFact) -> Self {
+        Self::EngineSnapshot { snapshot, scope: crate::facts::EngineFact::Postgres(scope) }
+    }
+
+    pub fn mysql_snapshot(snapshot: StateSnapshotDescription, scope: crate::facts::MysqlFact) -> Self {
+        Self::EngineSnapshot { snapshot, scope: crate::facts::EngineFact::Mysql(scope) }
+    }
+
+    pub fn clickhouse_snapshot(snapshot: StateSnapshotDescription, scope: crate::facts::ClickhouseFact) -> Self {
+        Self::EngineSnapshot { snapshot, scope: crate::facts::EngineFact::Clickhouse(scope) }
+    }
+
+    pub fn mssql_samples(scope: crate::facts::MssqlFact) -> Self {
+        Self::EngineSamples(crate::facts::EngineFact::Mssql(scope))
+    }
+
     pub fn envelope(&self) -> SourceObservationEnvelope<'_> {
+        use crate::facts::{EngineFact, MssqlFact};
         match self {
             Self::Snapshot(snapshot)
             | Self::SnapshotAcquisition { snapshot, .. }
             | Self::LocalResource { snapshot, .. }
             | Self::SourceRead { snapshot, .. }
-            | Self::DatabasePerformanceCounters { snapshot, .. }
-            | Self::PageWaitTargets { snapshot, .. }
-            | Self::FocusedPageWait { snapshot, .. }
-            | Self::PageWaitWriters { snapshot, .. }
-            | Self::PageTaskHolders { snapshot, .. }
             | Self::FocusedRequestMemory { snapshot, .. }
-            | Self::FocusedCompilationAdmission { snapshot, .. }
             | Self::MaintenanceProgress { snapshot, .. }
             | Self::CurrentRequestWork { snapshot, .. }
-            | Self::Postgres(PostgresSourceObservation::Jobs { snapshot, .. })
-            | Self::Mysql(
-                MysqlSourceObservation::MysqlEvents { snapshot, .. }
-                | MysqlSourceObservation::GroupReplication { snapshot, .. }
-                | MysqlSourceObservation::Galera { snapshot, .. },
-            )
-            | Self::ClickHouse(ClickHouseSourceObservation::ClickHouseInvestigation { snapshot, .. })
-            | Self::Mssql(
-                MssqlSourceObservation::MssqlAgentJobs { snapshot, .. }
-                | MssqlSourceObservation::BackupHistory { snapshot, .. }
-                | MssqlSourceObservation::SuspectPages { snapshot, .. }
-                | MssqlSourceObservation::ColumnstoreRowgroups { snapshot, .. }
-                | MssqlSourceObservation::TableMemory { snapshot, .. }
-                | MssqlSourceObservation::MssqlPoolCurrent { snapshot, .. }
-                | MssqlSourceObservation::MssqlPoolSettings { snapshot, .. }
-                | MssqlSourceObservation::MssqlReplication { snapshot, .. }
-                | MssqlSourceObservation::FullTextPopulations { snapshot, .. }
-                | MssqlSourceObservation::CacheEntryMemory { snapshot, .. },
-            ) => SourceObservationEnvelope::StateSnapshot(snapshot),
+            | Self::EngineSnapshot { snapshot, .. } => SourceObservationEnvelope::StateSnapshot(snapshot),
             Self::PagedSnapshot(snapshot)
             | Self::PagedSnapshotAcquisition { snapshot, .. }
             | Self::PagedSourceRead { snapshot, .. } => SourceObservationEnvelope::PagedSnapshot(snapshot),
@@ -603,12 +562,15 @@ impl SourceObservation {
             | Self::FocusedBlocking { snapshot, .. }
             | Self::MetadataLockContext { snapshot, .. } => SourceObservationEnvelope::Activity(snapshot),
             Self::RetainedSamples(history) => SourceObservationEnvelope::SampleHistory(history),
-            Self::Mssql(MssqlSourceObservation::MssqlReadableResources(history)) => {
-                SourceObservationEnvelope::SampleHistory(&history.history)
-            }
-            Self::Mssql(MssqlSourceObservation::MssqlManagedInstanceResources(history)) => {
-                SourceObservationEnvelope::ManagedInstanceResources(history)
-            }
+            Self::EngineSamples(scope) => match scope {
+                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => {
+                    SourceObservationEnvelope::SampleHistory(&history.history)
+                }
+                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
+                    SourceObservationEnvelope::ManagedInstanceResources(history)
+                }
+                _ => unreachable!("invalid EngineSamples validated before envelope inspection"),
+            },
             Self::RetainedEvents(history) => SourceObservationEnvelope::EventHistory(history),
             Self::CollectorConnection(description) => SourceObservationEnvelope::CollectorConnection(description),
             Self::DerivedDiagnosis(description) => SourceObservationEnvelope::DerivedDiagnosis(description),
@@ -618,21 +580,26 @@ impl SourceObservation {
     }
 
     pub fn focus(&self) -> Option<&ActivityRequestFocus> {
+        use crate::facts::{EngineFact, MssqlFact};
         match self {
             Self::FocusedBlocking { result, .. } => Some(&result.focus),
             Self::MetadataLockContext { result, .. } => Some(&result.request.focus),
-            Self::FocusedPageWait { result, .. } => Some(&result.focus.participant),
-            Self::PageWaitWriters { focus, .. } => Some(&focus.waiter.participant),
-            Self::PageTaskHolders { focus, .. } => Some(&focus.participant),
             Self::FocusedRequestMemory { result, .. } => Some(&result.focus),
             Self::MaintenanceProgress { result, .. } | Self::CurrentRequestWork { result, .. } => {
                 result.focus.as_deref()
             }
-            Self::FocusedCompilationAdmission { result, .. } => Some(&result.focus),
+            Self::EngineSnapshot { scope, .. } => match scope {
+                EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result }) => Some(&result.focus.participant),
+                EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. }) => Some(&focus.waiter.participant),
+                EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. }) => Some(&focus.participant),
+                EngineFact::Mssql(MssqlFact::FocusedCompilationAdmissionScope { result }) => Some(&result.focus),
+                _ => None,
+            },
             _ => None,
         }
     }
     pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
+        use crate::facts::{EngineFact, MssqlFact};
         match self {
             Self::FocusedBlocking { result, .. } => {
                 Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) })
@@ -641,86 +608,91 @@ impl SourceObservation {
                 .focus
                 .as_deref()
                 .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),
-            Self::FocusedCompilationAdmission { result, .. } => {
-                Some(DiagnosticFocus::CompilationAdmission { focus: Box::new(result.focus.clone()) })
-            }
-            Self::FocusedPageWait { result, .. } => Some(result.focus.clone().into()),
-            Self::PageWaitWriters { focus, .. } => Some(DiagnosticFocus::PageWaitWriters { focus: focus.clone() }),
-            Self::PageTaskHolders { focus, .. } => Some(DiagnosticFocus::PageTaskHolders { focus: focus.clone() }),
             Self::FocusedRequestMemory { result, .. } => {
                 Some(DiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()) })
             }
+            Self::EngineSnapshot { scope, .. } => match scope {
+                EngineFact::Mssql(MssqlFact::FocusedCompilationAdmissionScope { result }) => {
+                    Some(DiagnosticFocus::CompilationAdmission { focus: Box::new(result.focus.clone()) })
+                }
+                EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result }) => Some(result.focus.clone().into()),
+                EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. }) => {
+                    Some(DiagnosticFocus::PageWaitWriters { focus: focus.clone() })
+                }
+                EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. }) => {
+                    Some(DiagnosticFocus::PageTaskHolders { focus: focus.clone() })
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
     pub fn collection(&self) -> TelemetryCollection {
+        use crate::facts::{ClickhouseFact, EngineFact, MssqlFact, MysqlFact, PostgresFact};
         match self {
-            Self::FocusedCompilationAdmission { .. } => {
-                TelemetryCollection::Snapshot(SnapshotDataset::CompilerAdmission)
-            }
             Self::QueryHistory(_) => TelemetryCollection::QueryHistory,
-            Self::RetainedSamples(_)
-            | Self::Mssql(
-                MssqlSourceObservation::MssqlReadableResources(_)
-                | MssqlSourceObservation::MssqlManagedInstanceResources(_),
-            ) => TelemetryCollection::ResourceHistory,
+            Self::RetainedSamples(_) | Self::EngineSamples(_) => TelemetryCollection::ResourceHistory,
             Self::RetainedEvents(_) => TelemetryCollection::DeadlockHistory,
             Self::Activity(_) | Self::FocusedBlocking { .. } | Self::MetadataLockContext { .. } => {
                 TelemetryCollection::Activity
             }
-            Self::DatabasePerformanceCounters { .. } => {
-                TelemetryCollection::Snapshot(SnapshotDataset::DatabasePerformanceCounters)
-            }
-            Self::ClickHouse(ClickHouseSourceObservation::ClickHouseInvestigation { .. }) => {
-                TelemetryCollection::Snapshot(SnapshotDataset::Operational)
-            }
-            Self::Mssql(mssql) => match mssql {
-                MssqlSourceObservation::CacheEntryMemory { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::CacheEntryMemory)
+            Self::EngineSnapshot { snapshot, scope } => match scope {
+                EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { .. }) => {
+                    TelemetryCollection::Snapshot(SnapshotDataset::Operational)
                 }
-                MssqlSourceObservation::BackupHistory { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::BackupHistory)
+                EngineFact::Mssql(mssql) => match mssql {
+                    MssqlFact::CacheEntryMemoryScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::CacheEntryMemory)
+                    }
+                    MssqlFact::BackupHistoryScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::BackupHistory)
+                    }
+                    MssqlFact::SuspectPagesScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::SuspectPages),
+                    MssqlFact::TableMemoryScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::TableMemory),
+                    MssqlFact::MssqlPoolCurrentScope { .. } => TelemetryCollection::Snapshot(snapshot.dataset),
+                    MssqlFact::MssqlPoolSettingsScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::Settings)
+                    }
+                    MssqlFact::MssqlReplicationScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::Replication)
+                    }
+                    MssqlFact::ColumnstoreRowgroupsScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::ColumnstoreRowgroups)
+                    }
+                    MssqlFact::FullTextPopulationsScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::FullTextPopulations)
+                    }
+                    MssqlFact::MssqlAgentJobsScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
+                    MssqlFact::DatabasePerformanceCountersScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::DatabasePerformanceCounters)
+                    }
+                    MssqlFact::PageWaitTargetsScope { .. } | MssqlFact::FocusedPageWaitScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::PageWaitTargets)
+                    }
+                    MssqlFact::PageWaitWritersScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::PageWaitWriters)
+                    }
+                    MssqlFact::PageTaskHoldersScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::PageTaskHolders)
+                    }
+                    MssqlFact::FocusedCompilationAdmissionScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::CompilerAdmission)
+                    }
+                    _ => TelemetryCollection::Snapshot(snapshot.dataset),
+                },
+                EngineFact::Postgres(PostgresFact::TimescaleJobsScope { .. }) => {
+                    TelemetryCollection::Snapshot(SnapshotDataset::Jobs)
                 }
-                MssqlSourceObservation::SuspectPages { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::SuspectPages)
-                }
-                MssqlSourceObservation::TableMemory { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::TableMemory)
-                }
-                MssqlSourceObservation::MssqlPoolCurrent { snapshot, .. } => {
-                    TelemetryCollection::Snapshot(snapshot.dataset)
-                }
-                MssqlSourceObservation::MssqlPoolSettings { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::Settings)
-                }
-                MssqlSourceObservation::MssqlReplication { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::Replication)
-                }
-                MssqlSourceObservation::ColumnstoreRowgroups { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::ColumnstoreRowgroups)
-                }
-                MssqlSourceObservation::FullTextPopulations { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::FullTextPopulations)
-                }
-                MssqlSourceObservation::MssqlAgentJobs { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-                MssqlSourceObservation::MssqlReadableResources(_)
-                | MssqlSourceObservation::MssqlManagedInstanceResources(_) => TelemetryCollection::ResourceHistory,
+                EngineFact::Mysql(mysql) => match mysql {
+                    MysqlFact::MysqlEventsScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
+                    MysqlFact::GroupReplicationScope { .. } => {
+                        TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication)
+                    }
+                    MysqlFact::GaleraScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Galera),
+                    _ => TelemetryCollection::Snapshot(snapshot.dataset),
+                },
+                _ => TelemetryCollection::Snapshot(snapshot.dataset),
             },
-            Self::Postgres(PostgresSourceObservation::Jobs { .. }) => {
-                TelemetryCollection::Snapshot(SnapshotDataset::Jobs)
-            }
-            Self::Mysql(mysql) => match mysql {
-                MysqlSourceObservation::MysqlEvents { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-                MysqlSourceObservation::GroupReplication { .. } => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication)
-                }
-                MysqlSourceObservation::Galera { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Galera),
-            },
-            Self::PageWaitTargets { .. } | Self::FocusedPageWait { .. } => {
-                TelemetryCollection::Snapshot(SnapshotDataset::PageWaitTargets)
-            }
-            Self::PageWaitWriters { .. } => TelemetryCollection::Snapshot(SnapshotDataset::PageWaitWriters),
-            Self::PageTaskHolders { .. } => TelemetryCollection::Snapshot(SnapshotDataset::PageTaskHolders),
             Self::FocusedRequestMemory { .. } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory),
             Self::MaintenanceProgress { .. } => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
             Self::CurrentRequestWork { .. } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
@@ -740,11 +712,14 @@ impl SourceObservation {
     pub fn sample_history(&self) -> Option<&SampleHistoryDescription> {
         match self {
             Self::RetainedSamples(history) => Some(history),
-            Self::Mssql(MssqlSourceObservation::MssqlReadableResources(history)) => Some(&history.history),
+            Self::EngineSamples(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReadableResources(
+                history,
+            ))) => Some(&history.history),
             _ => None,
         }
     }
     pub fn range(&self) -> Result<TelemetryRange> {
+        use crate::facts::{ClickhouseFact, EngineFact, MssqlFact};
         Ok(match self {
             Self::SourceRead { focus_key, .. }
             | Self::PagedSourceRead { focus_key, .. }
@@ -753,35 +728,21 @@ impl SourceObservation {
             Self::RetainedSamples(history) => {
                 TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
             }
-            Self::Mssql(MssqlSourceObservation::MssqlReadableResources(history)) => {
-                TelemetryRange::TimeWindow { from: history.history.from.clone(), until: history.history.until.clone() }
-            }
-            Self::Mssql(MssqlSourceObservation::MssqlManagedInstanceResources(history)) => {
-                TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
-            }
+            Self::EngineSamples(scope) => match scope {
+                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => TelemetryRange::TimeWindow {
+                    from: history.history.from.clone(),
+                    until: history.history.until.clone(),
+                },
+                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
+                    TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
+                }
+                _ => return Err(CollectionStop::InvalidPage.error()),
+            },
             Self::RetainedEvents(history) => {
                 TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
             }
             Self::Activity(_) => TelemetryRange::Current,
             Self::FocusedBlocking { result, .. } => TelemetryRange::Focused { key: result.focus.key()? },
-            Self::Mssql(MssqlSourceObservation::CacheEntryMemory { focus, .. }) => {
-                TelemetryRange::Focused { key: focus.key()? }
-            }
-            Self::ClickHouse(ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. }) => {
-                TelemetryRange::Focused { key: focus.key()? }
-            }
-            Self::Mssql(MssqlSourceObservation::TableMemory { target, .. }) => {
-                TelemetryRange::Focused { key: target.key()? }
-            }
-            Self::Mssql(MssqlSourceObservation::ColumnstoreRowgroups { target, .. }) => {
-                TelemetryRange::Focused { key: target.key()? }
-            }
-            Self::Mssql(MssqlSourceObservation::FullTextPopulations { target, .. }) => {
-                TelemetryRange::Focused { key: target.key()? }
-            }
-            Self::FocusedPageWait { result, .. } => TelemetryRange::Focused { key: result.focus.key()? },
-            Self::PageWaitWriters { focus, .. } => TelemetryRange::Focused { key: focus.key()? },
-            Self::PageTaskHolders { focus, .. } => TelemetryRange::Focused { key: focus.key()? },
             Self::FocusedRequestMemory { result, .. } => TelemetryRange::Focused { key: result.focus.key()? },
             Self::MaintenanceProgress { snapshot, result } | Self::CurrentRequestWork { snapshot, result, .. } => {
                 match &result.focus {
@@ -792,24 +753,50 @@ impl SourceObservation {
                     },
                 }
             }
-            Self::FocusedCompilationAdmission { result, .. } => TelemetryRange::Focused { key: result.focus.key()? },
             Self::Diagnostics(description) => TelemetryRange::Focused { key: description.work_key()? },
             Self::DerivedDiagnosis(description) => TelemetryRange::Focused { key: description.analysis_id.clone() },
             Self::CollectorConnection(description) => {
                 TelemetryRange::Focused { key: description.snapshot_sha256.clone() }
             }
-            Self::PageWaitTargets { original_activity: Some(activity), .. } => TelemetryRange::Focused {
-                key: digest(
-                    &serde_json::to_vec(&("page-wait-task-population-v1", activity))
-                        .map_err(|_| CollectionStop::InvalidPage.error())?,
-                ),
+            Self::EngineSnapshot { scope, .. } => match scope {
+                EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { focus }) => {
+                    TelemetryRange::Focused { key: focus.key()? }
+                }
+                EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => {
+                    TelemetryRange::Focused { key: focus.key()? }
+                }
+                EngineFact::Mssql(MssqlFact::TableMemoryScope { target, .. }) => {
+                    TelemetryRange::Focused { key: target.key()? }
+                }
+                EngineFact::Mssql(MssqlFact::ColumnstoreRowgroupsScope { target, .. }) => {
+                    TelemetryRange::Focused { key: target.key()? }
+                }
+                EngineFact::Mssql(MssqlFact::FullTextPopulationsScope { target, .. }) => {
+                    TelemetryRange::Focused { key: target.key()? }
+                }
+                EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result }) => {
+                    TelemetryRange::Focused { key: result.focus.key()? }
+                }
+                EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. }) => {
+                    TelemetryRange::Focused { key: focus.key()? }
+                }
+                EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. }) => {
+                    TelemetryRange::Focused { key: focus.key()? }
+                }
+                EngineFact::Mssql(MssqlFact::FocusedCompilationAdmissionScope { result }) => {
+                    TelemetryRange::Focused { key: result.focus.key()? }
+                }
+                EngineFact::Mssql(MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. }) => {
+                    TelemetryRange::Focused {
+                        key: digest(
+                            &serde_json::to_vec(&("page-wait-task-population-v1", activity))
+                                .map_err(|_| CollectionStop::InvalidPage.error())?,
+                        ),
+                    }
+                }
+                _ => TelemetryRange::Current,
             },
-            Self::PageWaitTargets { .. }
-            | Self::Postgres(PostgresSourceObservation::Jobs { .. })
-            | Self::Mysql(_)
-            | Self::Mssql(_)
-            | Self::DatabasePerformanceCounters { .. }
-            | Self::LocalResource { .. }
+            Self::LocalResource { .. }
             | Self::Snapshot(_)
             | Self::SnapshotAcquisition { .. }
             | Self::PagedSnapshotAcquisition { .. }
@@ -817,14 +804,18 @@ impl SourceObservation {
         })
     }
     pub fn accepts_sample(&self, at: &str) -> bool {
+        use crate::facts::{EngineFact, MssqlFact};
         let (from, until) = match self {
             Self::RetainedSamples(history) => (&history.from, &history.until),
-            Self::Mssql(MssqlSourceObservation::MssqlReadableResources(history)) if history.is_valid() => {
-                (&history.history.from, &history.history.until)
-            }
-            Self::Mssql(MssqlSourceObservation::MssqlManagedInstanceResources(history)) if history.is_valid() => {
-                (&history.from, &history.until)
-            }
+            Self::EngineSamples(scope) => match scope {
+                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) if history.is_valid() => {
+                    (&history.history.from, &history.history.until)
+                }
+                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) if history.is_valid() => {
+                    (&history.from, &history.until)
+                }
+                _ => return false,
+            },
             _ => return false,
         };
         let parse = |value: &str| DateTime::parse_from_rfc3339(value).ok();
@@ -833,42 +824,51 @@ impl SourceObservation {
     /// A valid original may contain only a bounded prefix. Retaining that original does not permit a
     /// history scheduler to skip the unread suffix. This says nothing about native publication freshness.
     pub fn can_advance_history_window(&self) -> bool {
+        use crate::facts::{EngineFact, MssqlFact};
         match self {
             Self::RetainedSamples(history) => history.covers_request(),
-            Self::Mssql(MssqlSourceObservation::MssqlReadableResources(history)) => {
-                history.is_valid() && history.history.covers_request()
-            }
             Self::RetainedEvents(_) => true,
-            Self::Mssql(MssqlSourceObservation::MssqlManagedInstanceResources(history)) => {
-                history.is_valid()
-                    && history.coverage.state == crate::SourceState::Collected
-                    && history.coverage.complete_scope
-                    && history.coverage.stopped.is_none()
-            }
+            Self::EngineSamples(scope) => match scope {
+                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => {
+                    history.is_valid() && history.history.covers_request()
+                }
+                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
+                    history.is_valid()
+                        && history.coverage.state == crate::SourceState::Collected
+                        && history.coverage.complete_scope
+                        && history.coverage.stopped.is_none()
+                }
+                _ => false,
+            },
             _ => false,
         }
     }
 
     pub fn native_coverage_state(&self) -> Result<Option<crate::SourceState>> {
+        use crate::facts::{EngineFact, MssqlFact};
         match self {
             Self::RetainedEvents(history) if history.unavailable_error.is_some() => {
                 Ok(Some(crate::SourceState::Unavailable))
             }
-            Self::Mssql(MssqlSourceObservation::MssqlManagedInstanceResources(history)) => {
-                Ok(Some(history.coverage.state))
-            }
-            Self::Mssql(MssqlSourceObservation::MssqlReadableResources(history)) => {
-                if !history.is_valid() {
-                    return Err(CollectionStop::InvalidPage.error());
+            Self::EngineSamples(scope) => match scope {
+                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
+                    Ok(Some(history.coverage.state))
                 }
-                // EOF and retained timestamp bounds do not supply historical member/role continuity.
-                Ok(Some(crate::SourceState::Partial))
-            }
+                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => {
+                    if !history.is_valid() {
+                        return Err(CollectionStop::InvalidPage.error());
+                    }
+                    // EOF and retained timestamp bounds do not supply historical member/role continuity.
+                    Ok(Some(crate::SourceState::Partial))
+                }
+                _ => Err(CollectionStop::InvalidPage.error()),
+            },
             _ => self.snapshot().map(StateSnapshotDescription::coverage_state).transpose(),
         }
     }
 
     pub fn covers_request(&self) -> bool {
+        use crate::facts::{ClickhouseFact, EngineFact, MssqlFact, MysqlFact, PostgresFact};
         match self {
             Self::DerivedDiagnosis(description) => description.is_valid(),
             Self::CollectorConnection(description) => description.is_valid(),
@@ -889,10 +889,6 @@ impl SourceObservation {
             Self::RetainedSamples(history) => history.covers_request(),
             // This proves a complete retained-source read; historical completeness is a separate explicit fact.
             Self::RetainedEvents(_) => true,
-            Self::DatabasePerformanceCounters { snapshot, native_database, .. } => {
-                database_performance_header_is_valid(snapshot)
-                    && validate_database_performance_identity(native_database)
-            }
             Self::Activity(snapshot) => snapshot.is_valid(),
             Self::FocusedBlocking { snapshot, result } => result.is_valid_header(snapshot),
             Self::MetadataLockContext { snapshot, focus_key, execution, result } => {
@@ -903,88 +899,106 @@ impl SourceObservation {
                     && same_time(&snapshot.observed_from, &execution.observed_from)
                     && same_time(&snapshot.observed_until, &execution.observed_until)
             }
-            Self::Mssql(mssql) => match mssql {
-                MssqlSourceObservation::MssqlReadableResources(history) => {
+            Self::EngineSamples(scope) => match scope {
+                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => {
                     history.is_valid() && history.history.covers_request()
                 }
-                // A bounded published prefix is independently marked partial; this is not publication freshness.
-                MssqlSourceObservation::MssqlManagedInstanceResources(history) => history.is_valid(),
-                MssqlSourceObservation::BackupHistory { snapshot, .. } => backup_history_header_is_valid(snapshot),
-                MssqlSourceObservation::SuspectPages { snapshot, native_database, .. } => {
-                    suspect_pages_header_is_valid(snapshot) && validate_database_performance_identity(native_database)
-                }
-                MssqlSourceObservation::MssqlAgentJobs { snapshot, metadata } => metadata.matches_snapshot(snapshot),
-                MssqlSourceObservation::MssqlPoolCurrent { snapshot, authority } => {
-                    authority.matches_snapshot(snapshot)
-                }
-                MssqlSourceObservation::MssqlPoolSettings { snapshot, membership } => {
-                    membership.matches_snapshot(snapshot)
-                }
-                MssqlSourceObservation::MssqlReplication { snapshot, scope, .. } => {
-                    snapshot.is_valid()
-                        && snapshot.dataset == SnapshotDataset::Replication
-                        && scope.is_valid()
-                        && snapshot.sources.iter().all(|source| {
-                            !matches!(
-                                source.source.as_str(),
-                                MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE
-                            ) || !source.complete_scope
-                        })
-                }
-                MssqlSourceObservation::TableMemory { snapshot, target, metadata, .. } => {
-                    table_memory_header_is_valid(snapshot) && target.is_valid() && metadata.is_valid()
-                }
-                MssqlSourceObservation::ColumnstoreRowgroups { snapshot, target, index_type, .. } => {
-                    columnstore_rowgroup_header_is_valid(snapshot) && target.is_valid() && matches!(*index_type, 5 | 6)
-                }
-                MssqlSourceObservation::FullTextPopulations { snapshot, target, metadata, .. } => {
-                    full_text_population_header_is_valid(snapshot, metadata) && target.is_valid()
-                }
-                MssqlSourceObservation::CacheEntryMemory { snapshot, focus } => {
-                    snapshot.is_valid() && focus.is_valid() && snapshot.dataset == SnapshotDataset::CacheEntryMemory
-                }
+                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => history.is_valid(),
+                _ => false,
             },
-            Self::Postgres(PostgresSourceObservation::Jobs { snapshot, metadata }) => {
-                metadata.matches_snapshot(snapshot)
-            }
-            Self::Mysql(mysql) => match mysql {
-                MysqlSourceObservation::MysqlEvents { snapshot, metadata } => metadata.matches_snapshot(snapshot),
-                MysqlSourceObservation::GroupReplication { snapshot, metadata } => {
-                    group_replication_header_is_valid(snapshot) && metadata.is_valid()
+            Self::EngineSnapshot { snapshot, scope } => match scope {
+                EngineFact::Mssql(mssql) => match mssql {
+                    MssqlFact::BackupHistoryScope { .. } => backup_history_header_is_valid(snapshot),
+                    MssqlFact::SuspectPagesScope { native_database, .. } => {
+                        suspect_pages_header_is_valid(snapshot)
+                            && validate_database_performance_identity(native_database)
+                    }
+                    MssqlFact::MssqlAgentJobsScope { metadata } => metadata.matches_snapshot(snapshot),
+                    MssqlFact::MssqlPoolCurrentScope { authority } => authority.matches_snapshot(snapshot),
+                    MssqlFact::MssqlPoolSettingsScope { membership } => membership.matches_snapshot(snapshot),
+                    MssqlFact::MssqlReplicationScope { scope, .. } => {
+                        snapshot.is_valid()
+                            && snapshot.dataset == SnapshotDataset::Replication
+                            && scope.is_valid()
+                            && snapshot.sources.iter().all(|source| {
+                                !matches!(
+                                    source.source.as_str(),
+                                    MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE
+                                ) || !source.complete_scope
+                            })
+                    }
+                    MssqlFact::TableMemoryScope { target, metadata, .. } => {
+                        table_memory_header_is_valid(snapshot) && target.is_valid() && metadata.is_valid()
+                    }
+                    MssqlFact::ColumnstoreRowgroupsScope { target, index_type, .. } => {
+                        columnstore_rowgroup_header_is_valid(snapshot)
+                            && target.is_valid()
+                            && matches!(*index_type, 5 | 6)
+                    }
+                    MssqlFact::FullTextPopulationsScope { target, metadata, .. } => {
+                        full_text_population_header_is_valid(snapshot, metadata) && target.is_valid()
+                    }
+                    MssqlFact::CacheEntryMemoryScope { focus } => {
+                        snapshot.is_valid() && focus.is_valid() && snapshot.dataset == SnapshotDataset::CacheEntryMemory
+                    }
+                    MssqlFact::DatabasePerformanceCountersScope { native_database, .. } => {
+                        database_performance_header_is_valid(snapshot)
+                            && validate_database_performance_identity(native_database)
+                    }
+                    MssqlFact::PageWaitTargetsScope { original_activity, .. } => {
+                        original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
+                            && snapshot.is_valid()
+                            && snapshot.dataset == SnapshotDataset::PageWaitTargets
+                            && snapshot.sources.iter().all(|source| !source.complete_scope)
+                    }
+                    MssqlFact::FocusedPageWaitScope { result } => snapshot.is_valid() && result.is_valid(),
+                    MssqlFact::PageTaskHoldersScope { focus, database_writable } => {
+                        snapshot.is_valid()
+                            && snapshot.dataset == SnapshotDataset::PageTaskHolders
+                            && snapshot.records == 1
+                            && snapshot.sources.len() == 1
+                            && !snapshot.sources[0].complete_scope
+                            && focus.is_valid()
+                            && database_writable.is_some()
+                            && *database_writable == focus.participant.database_writable
+                            && ObservationBounds::new(&focus.original_observed_until, &snapshot.observed_from).is_some()
+                    }
+                    MssqlFact::PageWaitWritersScope { focus, database_writable } => {
+                        snapshot.is_valid()
+                            && snapshot.dataset == SnapshotDataset::PageWaitWriters
+                            && snapshot.records == 1
+                            && focus.is_valid()
+                            && database_writable.is_some()
+                            && *database_writable == focus.waiter.participant.database_writable
+                    }
+                    MssqlFact::FocusedCompilationAdmissionScope { result } => {
+                        snapshot.is_valid()
+                            && result.is_valid()
+                            && snapshot.dataset == SnapshotDataset::CompilerAdmission
+                            && snapshot.records as usize
+                                == result.gateways.len()
+                                    + usize::from(result.membership == CompilationAdmissionMembership::Observed)
+                            && snapshot.observed_from == result.observed_from
+                            && snapshot.observed_until == result.observed_until
+                    }
+                    _ => false,
+                },
+                EngineFact::Postgres(PostgresFact::TimescaleJobsScope { metadata }) => {
+                    metadata.matches_snapshot(snapshot)
                 }
-                MysqlSourceObservation::Galera { snapshot, metadata } => {
-                    galera_header_is_valid(snapshot) && metadata.is_valid()
+                EngineFact::Mysql(mysql) => match mysql {
+                    MysqlFact::MysqlEventsScope { metadata } => metadata.matches_snapshot(snapshot),
+                    MysqlFact::GroupReplicationScope { metadata } => {
+                        group_replication_header_is_valid(snapshot) && metadata.is_valid()
+                    }
+                    MysqlFact::GaleraScope { metadata } => galera_header_is_valid(snapshot) && metadata.is_valid(),
+                    _ => false,
+                },
+                EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => {
+                    snapshot.is_valid() && snapshot.dataset == SnapshotDataset::Operational && focus.is_valid()
                 }
+                _ => false,
             },
-            Self::ClickHouse(ClickHouseSourceObservation::ClickHouseInvestigation { snapshot, focus }) => {
-                snapshot.is_valid() && snapshot.dataset == SnapshotDataset::Operational && focus.is_valid()
-            }
-            Self::PageWaitTargets { snapshot, original_activity, .. } => {
-                original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
-                    && snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::PageWaitTargets
-                    && snapshot.sources.iter().all(|source| !source.complete_scope)
-            }
-            Self::FocusedPageWait { snapshot, result } => snapshot.is_valid() && result.is_valid(),
-            Self::PageTaskHolders { snapshot, focus, database_writable } => {
-                snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::PageTaskHolders
-                    && snapshot.records == 1
-                    && snapshot.sources.len() == 1
-                    && !snapshot.sources[0].complete_scope
-                    && focus.is_valid()
-                    && database_writable.is_some()
-                    && *database_writable == focus.participant.database_writable
-                    && ObservationBounds::new(&focus.original_observed_until, &snapshot.observed_from).is_some()
-            }
-            Self::PageWaitWriters { snapshot, focus, database_writable } => {
-                snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::PageWaitWriters
-                    && snapshot.records == 1
-                    && focus.is_valid()
-                    && database_writable.is_some()
-                    && *database_writable == focus.waiter.participant.database_writable
-            }
             Self::MaintenanceProgress { snapshot, result } => {
                 snapshot.dataset == SnapshotDataset::MaintenanceProgress && result.is_valid_header(snapshot)
             }
@@ -999,16 +1013,6 @@ impl SourceObservation {
                     && snapshot.dataset == SnapshotDataset::CurrentRequestMemory
                     && snapshot.records as usize
                         == result.peers.len() + usize::from(result.membership == RequestMemoryMembership::Observed)
-                    && snapshot.observed_from == result.observed_from
-                    && snapshot.observed_until == result.observed_until
-            }
-            Self::FocusedCompilationAdmission { snapshot, result } => {
-                snapshot.is_valid()
-                    && result.is_valid()
-                    && snapshot.dataset == SnapshotDataset::CompilerAdmission
-                    && snapshot.records as usize
-                        == result.gateways.len()
-                            + usize::from(result.membership == CompilationAdmissionMembership::Observed)
                     && snapshot.observed_from == result.observed_from
                     && snapshot.observed_until == result.observed_until
             }
@@ -1091,7 +1095,7 @@ impl SourceObservation {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct CollectionDescription {
     pub target: CollectionTarget,
@@ -1104,9 +1108,12 @@ impl CollectionDescription {
     /// Expected `TelemetryStream::ResourceSamples` row count for a completed resource-sample capture.
     pub fn resource_sample_records(&self) -> Option<u32> {
         match &self.observation {
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
-                history,
-            )) if history.matches_source(self) => Some(history.coverage.records),
+            SourceObservation::EngineSamples(scope) => match scope {
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(
+                    history,
+                )) if history.matches_source(self) => Some(history.coverage.records),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1302,9 +1309,10 @@ impl CollectionDescription {
                         && snapshot.coverage.stopped == Some(CollectionStop::RowLimit));
         }
         if let (
-            SourceObservation::FocusedPageWait { snapshot, result },
+            SourceObservation::EngineSnapshot { snapshot, scope },
             CollectionSelection::FocusedPageWait { focus } | CollectionSelection::SharedPageWaitFocus { focus, .. },
         ) = (&self.observation, &request.selection)
+            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result }) = scope
         {
             return snapshot.is_valid()
                 && result.is_valid()
@@ -1318,10 +1326,12 @@ impl CollectionDescription {
                 && snapshot.observed_until == result.observed_until;
         }
         if let (
-            SourceObservation::FocusedCompilationAdmission { snapshot, result },
+            SourceObservation::EngineSnapshot { snapshot, scope },
             CollectionSelection::FocusedCompilationAdmission { focus }
             | CollectionSelection::SharedCompilationAdmissionFocus { focus, .. },
         ) = (&self.observation, &request.selection)
+            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result }) =
+                scope
         {
             return self.observation.covers_request()
                 && &result.focus == focus.as_ref()
@@ -1340,20 +1350,24 @@ impl CollectionDescription {
                 && request.subject == CollectionSubject::Database
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
-        if let (
-            SourceObservation::PageTaskHolders { snapshot, focus: original, .. },
-            CollectionSelection::PageTaskHolders { focus },
-        ) = (&self.observation, &request.selection)
+        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::PageTaskHolders { focus }) =
+            (&self.observation, &request.selection)
+            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope {
+                focus: original,
+                ..
+            }) = scope
         {
             return self.observation.covers_request()
                 && original == focus
                 && request.subject == CollectionSubject::Database
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
-        if let (
-            SourceObservation::PageWaitWriters { snapshot, focus: original, .. },
-            CollectionSelection::PageWaitWriters { focus },
-        ) = (&self.observation, &request.selection)
+        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::PageWaitWriters { focus }) =
+            (&self.observation, &request.selection)
+            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope {
+                focus: original,
+                ..
+            }) = scope
         {
             return self.observation.covers_request()
                 && original == focus
@@ -1405,28 +1419,42 @@ impl CollectionDescription {
         }
         if matches!(request.selection, CollectionSelection::ClickHouseInvestigation { .. })
             || matches!(
-                self.observation,
-                SourceObservation::ClickHouse(
-                    crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { .. }
-                )
+                &self.observation,
+                SourceObservation::EngineSnapshot {
+                    scope: crate::facts::EngineFact::Clickhouse(
+                        crate::facts::ClickhouseFact::ClickHouseInvestigationScope { .. }
+                    ),
+                    ..
+                }
             )
         {
-            return matches!((&self.observation,&request.selection), (SourceObservation::ClickHouse(crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation {snapshot,focus}),CollectionSelection::ClickHouseInvestigation {focus:requested}) if focus==requested && self.target==CollectionTarget::Database(focus.target.clone()) && snapshot.records<=request.budget.max_snapshot_rows);
+            return matches!(
+                (&self.observation, &request.selection),
+                (
+                    SourceObservation::EngineSnapshot {
+                        snapshot,
+                        scope: crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus }),
+                    },
+                    CollectionSelection::ClickHouseInvestigation { focus: requested }
+                ) if focus == requested
+                    && self.target == CollectionTarget::Database(requested.target.clone())
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            );
         }
         if matches!(&request.selection, CollectionSelection::TableMemory { .. })
             || matches!(
                 &self.observation,
-                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory { .. })
+                SourceObservation::EngineSnapshot { scope, .. }
+                    if matches!(scope, crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope { .. }))
             )
         {
-            let (
-                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
-                    snapshot,
-                    target: original,
-                    ..
-                }),
-                CollectionSelection::TableMemory { target },
-            ) = (&self.observation, &request.selection)
+            let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::TableMemory { target }) =
+                (&self.observation, &request.selection)
+            else {
+                return false;
+            };
+            let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope { target: original, .. }) =
+                scope
             else {
                 return false;
             };
@@ -1435,38 +1463,35 @@ impl CollectionDescription {
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
         if let (
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
-                snapshot,
-                target: original,
-                ..
-            }),
+            SourceObservation::EngineSnapshot { snapshot, scope },
             CollectionSelection::ColumnstoreRowgroups { target },
         ) = (&self.observation, &request.selection)
+            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                target: original,
+                ..
+            }) = scope
         {
             return original == target
                 && columnstore_rowgroup_context(self).is_ok()
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
         if let (
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations {
-                snapshot,
-                target: original,
-                ..
-            }),
+            SourceObservation::EngineSnapshot { snapshot, scope },
             CollectionSelection::FullTextPopulations { target },
         ) = (&self.observation, &request.selection)
+            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
+                target: original,
+                ..
+            }) = scope
         {
             return original == target
                 && full_text_population_context(self).is_ok()
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
-        if let (
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::CacheEntryMemory {
-                snapshot,
-                focus: original,
-            }),
-            CollectionSelection::CacheEntryMemory { focus },
-        ) = (&self.observation, &request.selection)
+        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::CacheEntryMemory { focus }) =
+            (&self.observation, &request.selection)
+            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CacheEntryMemoryScope { focus: original }) =
+                scope
         {
             return focus.is_valid()
                 && original == focus
@@ -1475,27 +1500,29 @@ impl CollectionDescription {
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
         if let (
-            SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }),
+            SourceObservation::EngineSnapshot { snapshot, scope },
             CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
         ) = (&self.observation, &request.selection)
         {
-            return metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows;
+            return match scope {
+                crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata }) => {
+                    metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows
+                }
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope { metadata }) => {
+                    metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows
+                }
+                crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata }) => {
+                    metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows
+                }
+                _ => false,
+            };
         }
-        if let (
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs { snapshot, metadata }),
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
-        ) = (&self.observation, &request.selection)
+        if let SourceObservation::EngineSnapshot { snapshot, scope } = &self.observation
+            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity,
+                ..
+            }) = scope
         {
-            return metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (
-            SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents { snapshot, metadata }),
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
-        ) = (&self.observation, &request.selection)
-        {
-            return metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let SourceObservation::PageWaitTargets { snapshot, original_activity, .. } = &self.observation {
             let associated = match &request.selection {
                 CollectionSelection::PageWaitTasks { activity, original_context, .. } => {
                     request.subject == CollectionSubject::Database
@@ -1515,14 +1542,7 @@ impl CollectionDescription {
         if let (
             SourceObservation::Snapshot(snapshot)
             | SourceObservation::SnapshotAcquisition { snapshot, .. }
-            | SourceObservation::LocalResource { snapshot, .. }
-            | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { snapshot, .. })
-            | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { snapshot, .. })
-            | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication { snapshot, .. })
-            | SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { snapshot, .. })
-            | SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { snapshot, .. })
-            | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages { snapshot, .. })
-            | SourceObservation::DatabasePerformanceCounters { snapshot, .. },
+            | SourceObservation::LocalResource { snapshot, .. },
             CollectionSelection::Snapshot { dataset },
         ) = (&self.observation, &request.selection)
         {
@@ -1530,10 +1550,28 @@ impl CollectionDescription {
                 && snapshot.dataset == *dataset
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
-        if let (
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings { snapshot, .. }),
-            CollectionSelection::ResourcePoolSettings,
-        ) = (&self.observation, &request.selection)
+        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::Snapshot { dataset }) =
+            (&self.observation, &request.selection)
+            && matches!(
+                scope,
+                crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlPoolCurrentScope { .. }
+                        | crate::facts::MssqlFact::BackupHistoryScope { .. }
+                        | crate::facts::MssqlFact::MssqlReplicationScope { .. }
+                        | crate::facts::MssqlFact::SuspectPagesScope { .. }
+                        | crate::facts::MssqlFact::DatabasePerformanceCountersScope { .. }
+                ) | crate::facts::EngineFact::Mysql(
+                    crate::facts::MysqlFact::GroupReplicationScope { .. } | crate::facts::MysqlFact::GaleraScope { .. }
+                )
+            )
+        {
+            return self.observation.covers_request()
+                && snapshot.dataset == *dataset
+                && snapshot.records <= request.budget.max_snapshot_rows;
+        }
+        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::ResourcePoolSettings) =
+            (&self.observation, &request.selection)
+            && matches!(scope, crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { .. }))
         {
             return self.observation.covers_request() && snapshot.records <= request.budget.max_snapshot_rows;
         }
@@ -1555,24 +1593,22 @@ impl CollectionDescription {
             (SourceObservation::RetainedSamples(history), TelemetryCollection::ResourceHistory) => {
                 (&history.from, &history.until, history.is_valid())
             }
-            (
-                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(history)),
-                TelemetryCollection::ResourceHistory,
-            ) => (
-                &history.history.from,
-                &history.history.until,
-                history.matches_source(self) && history.history.expected_samples <= request.budget.max_snapshot_rows,
-            ),
-            (
-                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(
+            (SourceObservation::EngineSamples(scope), TelemetryCollection::ResourceHistory) => match scope {
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReadableResources(history)) => (
+                    &history.history.from,
+                    &history.history.until,
+                    history.matches_source(self)
+                        && history.history.expected_samples <= request.budget.max_snapshot_rows,
+                ),
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(
                     history,
-                )),
-                TelemetryCollection::ResourceHistory,
-            ) => (
-                &history.from,
-                &history.until,
-                history.matches_source(self) && history.coverage.records <= request.budget.max_snapshot_rows,
-            ),
+                )) => (
+                    &history.from,
+                    &history.until,
+                    history.matches_source(self) && history.coverage.records <= request.budget.max_snapshot_rows,
+                ),
+                _ => return false,
+            },
             (SourceObservation::RetainedEvents(history), TelemetryCollection::DeadlockHistory) => {
                 (&history.from, &history.until, history.is_valid())
             }

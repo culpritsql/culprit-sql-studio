@@ -139,11 +139,11 @@ fn references(
             let row = ExportedRecord::new(
                 source,
                 &input.capture,
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: value.source.clone(),
-                    key: value.key().unwrap(),
-                    fact: OperationalFact::ExecutionGrant(Box::new(value.clone())),
-                }),
+                TelemetryRecord::Operational(crate::Observation::sample(
+                    value.source.clone(),
+                    value.key().unwrap(),
+                    crate::ObservationBody::ExecutionGrant(Box::new(value.clone())),
+                )),
             )
             .unwrap();
             (DiagnosticEvidenceRef::from_export(source, &input.manifest_sha256, &row, ordinal as u32).unwrap(), value)
@@ -208,11 +208,11 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
             let exported = ExportedRecord::new(
                 &source,
                 &input.capture,
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: rows[0].1.source.clone(),
-                    key: rows[0].1.key().unwrap(),
-                    fact: OperationalFact::ExecutionGrant(Box::new(rows[0].1.clone())),
-                }),
+                TelemetryRecord::Operational(crate::Observation::sample(
+                    rows[0].1.source.clone(),
+                    rows[0].1.key().unwrap(),
+                    crate::ObservationBody::ExecutionGrant(Box::new(rows[0].1.clone())),
+                )),
             )
             .unwrap();
             rows[0].0 = DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap();
@@ -376,11 +376,11 @@ fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_s
             ExportedRecord::new(
                 &source,
                 &input.capture,
-                TelemetryRecord::Operational(OperationalObservation {
-                    source: value.source.clone(),
-                    key: value.key().unwrap(),
-                    fact: OperationalFact::ExecutionGrant(Box::new(value))
-                })
+                TelemetryRecord::Operational(crate::Observation::sample(
+                    value.source.clone(),
+                    value.key().unwrap(),
+                    crate::ObservationBody::ExecutionGrant(Box::new(value))
+                ))
             )
             .is_err()
         );
@@ -395,11 +395,11 @@ fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_s
         ExportedRecord::new(
             &source,
             &input.capture,
-            TelemetryRecord::Operational(OperationalObservation {
-                source: unknown_label.source.clone(),
-                key: unknown_label.key().unwrap(),
-                fact: OperationalFact::ExecutionGrant(Box::new(unknown_label)),
-            })
+            TelemetryRecord::Operational(crate::Observation::sample(
+                unknown_label.source.clone(),
+                unknown_label.key().unwrap(),
+                crate::ObservationBody::ExecutionGrant(Box::new(unknown_label))
+            ))
         )
         .is_ok()
     );

@@ -37,9 +37,7 @@ mod tests;
 #[cfg(feature = "telemetry")]
 mod wait_counters;
 
-#[cfg(feature = "xml")]
-pub use plan::redact_native;
-pub use plan::{redact_parameter_context, redact_plan};
+pub use plan::{is_showplan_xml_document, redact_native, redact_parameter_context, redact_plan};
 pub use sql::{redact_prose, redact_prose_in_mode, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
 
 fn opaque(value: &str) -> String {
@@ -392,12 +390,16 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
                     reason: crate::message!("view.pool_settings.sharing_withheld"),
                 };
             }
-            crate::ObservationBody::RuntimeFragments(recorded) => {
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::RuntimeFragments(
+                recorded,
+            ))) => {
                 **recorded = crate::telemetry::RecordedQueryHistoryRead::Unavailable {
                     reason: crate::message!("view.runtime_fragments.sharing_withheld"),
                 };
             }
-            crate::ObservationBody::QueryWaitFragments(recorded) => {
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::QueryWaitFragments(
+                recorded,
+            ))) => {
                 **recorded = crate::telemetry::RecordedQueryHistoryRead::Unavailable {
                     reason: crate::message!("view.query_wait_fragments.sharing_withheld"),
                 };
@@ -457,8 +459,10 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
                     reason: crate::message!("view.full_text_populations.sharing_withheld"),
                 };
             }
-            crate::ObservationBody::DatabasePerformanceCounters(recorded) => {
-                *recorded = crate::telemetry::RecordedPerformanceCounters::Unavailable {
+            crate::ObservationBody::Engine(crate::EngineFact::Mssql(
+                crate::facts::MssqlFact::DatabasePerformanceCounters(recorded),
+            )) => {
+                **recorded = crate::telemetry::RecordedPerformanceCounters::Unavailable {
                     reason: crate::message!("view.performance_counters.sharing_withheld"),
                 };
             }
@@ -471,7 +475,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             crate::message!("view.hyperscale_log_components.sharing_withheld"),
         );
     }
-    if s.take_storage_read().is_some() {
+    if crate::facts::mssql::take_storage_read(&mut s).is_some() {
         s.record_unavailable_evidence(
             crate::source_id::FILE_CAPACITY,
             crate::message!("view.storage.sharing_withheld"),
@@ -497,7 +501,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             crate::message!("view.suspect_pages.sharing_withheld"),
         );
     }
-    if s.take_database_properties().is_some() {
+    if crate::facts::mssql::take_database_properties(&mut s).is_some() {
         s.record_unavailable_evidence(
             crate::telemetry::DATABASE_PROPERTIES_SOURCE,
             crate::message!("view.database_properties.sharing_withheld"),
@@ -571,7 +575,9 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     for failure in s.log_failures_mut() {
         failure.statement = redact_stmt(&failure.statement);
     }
-    if let Some(resource) = s.memory_failures_mut().and_then(|evidence| evidence.resource.as_mut()) {
+    if let Some(resource) =
+        crate::facts::mssql::memory_failures_mut(&mut s).and_then(|evidence| evidence.resource.as_mut())
+    {
         redact_resource_identity(resource);
     }
     if let Some(read) = crate::facts::mssql::take_cached_runtime(&mut s) {
@@ -584,20 +590,30 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         );
         crate::facts::mssql::set_cached_runtime(&mut s, retained);
     }
-    if let Some(evidence) = s.take_jobs() {
-        let source = evidence.primary_source();
-        let message = if matches!(evidence.as_ref(), crate::telemetry::JobsSnapshot::MssqlAgent { .. })
-            && evidence.is_valid()
-        {
+    if let Some((snapshot, read_complete)) = crate::facts::mssql::take_agent_jobs(&mut s) {
+        let message = if snapshot.is_valid_read(read_complete) {
             crate::message!("view.mssql_agent_jobs.sharing_withheld")
-        } else if matches!(evidence.as_ref(), crate::telemetry::JobsSnapshot::MysqlEvents { .. }) && evidence.is_valid()
-        {
+        } else {
+            crate::message!("view.jobs.invalid")
+        };
+        s.record_unavailable_evidence(crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, message);
+    }
+    if let Some((snapshot, read_complete)) = crate::facts::mysql::take_scheduled_events(&mut s) {
+        let message = if snapshot.is_valid_read(read_complete) {
             crate::message!("view.mysql_events.sharing_withheld")
         } else {
             crate::message!("view.jobs.invalid")
         };
-        let retained = admit_shared_evidence(&mut s, source, message, jobs::redact(*evidence));
-        s.set_jobs(retained);
+        s.record_unavailable_evidence(crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE, message);
+    }
+    if let Some((snapshot, read_complete)) = crate::facts::postgres::take_timescale_jobs(&mut s) {
+        let retained = admit_shared_evidence(
+            &mut s,
+            crate::telemetry::TIMESCALE_JOBS_SOURCE,
+            crate::message!("view.jobs.invalid"),
+            jobs::redact_timescale(snapshot, read_complete).map(|snap| (snap, read_complete)),
+        );
+        crate::facts::postgres::set_timescale_jobs(&mut s, retained);
     }
     let configured = s.pressure.as_mut().and_then(|pressure| pressure.configured_log_rates.take());
     if let Some(evidence) = configured {
@@ -623,7 +639,19 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             pressure.connection_outcomes = redacted;
         }
     }
-    if let Some(evidence) = s.native_failures_mut() {
+    if let Some(evidence) = crate::facts::mssql::extended_events_mut(&mut s) {
+        evidence.redact_for_sharing();
+        if let Some(resource) = &mut evidence.resource {
+            redact_resource_identity(resource);
+        }
+    }
+    if let Some(evidence) = crate::facts::postgres::log_failures_mut(&mut s) {
+        evidence.redact_for_sharing();
+        if let Some(resource) = &mut evidence.resource {
+            redact_resource_identity(resource);
+        }
+    }
+    if let Some(evidence) = crate::facts::mysql::error_log_mut(&mut s) {
         evidence.redact_for_sharing();
         if let Some(resource) = &mut evidence.resource {
             redact_resource_identity(resource);
@@ -635,12 +663,15 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             redact_native_identity(&mut row.identity);
         }
     }
-    if let Some(evidence) = s.compiler_admission_mut() {
+    if let Some(evidence) = crate::facts::mssql::compiler_admission_mut(&mut s) {
         if let Some(context) = &mut evidence.context {
             redact_read_context(context);
         }
         for row in &mut evidence.observations {
-            if let crate::telemetry::OperationalFact::CompilerWaiter(waiter) = &mut row.fact {
+            if let crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
+                waiter,
+            ))) = &mut row.body
+            {
                 waiter.request.redact(engine);
                 redact_activity_context_for_sharing(&mut waiter.request);
             }
@@ -681,7 +712,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    if let Some(evidence) = s.page_waits_mut() {
+    if let Some(evidence) = crate::facts::mssql::page_waits_mut(&mut s) {
         for observation in &mut evidence.observations {
             observation.redact(engine);
             redact_activity_context_for_sharing(&mut observation.request);
@@ -705,7 +736,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    if let Some(evidence) = s.task_space_mut() {
+    if let Some(evidence) = crate::facts::mssql::task_space_mut(&mut s) {
         for observation in &mut evidence.observations {
             observation.redact(engine);
             if let Some(request) = &mut observation.request {
@@ -713,7 +744,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    if let Some(resources) = s.node_resources_mut() {
+    if let Some(resources) = crate::facts::yugabyte::node_resources_mut(&mut s) {
         resources.source.redact(redact_scoped_message);
         for note in &mut resources.notes {
             note.redact(redact_scoped_message);
@@ -725,7 +756,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    if let Some(history) = s.activity_history_mut() {
+    if let Some(history) = crate::facts::yugabyte::activity_history_mut(&mut s) {
         history.period.source.redact(redact_scoped_message);
         for note in &mut history.period.notes {
             note.redact(redact_scoped_message);
@@ -737,7 +768,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             event.node = event.node.as_deref().map(opaque);
         }
     }
-    if let Some(history) = s.termination_history_mut() {
+    if let Some(history) = crate::facts::yugabyte::termination_history_mut(&mut s) {
         history.source.redact(redact_scoped_message);
         history.visibility.redact(redact_scoped_message);
         for note in &mut history.notes {

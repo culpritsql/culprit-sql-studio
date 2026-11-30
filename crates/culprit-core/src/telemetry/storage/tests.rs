@@ -1,22 +1,24 @@
 use super::*;
 mod shared_tempdb_log;
-fn rows() -> Vec<OperationalObservation> {
+fn rows() -> Vec<crate::Observation> {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/storage.native.json")))
             .unwrap();
     let space = serde_json::from_value(fixture["space"].clone()).unwrap();
     let file: MssqlDatabaseFile = serde_json::from_value(fixture["file"].clone()).unwrap();
     vec![
-        OperationalObservation {
-            source: crate::source_id::FILE_CAPACITY.into(),
-            key: "filegroup:1".into(),
-            fact: OperationalFact::Space(space),
-        },
-        OperationalObservation {
-            source: crate::source_id::FILE_CAPACITY.into(),
-            key: file.key().unwrap(),
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(Box::new(file))),
-        },
+        crate::Observation::sample(
+            crate::source_id::FILE_CAPACITY,
+            "filegroup:1",
+            crate::ObservationBody::OperationalSpace(space),
+        ),
+        crate::Observation::sample(
+            crate::source_id::FILE_CAPACITY,
+            file.key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)),
+            )),
+        ),
     ]
 }
 fn read() -> StorageRead {
@@ -124,7 +126,7 @@ fn exact_storage_serialization_preserves_native_values_and_each_declared_populat
     assert!(read.is_valid());
     let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     assert_eq!(restored, read);
-    let OperationalFact::Space(space) = &restored.observations[0].fact else { panic!() };
+    let crate::ObservationBody::OperationalSpace(space) = &restored.observations[0].body else { panic!() };
     assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
     assert_eq!(space.used_bytes.as_deref(), Some("0"));
     assert!(restored.context.native().is_none());
@@ -155,15 +157,16 @@ fn duplicate_keys_foreign_namespaces_wrong_populations_negative_or_approximate_q
                 read.observations[1] = read.observations[0].clone();
             }
             "foreign" => {
-                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
-                    &mut read.observations[1].fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlDatabaseFile(file),
+                )) = &mut read.observations[1].body
                 else {
                     panic!()
                 };
                 file.database = "foreign".into();
             }
             change => {
-                let OperationalFact::Space(space) = &mut read.observations[0].fact else { panic!() };
+                let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
                 match change {
                     "population" => space.population = StoragePopulation::SharedTempdbDataFiles,
                     "negative" => space.total_bytes = Some("-1".into()),
@@ -178,15 +181,16 @@ fn duplicate_keys_foreign_namespaces_wrong_populations_negative_or_approximate_q
 #[test]
 fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() {
     let mut read = read();
-    let OperationalFact::Space(space) = &mut read.observations[0].fact else { panic!() };
+    let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
     space.parts = vec![
         SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("0".into()) },
         SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("1".into()) },
     ];
     assert!(!read.is_valid(), "a duplicate dimension cannot become the first representative value");
     read.observations = rows();
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) =
-        &mut read.observations[1].fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
+        file,
+    ))) = &mut read.observations[1].body
     else {
         panic!()
     };
@@ -210,7 +214,9 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
         "wrong_kind",
     ] {
         let mut row = original.clone();
-        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) = &mut row.fact
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlDatabaseFile(file),
+        )) = &mut row.body
         else {
             panic!()
         };
@@ -237,7 +243,10 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
 #[test]
 fn sparse_and_missing_snapshot_flags_remain_independent_and_never_repair_native_size_meanings() {
     let mut row = rows().remove(1);
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) = &mut row.fact else {
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
+        file,
+    ))) = &mut row.body
+    else {
         panic!()
     };
     file.database_is_snapshot = None;

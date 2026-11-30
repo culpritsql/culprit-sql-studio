@@ -10,7 +10,7 @@ pub struct CleanupSnapshot {
     pub source: String,
     pub observed_from: String,
     pub observed_until: String,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
 }
 
 impl CleanupSnapshot {
@@ -23,11 +23,12 @@ impl CleanupSnapshot {
                 row.source == self.source
                     && row.is_valid()
                     && matches!(
-                        &row.fact,
-                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_))
-                            | OperationalFact::Mssql(
-                                crate::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)
-                            )
+                        &row.body,
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::MssqlCleanupHorizon(_)
+                        )) | crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::MssqlPersistentVersionStore(_)
+                        ))
                     )
                     && keys.insert(&row.key)
             })

@@ -5,12 +5,14 @@ pub struct MssqlAgentJobsSnapshot {
     pub context: NativeReadContext,
     pub metadata: MssqlAgentJobsMetadata,
     pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
 }
 impl MssqlAgentJobsSnapshot {
-    pub fn from_source(source: &CollectionDescription, observations: Vec<OperationalObservation>) -> Result<Self> {
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs { snapshot, metadata }) =
-            &source.observation
+    pub fn from_source(source: &CollectionDescription, observations: Vec<crate::Observation>) -> Result<Self> {
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope { metadata }),
+        } = &source.observation
         else {
             return Err(invalid());
         };
@@ -34,10 +36,10 @@ impl MssqlAgentJobsSnapshot {
         let points = self
             .observations
             .iter()
-            .filter_map(|row| match &row.fact {
-                OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentContext(point)) => {
-                    Some(point.as_ref())
-                }
+            .filter_map(|row| match &row.body {
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlAgentContext(point),
+                )) => Some(point.as_ref()),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -45,21 +47,19 @@ impl MssqlAgentJobsSnapshot {
             && points.windows(2).all(|pair| pair[0].session == pair[1].session)
     }
     fn activity_session_matches_original_context(&self) -> bool {
-        let before = self.observations.iter().find_map(|row| match &row.fact {
-            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentContext(point))
-                if point.bound == MssqlAgentContextBound::Before =>
-            {
-                point.session.as_ref()
-            }
+        let before = self.observations.iter().find_map(|row| match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlAgentContext(point),
+            )) if point.bound == MssqlAgentContextBound::Before => point.session.as_ref(),
             _ => None,
         });
         let Some(before) = before else {
             return true;
         };
-        self.observations.iter().all(|row| match &row.fact {
-            OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentJob(point)) => {
-                point.activity.as_ref().is_none_or(|activity| activity.agent_session_id == before.session_id)
-            }
+        self.observations.iter().all(|row| match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlAgentJob(point),
+            )) => point.activity.as_ref().is_none_or(|activity| activity.agent_session_id == before.session_id),
             _ => true,
         })
     }
@@ -80,10 +80,12 @@ impl MssqlAgentJobsSnapshot {
             partition: self.context.partition.clone(),
             source: MSSQL_AGENT_JOBS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: snapshot.clone(),
-                metadata: Box::new(self.metadata.clone()),
-            }),
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope {
+                    metadata: Box::new(self.metadata.clone()),
+                }),
+            },
         };
         if self.observations.len() > MAX_MSSQL_AGENT_JOB_OBSERVATIONS
             || !self.context.is_valid()

@@ -18,12 +18,12 @@ fn failed_roster(count: usize) -> ReadWorkMetrics {
     metrics
 }
 fn unavailable_native() -> NativeSessionReadWork {
-    NativeSessionReadWork::MssqlSession(Box::new(MssqlSessionReadWork {
+    crate::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
         interval: None,
-    }))
+    })
 }
 fn add_phase(metrics: &mut ReadWorkMetrics, stage: ReadConnectionStage, outcome: ReadConnectionOutcome) {
     let attempt = &mut metrics.connection_work.as_mut().unwrap().attempts[0];
@@ -108,9 +108,16 @@ fn completed_login_setup_query_and_redirect_are_not_pre_dispatch_failure_proof()
     add_phase(&mut failed_login, ReadConnectionStage::HandshakeAndLogin, failure());
     assert!(failed_login.is_valid());
     assert!(failed_login.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
-    let NativeSessionReadWork::MssqlSession(mut native) = unavailable_native();
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(mut native),
+    )) = unavailable_native()
+    else {
+        unreachable!()
+    };
     native.settlement = NativeReadSettlement::Unconfirmed;
-    failed_login.native_session_work = Some(Box::new(NativeSessionReadWork::MssqlSession(native)));
+    failed_login.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(native)),
+    )));
     assert!(!failed_login.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 }
 
@@ -178,21 +185,40 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
         NativeReadWorkIssue::MissingFinalObservation,
     ] {
         let mut metrics = failed_roster(1);
-        let NativeSessionReadWork::MssqlSession(mut native) = unavailable_native();
+        let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlSessionReadWork(mut native),
+        )) = unavailable_native()
+        else {
+            unreachable!()
+        };
         native.issue = Some(issue);
-        metrics.native_session_work = Some(Box::new(NativeSessionReadWork::MssqlSession(native)));
+        metrics.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(native)),
+        )));
         assert!(metrics.is_valid());
         assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent), "{issue:?}");
     }
     for settlement in [NativeReadSettlement::Pending, NativeReadSettlement::Unconfirmed] {
         let mut metrics = failed_roster(1);
-        let NativeSessionReadWork::MssqlSession(mut native) = unavailable_native();
+        let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlSessionReadWork(mut native),
+        )) = unavailable_native()
+        else {
+            unreachable!()
+        };
         native.settlement = settlement;
-        metrics.native_session_work = Some(Box::new(NativeSessionReadWork::MssqlSession(native)));
+        metrics.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(native)),
+        )));
         assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
     }
     let mut metrics = failed_roster(1);
-    let NativeSessionReadWork::MssqlSession(mut native) = unavailable_native();
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(mut native),
+    )) = unavailable_native()
+    else {
+        unreachable!()
+    };
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     context.observed_until = context.observed_from.clone();
     native.interval = Some(Box::new(MssqlSessionReadInterval {
@@ -209,20 +235,29 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
         },
         latest: None,
     }));
-    metrics.native_session_work = Some(Box::new(NativeSessionReadWork::MssqlSession(native)));
+    metrics.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(native)),
+    )));
     assert!(metrics.is_valid());
     assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 
     let empty = ReadMetricsRecorder::new(crate::Engine::Mssql).snapshot().unwrap();
     let phase =
         || ReadPhaseAccounting { queries: 0, metrics: Box::new(empty.clone()), session_setup: Box::new(empty.clone()) };
-    let NativeSessionReadWork::MssqlSession(mut native) = unavailable_native();
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlSessionReadWork(mut native),
+    )) = unavailable_native()
+    else {
+        unreachable!()
+    };
     native.qualification_work = Some(Box::new(MssqlQualificationReadWork {
         aggregate_budget: CollectionBudget::default(),
         preparation: phase(),
         observer: phase(),
     }));
-    metrics.native_session_work = Some(Box::new(NativeSessionReadWork::MssqlSession(native)));
+    metrics.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(native)),
+    )));
     assert!(metrics.is_valid());
     assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 }

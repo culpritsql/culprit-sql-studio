@@ -107,9 +107,7 @@ impl DefinitionPayload {
         let text = crate::redact::redact_native(raw, engine);
         // A failed XML redaction returns an inert comment. It is not an available plan.
         if (engine == Engine::Mssql || raw.trim_start_matches('\u{feff}').trim_start().starts_with('<'))
-            && !crate::xml::read(&text, |doc| {
-                doc.is_ok_and(|doc| doc.root_element().tag_name().name() == "ShowPlanXML")
-            })
+            && !crate::redact::is_showplan_xml_document(&text)
         {
             return Self::Unavailable { reason: PayloadUnavailable::RedactionFailed };
         }

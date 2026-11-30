@@ -133,62 +133,68 @@ impl NativeReplicationSample {
 #[ts(export)]
 pub enum ReplicationFact {
     Native(Box<NativeReplicationSample>),
-    AvailabilityGroup(Box<AvailabilityReplicaSample>),
-    GeoLink(Box<GeoReplicationSample>),
-    HyperscaleReplica(Box<MssqlHyperscaleReplica>),
-    AzureReplicaState(Box<MssqlAzureReplicaState>),
+    Engine(crate::facts::EngineFact),
 }
 impl ReplicationFact {
     pub fn key(&self) -> String {
         match self {
             Self::Native(row) => row.key.clone(),
-            Self::AzureReplicaState(row) => {
-                format!("azure-local:{}:{}", row.database_id, row.replica_id.to_ascii_lowercase())
-            }
-            Self::AvailabilityGroup(row) => {
-                format!("ag:{}:{}:{}", row.group_id, row.group_database_id, row.replica_id)
-            }
-            Self::GeoLink(row) => format!("geo:{}", row.link_id),
-            Self::HyperscaleReplica(row) => {
-                format!(
+            Self::Engine(crate::facts::EngineFact::Mssql(mssql)) => match mssql {
+                crate::facts::MssqlFact::AzureReplicaState(row) => {
+                    format!("azure-local:{}:{}", row.database_id, row.replica_id.to_ascii_lowercase())
+                }
+                crate::facts::MssqlFact::AvailabilityGroup(row) => {
+                    format!("ag:{}:{}:{}", row.group_id, row.group_database_id, row.replica_id)
+                }
+                crate::facts::MssqlFact::GeoLink(row) => format!("geo:{}", row.link_id),
+                crate::facts::MssqlFact::HyperscaleReplica(row) => format!(
                     "hs:{}:{}:{}",
                     row.observer_replica_id.to_ascii_lowercase(),
                     row.selected_database_id,
                     row.replica_id.to_ascii_lowercase()
-                )
-            }
+                ),
+                _ => String::new(),
+            },
+            Self::Engine(_) => String::new(),
         }
     }
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Native(row) => row.is_valid(),
-            Self::HyperscaleReplica(row) => row.is_valid(),
-            Self::AzureReplicaState(row) => row.is_valid(),
-            Self::AvailabilityGroup(row) => {
-                [&row.group_id, &row.group_database_id, &row.replica_id].into_iter().all(|id| native_guid(id))
-                    && row.database_id != Some(0)
-                    && row.group.as_deref().is_none_or(AvailabilityGroupContext::is_valid)
-                    && row.replica.as_deref().is_none_or(AvailabilityReplicaContext::is_valid)
-                    && [&row.native_name, &row.database_name].into_iter().flatten().all(|value| native_name(value))
-                    && row.progress.is_valid()
-            }
-            Self::GeoLink(row) => {
-                native_guid(&row.link_id)
-                    && [
-                        &row.partner_server,
-                        &row.partner_database,
-                        &row.native_state,
-                        &row.native_role,
-                        &row.native_secondary_allow_connections,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .all(|value| native_name(value))
-                    && row.lag_seconds.as_deref().is_none_or(valid_counter)
-                    && row.last_replication_at.as_deref().is_none_or(|at| at.len() <= 64 && canonical_time(at).is_ok())
-                    && row.last_commit_at.as_deref().is_none_or(|at| at.len() <= 64 && canonical_time(at).is_ok())
-                    && (row.role == Some(0) || (row.lag_seconds.is_none() && row.last_replication_at.is_none()))
-            }
+            Self::Engine(crate::facts::EngineFact::Mssql(mssql)) => match mssql {
+                crate::facts::MssqlFact::HyperscaleReplica(row) => row.is_valid(),
+                crate::facts::MssqlFact::AzureReplicaState(row) => row.is_valid(),
+                crate::facts::MssqlFact::AvailabilityGroup(row) => {
+                    [&row.group_id, &row.group_database_id, &row.replica_id].into_iter().all(|id| native_guid(id))
+                        && row.database_id != Some(0)
+                        && row.group.as_deref().is_none_or(AvailabilityGroupContext::is_valid)
+                        && row.replica.as_deref().is_none_or(AvailabilityReplicaContext::is_valid)
+                        && [&row.native_name, &row.database_name].into_iter().flatten().all(|value| native_name(value))
+                        && row.progress.is_valid()
+                }
+                crate::facts::MssqlFact::GeoLink(row) => {
+                    native_guid(&row.link_id)
+                        && [
+                            &row.partner_server,
+                            &row.partner_database,
+                            &row.native_state,
+                            &row.native_role,
+                            &row.native_secondary_allow_connections,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .all(|value| native_name(value))
+                        && row.lag_seconds.as_deref().is_none_or(valid_counter)
+                        && row
+                            .last_replication_at
+                            .as_deref()
+                            .is_none_or(|at| at.len() <= 64 && canonical_time(at).is_ok())
+                        && row.last_commit_at.as_deref().is_none_or(|at| at.len() <= 64 && canonical_time(at).is_ok())
+                        && (row.role == Some(0) || (row.lag_seconds.is_none() && row.last_replication_at.is_none()))
+                }
+                _ => false,
+            },
+            Self::Engine(_) => false,
         }
     }
 }
@@ -329,23 +335,33 @@ pub struct ReplicationObservation {
 }
 impl ReplicationObservation {
     pub fn is_valid(&self) -> bool {
+        let is_hyperscale = matches!(
+            &self.fact,
+            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(_)))
+        );
+        let is_azure = matches!(
+            &self.fact,
+            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(_)))
+        );
         valid_key(&self.source)
             && self.fact.is_valid()
-            && (matches!(self.fact, ReplicationFact::HyperscaleReplica(_))
-                == (self.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE))
-            && (matches!(self.fact, ReplicationFact::AzureReplicaState(_))
-                == (self.source == MSSQL_AZURE_REPLICA_STATE_SOURCE))
+            && (is_hyperscale == (self.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE))
+            && (is_azure == (self.source == MSSQL_AZURE_REPLICA_STATE_SOURCE))
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         if !self.is_valid() {
             return false;
         }
         match &self.fact {
-            ReplicationFact::HyperscaleReplica(point) => {
+            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(
+                point,
+            ))) => {
                 let Ok(Some(scope)) = mssql_replication_scope(source) else { return false };
                 NativeReadContext::from_snapshot(source).is_ok_and(|context| point.fits_read(scope, &context))
             }
-            ReplicationFact::AzureReplicaState(point) => {
+            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(
+                point,
+            ))) => {
                 let Ok(Some(scope)) = mssql_replication_scope(source) else { return false };
                 NativeReadContext::from_snapshot(source).is_ok_and(|context| point.fits_read(scope, &context))
             }

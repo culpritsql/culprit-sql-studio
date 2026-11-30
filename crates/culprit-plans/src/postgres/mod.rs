@@ -484,7 +484,7 @@ mod tests {
         let summary = culprit_core::actual_summary(&plan).unwrap();
         assert_eq!(summary.elapsed_ms, Some(100.5));
         assert_eq!(summary.triggers[0].time_ms, 0.004);
-        let found = culprit_core::insights::insights(&plan);
+        let found = crate::insights::insights(&plan);
         for rule in ["spill", "workers-short", "jit"] {
             assert!(found.iter().any(|i| i.rule == rule), "missing {rule}");
         }

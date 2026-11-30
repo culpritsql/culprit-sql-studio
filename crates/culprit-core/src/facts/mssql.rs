@@ -1,17 +1,19 @@
-//! SQL Server native facts (`MssqlFact`, `MssqlOperationalFact`, `MssqlSourceObservation`).
+//! SQL Server native facts (`MssqlFact`).
 
-pub use crate::commit_pipeline::MssqlCommitPipelineFact;
-use crate::facts::EngineFact;
+mod snapshot;
+pub use snapshot::*;
+
+use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
-use crate::{MeasurementScope, Observation, ObservationBody, Result, Snapshot, source_id};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// SQL Server records carried on [`crate::Snapshot::observations`].
+/// Closed catalog of SQL Server facts across live scans, captures, object definitions, replication, and scopes.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum MssqlFact {
+    // Snapshot & read containers
     IndexedViews(Box<MssqlIndexedViewCatalog>),
     IndexedViewOriginal(RecordedOperationalRead),
     IndexConfiguration(RecordedOperationalRead),
@@ -22,520 +24,31 @@ pub enum MssqlFact {
     MemoryClerks(Box<CapturedOperationalRead>),
     TableMemory(RecordedOperationalRead),
     FullTextPopulation(RecordedOperationalRead),
-    ChangeCapture(RecordedChangeCaptureHistories),
+    ChangeCapture(Box<RecordedChangeCaptureHistories>),
     NumaNodes(RecordedOperationalRead),
     ProcessCpuOriginal(RecordedOperationalRead),
     TempdbMetadataMemory(Box<CapturedOperationalRead>),
     HyperscaleLogComponents(Box<CapturedOperationalRead>),
     QueryCompilation(Box<CompilationSnapshot>),
-}
+    AgentJobs {
+        snapshot: Box<MssqlAgentJobsSnapshot>,
+        read_complete: bool,
+    },
+    ExtendedEvents(Box<MssqlExtendedEventsSnapshot>),
+    MemoryFailures(Box<MemoryFailureSnapshot>),
+    Cleanup(Box<CleanupSnapshot>),
+    Storage(Box<StorageRead>),
+    DatabasePropertiesRead(Box<DatabasePropertiesRead>),
+    PageWaits(Box<PageWaitSnapshot>),
+    TaskSpaceRead(Box<TaskSpaceSnapshot>),
+    CompilerAdmission(Box<CompilerAdmissionSnapshot>),
+    DatabasePerformanceCounters(Box<RecordedPerformanceCounters>),
+    RuntimeFragments(Box<RecordedQueryHistoryRead>),
+    QueryWaitFragments(Box<RecordedQueryHistoryRead>),
 
-fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
-    snapshot.observations.iter().filter_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
-        _ => None,
-    })
-}
-
-fn mssql_facts_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut MssqlFact> {
-    snapshot.observations.iter_mut().filter_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
-        _ => None,
-    })
-}
-
-fn set_singleton(
-    snapshot: &mut Snapshot,
-    source: &str,
-    scope: MeasurementScope,
-    matches_variant: impl Fn(&MssqlFact) -> bool,
-    fact: Option<MssqlFact>,
-) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(f)) if matches_variant(f)));
-    if let Some(fact) = fact {
-        snapshot.observations.push(Observation::new(source, scope, ObservationBody::Engine(EngineFact::Mssql(fact))));
-    }
-}
-
-fn take_singleton<T>(
-    snapshot: &mut Snapshot,
-    extract: impl Fn(&MssqlFact) -> bool,
-    unwrap: impl FnOnce(MssqlFact) -> T,
-) -> Option<T> {
-    let idx = snapshot
-        .observations
-        .iter()
-        .position(|obs| matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(f)) if extract(f)))?;
-    match snapshot.observations.remove(idx).body {
-        ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(unwrap(fact)),
-        _ => None,
-    }
-}
-
-pub fn indexed_views(snapshot: &Snapshot) -> Option<&MssqlIndexedViewCatalog> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::IndexedViews(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn indexed_views_mut(snapshot: &mut Snapshot) -> Option<&mut MssqlIndexedViewCatalog> {
-    mssql_facts_mut(snapshot).find_map(|f| match f {
-        MssqlFact::IndexedViews(v) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-pub fn set_indexed_views(snapshot: &mut Snapshot, value: Option<Box<MssqlIndexedViewCatalog>>) {
-    set_singleton(
-        snapshot,
-        source_id::INDEXES,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::IndexedViews(_)),
-        value.map(MssqlFact::IndexedViews),
-    );
-}
-
-pub fn indexed_view_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::IndexedViewOriginal(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn push_indexed_view_original(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
-    snapshot.observations.push(Observation::database(
-        source_id::INDEXES,
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(read))),
-    ));
-}
-
-pub fn append_indexed_view_original(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = indexed_view_originals(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_indexed_view_originals(snapshot, list);
-    Ok(())
-}
-
-pub fn set_indexed_view_originals(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(_))))
-    });
-    for read in list {
-        push_indexed_view_original(snapshot, read);
-    }
-}
-
-pub fn index_configurations(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::IndexConfiguration(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn push_index_configuration(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
-    snapshot.observations.push(Observation::database(
-        source_id::INDEXES,
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexConfiguration(read))),
-    ));
-}
-
-pub fn append_index_configuration(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = index_configurations(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_index_configurations(snapshot, list);
-    Ok(())
-}
-
-pub fn set_index_configurations(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexConfiguration(_))))
-    });
-    for read in list {
-        push_index_configuration(snapshot, read);
-    }
-}
-
-pub fn managed_instance_resources(snapshot: &Snapshot) -> Option<&RecordedManagedInstanceResourceRead> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::ManagedInstanceResources(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn set_managed_instance_resources(
-    snapshot: &mut Snapshot,
-    value: Option<Box<RecordedManagedInstanceResourceRead>>,
-) {
-    set_singleton(
-        snapshot,
-        MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::ManagedInstanceResources(_)),
-        value.map(MssqlFact::ManagedInstanceResources),
-    );
-}
-
-pub fn pool_settings(snapshot: &Snapshot) -> Option<&RecordedPoolSettingsRead> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::PoolSettings(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn set_pool_settings(snapshot: &mut Snapshot, value: Option<Box<RecordedPoolSettingsRead>>) {
-    set_singleton(
-        snapshot,
-        MSSQL_POOL_SETTINGS_SOURCE,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::PoolSettings(_)),
-        value.map(MssqlFact::PoolSettings),
-    );
-}
-
-pub fn suspect_pages(snapshot: &Snapshot) -> Option<&SuspectPageHistoryRead> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::SuspectPages(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn take_suspect_pages(snapshot: &mut Snapshot) -> Option<Box<SuspectPageHistoryRead>> {
-    take_singleton(
-        snapshot,
-        |f| matches!(f, MssqlFact::SuspectPages(_)),
-        |f| match f {
-            MssqlFact::SuspectPages(v) => v,
-            _ => unreachable!(),
-        },
-    )
-}
-
-pub fn set_suspect_pages(snapshot: &mut Snapshot, value: Option<Box<SuspectPageHistoryRead>>) {
-    set_singleton(
-        snapshot,
-        source_id::SUSPECT_PAGES,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::SuspectPages(_)),
-        value.map(MssqlFact::SuspectPages),
-    );
-}
-
-pub fn cached_runtime(snapshot: &Snapshot) -> Option<&CachedRuntimeRead> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::CachedRuntime(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn cached_runtime_mut(snapshot: &mut Snapshot) -> Option<&mut CachedRuntimeRead> {
-    mssql_facts_mut(snapshot).find_map(|f| match f {
-        MssqlFact::CachedRuntime(v) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-pub fn take_cached_runtime(snapshot: &mut Snapshot) -> Option<Box<CachedRuntimeRead>> {
-    take_singleton(
-        snapshot,
-        |f| matches!(f, MssqlFact::CachedRuntime(_)),
-        |f| match f {
-            MssqlFact::CachedRuntime(v) => v,
-            _ => unreachable!(),
-        },
-    )
-}
-
-pub fn set_cached_runtime(snapshot: &mut Snapshot, value: Option<Box<CachedRuntimeRead>>) {
-    set_singleton(
-        snapshot,
-        CACHED_RUNTIME_READ_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::CachedRuntime(_)),
-        value.map(MssqlFact::CachedRuntime),
-    );
-}
-
-pub fn memory_clerks(snapshot: &Snapshot) -> Option<&CapturedOperationalRead> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::MemoryClerks(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn take_memory_clerks(snapshot: &mut Snapshot) -> Option<Box<CapturedOperationalRead>> {
-    take_singleton(
-        snapshot,
-        |f| matches!(f, MssqlFact::MemoryClerks(_)),
-        |f| match f {
-            MssqlFact::MemoryClerks(v) => v,
-            _ => unreachable!(),
-        },
-    )
-}
-
-pub fn set_memory_clerks(snapshot: &mut Snapshot, value: Option<Box<CapturedOperationalRead>>) {
-    set_singleton(
-        snapshot,
-        source_id::MEMORY_CLERKS,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::MemoryClerks(_)),
-        value.map(MssqlFact::MemoryClerks),
-    );
-}
-
-pub fn table_memory(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::TableMemory(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn set_table_memory(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(_)))));
-    for read in list {
-        snapshot.observations.push(Observation::database(
-            MSSQL_TABLE_MEMORY_SOURCE,
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(read))),
-        ));
-    }
-}
-
-pub fn append_table_memory(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = table_memory(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_table_memory(snapshot, list);
-    Ok(())
-}
-
-pub fn full_text_populations(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::FullTextPopulation(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn set_full_text_populations(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FullTextPopulation(_))))
-    });
-    for read in list {
-        snapshot.observations.push(Observation::database(
-            MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FullTextPopulation(read))),
-        ));
-    }
-}
-
-pub fn append_full_text_population(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = full_text_populations(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_full_text_populations(snapshot, list);
-    Ok(())
-}
-
-pub fn change_capture(snapshot: &Snapshot) -> Option<&RecordedChangeCaptureHistories> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::ChangeCapture(v) => Some(v),
-        _ => None,
-    })
-}
-
-pub fn change_capture_originals(snapshot: &Snapshot, family: MssqlChangeCaptureFamily) -> &[RecordedOperationalRead] {
-    change_capture(snapshot).map_or(&[], |histories| histories.originals(family))
-}
-
-pub fn set_change_capture(snapshot: &mut Snapshot, value: RecordedChangeCaptureHistories) {
-    let non_empty = !value.originals(MssqlChangeCaptureFamily::Cdc).is_empty()
-        || !value.originals(MssqlChangeCaptureFamily::ChangeFeed).is_empty();
-    set_singleton(
-        snapshot,
-        MSSQL_CDC_STATUS_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::ChangeCapture(_)),
-        non_empty.then_some(MssqlFact::ChangeCapture(value)),
-    );
-}
-
-pub fn append_change_capture(
-    snapshot: &mut Snapshot,
-    family: MssqlChangeCaptureFamily,
-    read: Box<CapturedOperationalRead>,
-) -> Result<()> {
-    let mut histories = change_capture(snapshot).cloned().unwrap_or_default();
-    histories.append(family, read)?;
-    set_change_capture(snapshot, histories);
-    Ok(())
-}
-
-pub fn numa_nodes(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::NumaNodes(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn push_numa_node(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
-    snapshot.observations.push(Observation::server(
-        MSSQL_CPU_NODES_SOURCE,
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::NumaNodes(read))),
-    ));
-}
-
-pub fn set_numa_nodes(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::NumaNodes(_)))));
-    for read in list {
-        push_numa_node(snapshot, read);
-    }
-}
-
-pub fn append_numa_node(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = numa_nodes(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_numa_nodes(snapshot, list);
-    Ok(())
-}
-
-pub fn process_cpu_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
-    mssql_facts(snapshot)
-        .filter_map(|f| match f {
-            MssqlFact::ProcessCpuOriginal(v) => Some(v.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub fn push_process_cpu_original(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
-    snapshot.observations.push(Observation::server(
-        INSTANCE_RESOURCES_SOURCE,
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ProcessCpuOriginal(read))),
-    ));
-}
-
-pub fn set_process_cpu_originals(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ProcessCpuOriginal(_))))
-    });
-    for read in list {
-        push_process_cpu_original(snapshot, read);
-    }
-}
-
-pub fn append_process_cpu_original(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    let mut list = process_cpu_originals(snapshot);
-    append_recorded_operational_read(&mut list, read)?;
-    set_process_cpu_originals(snapshot, list);
-    Ok(())
-}
-
-pub fn tempdb_metadata_memory(snapshot: &Snapshot) -> Option<&CapturedOperationalRead> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::TempdbMetadataMemory(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn take_tempdb_metadata_memory(snapshot: &mut Snapshot) -> Option<Box<CapturedOperationalRead>> {
-    take_singleton(
-        snapshot,
-        |f| matches!(f, MssqlFact::TempdbMetadataMemory(_)),
-        |f| match f {
-            MssqlFact::TempdbMetadataMemory(v) => v,
-            _ => unreachable!(),
-        },
-    )
-}
-
-pub fn set_tempdb_metadata_memory(snapshot: &mut Snapshot, value: Option<Box<CapturedOperationalRead>>) {
-    set_singleton(
-        snapshot,
-        source_id::TEMPDB_METADATA_MEMORY,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::TempdbMetadataMemory(_)),
-        value.map(MssqlFact::TempdbMetadataMemory),
-    );
-}
-
-pub fn hyperscale_log_components(snapshot: &Snapshot) -> Option<&CapturedOperationalRead> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::HyperscaleLogComponents(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn hyperscale_log_components_mut(snapshot: &mut Snapshot) -> Option<&mut CapturedOperationalRead> {
-    mssql_facts_mut(snapshot).find_map(|f| match f {
-        MssqlFact::HyperscaleLogComponents(v) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-pub fn take_hyperscale_log_components(snapshot: &mut Snapshot) -> Option<Box<CapturedOperationalRead>> {
-    take_singleton(
-        snapshot,
-        |f| matches!(f, MssqlFact::HyperscaleLogComponents(_)),
-        |f| match f {
-            MssqlFact::HyperscaleLogComponents(v) => v,
-            _ => unreachable!(),
-        },
-    )
-}
-
-pub fn set_hyperscale_log_components(snapshot: &mut Snapshot, value: Option<Box<CapturedOperationalRead>>) {
-    set_singleton(
-        snapshot,
-        HYPERSCALE_LOG_COMPONENTS_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::HyperscaleLogComponents(_)),
-        value.map(MssqlFact::HyperscaleLogComponents),
-    );
-}
-
-pub fn query_compilation(snapshot: &Snapshot) -> Option<&CompilationSnapshot> {
-    mssql_facts(snapshot).find_map(|f| match f {
-        MssqlFact::QueryCompilation(v) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn query_compilation_mut(snapshot: &mut Snapshot) -> Option<&mut CompilationSnapshot> {
-    mssql_facts_mut(snapshot).find_map(|f| match f {
-        MssqlFact::QueryCompilation(v) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-pub fn set_query_compilation(snapshot: &mut Snapshot, value: Option<CompilationSnapshot>) {
-    set_singleton(
-        snapshot,
-        source_id::QUERY_COMPILATION,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::QueryCompilation(_)),
-        value.map(|v| MssqlFact::QueryCompilation(Box::new(v))),
-    );
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MssqlOperationalFact {
+    // Operational sample rows
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
+    DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
     MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint>),
     MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint>),
@@ -552,6 +65,7 @@ pub enum MssqlOperationalFact {
     MssqlTableMemory(Box<MssqlTableMemory>),
     MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
     MssqlCleanupHorizon(MssqlCleanupHorizon),
+    MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
     MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
     MssqlStatementGrants(Box<StatementGrantStatistics>),
     MssqlCacheEntryMemory(Box<MssqlCacheEntryMemory>),
@@ -563,62 +77,396 @@ pub enum MssqlOperationalFact {
     MssqlQueryCompilation(Box<MssqlQueryCompilation>),
     HyperscaleLogComponent(Box<HyperscaleLogComponent>),
     MssqlCachedRuntime(Box<CachedStatementRuntime>),
-    SuspectPages(Box<MssqlSuspectPageHistory>),
-}
+    SuspectPageHistory(Box<MssqlSuspectPageHistory>),
+    CompilerWaiter(Box<CompilerWaiterObservation>),
+    PageWait(Box<PageWaitObservation>),
+    PageWaitWriters(Box<PageWaitWriterObservation>),
+    PageTaskHolders(Box<PageTaskHolderObservation>),
+    TaskSpace(Box<TaskSpaceObservation>),
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MssqlSourceObservation {
+    // Object-definition, replication, and session-accounting facts
+    MssqlForeignKey(Box<MssqlForeignKey>),
+    MssqlColumn(Box<MssqlColumnDefinition>),
+    MssqlCheckConstraint(Box<MssqlCheckConstraint>),
+    MssqlObject(Box<MssqlCatalogObject>),
+    MssqlDmlTrigger(Box<MssqlDmlTrigger>),
+    MssqlPartitionBoundary(Box<MssqlPartitionBoundary>),
+    MssqlCachedDefinition(Box<MssqlCachedDefinition>),
+    MssqlRetainedPlan(Box<MssqlRetainedPlanDefinition>),
+    AvailabilityGroup(Box<AvailabilityReplicaSample>),
+    GeoLink(Box<GeoReplicationSample>),
+    HyperscaleReplica(Box<MssqlHyperscaleReplica>),
+    AzureReplicaState(Box<MssqlAzureReplicaState>),
+    MssqlSessionReadWork(Box<MssqlSessionReadWork>),
+
+    // Source-observation header scopes
     MssqlReadableResources(Box<MssqlReadableResourceHistory>),
-    MssqlManagedInstanceResources(Box<MssqlManagedInstanceResourceHistory>),
-    SuspectPages {
-        snapshot: StateSnapshotDescription,
+    MssqlManagedInstanceResourcesScope(Box<MssqlManagedInstanceResourceHistory>),
+    SuspectPagesScope {
         native_database: Box<NativeIdentity>,
         database_writable: bool,
     },
-    BackupHistory {
-        snapshot: StateSnapshotDescription,
+    BackupHistoryScope {
         scope: Box<MssqlBackupHistoryScope>,
         database_writable: bool,
     },
-    MssqlAgentJobs {
-        snapshot: StateSnapshotDescription,
+    MssqlAgentJobsScope {
         metadata: Box<MssqlAgentJobsMetadata>,
     },
-    CacheEntryMemory {
-        snapshot: StateSnapshotDescription,
+    CacheEntryMemoryScope {
         focus: Box<CacheEntryMemoryFocus>,
     },
-    MssqlPoolCurrent {
-        snapshot: StateSnapshotDescription,
+    MssqlPoolCurrentScope {
         authority: Box<MssqlPoolCurrentAuthority>,
     },
-    MssqlPoolSettings {
-        snapshot: StateSnapshotDescription,
+    MssqlPoolSettingsScope {
         membership: Box<MssqlPoolSettingsMembership>,
     },
-    MssqlReplication {
-        snapshot: StateSnapshotDescription,
+    MssqlReplicationScope {
         scope: Box<MssqlReplicationScope>,
         database_writable: bool,
     },
-    TableMemory {
-        snapshot: StateSnapshotDescription,
+    TableMemoryScope {
         target: Box<MssqlObjectIdentity>,
         metadata: Box<MssqlTableMemoryMetadata>,
         database_writable: bool,
     },
-    ColumnstoreRowgroups {
-        snapshot: StateSnapshotDescription,
+    ColumnstoreRowgroupsScope {
         target: Box<MssqlColumnstoreTarget>,
         index_type: u8,
         database_writable: bool,
     },
-    FullTextPopulations {
-        snapshot: StateSnapshotDescription,
+    FullTextPopulationsScope {
         target: Box<MssqlFullTextPopulationTarget>,
         metadata: Box<MssqlFullTextPopulationMetadata>,
         database_writable: bool,
     },
+    DatabasePerformanceCountersScope {
+        native_database: Box<NativeIdentity>,
+        database_writable: bool,
+    },
+    PageWaitTargetsScope {
+        database_writable: Option<bool>,
+        original_activity: Option<DiagnosticCaptureRef>,
+    },
+    FocusedPageWaitScope {
+        result: Box<ActivityWaitFocusResult>,
+    },
+    PageTaskHoldersScope {
+        focus: Box<PageTaskHolderFocus>,
+        database_writable: Option<bool>,
+    },
+    PageWaitWritersScope {
+        focus: Box<PageWaitWriterFocus>,
+        database_writable: Option<bool>,
+    },
+    FocusedCompilationAdmissionScope {
+        result: Box<ActivityCompilationAdmissionFocusResult>,
+    },
+}
+
+impl MssqlFact {
+    pub(crate) fn is_valid_sample(&self) -> bool {
+        match self {
+            Self::MssqlDatabaseFile(file) => file.is_valid(),
+            Self::DatabaseProperties(point) => point.is_valid(),
+            Self::MssqlInstanceResources(point) => point.is_valid(),
+            Self::SuspectPageHistory(point) => point.is_valid(),
+            Self::MssqlWorkerStarvation(point) => point.is_valid(),
+            Self::MssqlCurrentExecutionProfile(point) => point.is_valid(),
+            Self::MssqlOutOfMemory(obs) => obs.is_valid(),
+            Self::MssqlExtendedEvent(obs) => obs.is_valid(),
+            Self::MssqlAgentJob(point) => point.is_valid(),
+            Self::MssqlAgentStep(point) => point.is_valid(),
+            Self::MssqlAgentHistory(point) => point.is_valid(),
+            Self::MssqlAgentContext(point) => point.is_valid(),
+            Self::MssqlCdc(point) => point.is_valid(),
+            Self::MssqlChangeFeed(point) => point.is_valid(),
+            Self::MssqlBackupHistory(point) => point.is_valid(),
+            Self::MssqlColumnstoreRowgroup(point) => point.is_valid(),
+            Self::MssqlTableMemory(point) => point.is_valid(),
+            Self::MssqlFullTextPopulation(point) => point.is_valid(),
+            Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
+            Self::MssqlPersistentVersionStore(store) => store.is_valid(),
+            Self::MssqlStatementGrants(grants) => grants.is_valid(),
+            Self::MssqlCacheEntryMemory(entry) => entry.is_valid(),
+            Self::MssqlIndexOperations(index) => index.is_valid(),
+            Self::MssqlTable(table) => table.is_valid(),
+            Self::MssqlStatistics(statistics) => statistics.is_valid(),
+            Self::MssqlIndex(index) => index.is_valid(),
+            Self::MssqlMissingIndex(index) => index.is_valid(),
+            Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
+            Self::HyperscaleLogComponent(point) => point.is_valid(),
+            Self::MssqlCachedRuntime(runtime) => runtime.is_valid(),
+            Self::CompilerWaiter(waiter) => waiter.is_valid(),
+            Self::PageWait(obs) => obs.is_valid(),
+            Self::PageWaitWriters(obs) => obs.is_valid(),
+            Self::PageTaskHolders(obs) => obs.is_valid(),
+            Self::TaskSpace(obs) => obs.is_valid(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_sample_key(&self, key: &str) -> bool {
+        let expected = match self {
+            Self::MssqlCdc(point) => point.key(),
+            Self::MssqlChangeFeed(point) => point.key(),
+            Self::MssqlBackupHistory(point) => point.key(),
+            Self::MssqlColumnstoreRowgroup(point) => point.key(),
+            Self::MssqlTableMemory(point) => point.key(),
+            Self::MssqlFullTextPopulation(point) => point.key(),
+            Self::MssqlWorkerStarvation(point) => point.key(),
+            Self::MssqlCurrentExecutionProfile(point) => point.key(),
+            Self::MssqlOutOfMemory(obs) => obs.key(),
+            Self::MssqlExtendedEvent(obs) => obs.key(),
+            Self::MssqlAgentJob(point) => point.key(),
+            Self::MssqlAgentStep(point) => point.key(),
+            Self::MssqlAgentHistory(point) => point.key(),
+            Self::MssqlAgentContext(point) => point.key(),
+            Self::MssqlStatementGrants(grants) => grants.context.identity.key(),
+            Self::MssqlCacheEntryMemory(entry) => entry.key(),
+            Self::MssqlIndexOperations(index) => index.identity.key(),
+            Self::MssqlTable(table) => table.identity.key(),
+            Self::MssqlStatistics(statistics) => statistics.key(),
+            Self::MssqlIndex(index) => index.key(),
+            Self::MssqlMissingIndex(index) => index.key(),
+            Self::MssqlQueryCompilation(compilation) => compilation.key(),
+            Self::MssqlDatabaseFile(file) => file.key(),
+            Self::DatabaseProperties(point) => point.key(),
+            Self::MssqlInstanceResources(point) => point.key(),
+            Self::HyperscaleLogComponent(point) => point.key(),
+            Self::SuspectPageHistory(point) => point.key(),
+            Self::MssqlCachedRuntime(runtime) => runtime.context.identity.key(),
+            Self::CompilerWaiter(waiter) => waiter.key(),
+            Self::PageWait(obs) => obs.key(),
+            Self::PageWaitWriters(obs) => obs.key(),
+            Self::PageTaskHolders(obs) => obs.key(),
+            Self::TaskSpace(obs) => obs.key(),
+            Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => return true,
+            _ => return false,
+        };
+        expected.is_ok_and(|expected| expected == key)
+    }
+
+    pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
+        match self {
+            Self::MssqlCdc(point) => source == point.source(),
+            Self::MssqlChangeFeed(point) => source == point.source(),
+            Self::MssqlBackupHistory(_) => source == MSSQL_BACKUP_HISTORY_SOURCE,
+            Self::MssqlColumnstoreRowgroup(_) => source == MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+            Self::MssqlTableMemory(_) => source == MSSQL_TABLE_MEMORY_SOURCE,
+            Self::MssqlFullTextPopulation(_) => source == MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+            Self::MssqlAgentJob(_) => source == MSSQL_AGENT_JOBS_SOURCE,
+            Self::MssqlAgentStep(_) => source == MSSQL_AGENT_STEPS_SOURCE,
+            Self::MssqlAgentHistory(_) => source == MSSQL_AGENT_HISTORY_SOURCE,
+            Self::MssqlAgentContext(_) => source == MSSQL_AGENT_CONTEXT_SOURCE,
+            Self::CompilerWaiter(_) => source == crate::source_id::COMPILATION_GATEWAYS,
+            Self::MssqlWorkerStarvation(_) => source == crate::source_id::WORKER_QUEUE,
+            Self::MssqlCurrentExecutionProfile(_) => source == crate::source_id::CURRENT_EXECUTION_PROFILE,
+            Self::HyperscaleLogComponent(_) => source == HYPERSCALE_LOG_COMPONENTS_SOURCE,
+            Self::DatabaseProperties(_) => source == DATABASE_PROPERTIES_SOURCE,
+            Self::SuspectPageHistory(_) => source == crate::source_id::SUSPECT_PAGES,
+            Self::MssqlDatabaseFile(_) => source == crate::source_id::FILE_CAPACITY,
+            Self::MssqlInstanceResources(_) => source == INSTANCE_RESOURCES_SOURCE,
+            Self::PageWait(obs) => obs.source == source,
+            Self::PageTaskHolders(point) => point.page.as_ref().is_none_or(|page| page.source == source),
+            Self::PageWaitWriters(point) => point.page.as_ref().is_none_or(|page| page.source == source),
+            Self::TaskSpace(obs) => obs.source == source,
+            _ => self.is_valid_sample(),
+        }
+    }
+
+    pub(crate) fn redact_sample(&mut self, engine: crate::Engine) {
+        match self {
+            Self::CompilerWaiter(waiter) => waiter.request.redact(engine),
+            Self::PageWait(obs) => obs.redact(engine),
+            Self::PageWaitWriters(obs) => obs.redact(engine),
+            Self::PageTaskHolders(obs) => obs.redact(engine),
+            Self::TaskSpace(obs) => obs.redact(engine),
+            Self::MssqlWorkerStarvation(point) => {
+                for request in &mut point.requests {
+                    request.observation.redact(engine);
+                }
+            }
+            Self::MssqlIndex(index) => index.redact(engine),
+            Self::MssqlExtendedEvent(obs) => obs.redact(),
+            Self::MssqlCacheEntryMemory(entry) => entry.redact(engine),
+            Self::MssqlCurrentExecutionProfile(point) => point.redact(),
+            Self::MssqlStatementGrants(grants) => {
+                if let DefinitionPayload::Available { text, .. } = &grants.statement {
+                    grants.statement = DefinitionPayload::sql(text, engine);
+                }
+            }
+            Self::MssqlQueryCompilation(compilation) => {
+                if let DefinitionPayload::Available { text, .. } = &compilation.statement {
+                    compilation.statement = DefinitionPayload::sql(text, engine);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
+        let reference = |kind, suffix: String, payload| DefinitionReference {
+            kind,
+            pointer: format!("{prefix}/{suffix}").into(),
+            payload,
+        };
+        match self {
+            Self::MssqlCacheEntryMemory(value) => value
+                .statements
+                .iter()
+                .enumerate()
+                .map(|(index, statement)| {
+                    reference(DefinitionContentKind::Sql, format!("statements/{index}/statement"), &statement.statement)
+                })
+                .collect(),
+            Self::MssqlIndex(value) => value
+                .filter
+                .as_ref()
+                .map(|v| reference(DefinitionContentKind::Expression, "filter/payload".into(), &v.payload))
+                .into_iter()
+                .collect(),
+            Self::TaskSpace(value) => value
+                .request
+                .as_ref()
+                .map(|r| reference(DefinitionContentKind::Sql, "request/statement".into(), &r.statement))
+                .into_iter()
+                .collect(),
+            Self::PageWait(value) => {
+                vec![reference(DefinitionContentKind::Sql, "request/statement".into(), &value.request.statement)]
+            }
+            Self::PageTaskHolders(value) => {
+                let mut fields = Vec::new();
+                if let Some(page) = &value.page {
+                    fields.push(reference(
+                        DefinitionContentKind::Sql,
+                        "page/request/statement".into(),
+                        &page.request.statement,
+                    ));
+                }
+                for (bound, point) in [("before", &value.before), ("after", &value.after)] {
+                    if let Some(request) = &point.holder.request {
+                        fields.push(reference(
+                            DefinitionContentKind::Sql,
+                            format!("{bound}/holder/request/statement"),
+                            &request.statement,
+                        ));
+                    }
+                }
+                fields
+            }
+            Self::PageWaitWriters(value) => {
+                let mut fields = Vec::new();
+                if let Some(page) = &value.page {
+                    fields.push(reference(
+                        DefinitionContentKind::Sql,
+                        "page/request/statement".into(),
+                        &page.request.statement,
+                    ));
+                }
+                for (index, candidate) in value.candidates.iter().enumerate() {
+                    fields.push(reference(
+                        DefinitionContentKind::Plan,
+                        format!("candidates/{index}/plan"),
+                        &candidate.plan,
+                    ));
+                    if let Some(request) = &candidate.request {
+                        fields.push(reference(
+                            DefinitionContentKind::Sql,
+                            format!("candidates/{index}/request/statement"),
+                            &request.statement,
+                        ));
+                    }
+                }
+                fields
+            }
+            Self::MssqlCurrentExecutionProfile(value) => {
+                let mut fields = vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)];
+                if let Some(work) = &value.work
+                    && let MssqlCurrentRequestPlan::Observed { plan, .. } = &work.current_plan
+                {
+                    fields.push(reference(DefinitionContentKind::Plan, "work/current_plan/plan".into(), plan));
+                }
+                if let MssqlExecutionProfiles::Observed {
+                    operators: MssqlExecutionOperators::Observed { nodes, .. },
+                    ..
+                } = &value.profiles
+                {
+                    for (index, node) in nodes.iter().enumerate() {
+                        fields.push(reference(
+                            DefinitionContentKind::Expression,
+                            format!("profiles/operators/nodes/{index}/predicate"),
+                            &node.predicate,
+                        ));
+                        fields.push(reference(
+                            DefinitionContentKind::Expression,
+                            format!("profiles/operators/nodes/{index}/seek_predicate"),
+                            &node.seek_predicate,
+                        ));
+                    }
+                }
+                fields
+            }
+            Self::MssqlWorkerStarvation(value) => value
+                .requests
+                .iter()
+                .enumerate()
+                .map(|(index, request)| {
+                    reference(
+                        DefinitionContentKind::Sql,
+                        format!("requests/{index}/observation/statement"),
+                        &request.observation.statement,
+                    )
+                })
+                .collect(),
+            Self::CompilerWaiter(value) => {
+                vec![reference(DefinitionContentKind::Sql, "request/statement".into(), &value.request.statement)]
+            }
+            Self::MssqlExtendedEvent(value) => {
+                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
+            }
+            Self::MssqlStatementGrants(value) => {
+                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
+            }
+            Self::MssqlQueryCompilation(value) => {
+                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
+            }
+            Self::MssqlColumn(column) => [
+                column
+                    .default
+                    .as_ref()
+                    .map(|v| reference(DefinitionContentKind::Expression, "default/payload".into(), &v.payload)),
+                column
+                    .computed
+                    .as_ref()
+                    .map(|v| reference(DefinitionContentKind::Expression, "computed/payload".into(), &v.payload)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            Self::MssqlCheckConstraint(value) => {
+                vec![reference(
+                    DefinitionContentKind::Expression,
+                    "definition/payload".into(),
+                    &value.definition.payload,
+                )]
+            }
+            Self::MssqlPartitionBoundary(value) => value
+                .display_value
+                .as_ref()
+                .map(|v| reference(DefinitionContentKind::Expression, "display_value/payload".into(), &v.payload))
+                .into_iter()
+                .collect(),
+            Self::MssqlCachedDefinition(value) => vec![
+                reference(DefinitionContentKind::Sql, "statement/payload".into(), &value.statement.payload),
+                reference(DefinitionContentKind::Plan, "estimated_plan/payload".into(), &value.estimated_plan.payload),
+            ],
+            Self::MssqlRetainedPlan(value) => vec![
+                reference(DefinitionContentKind::Sql, "statement/payload".into(), &value.statement.payload),
+                reference(DefinitionContentKind::Plan, "batch_plan/payload".into(), &value.batch_plan.payload),
+            ],
+            _ => Vec::new(),
+        }
+    }
 }

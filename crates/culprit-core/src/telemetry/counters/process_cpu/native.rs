@@ -255,22 +255,22 @@ pub fn cpu_profile_header_is_valid(source: &CollectionDescription) -> bool {
             snapshot.sources.iter().filter(|source| source.source == *name && source.records <= *max).count() == 1
         })
 }
-pub fn cpu_profile_observation_fits(row: &OperationalObservation, source: &CollectionDescription) -> bool {
+pub fn cpu_profile_observation_fits(row: &crate::Observation, source: &CollectionDescription) -> bool {
     if !cpu_profile_header_is_valid(source) || !row.is_valid() {
         return false;
     }
     let Ok(context) = NativeReadContext::from_snapshot(source) else { return false };
-    match &row.fact {
-        OperationalFact::CounterSet(sample) if cpu_pool_candidate(sample) => {
+    match &row.body {
+        crate::ObservationBody::CounterSet(sample) if cpu_pool_candidate(sample) => {
             row.source == MSSQL_CPU_POOLS_SOURCE && MssqlCpuPoolPoint::from_original(sample, &context).is_ok()
         }
-        OperationalFact::CounterSet(sample) if cpu_history_candidate(sample) => {
+        crate::ObservationBody::CounterSet(sample) if cpu_history_candidate(sample) => {
             row.source == MSSQL_CPU_HISTORY_SOURCE && MssqlCpuHistoryPoint::from_original(sample, &context).is_ok()
         }
-        OperationalFact::CounterSet(sample) => {
+        crate::ObservationBody::CounterSet(sample) => {
             row.source == source_id::PROCESSOR_TOPOLOGY && MssqlProcessCpuPoint::from_original(sample, &context).is_ok()
         }
-        OperationalFact::Counter(counter) => {
+        crate::ObservationBody::CounterSample(counter) => {
             let name = match row.key.as_str() {
                 "host-logical-processors" => "cpu_count",
                 "visible-online-user-schedulers" => "online_schedulers",

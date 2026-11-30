@@ -63,25 +63,22 @@ impl ProviderIncidentSource {
             SourceObservation::Snapshot(snapshot) if snapshot.dataset == SnapshotDataset::Replication => {
                 Self::AvailabilityGroups
             }
-            SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata })
-                if metadata.matches_source(source, snapshot) =>
-            {
-                Self::TimescaleJobs
-            }
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+            SourceObservation::EngineSnapshot {
                 snapshot,
-                metadata,
-            }) if metadata.matches_source(source, snapshot) => Self::AgentJobs,
-            SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { .. })
-                if galera_context(source).is_ok() =>
-            {
-                Self::GaleraComponent
-            }
-            SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { .. })
-                if group_replication_context(source).is_ok() =>
-            {
-                Self::GroupMembership
-            }
+                scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata }),
+            } if metadata.matches_source(source, snapshot) => Self::TimescaleJobs,
+            SourceObservation::EngineSnapshot {
+                snapshot,
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope { metadata }),
+            } if metadata.matches_source(source, snapshot) => Self::AgentJobs,
+            SourceObservation::EngineSnapshot {
+                scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope { .. }),
+                ..
+            } if galera_context(source).is_ok() => Self::GaleraComponent,
+            SourceObservation::EngineSnapshot {
+                scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { .. }),
+                ..
+            } if group_replication_context(source).is_ok() => Self::GroupMembership,
             _ => return None,
         };
         (family.accepts(&source.target, &source.partition, &source.source)

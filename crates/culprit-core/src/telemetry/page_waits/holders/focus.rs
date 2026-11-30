@@ -59,9 +59,14 @@ impl PageTaskHolderFocus {
             && source.target == self.participant.target
             && source.partition == self.participant.partition
             && match &source.observation {
-                SourceObservation::PageWaitTargets { original_activity: Some(activity), .. } => {
-                    *activity == self.participant.parent.capture_ref()
-                }
+                SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                            original_activity: Some(activity),
+                            ..
+                        }),
+                    ..
+                } => *activity == self.participant.parent.capture_ref(),
                 _ => true,
             }
             && NativeReadContext::from_snapshot(source)

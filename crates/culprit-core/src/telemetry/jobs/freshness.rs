@@ -20,17 +20,17 @@ impl TimescaleMaterializationObjective {
 }
 
 impl TimescaleContinuousAggregate {
-    pub fn from_freshness_record<'a>(
-        source: &CollectionDescription,
-        row: &'a OperationalObservation,
-    ) -> Option<&'a Self> {
-        let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }) =
-            &source.observation
+    pub fn from_freshness_record<'a>(source: &CollectionDescription, row: &'a crate::Observation) -> Option<&'a Self> {
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata }),
+        } = &source.observation
         else {
             return None;
         };
-        let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(point)) =
-            &row.fact
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        )) = &row.body
         else {
             return None;
         };

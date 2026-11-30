@@ -51,10 +51,7 @@ fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
         partition: point.context.partition.clone(),
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
-            target: Box::new(point.target.clone()),
-            index_type: 5,
-            database_writable: true,
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::ColumnstoreRowgroups,
                 observed_from: point.context.observed_from.clone(),
@@ -62,20 +59,25 @@ fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), 1)],
             },
-        }),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                target: Box::new(point.target.clone()),
+                index_type: 5,
+                database_writable: true,
+            }),
+        },
     }
 }
 #[test]
 fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_continuity() {
     let point = point();
     let source = source(&point);
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(Box::new(
-            point.clone(),
-        ))),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point.clone())),
+        )),
+    ));
     let first = ExportedRecord::new(
         &source,
         &CaptureIdentity { observation_id: "original".into(), revision: None },
@@ -110,12 +112,15 @@ fn native_scope_target_role_source_family_and_clock_contradictions_are_refused()
             "epoch" => source.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
             "source" => source.source = "other".into(),
             _ => {
-                let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+                let SourceObservation::EngineSnapshot {
                     snapshot,
-                    target,
-                    database_writable,
-                    ..
-                }) = &mut source.observation
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                            target,
+                            database_writable,
+                            ..
+                        }),
+                } = &mut source.observation
                 else {
                     panic!()
                 };

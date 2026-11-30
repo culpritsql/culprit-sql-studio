@@ -47,7 +47,7 @@ fn snapshot(observations: Vec<MssqlOutOfMemoryObservation>) -> MemoryFailureSnap
         observed_until: "2026-11-13T08:00:01Z".into(),
         scope: MeasurementScope::Server,
         resource: None,
-        observations: observations.into_iter().map(MemoryFailureRecord::MssqlOutOfMemory).collect(),
+        observations,
     }
 }
 
@@ -200,13 +200,13 @@ fn identical_retained_rows_remain_distinct_only_within_their_capture_positions()
 #[test]
 fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     let native = observation();
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: crate::source_id::MEMORY_FAILURES.into(),
-        key: native.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(Box::new(
-            native.clone(),
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        crate::source_id::MEMORY_FAILURES,
+        native.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+            Box::new(native.clone()),
         ))),
-    });
+    ));
     assert!(record.is_valid());
     let first = ExportedRecord::new(
         &source(1),
@@ -222,7 +222,10 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     .unwrap();
     assert_ne!(first.record_id, next.record_id, "the buffer snapshot is not an exactly-once event feed");
     let TelemetryRecord::Operational(row) = first.record else { panic!() };
-    let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(restored)) = row.fact else {
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+        restored,
+    ))) = row.body
+    else {
         panic!()
     };
     assert_eq!(*restored, native, "export preserves source-native metadata and malformed bounded JSON");
@@ -231,15 +234,19 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
 #[test]
 fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failure_rows() {
     let native = observation();
-    let mut row = OperationalObservation {
-        source: crate::source_id::MEMORY_FAILURES.into(),
-        key: native.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(Box::new(native))),
-    };
+    let mut row = crate::Observation::sample(
+        crate::source_id::MEMORY_FAILURES,
+        native.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+            Box::new(native),
+        ))),
+    );
     assert!(row.is_valid());
     row.key = observation().key().unwrap();
     let changed_key = {
-        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlOutOfMemory(native)) = &mut row.fact
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+            native,
+        ))) = &mut row.body
         else {
             panic!()
         };
@@ -256,7 +263,7 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     assert!(ExportedRecord::new(&source(1), &capture, record.clone()).is_err(), "the source was not declared");
     let mut declared = source(1);
     let SourceObservation::Snapshot(snapshot) = &mut declared.observation else { panic!() };
-    snapshot.sources[0].source = row.source;
+    snapshot.sources[0].source = row.source.to_string();
     let exported = ExportedRecord::new(&declared, &capture, record.clone()).unwrap();
     assert_eq!(exported.record, record, "the exact declared native source is preserved");
 }
@@ -291,12 +298,12 @@ fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_e
     assert!(captured.is_valid());
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    original.set_memory_failures(Some(captured.clone()));
+    crate::facts::mssql::set_memory_failures(&mut original, Some(captured.clone()));
 
     let shared = crate::redact::redact_snapshot(&original);
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
-    let evidence = shared.memory_failures().unwrap();
+    let evidence = crate::facts::mssql::memory_failures(&shared).unwrap();
     assert!(evidence.is_valid());
     assert_eq!(evidence.scope, MeasurementScope::Pool);
     assert_eq!(evidence.source, captured.source);
@@ -315,7 +322,7 @@ fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_e
             assert!(value.starts_with("redacted-"));
         }
     }
-    assert_eq!(original.memory_failures().unwrap(), &captured);
+    assert_eq!(crate::facts::mssql::memory_failures(&original).unwrap(), &captured);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()
@@ -347,11 +354,11 @@ fn observation_and_snapshot_counts_have_an_explicit_bound() {
         .map(|position| {
             let mut native = observation();
             native.position = position as u32;
-            MemoryFailureRecord::MssqlOutOfMemory(native)
+            native
         })
         .collect();
     assert!(captured.is_valid());
-    captured.observations.push(MemoryFailureRecord::MssqlOutOfMemory(observation()));
+    captured.observations.push(observation());
     assert!(!captured.is_valid());
 }
 
@@ -359,8 +366,8 @@ fn observation_and_snapshot_counts_have_an_explicit_bound() {
 fn native_buffers_are_omitted_from_the_counters_only_projection() {
     let mut snap: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    snap.set_memory_failures(Some(snapshot(vec![observation()])));
-    assert!(snap.memory_failures().is_some());
+    crate::facts::mssql::set_memory_failures(&mut snap, Some(snapshot(vec![observation()])));
+    assert!(crate::facts::mssql::memory_failures(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("memory_failures").is_none());
     assert_eq!(SnapshotDataset::MemoryFailures.streams(), &[TelemetryStream::OperationalSamples]);
 }

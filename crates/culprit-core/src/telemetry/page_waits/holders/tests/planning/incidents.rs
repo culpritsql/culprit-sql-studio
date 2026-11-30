@@ -69,8 +69,14 @@ fn missing_original_authority_or_rows_stays_unavailable_without_becoming_an_empt
                 native.database_writable = None;
             }
             "page-role" => {
-                let SourceObservation::PageWaitTargets { database_writable, .. } =
-                    &mut scenario.page_source.observation
+                let SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                } = &mut scenario.page_source.observation
                 else {
                     panic!()
                 };
@@ -281,7 +287,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             partition: context.partition.clone(),
             source: scenario.page.source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PageTaskHolders {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageTaskHolders,
                     observed_from: context.observed_from.clone(),
@@ -289,8 +295,10 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(scenario.page.source.clone(), 1, false)],
                 },
-                focus: focus.clone(),
-                database_writable: context.database_writable,
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope {
+                    focus: focus.clone(),
+                    database_writable: context.database_writable,
+                }),
             },
         };
         let capture = CaptureIdentity {
@@ -304,11 +312,13 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         let exported = ExportedRecord::new(
             &source,
             &capture,
-            TelemetryRecord::Operational(OperationalObservation {
-                source: source.source.clone(),
-                key: point.key().unwrap(),
-                fact: OperationalFact::PageTaskHolders(Box::new(point)),
-            }),
+            TelemetryRecord::Operational(crate::Observation::sample(
+                source.source.clone(),
+                point.key().unwrap(),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::PageTaskHolders(Box::new(point)),
+                )),
+            )),
         )
         .unwrap();
         let reference =

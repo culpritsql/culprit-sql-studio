@@ -114,8 +114,11 @@ impl TemporaryResourceAnswer {
         {
             return Err(invalid());
         }
-        let TelemetryRecord::Operational(OperationalObservation {
-            fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(boundary)),
+        let TelemetryRecord::Operational(crate::Observation {
+            body:
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::MssqlCleanupHorizon(boundary),
+                )),
             ..
         }) = &original.record
         else {
@@ -278,8 +281,13 @@ fn validated_tasks<'a>(
         .enumerate()
         .map(|(ordinal, (reference, row))| {
             reference.validate_canonical_record(source, &row.record)?;
-            let TelemetryRecord::Operational(OperationalObservation { fact: OperationalFact::TaskSpace(task), .. }) =
-                &row.record
+            let TelemetryRecord::Operational(crate::Observation {
+                body:
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
+                        task,
+                    ))),
+                ..
+            }) = &row.record
             else {
                 return Err(invalid());
             };

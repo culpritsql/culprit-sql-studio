@@ -28,14 +28,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("original-process".into()) },
         source: MYSQL_GROUP_REPLICATION_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication {
-            metadata: Box::new(MysqlGroupReplicationMetadata {
-                observed_at: "2020-01-01T00:00:00Z".into(),
-                group_id: Some("group-native".into()),
-                plugin_status: Some("ACTIVE".into()),
-                members_layout: true,
-                statistics_layout: true,
-            }),
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::GroupReplication,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -46,15 +39,26 @@ fn source() -> CollectionDescription {
                     StateSourceCoverage::collected(MYSQL_GROUP_STATISTICS_SOURCE.into(), 1),
                 ],
             },
-        }),
+            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope {
+                metadata: Box::new(MysqlGroupReplicationMetadata {
+                    observed_at: "2020-01-01T00:00:00Z".into(),
+                    group_id: Some("group-native".into()),
+                    plugin_status: Some("ACTIVE".into()),
+                    members_layout: true,
+                    statistics_layout: true,
+                }),
+            }),
+        },
     }
 }
 fn row(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
-    TelemetryRecord::Operational(OperationalObservation {
-        source: point.source().into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(Box::new(point))),
-    })
+    TelemetryRecord::Operational(crate::Observation::sample(
+        point.source(),
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            crate::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
+        )),
+    ))
 }
 #[test]
 fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identity() {
@@ -116,10 +120,10 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
             }
             "source" => source.source = "replication-channels".into(),
             _ => {
-                let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication {
-                    metadata,
+                let SourceObservation::EngineSnapshot {
                     snapshot,
-                }) = &mut source.observation
+                    scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { metadata }),
+                } = &mut source.observation
                 else {
                     panic!()
                 };
@@ -184,8 +188,10 @@ fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_h
 #[test]
 fn membership_failures_require_a_native_adverse_state_in_the_observed_group() {
     let mut header = source();
-    let SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { snapshot, .. }) =
-        &mut header.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { .. }),
+    } = &mut header.observation
     else {
         panic!()
     };

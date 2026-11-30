@@ -2,8 +2,10 @@ use super::*;
 fn native_source() -> CollectionDescription {
     let mut original = source();
     original.source = MSSQL_POOL_OPERATIONAL_SOURCE.into();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { snapshot, authority }) =
-        &mut original.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority }),
+    } = &mut original.observation
     else {
         panic!()
     };
@@ -37,8 +39,10 @@ fn pool_current_native_scope_roundtrips_and_cannot_be_replaced_by_a_public_or_ge
     bare.observation = SourceObservation::Snapshot(bare.observation.snapshot().unwrap().clone());
     assert!(!bare.partition_is_consistent());
     let mut forged = original.clone();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. }) =
-        &mut forged.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. }),
+        ..
+    } = &mut forged.observation
     else {
         panic!()
     };
@@ -49,8 +53,10 @@ fn pool_current_native_scope_roundtrips_and_cannot_be_replaced_by_a_public_or_ge
 fn final_digest_membership_reused_ids_duplicate_groups_and_wrong_epoch_are_not_repaired() {
     for change in 0..6 {
         let mut original = native_source();
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. }) =
-            &mut original.observation
+        let SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. }),
+            ..
+        } = &mut original.observation
         else {
             panic!()
         };
@@ -77,8 +83,10 @@ fn final_digest_membership_reused_ids_duplicate_groups_and_wrong_epoch_are_not_r
 #[test]
 fn actual_readonly_role_is_operational_context_and_cannot_promote_the_primary_only_wait_contract() {
     let mut original = native_source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. }) =
-        &mut original.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. }),
+        ..
+    } = &mut original.observation
     else {
         panic!()
     };
@@ -89,8 +97,10 @@ fn actual_readonly_role_is_operational_context_and_cannot_promote_the_primary_on
     assert!(original.partition_is_consistent());
     assert_eq!(NativeReadContext::from_snapshot(&original).unwrap().database_writable, Some(false));
     let mut wait = source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. }) =
-        &mut wait.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. }),
+        ..
+    } = &mut wait.observation
     else {
         panic!()
     };
@@ -101,8 +111,10 @@ fn actual_readonly_role_is_operational_context_and_cannot_promote_the_primary_on
 #[test]
 fn hyperscale_requires_positive_native_replica_identity_not_role_name_or_startup_key() {
     let mut original = native_source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. }) =
-        &mut original.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. }),
+        ..
+    } = &mut original.observation
     else {
         panic!()
     };
@@ -117,11 +129,11 @@ fn hyperscale_requires_positive_native_replica_identity_not_role_name_or_startup
     assert!(original.partition_is_consistent());
 }
 
-fn tempdb_row() -> OperationalObservation {
-    OperationalObservation {
-        source: crate::source_id::TEMP_CAPACITY.into(),
-        key: "shared-tempdb".into(),
-        fact: OperationalFact::Space(OperationalSpace {
+fn tempdb_row() -> crate::Observation {
+    crate::Observation::sample(
+        crate::source_id::TEMP_CAPACITY,
+        "shared-tempdb",
+        crate::ObservationBody::OperationalSpace(OperationalSpace {
             kind: crate::FileKind::Temp,
             scope: crate::FileScope::Server,
             population: StoragePopulation::SharedTempdbDataFiles,
@@ -135,12 +147,14 @@ fn tempdb_row() -> OperationalObservation {
             reuse_wait: None,
             parts: vec![],
         }),
-    }
+    )
 }
 fn tempdb_source() -> CollectionDescription {
     let mut source = native_source();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { snapshot, .. }) =
-        &mut source.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { .. }),
+    } = &mut source.observation
     else {
         panic!()
     };
@@ -153,8 +167,10 @@ fn tempdb_source() -> CollectionDescription {
 fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds() {
     let original = tempdb_source();
     let row = tempdb_row();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, snapshot }) =
-        &original.observation
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority }),
+    } = &original.observation
     else {
         panic!()
     };
@@ -192,8 +208,10 @@ fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_or
     assert_eq!(read.context.native().unwrap().database_writable, Some(true));
     assert!(serde_json::from_value::<StorageRead>(serde_json::to_value(&read).unwrap()).unwrap().is_valid());
     let mut readonly = source.clone();
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. }) =
-        &mut readonly.observation
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. }),
+        ..
+    } = &mut readonly.observation
     else {
         panic!()
     };
@@ -207,7 +225,7 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
     let source = tempdb_source();
     for change in 0..7 {
         let mut row = tempdb_row();
-        let OperationalFact::Space(space) = &mut row.fact else { panic!() };
+        let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { panic!() };
         match change {
             0 => space.database = Some("anchor".into()),
             1 => space.native_name = Some("anchor".into()),
@@ -237,10 +255,10 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
     }
     for change in 0..4 {
         let mut original = source.clone();
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
-            authority,
+        let SourceObservation::EngineSnapshot {
             snapshot,
-        }) = &mut original.observation
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority }),
+        } = &mut original.observation
         else {
             panic!()
         };

@@ -31,11 +31,13 @@ fn source() -> CollectionDescription {
 }
 fn read() -> DatabasePropertiesRead {
     let point = point();
-    let row = OperationalObservation {
-        source: DATABASE_PROPERTIES_SOURCE.into(),
-        key: point.key().unwrap(),
-        fact: OperationalFact::DatabaseProperties(Box::new(point)),
-    };
+    let row = crate::Observation::sample(
+        DATABASE_PROPERTIES_SOURCE,
+        point.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabaseProperties(
+            Box::new(point),
+        ))),
+    );
     DatabasePropertiesRead::from_source(&source(), vec![row], true).unwrap()
 }
 

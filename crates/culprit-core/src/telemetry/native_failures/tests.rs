@@ -21,8 +21,8 @@ fn resource() -> SharedResourceIdentity {
     }
 }
 
-fn snapshot(observations: Vec<NativeFailureRecord>) -> NativeFailureSnapshot {
-    NativeFailureSnapshot {
+fn snapshot(observations: Vec<MysqlErrorLogObservation>) -> MysqlErrorLogSnapshot {
+    MysqlErrorLogSnapshot {
         source: crate::source_id::NATIVE_FAILURES.into(),
         observed_from: "2026-11-13T12:00:00Z".into(),
         observed_until: "2026-11-13T12:00:01Z".into(),
@@ -78,11 +78,9 @@ fn capture_positions_preserve_equal_rows_without_a_cross_capture_occurrence_clai
     let first = row(0);
     let second = row(1);
     assert_ne!(first.key().unwrap(), second.key().unwrap());
-    let observed =
-        snapshot(vec![NativeFailureRecord::MysqlErrorLog(first.clone()), NativeFailureRecord::MysqlErrorLog(second)]);
+    let observed = snapshot(vec![first.clone(), second]);
     assert!(observed.is_valid());
-    let duplicated =
-        snapshot(vec![NativeFailureRecord::MysqlErrorLog(first.clone()), NativeFailureRecord::MysqlErrorLog(first)]);
+    let duplicated = snapshot(vec![first.clone(), first]);
     assert!(!duplicated.is_valid());
     let invalid = row(MAX_NATIVE_FAILURE_OBSERVATIONS as u32);
     assert!(invalid.key().is_err());
@@ -91,7 +89,7 @@ fn capture_positions_preserve_equal_rows_without_a_cross_capture_occurrence_clai
 
 #[test]
 fn a_shared_diagnostic_record_cannot_acquire_member_database_or_pool_ownership() {
-    let mut observed = snapshot(vec![NativeFailureRecord::MysqlErrorLog(row(0))]);
+    let mut observed = snapshot(vec![row(0)]);
     assert!(observed.is_valid());
     for kind in [SharedResourceKind::Pool, SharedResourceKind::Node, SharedResourceKind::Cluster] {
         observed.resource.as_mut().unwrap().kind = kind;
@@ -109,11 +107,13 @@ fn a_shared_diagnostic_record_cannot_acquire_member_database_or_pool_ownership()
 #[test]
 fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_native_row() {
     let native = row(0);
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: crate::source_id::NATIVE_FAILURES.into(),
-        key: native.key().unwrap(),
-        fact: OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlErrorLog(Box::new(native.clone()))),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        crate::source_id::NATIVE_FAILURES,
+        native.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(
+            Box::new(native.clone()),
+        ))),
+    ));
     let source = CollectionDescription {
         partition: crate::telemetry::SourcePartition::Target,
         source: "native-server-diagnostics".into(),
@@ -131,7 +131,9 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
     let exported = ExportedRecord::new(&source, &capture, record).unwrap();
     assert!(!serde_json::to_string(&exported).unwrap().contains("private-application-value-canary"));
     let TelemetryRecord::Operational(observation) = &exported.record else { panic!() };
-    let OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlErrorLog(safe)) = &observation.fact else {
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(safe))) =
+        &observation.body
+    else {
         panic!()
     };
     assert_eq!(safe.message, None);
@@ -158,7 +160,7 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
     assert_eq!(enabled.window_minutes, 90);
     let mut snap: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    snap.set_native_failures(Some(snapshot(vec![])));
-    assert!(snap.native_failures().is_some());
+    crate::facts::mysql::set_error_log(&mut snap, Some(snapshot(vec![])));
+    assert!(crate::facts::mysql::error_log(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("native_failures").is_none());
 }

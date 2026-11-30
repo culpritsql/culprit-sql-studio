@@ -431,11 +431,13 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
     assert!(
         matches!(&value.request.statement, DefinitionPayload::Available { text, .. } if !text.contains("page-query-canary"))
     );
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: SOURCE.into(),
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        SOURCE,
         key,
-        fact: OperationalFact::PageWait(Box::new(value)),
-    });
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+            value,
+        )))),
+    ));
     assert!(record.is_valid());
     let fields = record.definition_payloads().collect::<Vec<_>>();
     assert_eq!(fields.len(), 1);
@@ -460,20 +462,20 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
         user: Some("page-user-canary".into()),
         host: Some("page-host-canary".into()),
     });
-    original.set_page_waits(Some(evidence.clone()));
+    crate::facts::mssql::set_page_waits(&mut original, Some(evidence.clone()));
     let shared = crate::redact::redact_snapshot(&original);
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
     assert!(!serialized.contains("native-database-guid"));
     assert!(!serialized.contains("native-file-guid"));
-    let shared_evidence = shared.page_waits().unwrap();
+    let shared_evidence = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(shared_evidence.is_valid());
     let shared_row = &shared_evidence.observations[0];
     assert!(shared_row.request.client.is_none());
     assert_eq!(shared_row.request.key, evidence.observations[0].request.key);
     assert_eq!(shared_row.resource, evidence.observations[0].resource);
     assert_eq!(shared_row.target.as_ref().unwrap().header, evidence.observations[0].target.as_ref().unwrap().header);
-    assert_eq!(original.page_waits().unwrap(), &evidence);
+    assert_eq!(crate::facts::mssql::page_waits(&original).unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()

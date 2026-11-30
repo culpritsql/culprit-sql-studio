@@ -85,12 +85,12 @@ impl ConnectionOutcomeObservation {
         self.counters.key()
     }
 
-    pub fn from_operational(row: &OperationalObservation) -> Result<Self> {
-        let OperationalFact::CounterSet(counters) = &row.fact else { return Err(invalid()) };
+    pub fn from_operational(row: &crate::Observation) -> Result<Self> {
+        let crate::ObservationBody::CounterSet(counters) = &row.body else { return Err(invalid()) };
         if !row.is_valid() {
             return Err(invalid());
         }
-        Ok(Self { source: row.source.clone(), counters: counters.as_ref().clone() })
+        Ok(Self { source: row.source.to_string(), counters: counters.as_ref().clone() })
     }
 }
 
@@ -106,7 +106,7 @@ pub struct ConnectionOutcomeSnapshot {
 }
 
 impl ConnectionOutcomeSnapshot {
-    pub fn from_source(source: &CollectionDescription, observations: Vec<OperationalObservation>) -> Result<Self> {
+    pub fn from_source(source: &CollectionDescription, observations: Vec<crate::Observation>) -> Result<Self> {
         let native = source.observation.snapshot().ok_or_else(invalid)?;
         if native.dataset != SnapshotDataset::Operational || !source.partition_is_consistent() {
             return Err(invalid());

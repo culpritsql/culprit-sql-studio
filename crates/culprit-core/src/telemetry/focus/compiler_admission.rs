@@ -52,7 +52,7 @@ impl ActivityCompilationAdmissionFocusResult {
             && self.gateways.iter().all(|identity| identity.is_valid() && identities.insert(identity))
     }
 
-    pub fn accepts_observation(&self, row: &OperationalObservation) -> bool {
+    pub fn accepts_observation(&self, row: &crate::Observation) -> bool {
         if !self.is_valid()
             || self.source != FocusSourceState::Matched
             || self.membership != CompilationAdmissionMembership::Observed
@@ -61,8 +61,10 @@ impl ActivityCompilationAdmissionFocusResult {
         {
             return false;
         }
-        match &row.fact {
-            OperationalFact::CompilerWaiter(waiter) => {
+        match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::CompilerWaiter(waiter),
+            )) => {
                 waiter.request.key == self.focus.original.key
                     && waiter.request.statement_identity.as_ref() == Some(&self.focus.statement_identity)
                     && self
@@ -73,23 +75,25 @@ impl ActivityCompilationAdmissionFocusResult {
                     && ObservationBounds::new(&self.observed_from, &self.observed_until)
                         .is_some_and(|bounds| bounds.contains(&waiter.observed_at))
             }
-            OperationalFact::CounterSet(counters) => {
+            crate::ObservationBody::CounterSet(counters) => {
                 self.gateways.contains(&counters.identity) && CompilerGatewayFacts::from_observation(row).is_ok()
             }
             _ => false,
         }
     }
 
-    pub fn matches_observations<'a>(&self, rows: impl IntoIterator<Item = &'a OperationalObservation>) -> bool {
+    pub fn matches_observations<'a>(&self, rows: impl IntoIterator<Item = &'a crate::Observation>) -> bool {
         let mut waiter = 0usize;
         let mut gateways = BTreeSet::new();
         for row in rows {
             if !self.accepts_observation(row) {
                 return false;
             }
-            match &row.fact {
-                OperationalFact::CompilerWaiter(_) => waiter += 1,
-                OperationalFact::CounterSet(counters) => {
+            match &row.body {
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::CompilerWaiter(_),
+                )) => waiter += 1,
+                crate::ObservationBody::CounterSet(counters) => {
                     if !gateways.insert(&counters.identity) {
                         return false;
                     }

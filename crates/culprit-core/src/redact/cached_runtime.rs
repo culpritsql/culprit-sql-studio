@@ -29,8 +29,10 @@ pub(super) fn redact(snapshot: &mut Snapshot, mut read: Box<CachedRuntimeRead>) 
         source.source = source_label(&source.source);
     }
     for row in &mut read.observations {
-        row.source = source_label(&row.source);
-        let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(runtime)) = &mut row.fact
+        row.source = source_label(&row.source).into();
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlCachedRuntime(runtime),
+        )) = &mut row.body
         else {
             return Err(CollectionStop::InvalidPage.error());
         };

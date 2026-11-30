@@ -250,15 +250,23 @@ impl ClickHouseObservation {
             && id.qualifiers.get("database") == Some(&target.database)
             && match (&source.observation, self) {
                 (
-                    SourceObservation::ClickHouse(
-                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. },
-                    ),
+                    SourceObservation::EngineSnapshot {
+                        scope:
+                            crate::facts::EngineFact::Clickhouse(
+                                crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus, .. },
+                            ),
+                        ..
+                    },
                     Self::Execution(row),
                 ) => &focus.target == target && focus.request == row.focus,
                 (
-                    SourceObservation::ClickHouse(
-                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. },
-                    ),
+                    SourceObservation::EngineSnapshot {
+                        scope:
+                            crate::facts::EngineFact::Clickhouse(
+                                crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus, .. },
+                            ),
+                        ..
+                    },
                     Self::PlanComparison(row),
                 ) => {
                     &focus.target == target
@@ -266,9 +274,13 @@ impl ClickHouseObservation {
                         && focus.earlier_request.as_ref() == Some(&row.earlier)
                 }
                 (
-                    SourceObservation::ClickHouse(
-                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, snapshot },
-                    ),
+                    SourceObservation::EngineSnapshot {
+                        snapshot,
+                        scope:
+                            crate::facts::EngineFact::Clickhouse(
+                                crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
+                            ),
+                    },
                     Self::PartRetention(row),
                 ) => {
                     &focus.target == target
@@ -279,9 +291,13 @@ impl ClickHouseObservation {
                             .is_some_and(|(bounds, at)| bounds.contains(&at.to_rfc3339()))
                 }
                 (
-                    SourceObservation::ClickHouse(
-                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. },
-                    ),
+                    SourceObservation::EngineSnapshot {
+                        scope:
+                            crate::facts::EngineFact::Clickhouse(
+                                crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus, .. },
+                            ),
+                        ..
+                    },
                     Self::PartEvent(row),
                 ) => {
                     &focus.target == target
@@ -290,9 +306,13 @@ impl ClickHouseObservation {
                             .contains(&row.occurred_us)
                 }
                 (
-                    SourceObservation::ClickHouse(
-                        crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation { focus, .. },
-                    ),
+                    SourceObservation::EngineSnapshot {
+                        scope:
+                            crate::facts::EngineFact::Clickhouse(
+                                crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus, .. },
+                            ),
+                        ..
+                    },
                     Self::QuerySample(row),
                 ) => {
                     &focus.target == target

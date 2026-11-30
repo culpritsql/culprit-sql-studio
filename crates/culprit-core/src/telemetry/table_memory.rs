@@ -79,9 +79,10 @@ impl MssqlTableMemory {
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let Ok(context) = table_memory_context(source) else { return false };
-        let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
-            target, metadata, ..
-        }) = &source.observation
+        let SourceObservation::EngineSnapshot {
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope { target, metadata, .. }),
+            ..
+        } = &source.observation
         else {
             return false;
         };
@@ -104,12 +105,15 @@ pub fn table_memory_header_is_valid(snapshot: &StateSnapshotDescription) -> bool
 
 /// Original selected object, native source/clock and role only; no recursive CollectionDescription validation.
 pub fn table_memory_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    let SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
+    let SourceObservation::EngineSnapshot {
         snapshot,
-        target,
-        metadata,
-        database_writable,
-    }) = &source.observation
+        scope:
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope {
+                target,
+                metadata,
+                database_writable,
+            }),
+    } = &source.observation
     else {
         return Err(invalid());
     };

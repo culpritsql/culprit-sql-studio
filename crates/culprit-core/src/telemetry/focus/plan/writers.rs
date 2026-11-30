@@ -122,7 +122,11 @@ fn verify_page(
     reference: &DiagnosticEvidenceRef,
     original: &ActivityWaitFocus,
 ) -> Result<()> {
-    let SourceObservation::FocusedPageWait { result, .. } = &source.observation else {
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &source.observation
+    else {
         return Err(invalid());
     };
     if !source.observation.covers_request() || result.focus != *original || !result.accepts_observation(page) {

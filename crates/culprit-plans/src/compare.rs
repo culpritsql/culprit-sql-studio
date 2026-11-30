@@ -13,7 +13,7 @@ pub(crate) fn compare_redacted(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -
     if let Some(pair) = native_inputs(a, b) {
         return plan_compare::compare_native_pair(pair, name_a, name_b, &CompareContext::default());
     }
-    let (a, b) = (culprit_core::redact::redact_plan(a), culprit_core::redact::redact_plan(b));
+    let (a, b) = (crate::redact_plan(a), crate::redact_plan(b));
     plan_diff_named(&a, name_a, &b, name_b)
 }
 

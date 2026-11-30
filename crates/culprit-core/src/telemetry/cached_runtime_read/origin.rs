@@ -37,7 +37,7 @@ impl CachedRuntimeReadOrigin {
     pub(super) fn matches(
         &self,
         source: &CollectionDescription,
-        rows: &[OperationalObservation],
+        rows: &[crate::Observation],
         read_complete: bool,
     ) -> bool {
         match self {
@@ -61,7 +61,7 @@ impl CachedRuntimeReadOrigin {
     pub(super) fn references(
         &self,
         source: &CollectionDescription,
-        rows: &[OperationalObservation],
+        rows: &[crate::Observation],
         read_complete: bool,
     ) -> Result<Option<Vec<DiagnosticEvidenceRef>>> {
         match self {

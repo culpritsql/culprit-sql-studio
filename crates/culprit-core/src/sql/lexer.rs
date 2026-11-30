@@ -466,7 +466,7 @@ pub fn identifier_parts(value: &str) -> Option<Vec<String>> {
 }
 
 /// The text up to the parenthesis that closes the one just opened, skipping over quoted strings and delimited names.
-pub(crate) fn balanced_parens(text: &str) -> &str {
+pub fn balanced_parens(text: &str) -> &str {
     let bytes = text.as_bytes();
     let mut depth = 1i32;
     let mut i = 0;
@@ -509,7 +509,7 @@ pub(crate) fn strip_outer_parens(mut text: &str) -> &str {
 /// The parts of a condition ANDed at its top level, outer parentheses removed:
 /// `((a = 1) AND (b > 2 OR c < 3))` → `a = 1`, `b > 2 OR c < 3`.
 /// Respects quoted strings (`'a and b'`), delimited identifiers (`[a and b]`) and `BETWEEN x AND y`.
-pub(crate) fn split_top_level_and(text: &str) -> Vec<&str> {
+pub fn split_top_level_and(text: &str) -> Vec<&str> {
     let text = strip_outer_parens(text);
     let bytes = text.as_bytes();
     let mut parts = Vec::new();

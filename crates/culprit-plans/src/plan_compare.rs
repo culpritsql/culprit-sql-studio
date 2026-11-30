@@ -49,7 +49,7 @@ pub fn compare_native_pair(
     name_b: &str,
     context: &CompareContext,
 ) -> PlanDiff {
-    let (a, b) = (culprit_core::redact::redact_plan(pair.a), culprit_core::redact::redact_plan(pair.b));
+    let (a, b) = (crate::redact_plan(pair.a), crate::redact_plan(pair.b));
     let mut diff = crate::plan_diff::plan_diff_in(&a, name_a, &b, name_b, context);
     if let Some(scenario) = scalar_reuse::scenario(&pair, name_a, name_b) {
         diff.scenarios.push(scenario);
@@ -242,7 +242,7 @@ pub(crate) fn scenarios(
         p.facts()
             .conversions
             .iter()
-            .find(|c| !culprit_core::insights::current_conversions(p, &c.expression).is_empty())
+            .find(|c| !crate::insights::current_conversions(p, &c.expression).is_empty())
             .map(|c| c.text())
             .or_else(|| {
                 p.nodes()
@@ -250,7 +250,7 @@ pub(crate) fn scenarios(
                     .filter(|n| n.warnings.contains(&PlanWarning::ImplicitConversion))
                     .flat_map(|n| [n.predicate.as_ref(), n.seek_predicate.as_ref()])
                     .flatten()
-                    .find(|text| !culprit_core::insights::current_conversions(p, text).is_empty())
+                    .find(|text| !crate::insights::current_conversions(p, text).is_empty())
                     .cloned()
             })
     };

@@ -167,7 +167,7 @@
       },
       "payload_sha256": "2f0fc43bfb002b5763cd684bce09a384e81c4b23f6f08c91f99514fbc697c2c2",
       "record_id": "f256a82bb57cba608f598fec303830230c240f6f5c46f2a656299e2f4c823ebc",
-      "representation_version": 3,
+      "representation_version": 4,
       "row_ordinal": 0,
       "source_scope_id": "f8081bcf131d58b7e374375430d557a5163c073e38d45d13561af90a55f7426a",
       "stream": "activity-observations"

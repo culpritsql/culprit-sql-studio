@@ -2,11 +2,13 @@ use super::*;
 
 fn point() -> CompilationCounterPoint {
     let native = super::super::tests::observation();
-    let row = OperationalObservation {
-        source: "original-compiler-read".into(),
-        key: native.key().unwrap(),
-        fact: OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlQueryCompilation(Box::new(native))),
-    };
+    let row = crate::Observation::sample(
+        "original-compiler-read",
+        native.key().unwrap(),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
+        )),
+    );
     CompilationCounterPoint::from_observation(&row).unwrap()
 }
 

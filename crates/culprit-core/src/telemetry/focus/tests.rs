@@ -194,7 +194,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
         partition: original.partition.clone(),
         source: crate::source_id::COMPILATION_GATEWAYS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedCompilationAdmission {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 observed_from: "2020-01-01T00:00:01Z".into(),
@@ -202,26 +202,38 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
                 records: 0,
                 sources: vec![StateSourceCoverage::collected(crate::source_id::COMPILATION_GATEWAYS.into(), 0)],
             },
-            result: Box::new(ActivityCompilationAdmissionFocusResult {
-                focus: original,
-                observed_from: "2020-01-01T00:00:01Z".into(),
-                observed_until: "2020-01-01T00:00:02Z".into(),
-                source: FocusSourceState::Matched,
-                membership: CompilationAdmissionMembership::NotObserved,
-                gateways: vec![],
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result: Box::new(ActivityCompilationAdmissionFocusResult {
+                    focus: original,
+                    observed_from: "2020-01-01T00:00:01Z".into(),
+                    observed_until: "2020-01-01T00:00:02Z".into(),
+                    source: FocusSourceState::Matched,
+                    membership: CompilationAdmissionMembership::NotObserved,
+                    gateways: vec![],
+                }),
             }),
         },
     };
     let scope = source.captured_range().unwrap().scope_id;
     let record = source.scoped_id("native-observation", &"native-row").unwrap();
-    let SourceObservation::FocusedCompilationAdmission { snapshot, result } = &mut source.observation else {
+    let SourceObservation::EngineSnapshot {
+        snapshot,
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result }),
+    } = &mut source.observation
+    else {
         unreachable!()
     };
     snapshot.observed_until = "2020-01-01T00:00:03Z".into();
     result.observed_until = snapshot.observed_until.clone();
     assert_eq!(source.captured_range().unwrap().scope_id, scope);
     assert_eq!(source.scoped_id("native-observation", &"native-row").unwrap(), record);
-    let SourceObservation::FocusedCompilationAdmission { result, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
     result.focus.parent.manifest_sha256 = digest(b"another original capture");
     assert!(result.is_valid());
     assert_ne!(source.captured_range().unwrap().scope_id, scope);
@@ -271,16 +283,18 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
         },
         source: "page-targets".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
-            result: Box::new(ActivityWaitFocusResult {
-                focus: original.clone(),
-                observed_from: snapshot.observed_from.clone(),
-                observed_until: snapshot.observed_until.clone(),
-                source: FocusSourceState::Matched,
-                request: PageWaitRequestState::Missing,
-                wait: PageWaitRelation::Unqualified,
+        observation: SourceObservation::EngineSnapshot {
+            snapshot: snapshot.clone(),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(ActivityWaitFocusResult {
+                    focus: original.clone(),
+                    observed_from: snapshot.observed_from.clone(),
+                    observed_until: snapshot.observed_until.clone(),
+                    source: FocusSourceState::Matched,
+                    request: PageWaitRequestState::Missing,
+                    wait: PageWaitRelation::Unqualified,
+                }),
             }),
-            snapshot,
         },
     };
     assert!(source.matches_request(&request));

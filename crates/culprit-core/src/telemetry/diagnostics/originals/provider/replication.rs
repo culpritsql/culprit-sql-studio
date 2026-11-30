@@ -53,10 +53,14 @@ impl ReplicationIncident {
                     applier,
                 })
             }
-            (ProviderIncidentSource::AvailabilityGroups, ReplicationFact::AvailabilityGroup(point))
-                if row.source == "availability-group-state"
-                    && point.is_local == Some(true)
-                    && point.progress.is_suspended == Some(true) =>
+            (
+                ProviderIncidentSource::AvailabilityGroups,
+                ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
+                    point,
+                ))),
+            ) if row.source == "availability-group-state"
+                && point.is_local == Some(true)
+                && point.progress.is_suspended == Some(true) =>
             {
                 Some(Self::MovementSuspended {
                     group: point.group_id.clone(),

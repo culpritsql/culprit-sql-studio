@@ -323,7 +323,7 @@ impl MssqlCurrentExecutionProfilePoint {
         .map(|bytes| digest(&bytes))
         .map_err(|_| CollectionStop::InvalidPage.error())
     }
-    pub(super) fn redact(&mut self) {
+    pub(crate) fn redact(&mut self) {
         self.focus.original.redact(crate::Engine::Mssql);
         redact_sql(&mut self.statement);
         if let Some(work) = &mut self.work

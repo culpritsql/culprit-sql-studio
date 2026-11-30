@@ -13,12 +13,15 @@ mod availability_tests;
 mod compare;
 pub(crate) use compare::compare_redacted;
 mod deadlocks;
+#[cfg(all(test, feature = "telemetry"))]
+mod plan_facts_tests;
 pub use culprit_core::PlanFormat;
 pub use deadlocks::parse_deadlocks;
 pub use export::format_plan_tree;
 pub use mssql::events::{parse_xel_batch as parse_xel_events, parse_xml_batch as parse_extended_events_xml};
 pub mod clickhouse;
 pub mod export;
+pub mod insights;
 pub mod mssql;
 pub mod mysql;
 pub mod plan_compare;
@@ -26,6 +29,7 @@ pub mod plan_diff;
 pub mod postgres;
 pub mod sqlite;
 pub mod view;
+pub mod xml;
 pub mod yugabyte;
 pub use plan_compare::{CompareContext, Scenario, ScenarioKind};
 pub use plan_diff::{
@@ -36,6 +40,43 @@ pub use plan_diff::{
 /// Compare already supplied plans. Native runtime inputs are re-read only from their existing native payloads.
 pub fn compare_plans(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &CompareContext) -> PlanDiff {
     compare::compare(a, name_a, b, name_b, context)
+}
+
+/// Redact a plan for sharing, re-running plan insights over the redacted operator tree while preserving any
+/// scan-context restrictions from the source plan.
+pub fn redact_plan(plan: &Plan) -> Plan {
+    let mut redacted = culprit_core::redact::redact_plan(plan);
+    if plan.insights.is_some() {
+        crate::insights::annotate(&mut redacted);
+        if let (Some(source), Some(target)) = (&plan.insights, &mut redacted.insights) {
+            target.scan_context = source.scan_context;
+            let mut contextual = source.scan_context.unwrap_or(true);
+            for i in &mut target.items {
+                if let Some(before) =
+                    source.items.iter().find(|b| b.rule == i.rule && b.nodes == i.nodes && b.index_hint == i.index_hint)
+                {
+                    i.scan_context = before.scan_context;
+                    i.severity = i.severity.min(before.severity);
+                    i.fix_sql = before.fix_sql.as_deref().map(|sql| culprit_core::redact::redact_sql(sql, plan.engine));
+                    if before.scan_context.unwrap_or(true) {
+                        contextual = true;
+                        if i.area == culprit_core::InsightArea::Index {
+                            i.fix = t!("core.redact.plan.index_context");
+                        }
+                        i.verify = t!("core.redact.plan.verify_context");
+                    }
+                }
+            }
+            if contextual {
+                target.scan_context = Some(true);
+                let context = t!("core.redact.plan.scan_context");
+                target.note =
+                    Some(target.note.as_deref().map_or_else(|| context.clone(), |n| format!("{n} {context}")));
+            }
+        }
+        redacted.render_recorded_messages();
+    }
+    redacted
 }
 
 /// The largest SQL Server plans run to a few megabytes; anything far beyond that is not a plan.
@@ -139,7 +180,7 @@ fn read_plan(input: &str, source_engine: Option<Engine>) -> Result<Plan> {
     if format != PlanFormat::Culprit {
         plan.raw = Some(block.into());
     }
-    culprit_core::insights::annotate(&mut plan);
+    crate::insights::annotate(&mut plan);
     crate::view::present_plan_standalone(&mut plan);
     // A number past what a double holds (1e309) reads as infinity, which a saved plan writes as nothing: the scan or
     // file it's saved in would never read back.
@@ -485,6 +526,47 @@ mod mysql_v2 {
             for (input, child) in inputs.iter().zip(node.children.iter_mut()) {
                 fill_objects(input, child);
             }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "telemetry"))]
+mod redact_plan_tests {
+    use super::*;
+
+    #[test]
+    fn plan_redaction_keeps_scan_restrictions_from_facts_even_when_the_prose_matches() {
+        let snapshot: culprit_core::Snapshot =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+        let mut plan = snapshot
+            .queries()
+            .iter()
+            .filter_map(|q| q.plan.clone())
+            .find(|p| crate::insights::insights(p).iter().any(|i| i.area == culprit_core::InsightArea::Index))
+            .expect("a plan with index advice");
+        crate::insights::annotate(&mut plan);
+        let source = plan.insights.as_mut().unwrap();
+        source.scan_context = Some(true);
+        for item in &mut source.items {
+            item.scan_context = Some(true);
+            item.severity = culprit_core::Severity::Low;
+            item.fix_sql = None;
+        }
+        for language in ["en", "fr", "de"] {
+            culprit_core::i18n::scope(language, || {
+                let redacted = redact_plan(&plan);
+                let insights = redacted.insights.unwrap();
+                assert_eq!(insights.scan_context, Some(true));
+                assert!(insights.note.unwrap().contains(&t!("core.redact.plan.scan_context")));
+                for item in &insights.items {
+                    assert_eq!(item.severity, culprit_core::Severity::Low);
+                    assert!(item.fix_sql.is_none());
+                    assert_eq!(item.verify, t!("core.redact.plan.verify_context"));
+                    if item.area == culprit_core::InsightArea::Index {
+                        assert_eq!(item.fix, t!("core.redact.plan.index_context"));
+                    }
+                }
+            });
         }
     }
 }

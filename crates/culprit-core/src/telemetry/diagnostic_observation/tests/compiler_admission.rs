@@ -25,16 +25,18 @@ fn question() -> (DiagnosticCheckpoint, ActivityRequestFocus) {
 fn captured(
     focus: ActivityRequestFocus,
     observed: bool,
-) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, OperationalObservation)>) {
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>) {
     let at = "2020-01-01T00:02:00Z";
     let mut rows = Vec::new();
     if observed {
         let waiter = CompilerWaiterObservation { observed_at: at.into(), request: focus.original.clone() };
-        rows.push(OperationalObservation {
-            source: crate::source_id::COMPILATION_GATEWAYS.into(),
-            key: waiter.key().unwrap(),
-            fact: OperationalFact::CompilerWaiter(Box::new(waiter)),
-        });
+        rows.push(crate::Observation::sample(
+            crate::source_id::COMPILATION_GATEWAYS,
+            waiter.key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
+                Box::new(waiter),
+            ))),
+        ));
         rows.push(super::super::super::compiler_admission::tests::gateway("2", 3));
     }
     let source = CollectionDescription {
@@ -42,7 +44,7 @@ fn captured(
         partition: focus.partition.clone(),
         source: crate::source_id::COMPILATION_GATEWAYS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedCompilationAdmission {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 observed_from: at.into(),
@@ -54,24 +56,26 @@ fn captured(
                     true,
                 )],
             },
-            result: Box::new(ActivityCompilationAdmissionFocusResult {
-                focus,
-                observed_from: at.into(),
-                observed_until: at.into(),
-                source: FocusSourceState::Matched,
-                membership: if observed {
-                    CompilationAdmissionMembership::Observed
-                } else {
-                    CompilationAdmissionMembership::NotObserved
-                },
-                gateways: if observed {
-                    vec![match &rows[1].fact {
-                        OperationalFact::CounterSet(counters) => counters.identity.clone(),
-                        _ => panic!(),
-                    }]
-                } else {
-                    vec![]
-                },
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result: Box::new(ActivityCompilationAdmissionFocusResult {
+                    focus,
+                    observed_from: at.into(),
+                    observed_until: at.into(),
+                    source: FocusSourceState::Matched,
+                    membership: if observed {
+                        CompilationAdmissionMembership::Observed
+                    } else {
+                        CompilationAdmissionMembership::NotObserved
+                    },
+                    gateways: if observed {
+                        vec![match &rows[1].body {
+                            crate::ObservationBody::CounterSet(counters) => counters.identity.clone(),
+                            _ => panic!(),
+                        }]
+                    } else {
+                        vec![]
+                    },
+                }),
             }),
         },
     };
@@ -146,7 +150,12 @@ fn missing_waiter_missing_gateway_duplicate_or_replaced_statement_never_settles_
             }
             "duplicate" => native.push(native[0].clone()),
             _ => {
-                let OperationalFact::CompilerWaiter(waiter) = &mut native[0].1.fact else { panic!() };
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::CompilerWaiter(waiter),
+                )) = &mut native[0].1.body
+                else {
+                    panic!()
+                };
                 match defect {
                     "generation" => waiter.request.key.request.as_mut().unwrap().generation = "replacement".into(),
                     "statement" => waiter.request.statement_identity = Some(NativeIdentity::new("replacement")),

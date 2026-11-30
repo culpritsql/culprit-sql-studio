@@ -181,7 +181,7 @@ impl MssqlPoolNativeAuthority {
     }
 }
 impl MssqlPoolCurrentAuthority {
-    pub fn accepts_operational(&self, snapshot: &StateSnapshotDescription, row: &OperationalObservation) -> bool {
+    pub fn accepts_operational(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool {
         let Some(native) = self.native.as_deref() else {
             return false;
         };
@@ -191,25 +191,25 @@ impl MssqlPoolCurrentAuthority {
         if !self.matches_snapshot(snapshot) || !row.is_valid() {
             return false;
         }
-        match (&row.fact, row.source.as_str()) {
-            (OperationalFact::CounterSet(sample), crate::source_id::MEMORY_CLERKS) => {
+        match (&row.body, row.source.as_str()) {
+            (crate::ObservationBody::CounterSet(sample), crate::source_id::MEMORY_CLERKS) => {
                 sample.scope == crate::MeasurementScope::Server
                     && sample.identity.qualifiers.get("native_object").map(String::as_str)
                         == Some("sys.dm_os_memory_clerks")
             }
-            (OperationalFact::CounterSet(sample), crate::source_id::SCHEDULERS) => {
+            (crate::ObservationBody::CounterSet(sample), crate::source_id::SCHEDULERS) => {
                 sample.scope == crate::MeasurementScope::Server
                     && sample.identity.qualifiers.get("native_object").map(String::as_str)
                         == Some(MSSQL_SCHEDULER_OBJECT)
             }
-            (OperationalFact::CounterSet(sample), crate::source_id::PERFORMANCE_COUNTERS) => {
+            (crate::ObservationBody::CounterSet(sample), crate::source_id::PERFORMANCE_COUNTERS) => {
                 crate::Engine::Mssql
                     .spec()
                     .performance_counters()
                     .is_some_and(|profile| profile.validate(sample).is_ok())
                     && (!resource_governor_candidate(sample) || self.accepts_governor_sample(sample))
             }
-            (OperationalFact::Space(space), crate::source_id::TEMP_CAPACITY) => {
+            (crate::ObservationBody::OperationalSpace(space), crate::source_id::TEMP_CAPACITY) => {
                 space.population == StoragePopulation::SharedTempdbDataFiles
                     && space.kind == crate::FileKind::Temp
                     && space.scope == crate::FileScope::Server
@@ -218,7 +218,7 @@ impl MssqlPoolCurrentAuthority {
                     && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
                         .is_some_and(|bounds| bounds.contains(&space.observed_at))
             }
-            (OperationalFact::FileIo(file), crate::source_id::FILE_LATENCY) => {
+            (crate::ObservationBody::FileIo(file), crate::source_id::FILE_LATENCY) => {
                 (file.scope == crate::FileScope::Database
                     && members.iter().any(|member| {
                         file.native_database_id == member.database_id.to_string()
@@ -263,7 +263,7 @@ impl MssqlPoolCurrentAuthority {
 #[ts(export)]
 pub struct MssqlPoolOperationalRead {
     pub source: CollectionDescription,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
 }
 impl MssqlPoolOperationalRead {
     pub fn is_valid(&self) -> bool {

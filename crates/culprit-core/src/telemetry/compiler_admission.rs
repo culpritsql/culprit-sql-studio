@@ -14,7 +14,7 @@ pub struct CompilerAdmissionSnapshot {
     /// None when the existing reader acquired neither native clocks nor member authority. Host clocks and a
     /// separately pooled probe cannot fill this field or qualify a relationship to another read.
     pub context: Option<NativeReadContext>,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
 }
 
 impl CompilerAdmissionSnapshot {
@@ -27,9 +27,11 @@ impl CompilerAdmissionSnapshot {
                 row.source == self.source
                     && row.is_valid()
                     && keys.insert(&row.key)
-                    && match &row.fact {
-                        OperationalFact::CounterSet(_) => CompilerGatewayFacts::from_observation(row).is_ok(),
-                        OperationalFact::CompilerWaiter(waiter) => self.context.as_ref().is_some_and(|context| {
+                    && match &row.body {
+                        crate::ObservationBody::CounterSet(_) => CompilerGatewayFacts::from_observation(row).is_ok(),
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::CompilerWaiter(waiter),
+                        )) => self.context.as_ref().is_some_and(|context| {
                             ObservationBounds::new(&context.observed_from, &context.observed_until)
                                 .is_some_and(|bounds| bounds.contains(&waiter.observed_at))
                                 && context.target.database().is_none_or(|database| {
@@ -39,7 +41,18 @@ impl CompilerAdmissionSnapshot {
                         _ => false,
                     }
             })
-            && self.observations.iter().filter(|row| matches!(row.fact, OperationalFact::CompilerWaiter(_))).count()
+            && self
+                .observations
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row.body,
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::CompilerWaiter(_)
+                        ))
+                    )
+                })
+                .count()
                 <= 1
     }
 }
@@ -90,8 +103,8 @@ pub struct CompilerGatewayFacts<'a> {
 }
 
 impl<'a> CompilerGatewayFacts<'a> {
-    pub fn from_observation(row: &'a OperationalObservation) -> Result<Self> {
-        let OperationalFact::CounterSet(counters) = &row.fact else { return Err(invalid()) };
+    pub fn from_observation(row: &'a crate::Observation) -> Result<Self> {
+        let crate::ObservationBody::CounterSet(counters) = &row.body else { return Err(invalid()) };
         if row.source != crate::source_id::COMPILATION_GATEWAYS
             || !counters.is_valid()
             || counters.key()? != row.key

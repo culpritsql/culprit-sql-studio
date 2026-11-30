@@ -137,8 +137,12 @@ impl MssqlRelationalInputProof {
 impl ObjectDefinitionFact {
     pub fn native_plan_proofs_match(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::MssqlCachedDefinition(value) => value.native_plan_proofs_match(source),
-            Self::MssqlRetainedPlan(value) => value.native_plan_proofs_match(source),
+            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedDefinition(value))) => {
+                value.native_plan_proofs_match(source)
+            }
+            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(value))) => {
+                value.native_plan_proofs_match(source)
+            }
             _ => true,
         }
     }

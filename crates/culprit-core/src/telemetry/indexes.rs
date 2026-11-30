@@ -78,7 +78,7 @@ impl MssqlIndexSnapshot {
             .map(|bytes| digest(&bytes))
             .map_err(|_| CollectionStop::InvalidPage.error())
     }
-    pub(super) fn redact(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact(&mut self, engine: crate::Engine) {
         if let Some(filter) = &mut self.filter {
             filter.redact(engine);
         }

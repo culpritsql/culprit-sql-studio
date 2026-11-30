@@ -68,13 +68,13 @@ impl HyperscaleLogComponent {
 #[ts(export)]
 pub struct HyperscaleLogComponentRead {
     pub description: Box<CollectionDescription>,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
     pub read_complete: bool,
 }
 impl HyperscaleLogComponentRead {
     pub fn from_source(
         source: &CollectionDescription,
-        observations: Vec<OperationalObservation>,
+        observations: Vec<crate::Observation>,
         read_complete: bool,
     ) -> Result<Self> {
         let read = Self { description: Box::new(source.clone()), observations, read_complete };
@@ -113,8 +113,9 @@ impl HyperscaleLogComponentRead {
             && self.observations.len() <= source.records as usize
             && (!self.read_complete || self.observations.len() == source.records as usize)
             && self.observations.iter().all(|row| {
-                let OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)) =
-                    &row.fact
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::HyperscaleLogComponent(point),
+                )) = &row.body
                 else {
                     return false;
                 };

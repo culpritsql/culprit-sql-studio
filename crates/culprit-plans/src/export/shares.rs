@@ -29,7 +29,7 @@ fn no_share_reason_with(plan: &Plan, node: &PlanNode, cheap_reason: impl FnOnce(
         Some(culprit_core::Guess::Runs) => return Some(t!("view.plan_shares.guessed_runs")),
         None => {}
     }
-    if !culprit_core::insights::does_real_work(plan) {
+    if !crate::insights::does_real_work(plan) {
         return Some(cheap_reason());
     }
     Some(t!("view.plan_shares.uncosted_step", step = step_name(node)))
@@ -40,8 +40,8 @@ pub fn finding_no_share_reason_standalone(plan: &Plan, node: &PlanNode) -> Optio
     let why = no_share_reason_standalone(plan, node)?;
     let cheap = plan.uncosted_steps().is_empty()
         && !plan.has_guess()
-        && !culprit_core::insights::does_real_work(plan)
-        && culprit_core::insights::estimated_work_threshold(plan).is_some();
+        && !crate::insights::does_real_work(plan)
+        && crate::insights::estimated_work_threshold(plan).is_some();
     Some(if cheap && node.reads_table_whole() { whole_read_reason(plan, node) } else { why })
 }
 
@@ -49,14 +49,14 @@ pub fn finding_no_share_reason_standalone(plan: &Plan, node: &PlanNode) -> Optio
 /// is about which reads its table whole on a cheap plan is said as that read, whatever the table's size.
 #[cfg(feature = "telemetry")]
 pub fn finding_no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QueryStat>) -> Option<String> {
-    use culprit_core::insights::CheapPlanRuns;
+    use crate::insights::CheapPlanRuns;
     let why = no_share_reason(plan, node, q)?;
     let cheap = plan.uncosted_steps().is_empty()
         && !plan.has_guess()
-        && !culprit_core::insights::does_real_work(plan)
-        && culprit_core::insights::estimated_work_threshold(plan).is_some();
+        && !crate::insights::does_real_work(plan)
+        && crate::insights::estimated_work_threshold(plan).is_some();
     let misestimated = matches!(
-        culprit_core::insights::cheap_plan_runs(plan, q),
+        crate::insights::cheap_plan_runs(plan, q),
         CheapPlanRuns::MoreRows { .. } | CheapPlanRuns::MoreReads { .. }
     );
     Some(if cheap && !misestimated && node.reads_table_whole() { whole_read_reason(plan, node) } else { why })
@@ -110,7 +110,7 @@ fn shares_note_with(
     if !plan.uncosted_steps().is_empty() {
         return root_no_share();
     }
-    if !culprit_core::insights::does_real_work(plan) {
+    if !crate::insights::does_real_work(plan) {
         return Some(cheap_reason());
     }
     let guesses = plan.guesses();
@@ -125,14 +125,14 @@ fn shares_note_with(
 }
 
 fn cheap_plan_reason_standalone(plan: &Plan) -> String {
-    use culprit_core::insights::CheapPlanRuns;
-    if culprit_core::insights::estimated_work_threshold(plan).is_none() {
+    use crate::insights::CheapPlanRuns;
+    if crate::insights::estimated_work_threshold(plan).is_none() {
         return t!("view.plan_shares.uncalibrated");
     }
     if plan.has_guess() {
         return t!("view.plan_shares.guessed_costs");
     }
-    match culprit_core::insights::cheap_plan_runs_standalone(plan) {
+    match crate::insights::cheap_plan_runs_standalone(plan) {
         CheapPlanRuns::ScansTable(id) => match plan.nodes().into_iter().find(|node| node.id == id) {
             Some(scan) => whole_read_reason(plan, scan),
             None => {
@@ -145,15 +145,15 @@ fn cheap_plan_reason_standalone(plan: &Plan) -> String {
 
 #[cfg(feature = "telemetry")]
 fn cheap_plan_reason(plan: &Plan, q: Option<&QueryStat>) -> String {
-    use culprit_core::insights::CheapPlanRuns;
-    if culprit_core::insights::estimated_work_threshold(plan).is_none() {
+    use crate::insights::CheapPlanRuns;
+    if crate::insights::estimated_work_threshold(plan).is_none() {
         return t!("view.plan_shares.uncalibrated");
     }
     // Whether the plan is cheap rests on its total, and a guess anywhere is in the total.
     if plan.has_guess() {
         return t!("view.plan_shares.guessed_costs");
     }
-    match culprit_core::insights::cheap_plan_runs(plan, q) {
+    match crate::insights::cheap_plan_runs(plan, q) {
         CheapPlanRuns::MoreRows { expected, rows: actual } => t!(
             "view.plan_shares.more_rows",
             expected_n = expected,

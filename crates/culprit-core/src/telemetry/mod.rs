@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use crate::derived_diagnosis::*;
+pub use crate::observation::{Observation, ObservationBody, ObservationWindow, SourceId};
 use crate::{DatabaseIdentity, Error, ErrorCode, Result, t};
+pub(crate) use storage::{storage_name, storage_time};
 
 mod primitives;
 pub use primitives::*;
@@ -29,9 +31,9 @@ pub use suspect_pages::{
 };
 mod database_properties;
 pub use database_properties::{
-    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesProfile, DatabasePropertiesRead,
-    DatabasePropertyCode, DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole,
-    MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable,
+    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
+    DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
+    MssqlDatabaseReplicaRoleUnavailable,
 };
 mod captured_snapshot;
 pub use cached_runtime_read::{
@@ -715,7 +717,7 @@ pub enum TelemetryRecord {
     #[serde(rename = "deadlock-events")]
     Deadlock(DeadlockEvent),
     #[serde(rename = "operational-samples")]
-    Operational(OperationalObservation),
+    Operational(crate::Observation),
     #[serde(rename = "wait-counter-samples")]
     WaitCounter(WaitCounterObservation),
     #[serde(rename = "replication-samples")]
@@ -836,12 +838,15 @@ impl TelemetryRecord {
             Self::ResourceSample(row) => {
                 row.at = canonical_time(&row.at)?;
                 match &source.observation {
-                    SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReadableResources(
-                        history,
-                    )) => history.matches_source(source) && history.accepts(row),
-                    SourceObservation::Mssql(
-                        crate::telemetry::MssqlSourceObservation::MssqlManagedInstanceResources(history),
-                    ) => history.matches_source(source) && history.accepts(row),
+                    SourceObservation::EngineSamples(scope) => match scope {
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReadableResources(history)) => {
+                            history.matches_source(source) && history.accepts(row)
+                        }
+                        crate::facts::EngineFact::Mssql(
+                            crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+                        ) => history.matches_source(source) && history.accepts(row),
+                        _ => false,
+                    },
                     _ => row.mssql_managed_instance.is_none() && source.observation.accepts_sample(&row.at),
                 }
             }
@@ -872,60 +877,74 @@ impl TelemetryRecord {
                 source.observation.events().is_some_and(|history| history.accepts(&row.at))
             }
             Self::Operational(row) => {
-                row.fact.redact(source.target.engine());
+                use crate::ObservationBody;
+                use crate::facts::{ClickhouseFact, EngineFact, MssqlFact, MysqlFact, PostgresFact, YugabyteFact};
+                row.body.redact_sample(source.target.engine());
                 let accepted = source.observation.accepts_snapshot_record(row.stream(), &row.source);
-                match (&source.observation, &row.fact) {
-                    (
-                        SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
-                            authority,
-                            snapshot,
-                        }),
-                        _,
-                    ) if authority.native.is_some() => accepted && authority.accepts_operational(snapshot, row),
+                match (&source.observation, &row.body) {
+                    (SourceObservation::EngineSnapshot { snapshot, scope }, _)
+                        if matches!(
+                            scope,
+                            EngineFact::Mssql(MssqlFact::MssqlPoolCurrentScope { authority }) if authority.native.is_some()
+                        ) =>
+                    {
+                        let EngineFact::Mssql(MssqlFact::MssqlPoolCurrentScope { authority }) = scope else {
+                            unreachable!()
+                        };
+                        accepted && authority.accepts_operational(snapshot, row)
+                    }
                     _ if mssql_pool_operational_candidate(source) => false,
                     (SourceObservation::Snapshot(header), _) if header.dataset == SnapshotDataset::ProcessCpu => {
                         accepted && cpu_profile_observation_fits(row, source)
                     }
-                    (_, OperationalFact::CounterSet(sample))
+                    (_, ObservationBody::CounterSet(sample))
                         if cpu_pool_candidate(sample) || cpu_history_candidate(sample) =>
                     {
                         false
                     }
                     (
-                        SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs {
+                        SourceObservation::EngineSnapshot {
                             snapshot,
-                            metadata,
-                        }),
+                            scope: EngineFact::Postgres(PostgresFact::TimescaleJobsScope { metadata }),
+                        },
                         _,
                     ) => accepted && metadata.accepts(snapshot, row),
-                    (_, OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlScheduledEvent(event))) => {
+                    (_, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlScheduledEvent(event)))) => {
                         accepted && event.fits_source(source)
                     }
-                    (SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents { .. }), _) => {
-                        false
-                    }
                     (
-                        SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlAgentJobs {
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mysql(MysqlFact::MysqlEventsScope { .. }),
+                            ..
+                        },
+                        _,
+                    ) => false,
+                    (
+                        SourceObservation::EngineSnapshot {
                             snapshot,
-                            metadata,
-                        }),
+                            scope: EngineFact::Mssql(MssqlFact::MssqlAgentJobsScope { metadata }),
+                        },
                         _,
                     ) => accepted && metadata.accepts(snapshot, row),
                     (
                         _,
-                        OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(_))
-                        | OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(_))
-                        | OperationalFact::Postgres(
-                            crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(_),
-                        )
-                        | OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentJob(_))
-                        | OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentStep(_))
-                        | OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentHistory(_))
-                        | OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlAgentContext(_)),
+                        ObservationBody::Engine(
+                            EngineFact::Postgres(
+                                PostgresFact::TimescaleJobState(_)
+                                | PostgresFact::TimescaleJobRun(_)
+                                | PostgresFact::TimescaleContinuousAggregate(_),
+                            )
+                            | EngineFact::Mssql(
+                                MssqlFact::MssqlAgentJob(_)
+                                | MssqlFact::MssqlAgentStep(_)
+                                | MssqlFact::MssqlAgentHistory(_)
+                                | MssqlFact::MssqlAgentContext(_),
+                            ),
+                        ),
                     ) => false,
                     (
                         SourceObservation::SourceRead { snapshot, execution, .. },
-                        OperationalFact::ExecutionGrant(grant),
+                        ObservationBody::ExecutionGrant(grant),
                     ) if snapshot.dataset == SnapshotDataset::CurrentRequestMemory => {
                         accepted
                             && RequestMemorySnapshot::acquisition_context(source)
@@ -944,7 +963,7 @@ impl TelemetryRecord {
                     {
                         false
                     }
-                    (_, OperationalFact::ReadableSecondaryRecovery(point)) => accepted && point.fits_source(source),
+                    (_, ObservationBody::ReadableSecondaryRecovery(point)) => accepted && point.fits_source(source),
                     (SourceObservation::SourceRead { snapshot, .. }, _)
                         if snapshot.dataset == SnapshotDataset::ReadableSecondaryRecovery =>
                     {
@@ -952,60 +971,83 @@ impl TelemetryRecord {
                     }
                     (
                         _,
-                        OperationalFact::Postgres(
-                            crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point),
-                        ),
+                        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::PostgresTransactionMetadata(point))),
                     ) => accepted && point.fits_source_scope(source),
                     (SourceObservation::SourceRead { snapshot, .. }, _)
                         if snapshot.dataset == SnapshotDataset::TransactionMetadata =>
                     {
                         false
                     }
-                    (SourceObservation::CurrentRequestWork { .. }, OperationalFact::CurrentRequestWork(point)) => {
+                    (SourceObservation::CurrentRequestWork { .. }, ObservationBody::CurrentRequestWork(point)) => {
                         accepted && point.fits_source_scope(source)
                     }
-                    (SourceObservation::CurrentRequestWork { .. }, _) | (_, OperationalFact::CurrentRequestWork(_)) => {
+                    (SourceObservation::CurrentRequestWork { .. }, _) | (_, ObservationBody::CurrentRequestWork(_)) => {
                         false
                     }
-                    (SourceObservation::PageTaskHolders { focus, .. }, OperationalFact::PageTaskHolders(point)) => {
-                        accepted && focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point)
-                    }
-                    (SourceObservation::PageTaskHolders { .. }, _) | (_, OperationalFact::PageTaskHolders(_)) => false,
-                    (SourceObservation::PageWaitWriters { focus, .. }, OperationalFact::PageWaitWriters(point)) => {
-                        accepted && focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point)
-                    }
-                    (SourceObservation::PageWaitWriters { .. }, _) | (_, OperationalFact::PageWaitWriters(_)) => false,
-                    (SourceObservation::MaintenanceProgress { .. }, OperationalFact::MaintenanceProgress(point)) => {
+                    (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. }),
+                            ..
+                        },
+                        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageTaskHolders(point))),
+                    ) => accepted && focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point),
+                    (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { .. }),
+                            ..
+                        },
+                        _,
+                    ) => false,
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageTaskHolders(_)))) => false,
+                    (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. }),
+                            ..
+                        },
+                        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWaitWriters(point))),
+                    ) => accepted && focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point),
+                    (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::PageWaitWritersScope { .. }),
+                            ..
+                        },
+                        _,
+                    ) => false,
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWaitWriters(_)))) => false,
+                    (SourceObservation::MaintenanceProgress { .. }, ObservationBody::MaintenanceProgress(point)) => {
                         accepted && point.fits_source_scope(source)
                     }
                     (SourceObservation::MaintenanceProgress { .. }, _)
-                    | (_, OperationalFact::MaintenanceProgress(_)) => false,
-                    (
-                        _,
-                        OperationalFact::ClickHouse(crate::telemetry::ClickHouseOperationalFact::ClickHouse(point)),
-                    ) => accepted && point.fits_source(source),
-                    (
-                        _,
-                        OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MysqlGroupReplication(point)),
-                    ) => accepted && point.fits_source(source),
-                    (
-                        SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::GroupReplication { .. }),
-                        _,
-                    ) => false,
-                    (_, OperationalFact::Mysql(crate::telemetry::MysqlOperationalFact::MariadbGalera(point))) => {
+                    | (_, ObservationBody::MaintenanceProgress(_)) => false,
+                    (_, ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point)))) => {
                         accepted && point.fits_source(source)
                     }
-                    (SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::Galera { .. }), _) => false,
+                    (_, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(point)))) => {
+                        accepted && point.fits_source(source)
+                    }
                     (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mysql(MysqlFact::GroupReplicationScope { .. }),
+                            ..
+                        },
                         _,
-                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlWorkerStarvation(point)),
-                    ) => accepted && point.fits_source(source),
+                    ) => false,
+                    (_, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MariadbGalera(point)))) => {
+                        accepted && point.fits_source(source)
+                    }
                     (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mysql(MysqlFact::GaleraScope { .. }),
+                            ..
+                        },
                         _,
-                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCurrentExecutionProfile(
-                            point,
-                        )),
-                    ) => accepted && point.fits_source(source),
+                    ) => false,
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlWorkerStarvation(point)))) => {
+                        accepted && point.fits_source(source)
+                    }
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCurrentExecutionProfile(point)))) => {
+                        accepted && point.fits_source(source)
+                    }
                     (SourceObservation::SourceRead { snapshot, .. }, _)
                         if matches!(
                             snapshot.dataset,
@@ -1014,54 +1056,55 @@ impl TelemetryRecord {
                     {
                         false
                     }
-                    (_, OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlTableMemory(point))) => {
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTableMemory(point)))) => {
                         accepted && point.fits_source(source)
                     }
-                    (SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory { .. }), _) => {
-                        false
-                    }
                     (
-                        _,
-                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlColumnstoreRowgroup(point)),
-                    ) => accepted && point.fits_source(source),
-                    (
-                        _,
-                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlFullTextPopulation(point)),
-                    ) => accepted && point.fits_source(source),
-                    (
-                        SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::TableMemoryScope { .. }),
                             ..
-                        }),
+                        },
                         _,
                     ) => false,
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlColumnstoreRowgroup(point)))) => {
+                        accepted && point.fits_source(source)
+                    }
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlFullTextPopulation(point)))) => {
+                        accepted && point.fits_source(source)
+                    }
                     (
-                        SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations {
+                        SourceObservation::EngineSnapshot {
+                            scope:
+                                EngineFact::Mssql(
+                                    MssqlFact::ColumnstoreRowgroupsScope { .. }
+                                    | MssqlFact::FullTextPopulationsScope { .. },
+                                ),
                             ..
-                        }),
+                        },
                         _,
                     ) => false,
-                    (_, OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCdc(point))) => {
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCdc(point)))) => {
                         accepted && point.fits_source(source)
                     }
-                    (_, OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlChangeFeed(point))) => {
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlChangeFeed(point)))) => {
                         accepted && point.fits_source(source)
                     }
-                    (_, OperationalFact::CounterSet(sample)) if numa_node_candidate(sample) => {
+                    (_, ObservationBody::CounterSet(sample)) if numa_node_candidate(sample) => {
                         accepted
                             && numa_node_header_is_valid(source)
                             && MssqlNumaNodePoint::from_sample(sample)
                                 .is_ok_and(|point| row.source == point.kind().source())
                     }
                     (SourceObservation::Snapshot(header), _) if header.dataset == SnapshotDataset::NumaNodes => false,
-                    (_, OperationalFact::CounterSet(sample)) if database_performance_candidate(sample) => {
+                    (_, ObservationBody::CounterSet(sample)) if database_performance_candidate(sample) => {
                         accepted && database_performance_sample_fits_source(sample, source)
                     }
-                    (_, OperationalFact::CounterSet(sample)) if resource_governor_candidate(sample) => {
+                    (_, ObservationBody::CounterSet(sample)) if resource_governor_candidate(sample) => {
                         accepted
                             && row.source == crate::source_id::PERFORMANCE_COUNTERS
                             && resource_governor_fits_source(sample, source)
                     }
-                    (_, OperationalFact::CounterSet(sample))
+                    (_, ObservationBody::CounterSet(sample))
                         if sample.identity.qualifiers.get("kind").map(String::as_str)
                             == Some(MSSQL_PROCESS_CPU_KIND) =>
                     {
@@ -1070,90 +1113,110 @@ impl TelemetryRecord {
                             && MssqlProcessCpuPoint::from_original(sample, &NativeReadContext::from_snapshot(source)?)
                                 .is_ok()
                     }
-                    (SourceObservation::DatabasePerformanceCounters { .. }, _) => false,
-                    (_, OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlBackupHistory(point))) => {
+                    (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::DatabasePerformanceCountersScope { .. }),
+                            ..
+                        },
+                        _,
+                    ) => false,
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlBackupHistory(point)))) => {
                         accepted && point.fits_source(source)
                     }
-                    (SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory { .. }), _) => {
-                        false
-                    }
+                    (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::BackupHistoryScope { .. }),
+                            ..
+                        },
+                        _,
+                    ) => false,
                     (SourceObservation::Snapshot(header), _)
                         if matches!(header.dataset, SnapshotDataset::Cdc | SnapshotDataset::ChangeFeed) =>
                     {
                         false
                     }
-                    (_, OperationalFact::ConfiguredLogRateLimits(point)) => accepted && point.fits_source(source),
-                    (
-                        _,
-                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::HyperscaleLogComponent(point)),
-                    ) => accepted && point.fits_source(source),
-                    (_, OperationalFact::DatabaseProperties(point)) => accepted && point.fits_source(source),
-                    (_, OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::SuspectPages(point))) => {
+                    (_, ObservationBody::ConfiguredLogRateLimits(point)) => accepted && point.fits_source(source),
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(point)))) => {
                         accepted && point.fits_source(source)
                     }
-                    (_, OperationalFact::Yugabyte(YugabyteOperationalFact::YsqlTermination(point))) => {
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::DatabaseProperties(point)))) => {
                         accepted && point.fits_source(source)
                     }
-                    (SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages { .. }), _) => {
-                        false
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPageHistory(point)))) => {
+                        accepted && point.fits_source(source)
                     }
-                    (_, OperationalFact::Space(point)) => accepted && point.fits_source(source),
-                    (_, OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlDatabaseFile(point))) => {
+                    (_, ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(point)))) => {
                         accepted && point.fits_source(source)
                     }
                     (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::SuspectPagesScope { .. }),
+                            ..
+                        },
                         _,
-                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlInstanceResources(point)),
-                    ) => accepted && point.fits_source(source),
-                    (_, OperationalFact::PageWait(page)) => {
+                    ) => false,
+                    (_, ObservationBody::OperationalSpace(point)) => accepted && point.fits_source(source),
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(point)))) => {
+                        accepted && point.fits_source(source)
+                    }
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlInstanceResources(point)))) => {
+                        accepted && point.fits_source(source)
+                    }
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWait(page)))) => {
                         accepted
                             && page.fits_source_scope(source)
                             && match &source.observation {
-                                SourceObservation::FocusedPageWait { result, .. } => {
-                                    result.focus.matches_capture_scope(source) && result.accepts_observation(page)
-                                }
+                                SourceObservation::EngineSnapshot {
+                                    scope: EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result }),
+                                    ..
+                                } => result.focus.matches_capture_scope(source) && result.accepts_observation(page),
                                 _ => true,
                             }
                     }
                     (
-                        SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::CacheEntryMemory {
+                        SourceObservation::EngineSnapshot {
                             snapshot,
-                            focus,
-                        }),
-                        OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(entry)),
+                            scope: EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { focus }),
+                        },
+                        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCacheEntryMemory(entry))),
                     ) => {
                         accepted
                             && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
                                 .is_some_and(|bounds| bounds.contains(&entry.observed_at))
                             && focus.accepts_entry(entry)
                     }
-                    (SourceObservation::FocusedRequestMemory { result, .. }, OperationalFact::ExecutionGrant(row)) => {
+                    (SourceObservation::FocusedRequestMemory { result, .. }, ObservationBody::ExecutionGrant(row)) => {
                         accepted
                             && result.focus.matches_capture_scope(source)
                             && result.accepts_observation(row)
                             && row.fits_source(source)
                     }
                     (SourceObservation::FocusedRequestMemory { .. }, _) => false,
-                    (SourceObservation::FocusedCompilationAdmission { result, .. }, _) => {
-                        accepted && result.focus.matches_capture_scope(source) && result.accepts_observation(row)
-                    }
-                    (_, OperationalFact::CompilerWaiter(_)) => false,
                     (
-                        SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::CacheEntryMemory { .. }),
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::FocusedCompilationAdmissionScope { result }),
+                            ..
+                        },
                         _,
-                    )
-                    | (_, OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCacheEntryMemory(_))) => {
-                        false
-                    }
-                    (SourceObservation::Diagnostics(description), OperationalFact::DiagnosticRevision(revision)) => {
+                    ) => accepted && result.focus.matches_capture_scope(source) && result.accepts_observation(row),
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::CompilerWaiter(_)))) => false,
+                    (
+                        SourceObservation::EngineSnapshot {
+                            scope: EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { .. }),
+                            ..
+                        },
+                        _,
+                    ) => false,
+                    (_, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCacheEntryMemory(_)))) => false,
+                    (SourceObservation::Diagnostics(description), ObservationBody::DiagnosticRevision(revision)) => {
                         accepted
                             && revision.controller_version == description.controller_version
                             && revision.episode.scope.target.telemetry_id()? == source.target.telemetry_id()?
                             && description.accepts_scope(&revision.episode.scope)
                     }
-                    (SourceObservation::Diagnostics(_), _) | (_, OperationalFact::DiagnosticRevision(_)) => false,
-                    (_, OperationalFact::StatementCounters(point)) => accepted && point.fits_source_scope(source),
-                    (_, OperationalFact::ExecutionGrant(point)) => accepted && point.fits_source(source),
+                    (SourceObservation::Diagnostics(_), _) | (_, ObservationBody::DiagnosticRevision(_)) => false,
+                    (_, ObservationBody::StatementCounters(point)) => accepted && point.fits_source_scope(source),
+                    (_, ObservationBody::ExecutionGrant(point)) => accepted && point.fits_source(source),
                     _ => accepted,
                 }
             }
@@ -1239,7 +1302,7 @@ impl TelemetryRecord {
                 NativeRecordIdentity::Deadlock { position: row.position.clone(), ordinal: row.graph_ordinal }
             }
             Self::Operational(row) => {
-                NativeRecordIdentity::Operational { source: row.source.clone(), key: row.key.clone() }
+                NativeRecordIdentity::Operational { source: row.source.to_string(), key: row.key.clone() }
             }
             Self::WaitCounter(row) => {
                 NativeRecordIdentity::WaitCounter { source: row.source.clone(), wait_type: row.wait_type.clone() }

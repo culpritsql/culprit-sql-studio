@@ -311,12 +311,12 @@ fn table_node(table: &Map<String, Value>, cx: &Context, id: &mut u32) -> PlanNod
     let filtered = number_field(table, "filtered");
     node.facts_mut().estimated_filtered_percent = filtered.and_then(culprit_core::plan_facts::percentage);
     // MySQL's fixed guesses for conditions it has no statistics on say nothing about how much the filter keeps.
-    let conditions = node.predicate.as_deref().map_or(1, culprit_core::insights::condition_count);
+    let conditions = node.predicate.as_deref().map_or(1, crate::insights::condition_count);
     if (kind == NodeKind::Scan || (kind == NodeKind::Seek && node.predicate.is_some()))
         && let (Some(examined), Some(filtered)) = (examined, filtered)
         && examined >= 1_000.0
         && filtered < 10.0
-        && !culprit_core::insights::mysql_guessed_filtered(filtered, conditions)
+        && !crate::insights::mysql_guessed_filtered(filtered, conditions)
     {
         node.warnings.push(PlanWarning::ResidualPredicate);
     }
@@ -616,7 +616,7 @@ mod tests {
         let mut p = parse(json, PlanKind::Estimated, None, Some("shop")).unwrap();
         let node = p.nodes().into_iter().find(|n| n.object.as_deref() == Some("shop.orders")).unwrap();
         assert_eq!(node.facts().possible_index_names, vec!["ix, with, commas", "ix_customer"]);
-        let insights = culprit_core::insights::insights(&p);
+        let insights = crate::insights::insights(&p);
         assert!(insights.iter().any(|i| i.rule == "join-buffer"));
         let expected = serde_json::to_value(insights).unwrap();
         fn clear(n: &mut PlanNode) {
@@ -627,7 +627,7 @@ mod tests {
         }
         clear(&mut p.root);
         p.props.clear();
-        assert_eq!(serde_json::to_value(culprit_core::insights::insights(&p)).unwrap(), expected);
+        assert_eq!(serde_json::to_value(crate::insights::insights(&p)).unwrap(), expected);
     }
 
     #[test]

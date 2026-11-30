@@ -5,7 +5,7 @@ use crate::catalog_projection::{mysql_sequence_capacity, pg_sequence_capacity};
 pub(super) fn boundary(
     family: ProviderIncidentSource,
     header: &CollectionDescription,
-    row: &OperationalObservation,
+    row: &crate::Observation,
     point: &NativeCatalogCounters,
 ) -> Option<ProviderIncident> {
     if !point.is_valid() || row.key != point.catalog.key().ok()? || point.counters.scope != MeasurementScope::Database {

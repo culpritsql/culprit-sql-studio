@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 pub struct CapturedOperationalRead {
     pub origin: CapturedSnapshotOrigin,
     pub description: CollectionDescription,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
     /// Body completeness is independent of each original native source's visibility.
     pub read_complete: bool,
 }
@@ -19,7 +19,7 @@ impl CapturedOperationalRead {
         description: CollectionDescription,
         capture: DiagnosticCaptureRef,
         positions: Vec<CapturedSnapshotPosition>,
-        observations: Vec<OperationalObservation>,
+        observations: Vec<crate::Observation>,
         read_complete: bool,
     ) -> Result<Self> {
         let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
@@ -75,8 +75,13 @@ impl CapturedOperationalRead {
                 return false;
             };
             if !row.is_valid()
-                || matches!(&self.description.observation, SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent { authority, .. })
-                    if authority.native.is_some() && !authority.accepts_operational(header, row))
+                || matches!(
+                    &self.description.observation,
+                    SourceObservation::EngineSnapshot {
+                        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority }),
+                        ..
+                    } if authority.native.is_some() && !authority.accepts_operational(header, row)
+                )
                 || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
                 || !keys.insert((row.source.as_str(), row.key.as_str()))
                 || *count >= coverage.records as usize

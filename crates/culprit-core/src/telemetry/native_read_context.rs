@@ -72,51 +72,113 @@ impl NativeReadContext {
             observed_from: snapshot.observed_from.clone(),
             observed_until: snapshot.observed_until.clone(),
             database_writable: match &source.observation {
-                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolCurrent {
-                    authority,
+                SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope {
+                            authority, ..
+                        }),
                     ..
-                }) => Some(authority.before.database_writable),
-                SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlPoolSettings {
-                    membership,
+                } => Some(authority.before.database_writable),
+                SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope {
+                            membership, ..
+                        }),
                     ..
-                }) => Some(membership.database_writable),
+                } => Some(membership.database_writable),
                 SourceObservation::LocalResource { database_writable, .. }
-                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::MssqlReplication {
-                    database_writable,
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReplicationScope {
+                            database_writable,
+                            ..
+                        }),
                     ..
-                })
-                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::SuspectPages {
-                    database_writable,
-                    ..
-                })
-                | SourceObservation::DatabasePerformanceCounters { database_writable, .. }
-                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::BackupHistory {
-                    database_writable,
-                    ..
-                })
-                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::ColumnstoreRowgroups {
-                    database_writable,
-                    ..
-                })
-                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::FullTextPopulations {
-                    database_writable,
-                    ..
-                })
-                | SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::TableMemory {
-                    database_writable,
-                    ..
-                }) => Some(*database_writable),
-                SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { metadata, .. }) => {
-                    metadata.database_writable
                 }
-                SourceObservation::Mysql(crate::telemetry::MysqlSourceObservation::MysqlEvents {
-                    metadata, ..
-                }) => Some(metadata.database_writable),
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                }
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                }
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                }
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                }
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                }
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope {
+                            database_writable, ..
+                        }),
+                    ..
+                } => Some(*database_writable),
+                SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+                            metadata, ..
+                        }),
+                    ..
+                } => metadata.database_writable,
+                SourceObservation::EngineSnapshot {
+                    scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata, .. }),
+                    ..
+                } => Some(metadata.database_writable),
                 SourceObservation::MaintenanceProgress { result, .. }
                 | SourceObservation::CurrentRequestWork { result, .. } => result.database_writable,
-                SourceObservation::PageWaitTargets { database_writable, .. }
-                | SourceObservation::PageWaitWriters { database_writable, .. }
-                | SourceObservation::PageTaskHolders { database_writable, .. } => *database_writable,
+                SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                }
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                }
+                | SourceObservation::EngineSnapshot {
+                    scope:
+                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope {
+                            database_writable,
+                            ..
+                        }),
+                    ..
+                } => *database_writable,
                 _ => None,
             },
         };
@@ -138,14 +200,24 @@ impl NativeReadContext {
             SourceObservation::Activity(_)
             | SourceObservation::FocusedBlocking { .. }
             | SourceObservation::MetadataLockContext { .. } => Self::from_activity(source),
-            SourceObservation::FocusedPageWait { result, .. } => {
+            SourceObservation::EngineSnapshot {
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+                ..
+            } => {
                 let mut context = Self::from_snapshot(source)?;
                 if !matches!(source.target, CollectionTarget::Shared(_)) {
                     context.database_writable = result.focus.participant().database_writable;
                 }
                 Ok(context)
             }
-            SourceObservation::FocusedCompilationAdmission { result, .. } => {
+            SourceObservation::EngineSnapshot {
+                scope:
+                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                        result,
+                        ..
+                    }),
+                ..
+            } => {
                 let mut context = Self::from_snapshot(source)?;
                 if !matches!(source.target, CollectionTarget::Shared(_)) {
                     context.database_writable = result.focus.database_writable;
@@ -157,7 +229,10 @@ impl NativeReadContext {
                 context.database_writable = result.focus.database_writable;
                 Ok(context)
             }
-            SourceObservation::Mssql(crate::telemetry::MssqlSourceObservation::CacheEntryMemory { .. }) => {
+            SourceObservation::EngineSnapshot {
+                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CacheEntryMemoryScope { .. }),
+                ..
+            } => {
                 let mut context = Self::from_snapshot(source)?;
                 context.database_writable = Some(true);
                 Ok(context)

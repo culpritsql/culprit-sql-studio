@@ -77,11 +77,11 @@ fn scenario() -> Scenario {
     let cost_row = ExportedRecord::new(
         &cost_source,
         &cost_capture,
-        TelemetryRecord::Operational(OperationalObservation {
-            source: cost_source.source.clone(),
-            key: cost.key().unwrap(),
-            fact: OperationalFact::CounterSet(Box::new(cost)),
-        }),
+        TelemetryRecord::Operational(crate::Observation::sample(
+            cost_source.source.clone(),
+            cost.key().unwrap(),
+            crate::ObservationBody::CounterSet(Box::new(cost)),
+        )),
     )
     .unwrap();
     let evidence =
@@ -423,7 +423,7 @@ fn result_source(result: ActivityWaitFocusResult) -> CollectionDescription {
         target: result.focus.participant().target.clone(),
         source: source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedPageWait {
+        observation: SourceObservation::EngineSnapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
@@ -431,7 +431,9 @@ fn result_source(result: ActivityWaitFocusResult) -> CollectionDescription {
                 records: 0,
                 sources: vec![StateSourceCoverage::observed(source, 0, false)],
             },
-            result: Box::new(result),
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(result),
+            }),
         },
     }
 }
@@ -642,12 +644,12 @@ fn native_ownership_must_be_settled_before_client_accounting_can_form_a_cost_rec
         let mut scenario = scenario();
         let receipt = scenario.receipt();
         receipt.read_metrics.native_session_work =
-            Some(Box::new(NativeSessionReadWork::MssqlSession(Box::new(MssqlSessionReadWork {
+            Some(Box::new(crate::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
                 qualification_work: None,
                 settlement,
                 issue: Some(NativeReadWorkIssue::MissingFinalObservation),
                 interval: None,
-            }))));
+            })));
         assert!(receipt.read_metrics.is_valid(), "unavailable native observations remain valid recorded facts");
         assert_eq!(receipt.is_valid(), settlement == NativeReadSettlement::Quiescent, "{settlement:?}");
     }

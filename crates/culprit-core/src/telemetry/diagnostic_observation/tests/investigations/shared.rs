@@ -96,11 +96,11 @@ fn shared_scenario() -> SharedScenario {
     let owner_row = ExportedRecord::new(
         &owner_source,
         &owner_capture,
-        TelemetryRecord::Operational(OperationalObservation {
-            source: owner_source.source.clone(),
-            key: counters.key().unwrap(),
-            fact: OperationalFact::CounterSet(Box::new(counters)),
-        }),
+        TelemetryRecord::Operational(crate::Observation::sample(
+            owner_source.source.clone(),
+            counters.key().unwrap(),
+            crate::ObservationBody::CounterSet(Box::new(counters)),
+        )),
     )
     .unwrap();
     let owner =
@@ -110,7 +110,7 @@ fn shared_scenario() -> SharedScenario {
     scenario.cost_source.partition = partition.clone();
     let mut cost_record = owner_row.record.clone();
     let TelemetryRecord::Operational(cost) = &mut cost_record else { panic!() };
-    cost.source = scenario.cost_source.source.clone();
+    cost.source = scenario.cost_source.source.clone().into();
     scenario.cost_row = ExportedRecord::new(&scenario.cost_source, &scenario.cost_row.capture, cost_record).unwrap();
     let cost_ref = DiagnosticEvidenceRef::from_export(
         &scenario.cost_source,
@@ -375,7 +375,11 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
                 }
             }
             "focus" => {
-                let SourceObservation::FocusedPageWait { result, .. } = &mut changed_source.observation else {
+                let SourceObservation::EngineSnapshot {
+                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+                    ..
+                } = &mut changed_source.observation
+                else {
                     panic!()
                 };
                 result.focus.participant_mut().original.elapsed_ms = Some("2".into());
@@ -491,7 +495,13 @@ fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bou
     assert!(intent.matches_result_source(&source), "a valid admitted result is still too early to establish recovery");
     assert!(!proof.matches_source_with_intent(episode, &source, &capture, &intent));
     for upper_bound in [episode.last_seen_at.as_str(), "2020-01-01T00:04:02Z"] {
-        let SourceObservation::FocusedPageWait { result, snapshot } = &mut source.observation else { panic!() };
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result }),
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         result.observed_until = upper_bound.into();
         snapshot.observed_until = result.observed_until.clone();
         assert!(proof.matches_source_with_intent(episode, &source, &capture, &intent));
@@ -499,7 +509,13 @@ fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bou
     let mut malformed = episode.clone();
     malformed.last_seen_at = "unrecorded-native-clock".into();
     assert!(!proof.matches_source_with_intent(&malformed, &source, &capture, &intent));
-    let SourceObservation::FocusedPageWait { result, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::EngineSnapshot {
+        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     result.observed_until = "unrecorded-native-clock".into();
     assert!(!proof.matches_source_with_intent(episode, &source, &capture, &intent));
 }

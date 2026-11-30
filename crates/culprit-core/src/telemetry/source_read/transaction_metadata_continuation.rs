@@ -59,7 +59,7 @@ impl TransactionMetadataContinuation {
         original_source: &CollectionDescription,
         original: &ExportedRecord,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a OperationalObservation)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let TelemetryRecord::Activity(actor) = &original.record else {
             return false;
@@ -68,8 +68,9 @@ impl TransactionMetadataContinuation {
         let Some((reference, row)) = rows.next() else {
             return false;
         };
-        let OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::PostgresTransactionMetadata(point)) =
-            &row.fact
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::facts::PostgresFact::PostgresTransactionMetadata(point),
+        )) = &row.body
         else {
             return false;
         };

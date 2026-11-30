@@ -246,17 +246,17 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     let exported = ExportedRecord::new(
         &source(&input),
         &CaptureIdentity { observation_id: "current-work".into(), revision: None },
-        TelemetryRecord::Operational(OperationalObservation {
-            source: input.source.clone(),
-            key: point.key().unwrap(),
-            fact: OperationalFact::CurrentRequestWork(Box::new(point.clone())),
-        }),
+        TelemetryRecord::Operational(crate::Observation::sample(
+            input.source.clone(),
+            point.key().unwrap(),
+            crate::ObservationBody::CurrentRequestWork(Box::new(point.clone())),
+        )),
     )
     .unwrap();
     let encoded = serde_json::to_string(&exported).unwrap();
     assert!(!encoded.contains("private-literal"));
-    let TelemetryRecord::Operational(OperationalObservation {
-        fact: OperationalFact::CurrentRequestWork(observed),
+    let TelemetryRecord::Operational(crate::Observation {
+        body: crate::ObservationBody::CurrentRequestWork(observed),
         ..
     }) = exported.record
     else {

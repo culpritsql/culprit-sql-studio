@@ -220,32 +220,49 @@ impl MssqlSessionReadWork {
 #[serde(tag = "profile", content = "observation", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum NativeSessionReadWork {
-    MssqlSession(Box<MssqlSessionReadWork>),
+    Engine(crate::facts::EngineFact),
 }
 impl NativeSessionReadWork {
+    pub fn mssql(work: MssqlSessionReadWork) -> Self {
+        Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(Box::new(work))))
+    }
+
+    pub fn as_mssql(&self) -> Option<&MssqlSessionReadWork> {
+        match self {
+            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
+                Some(work)
+            }
+            Self::Engine(_) => None,
+        }
+    }
+
+    pub fn as_mssql_mut(&mut self) -> Option<&mut MssqlSessionReadWork> {
+        match self {
+            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
+                Some(work)
+            }
+            Self::Engine(_) => None,
+        }
+    }
+
     // A failed fresh acquisition may retain an explicit unavailable-accounting record without ever
     // observing a native session. Other unavailable states can follow native work and are not empty.
     pub(super) fn is_unobserved_after_failed_acquisition(&self) -> bool {
         self.is_valid()
-            && match self {
-                Self::MssqlSession(work) => {
-                    work.settlement == NativeReadSettlement::Quiescent
-                        && work.issue == Some(NativeReadWorkIssue::NativeScopeUnqualified)
-                        && work.interval.is_none()
-                        && work.qualification_work.is_none()
-                }
-            }
+            && self.as_mssql().is_some_and(|work| {
+                work.settlement == NativeReadSettlement::Quiescent
+                    && work.issue == Some(NativeReadWorkIssue::NativeScopeUnqualified)
+                    && work.interval.is_none()
+                    && work.qualification_work.is_none()
+            })
     }
     pub fn is_valid(&self) -> bool {
-        (match self {
-            Self::MssqlSession(work) => work.is_valid(),
-        }) && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_NATIVE_SESSION_WORK_BYTES)
+        self.as_mssql().is_some_and(MssqlSessionReadWork::is_valid)
+            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_NATIVE_SESSION_WORK_BYTES)
     }
     /// Native ownership settlement is independent of interval availability and cost qualification.
     pub fn settlement(&self) -> NativeReadSettlement {
-        match self {
-            Self::MssqlSession(work) => work.settlement,
-        }
+        self.as_mssql().map_or(NativeReadSettlement::Unconfirmed, |work| work.settlement)
     }
     pub fn has_unconfirmed_work(&self) -> bool {
         self.settlement() == NativeReadSettlement::Unconfirmed
@@ -255,68 +272,61 @@ impl NativeSessionReadWork {
             return Err(DeliveryProblem::Integrity.error());
         }
         let reference = digest(&serde_json::to_vec(self).map_err(|_| DeliveryProblem::Integrity.error())?);
-        match self {
-            Self::MssqlSession(work) => {
-                let binding = work
-                    .interval
-                    .as_ref()
-                    .map_or(NativeReadOwnerBinding::Unverified, |interval| interval.binding(source));
-                let state = work.state(binding);
-                let interval = work.interval.as_ref().map(|interval| {
-                    let measured = state == NativeReadWorkState::Settled;
-                    let latest = interval.latest.as_ref().filter(|_| measured);
-                    MssqlSessionIntervalSummary {
-                        observed_from: interval.context.observed_from.clone(),
-                        observed_until: interval.latest.as_ref().map(|_| interval.context.observed_until.clone()),
-                        first_query_ordinal: interval.initial.query_ordinal,
-                        last_query_ordinal: interval.latest.as_ref().map(|point| point.query_ordinal),
-                        cpu_ms: difference(&interval.initial.cpu_ms, latest.and_then(|point| point.cpu_ms.as_ref())),
-                        reads: difference(&interval.initial.reads, latest.and_then(|point| point.reads.as_ref())),
-                        logical_reads: difference(
-                            &interval.initial.logical_reads,
-                            latest.and_then(|point| point.logical_reads.as_ref()),
-                        ),
-                        dirty_marks: difference(
-                            &interval.initial.dirty_marks,
-                            latest.and_then(|point| point.dirty_marks.as_ref()),
-                        ),
-                        memory_pages_initial: measured.then(|| interval.initial.memory_pages.clone()).flatten(),
-                        memory_pages_latest: latest.and_then(|point| point.memory_pages.clone()),
-                    }
-                });
-                Ok(NativeSessionReadSummary::MssqlSession {
-                    reference,
-                    settlement: work.settlement,
-                    issue: work.issue,
-                    binding,
-                    state,
-                    interval: interval.map(Box::new),
-                })
+        let work = self.as_mssql().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let binding =
+            work.interval.as_ref().map_or(NativeReadOwnerBinding::Unverified, |interval| interval.binding(source));
+        let state = work.state(binding);
+        let interval = work.interval.as_ref().map(|interval| {
+            let measured = state == NativeReadWorkState::Settled;
+            let latest = interval.latest.as_ref().filter(|_| measured);
+            NativeSessionIntervalSummary {
+                observed_from: interval.context.observed_from.clone(),
+                observed_until: interval.latest.as_ref().map(|_| interval.context.observed_until.clone()),
+                first_query_ordinal: interval.initial.query_ordinal,
+                last_query_ordinal: interval.latest.as_ref().map(|point| point.query_ordinal),
+                cpu_ms: difference(&interval.initial.cpu_ms, latest.and_then(|point| point.cpu_ms.as_ref())),
+                reads: difference(&interval.initial.reads, latest.and_then(|point| point.reads.as_ref())),
+                logical_reads: difference(
+                    &interval.initial.logical_reads,
+                    latest.and_then(|point| point.logical_reads.as_ref()),
+                ),
+                dirty_marks: difference(
+                    &interval.initial.dirty_marks,
+                    latest.and_then(|point| point.dirty_marks.as_ref()),
+                ),
+                memory_pages_initial: measured.then(|| interval.initial.memory_pages.clone()).flatten(),
+                memory_pages_latest: latest.and_then(|point| point.memory_pages.clone()),
             }
-        }
+        });
+        Ok(NativeSessionReadSummary {
+            reference,
+            settlement: work.settlement,
+            issue: work.issue,
+            binding,
+            state,
+            interval: interval.map(Box::new),
+        })
     }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "profile", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 #[ts(export)]
-pub enum NativeSessionReadSummary {
-    MssqlSession {
-        reference: String,
-        settlement: NativeReadSettlement,
-        #[serde(deserialize_with = "required_summary_field")]
-        issue: Option<NativeReadWorkIssue>,
-        binding: NativeReadOwnerBinding,
-        state: NativeReadWorkState,
-        #[serde(deserialize_with = "required_summary_field")]
-        interval: Option<Box<MssqlSessionIntervalSummary>>,
-    },
+pub struct NativeSessionReadSummary {
+    pub reference: String,
+    pub settlement: NativeReadSettlement,
+    #[serde(deserialize_with = "required_summary_field")]
+    pub issue: Option<NativeReadWorkIssue>,
+    pub binding: NativeReadOwnerBinding,
+    pub state: NativeReadWorkState,
+    #[serde(deserialize_with = "required_summary_field")]
+    pub interval: Option<Box<NativeSessionIntervalSummary>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
-pub struct MssqlSessionIntervalSummary {
+pub struct NativeSessionIntervalSummary {
     pub observed_from: String,
     #[serde(deserialize_with = "required_summary_field")]
     pub observed_until: Option<String>,
@@ -362,29 +372,26 @@ fn difference(before: &Option<String>, after: Option<&String>) -> Option<String>
 impl NativeSessionReadSummary {
     /// Structural replay validation only. An opaque reference never restores native identity or grants.
     pub fn is_valid(&self) -> bool {
-        match self {
-            Self::MssqlSession { reference, settlement, issue, binding, state, interval } => {
-                let expected = if issue.is_some()
-                    || *settlement == NativeReadSettlement::Unconfirmed
-                    || *binding == NativeReadOwnerBinding::Contradictory
-                {
-                    NativeReadWorkState::Unavailable
-                } else if *settlement == NativeReadSettlement::Quiescent {
-                    NativeReadWorkState::Settled
-                } else {
-                    NativeReadWorkState::Observing
-                };
-                valid_digest(reference)
-                    && *state == expected
-                    && match interval {
-                        None => issue.is_some() && *binding == NativeReadOwnerBinding::Unverified,
-                        Some(interval) => interval.is_valid(*state),
-                    }
+        let Self { reference, settlement, issue, binding, state, interval } = self;
+        let expected = if issue.is_some()
+            || *settlement == NativeReadSettlement::Unconfirmed
+            || *binding == NativeReadOwnerBinding::Contradictory
+        {
+            NativeReadWorkState::Unavailable
+        } else if *settlement == NativeReadSettlement::Quiescent {
+            NativeReadWorkState::Settled
+        } else {
+            NativeReadWorkState::Observing
+        };
+        valid_digest(reference)
+            && *state == expected
+            && match interval {
+                None => issue.is_some() && *binding == NativeReadOwnerBinding::Unverified,
+                Some(interval) => interval.is_valid(*state),
             }
-        }
     }
 }
-impl MssqlSessionIntervalSummary {
+impl NativeSessionIntervalSummary {
     fn is_valid(&self, state: NativeReadWorkState) -> bool {
         let until = self.observed_until.as_deref().unwrap_or(&self.observed_from);
         let clocks = self.observed_from.len() <= 64

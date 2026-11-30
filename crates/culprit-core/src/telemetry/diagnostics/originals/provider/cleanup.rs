@@ -32,7 +32,7 @@ impl PostgresCleanupPin {
 
     fn from_holder(
         source: &CollectionDescription,
-        row: &OperationalObservation,
+        row: &crate::Observation,
         holder: &RetentionObservation,
         eligible: impl Fn(CleanupHorizon) -> bool,
     ) -> Option<Self> {
@@ -78,7 +78,7 @@ impl PostgresCleanupPin {
 
     pub(in crate::telemetry) fn matches_record(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         let TelemetryRecord::Operational(row) = row else { return false };
-        let OperationalFact::Retention(holder) = &row.fact else { return false };
+        let crate::ObservationBody::Retention(holder) = &row.body else { return false };
         Self::from_holder(source, row, holder, |kind| kind == self.horizon).as_ref() == Some(self)
     }
 
@@ -171,15 +171,15 @@ impl PostgresCleanupRoster {
         for row in rows {
             let TelemetryRecord::Operational(record) = row.record else { return None };
             *counts.get_mut(record.source.as_str())? += 1;
-            match &record.fact {
-                OperationalFact::RetentionCoverage(c)
+            match &record.body {
+                crate::ObservationBody::RetentionCoverage(c)
                     if coverage.is_none()
                         && record.source == RetentionCoverage::SOURCE
                         && c.key().ok().as_ref() == Some(&record.key) =>
                 {
                     coverage = Some(c);
                 }
-                OperationalFact::Retention(h)
+                crate::ObservationBody::Retention(h)
                     if record.source == h.source
                         && h.identity.id == h.source
                         && h.is_valid()
@@ -220,7 +220,7 @@ impl PostgresCleanupRoster {
     ) -> Option<DiagnosticOriginalCondition> {
         let TelemetryRecord::Operational(row) = row else { return None };
         let horizons = self.0.get(&row.key)?;
-        let OperationalFact::Retention(holder) = &row.fact else { return None };
+        let crate::ObservationBody::Retention(holder) = &row.body else { return None };
         let pin = PostgresCleanupPin::from_holder(source, row, holder, |kind| horizons.contains(&kind))?;
         Some(DiagnosticOriginalCondition::Provider {
             incident: ProviderIncident::PostgresCleanupHorizon { pin: Box::new(pin) },

@@ -10,10 +10,8 @@ mod continuous_aggregates;
 pub use continuous_aggregates::*;
 mod agent;
 mod mysql_events;
-mod profile;
 pub use agent::*;
 pub use mysql_events::*;
-pub use profile::JobsSnapshot;
 
 pub const TIMESCALE_JOBS_SOURCE: &str = "timescale-jobs";
 pub const TIMESCALE_JOB_RUNS_SOURCE: &str = "timescale-job-runs";
@@ -152,22 +150,26 @@ impl TimescaleJobsMetadata {
             }
         }
     }
-    pub fn accepts(&self, snapshot: &StateSnapshotDescription, row: &OperationalObservation) -> bool {
+    pub fn accepts(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool {
         if !row.is_valid() {
             return false;
         }
         self.accepts_between(&snapshot.observed_from, &snapshot.observed_until, row)
     }
-    fn accepts_between(&self, from: &str, until: &str, row: &OperationalObservation) -> bool {
+    fn accepts_between(&self, from: &str, until: &str, row: &crate::Observation) -> bool {
         let bounds = ObservationBounds::new(from, until);
-        match &row.fact {
-            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobState(point)) => {
+        match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                crate::facts::PostgresFact::TimescaleJobState(point),
+            )) => {
                 row.source == TIMESCALE_JOBS_SOURCE
                     && self.available(TimescaleJobViewKind::Jobs)
                     && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
                     && (point.statistics.is_none() || self.available(TimescaleJobViewKind::Statistics))
             }
-            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleJobRun(point)) => {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                crate::facts::PostgresFact::TimescaleJobRun(point),
+            )) => {
                 row.source == TIMESCALE_JOB_RUNS_SOURCE
                     && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
                     && self.run_window.contains(&point.started_at)
@@ -188,8 +190,8 @@ impl TimescaleJobsMetadata {
                         _ => false,
                     }
             }
-            OperationalFact::Postgres(crate::telemetry::PostgresOperationalFact::TimescaleContinuousAggregate(
-                point,
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
             )) => {
                 row.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
                     && self.available(TimescaleJobViewKind::ContinuousAggregates)
@@ -235,12 +237,14 @@ pub struct TimescaleJobsSnapshot {
     pub context: NativeReadContext,
     pub metadata: TimescaleJobsMetadata,
     pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
 }
 impl TimescaleJobsSnapshot {
-    pub fn from_source(source: &CollectionDescription, observations: Vec<OperationalObservation>) -> Result<Self> {
-        let SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs { snapshot, metadata }) =
-            &source.observation
+    pub fn from_source(source: &CollectionDescription, observations: Vec<crate::Observation>) -> Result<Self> {
+        let SourceObservation::EngineSnapshot {
+            snapshot,
+            scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata }),
+        } = &source.observation
         else {
             return Err(invalid());
         };
@@ -282,10 +286,12 @@ impl TimescaleJobsSnapshot {
             partition: self.context.partition.clone(),
             source: TIMESCALE_JOBS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Postgres(crate::telemetry::PostgresSourceObservation::Jobs {
+            observation: SourceObservation::EngineSnapshot {
                 snapshot: snapshot.clone(),
-                metadata: Box::new(self.metadata.clone()),
-            }),
+                scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+                    metadata: Box::new(self.metadata.clone()),
+                }),
+            },
         };
         if !self.context.is_valid()
             || self.context.database_writable != self.metadata.database_writable
@@ -315,7 +321,7 @@ impl TimescaleJobsSnapshot {
             *count <= source.records as usize && (!read_complete || *count == source.records as usize)
         })
     }
-    pub fn accepts(&self, row: &OperationalObservation) -> bool {
+    pub fn accepts(&self, row: &crate::Observation) -> bool {
         row.is_valid() && self.metadata.accepts_between(&self.context.observed_from, &self.context.observed_until, row)
     }
 }

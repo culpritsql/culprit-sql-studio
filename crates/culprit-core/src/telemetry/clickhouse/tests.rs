@@ -97,12 +97,12 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::ClickHouse(
-            crate::telemetry::ClickHouseSourceObservation::ClickHouseInvestigation {
-                snapshot: window.clone(),
+        observation: SourceObservation::EngineSnapshot {
+            snapshot: window.clone(),
+            scope: crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::ClickHouseInvestigationScope {
                 focus: Box::new(scope),
-            },
-        ),
+            }),
+        },
     };
     let event = ClickHousePartEvent {
         node: failure.node.clone(),
@@ -267,13 +267,13 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
     header.records += 1;
     for point in warnings.iter().chain([&pool]) {
         assert!(point.is_valid() && point.fits_source(&source));
-        let record = TelemetryRecord::Operational(OperationalObservation {
-            source: point.source_name().into(),
-            key: point.identity().key().unwrap(),
-            fact: OperationalFact::ClickHouse(crate::telemetry::ClickHouseOperationalFact::ClickHouse(Box::new(
-                point.clone(),
-            ))),
-        });
+        let record = TelemetryRecord::Operational(crate::Observation::sample(
+            point.source_name(),
+            point.identity().key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
+                crate::facts::ClickhouseFact::Observation(Box::new(point.clone())),
+            )),
+        ));
         assert!(
             matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse {incident,subject:Some(_)} ) if incident.is_shared_node())
         );

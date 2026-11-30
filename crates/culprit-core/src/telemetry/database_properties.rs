@@ -6,13 +6,6 @@ const MAX_NATIVE_TEXT_BYTES: usize = 512;
 mod replica_role;
 pub use replica_role::{MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable};
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum DatabasePropertiesProfile {
-    MssqlSysDatabases,
-}
-
 /// A source code is independent from its native display description. Descriptions drive no interpretation.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -76,7 +69,6 @@ pub enum DatabasePropertyState {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct DatabasePropertiesObservation {
-    pub profile: DatabasePropertiesProfile,
     pub database: String,
     /// Original connected DB_ID()/DMV namespace, not an incarnation or a replica identity.
     pub native_database_id: String,
@@ -194,7 +186,7 @@ impl DatabasePropertiesObservation {
         if !self.is_valid() {
             return Err(invalid());
         }
-        serde_json::to_vec(&(self.profile, &self.database, &self.native_database_id, &self.observed_at))
+        serde_json::to_vec(&("mssql-sys-databases", &self.database, &self.native_database_id, &self.observed_at))
             .map(|bytes| digest(&bytes))
             .map_err(|_| invalid())
     }
@@ -225,9 +217,9 @@ impl DatabasePropertiesObservation {
 
     /// Native updateability describes this connected database at the point; it is not a general primary-role proof.
     pub fn writable(&self) -> Option<bool> {
-        match (self.profile, self.updateability.as_deref()) {
-            (DatabasePropertiesProfile::MssqlSysDatabases, Some("READ_WRITE")) => Some(true),
-            (DatabasePropertiesProfile::MssqlSysDatabases, Some("READ_ONLY")) => Some(false),
+        match self.updateability.as_deref() {
+            Some("READ_WRITE") => Some(true),
+            Some("READ_ONLY") => Some(false),
             _ => None,
         }
     }
@@ -237,56 +229,54 @@ impl DatabasePropertiesObservation {
         use DatabasePropertyState as S;
         // Documented source-native tinyint codes, never engine names or display descriptions.
         // https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-databases-transact-sql
-        match self.profile {
-            DatabasePropertiesProfile::MssqlSysDatabases => match kind {
-                K::CatalogState => match self.catalog_state.code? {
-                    0 => Some(S::Online),
-                    1 => Some(S::Restoring),
-                    2 => Some(S::Recovering),
-                    3 => Some(S::RecoveryPending),
-                    4 => Some(S::Suspect),
-                    5 => Some(S::Emergency),
-                    6 => Some(S::Offline),
-                    7 => Some(S::Copying),
-                    10 => Some(S::OfflineSecondary),
-                    _ => None,
-                },
-                K::UserAccess => match self.user_access.code? {
-                    0 => Some(S::MultiUser),
-                    1 => Some(S::SingleUser),
-                    2 => Some(S::RestrictedUser),
-                    _ => None,
-                },
-                K::SnapshotIsolation => match self.snapshot_isolation.code? {
-                    0 => Some(S::Off),
-                    1 => Some(S::On),
-                    2 => Some(S::TransitionToOff),
-                    3 => Some(S::TransitionToOn),
-                    _ => None,
-                },
-                K::PageVerify => match self.page_verify.code? {
-                    0 => Some(S::NoVerification),
-                    1 => Some(S::TornPageDetection),
-                    2 => Some(S::Checksum),
-                    _ => None,
-                },
-                K::DelayedDurability => match self.delayed_durability.code? {
-                    0 => Some(S::Off),
-                    1 => Some(S::Allowed),
-                    2 => Some(S::Forced),
-                    _ => None,
-                },
-                K::Containment => match self.containment.code? {
-                    0 => Some(S::NoContainment),
-                    1 => Some(S::PartialContainment),
-                    _ => None,
-                },
-                K::RecoveryModel => match self.recovery_model.code? {
-                    1 => Some(S::FullRecovery),
-                    2 => Some(S::BulkLoggedRecovery),
-                    3 => Some(S::SimpleRecovery),
-                    _ => None,
-                },
+        match kind {
+            K::CatalogState => match self.catalog_state.code? {
+                0 => Some(S::Online),
+                1 => Some(S::Restoring),
+                2 => Some(S::Recovering),
+                3 => Some(S::RecoveryPending),
+                4 => Some(S::Suspect),
+                5 => Some(S::Emergency),
+                6 => Some(S::Offline),
+                7 => Some(S::Copying),
+                10 => Some(S::OfflineSecondary),
+                _ => None,
+            },
+            K::UserAccess => match self.user_access.code? {
+                0 => Some(S::MultiUser),
+                1 => Some(S::SingleUser),
+                2 => Some(S::RestrictedUser),
+                _ => None,
+            },
+            K::SnapshotIsolation => match self.snapshot_isolation.code? {
+                0 => Some(S::Off),
+                1 => Some(S::On),
+                2 => Some(S::TransitionToOff),
+                3 => Some(S::TransitionToOn),
+                _ => None,
+            },
+            K::PageVerify => match self.page_verify.code? {
+                0 => Some(S::NoVerification),
+                1 => Some(S::TornPageDetection),
+                2 => Some(S::Checksum),
+                _ => None,
+            },
+            K::DelayedDurability => match self.delayed_durability.code? {
+                0 => Some(S::Off),
+                1 => Some(S::Allowed),
+                2 => Some(S::Forced),
+                _ => None,
+            },
+            K::Containment => match self.containment.code? {
+                0 => Some(S::NoContainment),
+                1 => Some(S::PartialContainment),
+                _ => None,
+            },
+            K::RecoveryModel => match self.recovery_model.code? {
+                1 => Some(S::FullRecovery),
+                2 => Some(S::BulkLoggedRecovery),
+                3 => Some(S::SimpleRecovery),
+                _ => None,
             },
         }
     }
@@ -326,7 +316,7 @@ impl DatabasePropertiesRead {
 
     pub fn from_source(
         source: &CollectionDescription,
-        rows: Vec<OperationalObservation>,
+        rows: Vec<crate::Observation>,
         read_complete: bool,
     ) -> Result<Self> {
         let header = source.observation.snapshot().ok_or_else(invalid)?;
@@ -340,7 +330,12 @@ impl DatabasePropertiesRead {
             if !row.is_valid() || observation.is_some() {
                 return Err(invalid());
             }
-            let OperationalFact::DatabaseProperties(point) = row.fact else { return Err(invalid()) };
+            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::DatabaseProperties(point),
+            )) = row.body
+            else {
+                return Err(invalid());
+            };
             observation = Some(point);
         }
         let context = ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) };

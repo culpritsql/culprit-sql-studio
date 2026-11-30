@@ -15,7 +15,7 @@ pub const CACHED_RUNTIME_READ_SOURCE: &str = "statement-runtime-cache";
 pub struct CachedRuntimeRead {
     pub origin: CachedRuntimeReadOrigin,
     pub description: CollectionDescription,
-    pub observations: Vec<OperationalObservation>,
+    pub observations: Vec<crate::Observation>,
     /// Whether this carrier reconstructed every selected original row; native scope remains in the descriptor.
     pub read_complete: bool,
 }
@@ -28,7 +28,7 @@ impl CachedRuntimeRead {
 
     pub fn accepts_rows<'a>(
         description: &CollectionDescription,
-        observations: impl IntoIterator<Item = &'a OperationalObservation>,
+        observations: impl IntoIterator<Item = &'a crate::Observation>,
         read_complete: bool,
     ) -> bool {
         let Some(snapshot) = runtime_snapshot(description) else { return false };
@@ -50,8 +50,10 @@ impl CachedRuntimeRead {
             let Some((coverage, count)) = counts.get_mut(observation.source.as_str()) else { return false };
             if !observation.is_valid()
                 || !matches!(
-                    &observation.fact,
-                    OperationalFact::Mssql(crate::telemetry::MssqlOperationalFact::MssqlCachedRuntime(_))
+                    &observation.body,
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::MssqlCachedRuntime(_)
+                    ))
                 )
                 || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
                 || !keys.insert((observation.source.as_str(), observation.key.as_str()))

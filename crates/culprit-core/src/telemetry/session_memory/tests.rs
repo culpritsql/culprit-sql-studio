@@ -45,16 +45,16 @@ fn snapshot() -> SessionMemorySnapshot {
 #[test]
 fn exact_native_allocations_zero_and_unknown_survive_the_operational_wire_contract() {
     let value = observation();
-    let record = TelemetryRecord::Operational(OperationalObservation {
-        source: SOURCE.into(),
-        key: value.key().unwrap(),
-        fact: OperationalFact::SessionMemory(Box::new(value.clone())),
-    });
+    let record = TelemetryRecord::Operational(crate::Observation::sample(
+        SOURCE,
+        value.key().unwrap(),
+        crate::ObservationBody::SessionMemory(Box::new(value.clone())),
+    ));
     assert!(record.is_valid());
     let encoded = serde_json::to_string(&record).unwrap();
     let decoded: TelemetryRecord = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, record);
-    let OperationalFact::SessionMemory(roundtrip) = record_fact(&decoded) else { panic!("session memory fact") };
+    let crate::ObservationBody::SessionMemory(roundtrip) = record_fact(&decoded) else { panic!("session memory fact") };
     assert_eq!(roundtrip.current_bytes.as_deref(), Some("18446744073709551615"));
     assert_eq!(roundtrip.controlled_current_bytes.as_deref(), Some("0"));
     assert!(roundtrip.controlled_high_water_bytes.is_none());
@@ -62,9 +62,9 @@ fn exact_native_allocations_zero_and_unknown_survive_the_operational_wire_contra
     assert!(decoded.definition_payloads().next().is_none(), "a native digest is context, never SQL text");
 }
 
-fn record_fact(record: &TelemetryRecord) -> &OperationalFact {
+fn record_fact(record: &TelemetryRecord) -> &crate::ObservationBody {
     let TelemetryRecord::Operational(observation) = record else { panic!("operational observation") };
-    &observation.fact
+    &observation.body
 }
 
 #[test]
@@ -159,11 +159,11 @@ fn a_session_capture_rejects_pool_ownership_source_mismatch_and_duplicate_native
 #[test]
 fn an_operational_wrapper_cannot_substitute_another_source_for_the_native_session_fact() {
     let value = observation();
-    let row = OperationalObservation {
-        source: "different source".into(),
-        key: value.key().unwrap(),
-        fact: OperationalFact::SessionMemory(Box::new(value)),
-    };
+    let row = crate::Observation::sample(
+        "different source",
+        value.key().unwrap(),
+        crate::ObservationBody::SessionMemory(Box::new(value)),
+    );
     assert!(!row.is_valid());
 }
 
