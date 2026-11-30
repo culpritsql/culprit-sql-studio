@@ -310,8 +310,40 @@ class SemanticBoundaryTests(unittest.TestCase):
             live_tsx = root / "app/src/views/Live.tsx"
             live_tsx.parent.mkdir(parents=True)
             live_tsx.write_text('export const ok = (engine: string) => engine === "postgres";\n')
-            with self.assertRaisesRegex(RuntimeError, "engine === switches"):
+            with self.assertRaisesRegex(RuntimeError, "engine === switch"):
                 BOUNDARIES.verify_semantic_boundaries(root)
+            live_tsx.unlink()
+
+            mssql_view = root / "app/src/views/mssql/Panel.tsx"
+            mssql_view.parent.mkdir(parents=True)
+            mssql_view.write_text('export const ok = (engine: string) => engine === "mssql";\n')
+            with redirect_stdout(StringIO()):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            mssql_view.unlink()
+
+            shared_comp = root / "app/src/components/Shared.tsx"
+            shared_comp.parent.mkdir(parents=True)
+            shared_comp.write_text('export const bad = (fact: { kind: string }) => fact.kind === "mssql-agent-job";\n')
+            with self.assertRaisesRegex(RuntimeError, "engine-specific facts outside views/<engine>/"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            shared_comp.unlink()
+
+            shared_check = root / "crates/culprit-checks/src/checks/queries/heavy_query.rs"
+            shared_check.parent.mkdir(parents=True)
+            shared_check.write_text("fn bad(e: Engine) -> bool { e == Engine::Mssql }\n")
+            with self.assertRaisesRegex(RuntimeError, "references Engine:: outside <engine>/"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            shared_check.write_text("fn bad(s: &Snapshot) { let _ = culprit_core::facts::mssql::suspect_pages(s); }\n")
+            with self.assertRaisesRegex(RuntimeError, "references engine-specific facts outside <engine>/"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            shared_check.unlink()
+
+            unsettled = root / "crates/providers/culprit-postgres/src/live.rs"
+            unsettled.parent.mkdir(parents=True)
+            unsettled.write_text("async fn bad() { connect_unsettled_for_test().await; }\n")
+            with self.assertRaisesRegex(RuntimeError, "connect_unsettled_for_test forbidden"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            unsettled.unlink()
 
 
 if __name__ == "__main__":

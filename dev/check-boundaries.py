@@ -104,14 +104,15 @@ def default_rules():
         extra_wire = set() if package in PGWIRE_CONSUMERS else PGWIRE_SHARED
         rules[package] = sibling_sources | extra_wire | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules.update({package: SOURCES | PGWIRE_SHARED | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis for package in STORES | RECOVERY})
-    rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | lower_than_synthesis for package in AUTHENTICATION})
+    rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis for package in AUTHENTICATION})
     rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
-                  for package in ["culprit-auth", "culprit-read", "culprit-core", "culprit-checks"]})
+                  for package in ["culprit-read", "culprit-core", "culprit-checks"]})
+    rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
     rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
-                        {"culprit-evidence", "culprit-checks", "ureq", "reqwest", "hyper"} | lower_than_synthesis)
+                        {"culprit-evidence", "culprit-checks", "ureq", "reqwest", "hyper", "roxmltree"} | lower_than_synthesis)
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
@@ -337,48 +338,22 @@ FORBIDDEN_SOURCE_LITERALS = (
     '"connection-outcomes"',
 )
 
-FRONTEND_ENGINE_SWITCH_CEILINGS = {
-    "app/src/lib/editor-sql.ts": 1,
-    "app/src/lib/plans.ts": 1,
-    "app/src/views/Plans.tsx": 2,
-    "app/src/views/archives/ArchiveQueryWorkers.tsx": 1,
-    "app/src/views/schema-table/ColumnstoreConfiguration.tsx": 1,
-    "app/src/views/schema-table/IndexConfiguration.tsx": 1,
-    "app/src/views/schema-table/Indexes.tsx": 1,
-    "app/src/views/schema-table/MssqlTableCatalog.tsx": 1,
-}
-
-CHECKS_VIEW_ENGINE_CEILINGS = {
-    "crates/culprit-checks/src/views/cache_entry_memory.rs": 1,
-    "crates/culprit-checks/src/views/change_capture.rs": 3,
-    "crates/culprit-checks/src/views/compilation.rs": 1,
-    "crates/culprit-checks/src/views/compilation/policy.rs": 1,
-    "crates/culprit-checks/src/views/completed_spills/validation.rs": 1,
-    "crates/culprit-checks/src/views/index_configuration.rs": 2,
-    "crates/culprit-checks/src/views/indexed_views.rs": 1,
-    "crates/culprit-checks/src/views/instance_resources/process_cpu.rs": 2,
-    "crates/culprit-checks/src/views/instance_resources/schedulers.rs": 2,
-    "crates/culprit-checks/src/views/jobs/continuous_aggregates.rs": 1,
-    "crates/culprit-checks/src/views/query_store_definitions.rs": 1,
-    "crates/culprit-checks/src/views/storage/file_summary.rs": 1,
-    "crates/culprit-checks/src/views/suspect_pages.rs": 1,
-    "crates/culprit-checks/src/views/table_catalog.rs": 1,
-    "crates/culprit-checks/src/views/table_full_text.rs": 1,
-    "crates/culprit-checks/src/views/table_temporal.rs": 1,
-    "crates/culprit-checks/src/views/task_space/request_context.rs": 1,
-    "crates/culprit-checks/src/views/wait_counters.rs": 1,
-}
+ENGINE_DIRS = {"mssql", "postgres", "mysql", "yugabyte", "clickhouse", "sqlite"}
+FRONTEND_ENGINE_SWITCH_CEILINGS: dict[str, int] = {}
+CHECKS_VIEW_ENGINE_CEILINGS: dict[str, int] = {}
 
 
 def _strip_rust_test_tail(text: str) -> str:
-    return re.split(r"\n#\[cfg\([^\]]*\btest\b[^\]]*\)\]\s*\nmod\s+tests\b", text, maxsplit=1)[0]
+    return re.split(r"\n#\[cfg\([^\]]*\btest\b[^\]]*\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\b", text, maxsplit=1)[0]
 
 
 def _iter_non_test_rust(directory: Path):
     if not directory.is_dir():
         return
     for path in sorted(directory.rglob("*.rs")):
-        if "test" in path.name or any(part in {"tests", "test_support"} for part in path.parts):
+        if any("test" in part for part in path.parts):
+            continue
+        if path.name == "words.rs" and "checks" in path.parts and "views" not in path.parts:
             continue
         yield path, _strip_rust_test_tail(path.read_text())
 
@@ -408,6 +383,8 @@ def verify_semantic_boundaries(root=ROOT):
             for path in sorted(target.rglob("*")):
                 if path.suffix not in {".ts", ".tsx"} or ".test." in path.name:
                     continue
+                if path.name == "facts.ts" and path.parent.name in ENGINE_DIRS:
+                    continue
                 for lineno, line in enumerate(path.read_text().splitlines(), 1):
                     code = line.split("//")[0]
                     for literal in FORBIDDEN_SOURCE_LITERALS:
@@ -427,7 +404,7 @@ def verify_semantic_boundaries(root=ROOT):
             rel = path.relative_to(root).as_posix()
             raise RuntimeError(f"inline script or unsafe-inline script CSP forbidden in {rel}")
 
-    # 4. Zero Engine:: switches in Execution & CatalogContext selection, and closed ceilings in views & UI.
+    # 4. Zero Engine:: / <Engine>Fact leaks outside <engine>/ directories in culprit-checks, execution, catalog selection, and UI.
     for zero_engine_file in (
         "crates/culprit-engine/src/execution.rs",
         "crates/culprit-synthesis/src/collected_evidence/catalogs/selection.rs",
@@ -439,26 +416,61 @@ def verify_semantic_boundaries(root=ROOT):
                 if "Engine::" in line.split("//")[0]:
                     raise RuntimeError(f"Engine:: branch forbidden in {zero_engine_file}:{lineno}; use EngineSpec")
 
-    for path, body in _iter_non_test_rust(root / "crates/culprit-checks/src/views"):
+    checks_engine_re = re.compile(r"\bEngine::(?!ALL\b|engines_where\b)[A-Za-z0-9_]+")
+    engine_fact_re = re.compile(
+        r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)(?:Fact|OperationalFact|SourceObservation)\b"
+        r"|\bfacts::(?:mssql|postgres|mysql|yugabyte|clickhouse|sqlite)\b"
+    )
+    checks_src = root / "crates/culprit-checks/src"
+    for path, body in _iter_non_test_rust(checks_src):
+        rel_checks = path.relative_to(checks_src)
+        if any(part in ENGINE_DIRS for part in rel_checks.parts):
+            continue
         rel = path.relative_to(root).as_posix()
-        count = sum(1 for line in body.splitlines() if "Engine::" in line.split("//")[0])
-        ceiling = CHECKS_VIEW_ENGINE_CEILINGS.get(rel, 0)
-        if count > ceiling:
-            raise RuntimeError(f"{rel} has {count} Engine:: references (ratchet ceiling {ceiling}); use EngineSpec")
+        for lineno, line in enumerate(body.splitlines(), 1):
+            code = line.split("//")[0]
+            if checks_engine_re.search(code):
+                raise RuntimeError(f"{rel}:{lineno} references Engine:: outside <engine>/; use EngineSpec or move to <engine>/")
+            if engine_fact_re.search(code):
+                raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
+
+    for path, body in _iter_non_test_rust(root / "crates"):
+        rel = path.relative_to(root).as_posix()
+        if rel != "crates/culprit-pgwire/src/connect.rs" and "connect_unsettled_for_test" in body:
+            raise RuntimeError(f"connect_unsettled_for_test forbidden in production code ({rel}); use connect_settled")
+        if "OperationalStats" in body:
+            raise RuntimeError(f"OperationalStats is retired ({rel}); use Snapshot::observations")
 
     ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*['\"]")
+    ui_engine_fact = re.compile(
+        r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)(?:Fact|OperationalFact|SourceObservation)\b"
+        r"|fact\??\.kind\s*(?:===|!==)\s*['\"](?:mssql-|postgres-|mysql-|timescale-|mariadb-|hyperscale-)"
+    )
     for rel_dir in ("app/src", "packages/culprit-plan-viewer/src"):
         target = root / rel_dir
         if not target.is_dir():
             continue
         for path in sorted(target.rglob("*")):
-            if path.suffix not in {".ts", ".tsx"} or ".test." in path.name or "gen" in path.parts:
+            if path.suffix not in {".ts", ".tsx"} or ".test." in path.name or "gen" in path.parts or "test" in path.parts:
                 continue
             rel = path.relative_to(root).as_posix()
-            count = sum(1 for line in path.read_text().splitlines() if ui_engine_switch.search(line.split("//")[0]))
-            ceiling = FRONTEND_ENGINE_SWITCH_CEILINGS.get(rel, 0)
-            if count > ceiling:
-                raise RuntimeError(f"{rel} has {count} engine === switches (ratchet ceiling {ceiling}); use can()/EngineFacts")
+            text = path.read_text()
+            if "snapshot.operations" in text or "OperationalStats" in text:
+                raise RuntimeError(f"{rel} references retired snapshot.operations/OperationalStats; use observations.ts")
+            in_engine_view = (
+                rel_dir == "app/src"
+                and len(path.relative_to(target).parts) >= 2
+                and path.relative_to(target).parts[0] == "views"
+                and path.relative_to(target).parts[1] in ENGINE_DIRS
+            )
+            if in_engine_view:
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                code = line.split("//")[0]
+                if ui_engine_switch.search(code):
+                    raise RuntimeError(f"{rel}:{lineno} has engine === switch outside views/<engine>/; use can()/EngineFacts")
+                if ui_engine_fact.search(code):
+                    raise RuntimeError(f"{rel}:{lineno} matches engine-specific facts outside views/<engine>/; use engine-registry")
     # 5. Cargo < 1.86 compatibility (used by cargo-deny-action): member manifests cannot set
     # `workspace = true, default-features = false` unless `[workspace.dependencies]` also sets `default-features = false`.
     root_toml = root / "Cargo.toml"
@@ -502,6 +514,7 @@ def main():
     )
     verify_read_features("culprit-archive-web", "")
     verify_no_telemetry_feature("culprit-read", "")
+    verify("culprit-read", "", {"roxmltree"})
     for package in sorted({"culprit-auth"} | AUTHENTICATION | NOTIFICATIONS):
         verify_no_telemetry_feature(package)
     verify_portable_graphs()
