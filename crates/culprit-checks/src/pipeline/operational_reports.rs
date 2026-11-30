@@ -1,12 +1,16 @@
 //! Assemble the existing operational explanations in preparation order, before checks read the snapshot.
 use super::{
-    change_capture, cleanup, compiler_admission, completed_spills, configured_log_rates, connection_outcomes,
-    counter_ratios, database_properties, explained_compilation, explained_memory_failures, explained_native_failures,
-    explained_page_waits, explained_request_memory, explained_session_memory, explained_task_space,
-    full_text_populations, galera, group_replication, hyperscale_log_components, index_configuration, indexed_views,
-    instance_resources, jobs, maintenance_progress, managed_instance_resources, memory_clerks, numa_nodes,
-    page_server_reads, performance_counters, pool_settings, query_runtime_fragments, query_wait_fragments, replication,
-    statement_work, storage, suspect_pages, table_full_text, table_memory, table_temporal, tempdb_metadata_memory,
+    cleanup, compiler_admission, configured_log_rates, connection_outcomes, counter_ratios, database_properties,
+    explained_memory_failures, explained_native_failures, explained_page_waits, explained_request_memory,
+    explained_session_memory, explained_task_space, jobs, maintenance_progress,
+    mssql::{
+        change_capture, compilation, completed_spills, full_text_populations, hyperscale_log_components,
+        index_configuration, indexed_views, instance_resources, managed_instance_resources, memory_clerks, numa_nodes,
+        page_server_reads, pool_settings, suspect_pages, table_full_text, table_memory, table_temporal,
+        tempdb_metadata_memory,
+    },
+    mysql::{galera, group_replication},
+    performance_counters, query_runtime_fragments, query_wait_fragments, replication, statement_work, storage,
     wait_counters,
 };
 use culprit_core::{OperationalReports, Snapshot};
@@ -19,7 +23,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> OperationalReports {
         session_memory: explained_session_memory(snapshot),
         page_waits: explained_page_waits(snapshot),
         task_space: explained_task_space(snapshot),
-        query_compilation: explained_compilation(snapshot),
+        query_compilation: compilation::explain(snapshot),
         compiler_admission: compiler_admission::explain(snapshot),
         source_acquisitions: crate::source_overhead::explain_snapshot(snapshot),
         provider_acquisition: crate::provider_acquisition::explain_snapshot(snapshot),

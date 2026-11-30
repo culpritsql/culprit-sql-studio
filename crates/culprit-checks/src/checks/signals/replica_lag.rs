@@ -8,7 +8,7 @@ pub fn replica_lag_info() -> CheckInfo {
         id: "replica-lag".into(),
         title: t!("check.replica_lag.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.replica_lag.info.description"),
     }
@@ -157,8 +157,9 @@ fn replica_lag_finding(snapshot: &Snapshot, lagging: Lagging<'_>) -> Finding {
 
 /// A replica, a logical consumer or this server, stopped or behind.
 fn replica_finding(snapshot: &Snapshot, r: &Replica, status: ReplicaStatus) -> Finding {
-    let pg = snapshot.server.engine == Engine::Postgres;
-    let mysql = snapshot.server.engine == Engine::Mysql;
+    let lag_kind = snapshot.server.engine.spec().replica_lag_kind();
+    let pg = lag_kind == culprit_core::engines::ReplicaLagKind::WalSlots;
+    let mysql = lag_kind == culprit_core::engines::ReplicaLagKind::BinlogRelay;
     let consumer = r.is_logical();
     let seconds = r.lag_seconds;
     let mut f = finding("replica-lag", &r.name, Category::Configuration, subject(SubjectKind::Database, &r.name));

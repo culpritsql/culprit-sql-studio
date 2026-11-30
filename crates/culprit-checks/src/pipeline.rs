@@ -20,29 +20,18 @@ use std::sync::Arc;
 
 use culprit_core::{Check, CollectorNote, Finding, LockedCheck, Report, Snapshot, t};
 
-mod change_capture;
 mod cleanup;
 mod compiler_admission;
-mod completed_spills;
 mod configured_log_rates;
 mod connection_outcomes;
 mod counter_ratios;
 mod database_properties;
-mod full_text_populations;
-mod galera;
-mod group_replication;
-mod hyperscale_log_components;
-mod index_configuration;
-mod indexed_views;
-mod instance_resources;
 mod jobs;
 mod maintenance_progress;
-mod memory_clerks;
-mod numa_nodes;
+mod mssql;
+mod mysql;
 mod operational_reports;
-mod page_server_reads;
 mod performance_counters;
-mod pool_settings;
 mod query_runtime_fragments;
 mod query_wait_fragments;
 mod recorded_operational;
@@ -50,11 +39,6 @@ mod replication;
 mod runtime_populations;
 mod statement_work;
 mod storage;
-mod suspect_pages;
-mod table_full_text;
-mod table_memory;
-mod table_temporal;
-mod tempdb_metadata_memory;
 mod wait_counters;
 
 /// A step that corrects the snapshot before any check reads it. It changes what the data says only where the data
@@ -394,7 +378,7 @@ impl Pipeline {
 }
 
 fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<culprit_core::RetainedFailureReport> {
-    let captured = snapshot.operations.memory_failures.as_ref()?;
+    let captured = snapshot.memory_failures()?;
     let source = snapshot.sources.iter().find(|source| source.source == captured.source);
     let result = crate::memory_failures::explain(captured, source);
     let source_id = captured.source.clone();
@@ -402,7 +386,7 @@ fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<culprit_core::Re
 }
 
 fn explained_native_failures(snapshot: &mut Snapshot) -> Option<culprit_core::RetainedFailureReport> {
-    let captured = snapshot.operations.native_failures.as_ref()?;
+    let captured = snapshot.native_failures()?;
     let source = snapshot.sources.iter().find(|source| source.source == captured.source);
     let result = crate::native_failures::explain(captured, source);
     let source_id = captured.source.clone();
@@ -428,7 +412,7 @@ fn explained_request_memory(snapshot: &mut Snapshot) -> Option<culprit_core::Mem
 }
 
 fn explained_session_memory(snapshot: &mut Snapshot) -> Option<culprit_core::MemoryParticipantsReport> {
-    let captured = snapshot.operations.session_memory.as_ref()?;
+    let captured = snapshot.session_memory()?;
     let source = snapshot.sources.iter().find(|source| source.source == captured.source);
     let result = if captured.is_valid() {
         let rows: Vec<_> = captured.observations.iter().collect();
@@ -441,7 +425,7 @@ fn explained_session_memory(snapshot: &mut Snapshot) -> Option<culprit_core::Mem
 }
 
 fn explained_page_waits(snapshot: &mut Snapshot) -> Option<culprit_core::PageWaitReport> {
-    let captured = snapshot.operations.page_waits.as_ref()?;
+    let captured = snapshot.page_waits()?;
     let source = snapshot.sources.iter().find(|source| source.source == captured.source);
     let result = if captured.is_valid()
         && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
@@ -456,7 +440,7 @@ fn explained_page_waits(snapshot: &mut Snapshot) -> Option<culprit_core::PageWai
 }
 
 fn explained_task_space(snapshot: &mut Snapshot) -> Option<culprit_core::TaskSpaceReport> {
-    let captured = snapshot.operations.task_space.as_ref()?;
+    let captured = snapshot.task_space()?;
     let source = snapshot.sources.iter().find(|source| source.source == captured.source);
     let result = if captured.is_valid()
         && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
@@ -470,38 +454,7 @@ fn explained_task_space(snapshot: &mut Snapshot) -> Option<culprit_core::TaskSpa
     admit_explanation(snapshot, source_id, culprit_core::message!("view.task_space.invalid_capture"), result)
 }
 
-fn explained_compilation(snapshot: &mut Snapshot) -> Option<culprit_core::CompilationReport> {
-    let captured = snapshot.operations.query_compilation.as_ref()?;
-    let mut source = snapshot.sources.iter().find(|source| source.source == captured.source).cloned();
-    // The source can also expose database-wide totals. The validated point independently establishes its own
-    // selected row set, including an empty one; a failed or partial read is never upgraded by that projection.
-    if captured.observations.is_empty()
-        && let Some(source) = source.as_mut().filter(|source| source.state == culprit_core::SourceState::Collected)
-    {
-        source.state = culprit_core::SourceState::Empty;
-    }
-    let result = if captured.is_valid() && captured.fits_database(&snapshot.database_identity()) {
-        let rows: Vec<_> = captured.observations.iter().collect();
-        let evidence = crate::compilation::CompilationEvidence {
-            context: captured.context.as_ref(),
-            observations: &rows,
-            source: source.as_ref(),
-            definitions: None,
-        };
-        crate::compilation::explain(evidence).and_then(|mut report| {
-            if let Some(baseline) = &snapshot.compilations_before {
-                report.comparison = Some(crate::compilation::compare(evidence, baseline)?);
-            }
-            Ok(report)
-        })
-    } else {
-        Err(culprit_core::Error::invalid(culprit_core::t!("view.compilation.invalid")))
-    };
-    let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, culprit_core::message!("view.compilation.invalid"), result)
-}
-
-fn admit_explanation<R>(
+pub(crate) fn admit_explanation<R>(
     snapshot: &mut Snapshot,
     source_id: String,
     message: culprit_core::i18n::Message,
@@ -559,19 +512,22 @@ mod tests {
             seconds_since_first_compile: 21600,
             reset: ResetMarker::Unknown,
         };
-        snapshot.operations.query_compilation = Some(CompilationSnapshot {
-            context: None,
-            source: source.into(),
-            observed_from: "2026-11-13T10:00:00Z".into(),
-            observed_until: "2026-11-13T10:00:01Z".into(),
-            observations: vec![OperationalObservation {
+        culprit_core::facts::mssql::set_query_compilation(
+            &mut snapshot,
+            Some(CompilationSnapshot {
+                context: None,
                 source: source.into(),
-                key: native.key().unwrap(),
-                fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
-                    Box::new(native),
-                )),
-            }],
-        });
+                observed_from: "2026-11-13T10:00:00Z".into(),
+                observed_until: "2026-11-13T10:00:01Z".into(),
+                observations: vec![OperationalObservation {
+                    source: source.into(),
+                    key: native.key().unwrap(),
+                    fact: OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlQueryCompilation(
+                        Box::new(native),
+                    )),
+                }],
+            }),
+        );
         snapshot.sources.push(SourceOutcome {
             source: source.into(),
             state: SourceState::Collected,
@@ -584,7 +540,7 @@ mod tests {
     fn compilation_replay_uses_the_same_pure_report_and_keeps_native_lifetimes_outside_read_bounds() {
         use culprit_core::telemetry::ObservationBounds;
         let snapshot = compilation_snapshot();
-        let native = snapshot.operations.query_compilation.as_ref().unwrap();
+        let native = culprit_core::facts::mssql::query_compilation(&snapshot).unwrap();
         let source = snapshot.sources.iter().find(|source| source.source == native.source).unwrap();
         assert!(native.is_valid());
         let point = ObservationBounds::new(&native.observed_from, &native.observed_until).unwrap();
@@ -610,7 +566,7 @@ mod tests {
             serde_json::to_value(report.query_compilation.as_ref().unwrap()).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
-        assert_eq!(report.snapshot.operations.query_compilation.as_ref(), Some(&original));
+        assert_eq!(culprit_core::facts::mssql::query_compilation(&report.snapshot), Some(&original));
         let entry = &report.query_compilation.as_ref().unwrap().entries[0];
         assert!(
             entry.metrics.iter().any(|metric| metric.is("view.compilation.metric.count")
@@ -623,8 +579,8 @@ mod tests {
     fn a_validated_empty_compilation_point_does_not_rewrite_collected_global_totals() {
         use culprit_core::SourceState;
         let mut snapshot = compilation_snapshot();
-        snapshot.operations.query_compilation.as_mut().unwrap().observations.clear();
-        let native = snapshot.operations.query_compilation.clone().unwrap();
+        culprit_core::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().observations.clear();
+        let native = culprit_core::facts::mssql::query_compilation(&snapshot).cloned().unwrap();
         let original_source = snapshot.sources.iter().find(|source| source.source == native.source).cloned().unwrap();
         let report = crate::analyze(snapshot);
         let explanation = report.query_compilation.as_ref().unwrap();
@@ -635,7 +591,7 @@ mod tests {
             report.snapshot.sources.iter().find(|source| source.source == native.source),
             Some(&original_source)
         );
-        assert_eq!(report.snapshot.operations.query_compilation, Some(native));
+        assert_eq!(culprit_core::facts::mssql::query_compilation(&report.snapshot), Some(&native));
     }
 
     #[test]
@@ -648,7 +604,7 @@ mod tests {
             (None, false),
         ] {
             let mut snapshot = compilation_snapshot();
-            let native = snapshot.operations.query_compilation.as_mut().unwrap();
+            let native = culprit_core::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
             if empty {
                 native.observations.clear();
             }
@@ -658,7 +614,7 @@ mod tests {
             } else {
                 snapshot.sources.retain(|source| source.source != source_name);
             }
-            let original = snapshot.operations.query_compilation.clone();
+            let original = culprit_core::facts::mssql::query_compilation(&snapshot).cloned();
             let report = crate::analyze(snapshot);
             let explanation = report.query_compilation.as_ref().unwrap();
             assert_eq!(explanation.source_state, state);
@@ -667,7 +623,7 @@ mod tests {
                 report.snapshot.sources.iter().find(|source| source.source == source_name).map(|source| source.state),
                 state
             );
-            assert_eq!(report.snapshot.operations.query_compilation, original);
+            assert_eq!(culprit_core::facts::mssql::query_compilation(&report.snapshot), original.as_ref());
         }
     }
 
@@ -676,7 +632,7 @@ mod tests {
         use culprit_core::{SourceState, telemetry::*};
         for defect in ["clock", "duplicate", "native-key"] {
             let mut snapshot = compilation_snapshot();
-            let native = snapshot.operations.query_compilation.as_mut().unwrap();
+            let native = culprit_core::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
             match defect {
                 "clock" => native.observed_until = "2026-11-13T09:59:59Z".into(),
                 "duplicate" => {
@@ -697,7 +653,7 @@ mod tests {
             let original = native.clone();
             let report = crate::analyze(snapshot);
             assert!(report.query_compilation.is_none(), "{defect}");
-            assert_eq!(report.snapshot.operations.query_compilation.as_ref(), Some(&original), "{defect}");
+            assert_eq!(culprit_core::facts::mssql::query_compilation(&report.snapshot), Some(&original), "{defect}");
             let failed = report.snapshot.sources.iter().find(|source| source.source == original.source).unwrap();
             assert_eq!(failed.state, SourceState::Unavailable);
             assert_eq!(failed.reason_text(), Some(t!("view.compilation.invalid").as_str()));
@@ -716,7 +672,7 @@ mod tests {
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: Vec::new(),
         };
-        snapshot.operations.task_space = Some(capture.clone());
+        snapshot.set_task_space(Some(capture.clone()));
         snapshot.sources.push(SourceOutcome {
             source: source.into(),
             state: SourceState::Empty,
@@ -727,15 +683,15 @@ mod tests {
         assert_eq!(explanation.source_state, Some(SourceState::Empty));
         assert_eq!(explanation.source_reason.as_deref(), Some("native task read was empty"));
         assert!(explanation.entries.is_empty());
-        assert_eq!(report.snapshot.operations.task_space, Some(capture));
+        assert_eq!(report.snapshot.task_space(), Some(&capture));
 
-        snapshot.operations.task_space.as_mut().unwrap().observed_until = "2026-11-13T09:59:59Z".into();
+        snapshot.task_space_mut().unwrap().observed_until = "2026-11-13T09:59:59Z".into();
         let report = crate::analyze(snapshot);
         assert!(report.task_space.is_none());
         let unavailable = report.snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
         assert_eq!(unavailable.state, SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(t!("view.task_space.invalid_capture").as_str()));
-        assert!(report.snapshot.operations.task_space.is_some(), "invalid native input remains available");
+        assert!(report.snapshot.task_space().is_some(), "invalid native input remains available");
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
     }
 
@@ -778,7 +734,7 @@ mod tests {
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: Vec::new(),
         };
-        snapshot.operations.page_waits = Some(capture.clone());
+        snapshot.set_page_waits(Some(capture.clone()));
         snapshot.sources.push(SourceOutcome {
             source: source.into(),
             state: SourceState::Partial,
@@ -789,16 +745,16 @@ mod tests {
         assert_eq!(explanation.source_state, Some(SourceState::Partial));
         assert_eq!(explanation.source_reason.as_deref(), Some("bounded coordinator observations"));
         assert!(explanation.entries.is_empty());
-        assert_eq!(report.snapshot.operations.page_waits, Some(capture));
+        assert_eq!(report.snapshot.page_waits(), Some(&capture));
 
-        snapshot.operations.page_waits.as_mut().unwrap().observed_until = "2026-11-13T09:59:59Z".into();
+        snapshot.page_waits_mut().unwrap().observed_until = "2026-11-13T09:59:59Z".into();
         let report = crate::analyze(snapshot);
         assert!(report.page_waits.is_none());
         let unavailable = report.snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
         assert_eq!(unavailable.state, SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(t!("view.page_waits.invalid_capture").as_str()));
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
-        assert!(report.snapshot.operations.page_waits.is_some(), "invalid input remains available for diagnosis");
+        assert!(report.snapshot.page_waits().is_some(), "invalid input remains available for diagnosis");
     }
 
     #[test]
@@ -829,12 +785,12 @@ mod tests {
         });
         let mut page = crate::views::page_waits::tests::observation("61", WaitResourceKind::MemoryPage);
         page.request.database = Some(snapshot.server.database.clone());
-        snapshot.operations.page_waits = Some(PageWaitSnapshot {
+        snapshot.set_page_waits(Some(PageWaitSnapshot {
             source: page.source.clone(),
             observed_from: page.observed_from.clone(),
             observed_until: page.observed_until.clone(),
             observations: vec![page.clone()],
-        });
+        }));
         for source in [&grant.source, &page.source] {
             snapshot.sources.push(SourceOutcome { source: source.clone(), state: SourceState::Partial, reason: None });
         }
@@ -847,8 +803,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .database = Some("foreign-database-canary".into());
-        foreign.operations.page_waits.as_mut().unwrap().observations[0].request.database =
-            Some("foreign-database-canary".into());
+        foreign.page_waits_mut().unwrap().observations[0].request.database = Some("foreign-database-canary".into());
         let rejected = crate::analyze(foreign);
         assert!(rejected.request_memory.is_none() && rejected.page_waits.is_none());
         for source in [&grant.source, &page.source] {
@@ -858,7 +813,7 @@ mod tests {
             );
         }
         assert_eq!(
-            rejected.snapshot.operations.page_waits.unwrap().observations[0].request.database.as_deref(),
+            rejected.snapshot.page_waits().unwrap().observations[0].request.database.as_deref(),
             Some("foreign-database-canary")
         );
 
@@ -867,7 +822,7 @@ mod tests {
         grant.scope = None;
         grant.request_association = RequestGrantAssociation::InsufficientEvidence;
         grant.statement_relationship = GrantStatementRelationship::Unresolved;
-        let page = &mut snapshot.operations.page_waits.as_mut().unwrap().observations[0];
+        let page = &mut snapshot.page_waits_mut().unwrap().observations[0];
         page.request.scope = ActivityScopeBasis::OtherDatabase;
         page.request.database = Some("foreign-database-canary".into());
         page.target = None;
@@ -879,5 +834,3 @@ mod tests {
         assert_eq!(unowned.page_waits.as_ref().unwrap().entries.len(), 1);
     }
 }
-
-mod managed_instance_resources;

@@ -8,7 +8,7 @@ pub fn worker_pressure_info() -> CheckInfo {
         id: "worker-pressure".into(),
         title: t!("check.worker_pressure.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.worker_pressure.info.description"),
     }
@@ -65,65 +65,24 @@ pub enum Peak {
 }
 
 fn worker_limits(snapshot: &Snapshot) -> Vec<WorkerPressure> {
-    match snapshot.server.engine {
-        Engine::Clickhouse | Engine::Sqlite | Engine::Yugabyte => Vec::new(),
-        Engine::Mssql => {
-            let waiting = pressure(snapshot)
-                .and_then(|p| p.signal(culprit_core::signal_id::THREADPOOL_WAITING))
-                .map(|s| s.value)
-                .unwrap_or(0.0);
-            let hours = counter_hours(snapshot);
-            // The total since the start.
-            let total = signal(snapshot, culprit_core::signal_id::THREADPOOL_WAIT_MS);
-            // An average since the start says how much, not when: one bad hour days ago averages the same as a
-            // steady trickle. Only over at least an hour of counters.
-            let per_hour = total.zip(hours).map(|(t, h)| t / h);
-            let database_history = snapshot.server.on(culprit_core::Platform::AzureSqlDatabase)
-                || app_queries(snapshot).any(|q| {
-                    q.observed_wait_ms(culprit_core::telemetry::WaitClass::Workers)
-                        .is_some_and(|wait_ms| wait_ms >= MINUTE_MS)
-                });
-            let history = database_history && per_hour.is_some_and(|p| p >= 10_000.0);
-            if waiting <= 0.0 && !history {
-                return Vec::new();
-            }
-            vec![WorkerPressure::Threadpool {
-                waiting,
-                total,
-                per_hour,
-                history,
-                // A queue at the moment of the scan is starvation now; totals since the start describe the past (at
-                // most Medium); a task or two seen once, with nothing on record, is a moment worth watching.
-                severity: if waiting >= 5.0 && history {
-                    Severity::High
-                } else if waiting >= 5.0 || (history && per_hour.is_some_and(|p| p >= MINUTE_MS)) {
-                    Severity::Medium
-                } else {
-                    Severity::Low
-                },
-                confidence: match (history, waiting > 0.0) {
-                    (true, true) => Confidence::High,
-                    (true, false) => Confidence::Medium,
-                    _ => Confidence::Low,
-                },
-            }]
-        }
-        Engine::Postgres | Engine::Mysql => {
-            let Some(used) = signal(snapshot, culprit_core::signal_id::CONNECTIONS) else { return Vec::new() };
-            let peak = signal(snapshot, culprit_core::signal_id::MAX_USED_CONNECTIONS);
-            let hit_limit = peak.is_some_and(|v| v >= 100.0);
-            if used < 85.0 && !hit_limit {
-                return Vec::new();
-            }
-            vec![WorkerPressure::Connections {
-                used,
-                peak: peak.filter(|_| used < 85.0).map(|p| if p > 100.0 { Peak::AboveLimit(p) } else { Peak::AtLimit }),
-                // When the busiest moment was (MySQL 5.7.5+ keeps it); without it, only that it happened since the
-                // start.
-                peak_ago: signal(snapshot, culprit_core::signal_id::MAX_USED_CONNECTIONS_AGO),
-            }]
-        }
+    let threadpool = crate::checks::mssql::worker_pressure::threadpool_pressure(snapshot);
+    if !threadpool.is_empty() {
+        return threadpool;
     }
+    if snapshot.server.engine.spec().connection_slot_uses_processes().is_some() {
+        let Some(used) = signal(snapshot, culprit_core::signal_id::CONNECTIONS) else { return Vec::new() };
+        let peak = signal(snapshot, culprit_core::signal_id::MAX_USED_CONNECTIONS);
+        let hit_limit = peak.is_some_and(|v| v >= 100.0);
+        if used < 85.0 && !hit_limit {
+            return Vec::new();
+        }
+        return vec![WorkerPressure::Connections {
+            used,
+            peak: peak.filter(|_| used < 85.0).map(|p| if p > 100.0 { Peak::AboveLimit(p) } else { Peak::AtLimit }),
+            peak_ago: signal(snapshot, culprit_core::signal_id::MAX_USED_CONNECTIONS_AGO),
+        }];
+    }
+    Vec::new()
 }
 
 fn worker_pressure_finding(snapshot: &Snapshot, case: WorkerPressure) -> Finding {
@@ -192,7 +151,7 @@ fn worker_pressure_finding(snapshot: &Snapshot, case: WorkerPressure) -> Finding
                 }
                 None => t!("check.worker_pressure.title.limit_since", engine = engine, since = uptime_phrase(snapshot)),
             };
-            let postgres = snapshot.server.engine == Engine::Postgres;
+            let postgres = snapshot.server.engine.spec().connection_slot_uses_processes() == Some(true);
             let mut summary = vec![t!("check.worker_pressure.summary.connections")];
             match peak {
                 Some(Peak::AboveLimit(p)) => {

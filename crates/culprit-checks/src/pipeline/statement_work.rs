@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<culprit_core::StatementWorkReport>> {
-    let captured = snapshot.operations.statement_work.as_ref()?;
+    let captured = snapshot.statement_work()?;
     let source = captured.source.clone();
     let same_database = captured.context.as_deref().is_none_or(|context| {
         context.target.database().is_some_and(|database| {

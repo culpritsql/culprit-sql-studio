@@ -6,7 +6,7 @@ use culprit_core::{
 };
 
 pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Option<Box<ProviderAcquisitionReport>> {
-    snapshot.operations.provider_acquisition.as_deref().map(|recorded| {
+    snapshot.provider_acquisition().map(|recorded| {
         Box::new(match recorded {
             RecordedProviderAcquisition::Available { summary } => {
                 let route_matches = matches!(summary.route.as_ref(), Some(SourceAdmissionRoute::SavedConnection { name }) if name == &snapshot.connection);

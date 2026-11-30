@@ -10,7 +10,7 @@ pub fn chatty_query_info() -> CheckInfo {
         id: "chatty-query".into(),
         title: t!("check.chatty_query.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Clickhouse, Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.chatty_query),
         requires: vec![],
         description: t!("check.chatty_query.info.description"),
     }
@@ -489,15 +489,12 @@ fn counter_fix(snapshot: &Snapshot, isolated: bool) -> String {
     if !isolated {
         return t!("check.chatty_query.fix.counter_compound");
     }
-    let sequence = match snapshot.server.engine {
-        Engine::Mssql => t!("check.chatty_query.sequence.mssql"),
-        Engine::Postgres | Engine::Yugabyte => t!("check.chatty_query.sequence.postgres"),
-        Engine::Mysql if snapshot.server.is_mariadb() => t!("check.chatty_query.sequence.mariadb"),
-        Engine::Mysql => t!("check.chatty_query.sequence.mysql"),
-        Engine::Clickhouse => return t!("provider.clickhouse.batch"),
-        Engine::Sqlite => t!("check.chatty_query.sequence.sqlite"),
-    };
-    t!("check.chatty_query.fix.counter", sequence = sequence)
+    match snapshot.server.engine.spec().sequence_allocation_advice(&snapshot.server) {
+        culprit_core::engines::SequenceAllocationAdvice::BatchInserts(batch) => batch,
+        culprit_core::engines::SequenceAllocationAdvice::CounterSequence(sequence) => {
+            t!("check.chatty_query.fix.counter", sequence = sequence)
+        }
+    }
 }
 
 #[cfg(test)]

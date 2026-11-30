@@ -9,7 +9,7 @@ pub fn unencrypted_connections_info() -> CheckInfo {
         id: "unencrypted-connections".into(),
         title: t!("check.unencrypted_connections.info.title"),
         category: Category::Posture,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.network_and_backup_posture),
         requires: vec![],
         description: t!("check.unencrypted_connections.info.description"),
     }

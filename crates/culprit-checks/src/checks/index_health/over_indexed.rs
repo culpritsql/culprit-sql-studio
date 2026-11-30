@@ -10,7 +10,7 @@ pub fn over_indexed_info() -> CheckInfo {
         id: "over-indexed".into(),
         title: t!("check.over_indexed.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.over_indexed),
         requires: vec![Capability::TableStats],
         description: t!("check.over_indexed.info.description"),
     }

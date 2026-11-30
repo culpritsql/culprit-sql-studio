@@ -28,7 +28,7 @@ pub fn plan_insights_info() -> CheckInfo {
         id: "plan-insights".into(),
         title: t!("check.plan_insights.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite],
+        engines: Engine::engines_where(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::QueryPlans],
         description: t!("check.plan_insights.info.description"),
     }

@@ -9,7 +9,7 @@ pub fn failing_query_info() -> CheckInfo {
         id: "failing-query".into(),
         title: t!("check.failing_query.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.failing_query),
         requires: vec![],
         description: t!("check.failing_query.info.description"),
     }
@@ -78,7 +78,7 @@ pub enum ErrorCode {
 }
 
 fn failing_runs(snapshot: &Snapshot) -> Vec<FailingRuns<'_>> {
-    let mssql = snapshot.server.engine == Engine::Mssql;
+    let mssql = snapshot.server.engine.spec().failing_query_windowed_aborts_without_codes();
     let mut cases: Vec<(FailingRuns<'_>, f64)> = app_queries(snapshot)
         .filter_map(|q| {
             let costs = q.costs.as_ref()?;
@@ -110,18 +110,16 @@ fn failing_runs(snapshot: &Snapshot) -> Vec<FailingRuns<'_>> {
                 Severity::Low
             };
             let timeouts = timeout.is_some() || aborted > failed;
-            let fix = match snapshot.server.engine {
-                Engine::Mssql if timeouts => FailingFix::Timeout,
-                Engine::Mssql => FailingFix::CaptureErrors,
-                Engine::Mysql | Engine::Postgres | Engine::Yugabyte | Engine::Clickhouse | Engine::Sqlite => {
-                    FailingFix::Error(match costs.top_error.as_deref().unwrap_or("").split_whitespace().next() {
-                        Some("1205") => ErrorCode::LockWaitTimeout,
-                        Some("1213") => ErrorCode::Deadlock,
-                        Some("3024" | "1969") => ErrorCode::StatementTimeout,
-                        Some("1062") => ErrorCode::Duplicate,
-                        _ => ErrorCode::Other,
-                    })
-                }
+            let fix = if mssql {
+                if timeouts { FailingFix::Timeout } else { FailingFix::CaptureErrors }
+            } else {
+                FailingFix::Error(match costs.top_error.as_deref().unwrap_or("").split_whitespace().next() {
+                    Some("1205") => ErrorCode::LockWaitTimeout,
+                    Some("1213") => ErrorCode::Deadlock,
+                    Some("3024" | "1969") => ErrorCode::StatementTimeout,
+                    Some("1062") => ErrorCode::Duplicate,
+                    _ => ErrorCode::Other,
+                })
             };
             let case = FailingRuns { q, costs, unfinished, rate, aborted, failed, timeout, recent, severity, fix };
             (case, query_score(snapshot, q, severity))
@@ -134,7 +132,7 @@ fn failing_runs(snapshot: &Snapshot) -> Vec<FailingRuns<'_>> {
 
 fn failing_query_finding(snapshot: &Snapshot, runs: FailingRuns<'_>) -> Finding {
     let FailingRuns { q, costs, unfinished, rate, aborted, failed, timeout, .. } = runs;
-    let mssql = snapshot.server.engine == Engine::Mssql;
+    let mssql = snapshot.server.engine.spec().failing_query_windowed_aborts_without_codes();
     let mut f = finding("failing-query", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
     let handle = capitalize(&query_handle(q));
     // How often, as the title's select reads it: on every run, or a share of the time.

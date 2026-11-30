@@ -471,14 +471,14 @@ fn postgres_config_uses_the_same_settings_role_not_probe_replica_or_session_perm
         set(&mut snapshot, culprit_core::REPLICA_SETTING, if writable { "standby" } else { "primary" });
         snapshot.server.read_only_session = writable;
         record_settings_acquisition(&mut snapshot, writable);
-        let original = serde_json::to_vec(&snapshot.operations.postgres_settings).unwrap();
+        let original = serde_json::to_vec(&culprit_core::facts::postgres::settings_read(&snapshot)).unwrap();
         let findings = postgres::check(&snapshot);
         assert_eq!(found(&findings, "config:autovacuum").is_some(), writable);
         assert_eq!(snapshot.setting("autovacuum").unwrap().value, "off");
         let saved = serde_json::to_vec(&snapshot).unwrap();
         let restored: Snapshot = serde_json::from_slice(&saved).unwrap();
         assert_eq!(found(&postgres::check(&restored), "config:autovacuum").is_some(), writable);
-        assert_eq!(serde_json::to_vec(&restored.operations.postgres_settings).unwrap(), original);
+        assert_eq!(serde_json::to_vec(&culprit_core::facts::postgres::settings_read(&restored)).unwrap(), original);
     }
 }
 
@@ -494,18 +494,19 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
     assert!(found(&postgres::check(&snapshot), "config:autovacuum").is_none());
     set_observed_postgres_setting(&mut snapshot, "autovacuum", "off");
     let PostgresSettingsAcquisition::Completed { context } =
-        &snapshot.operations.postgres_settings.as_ref().unwrap().acquisition
+        &culprit_core::facts::postgres::settings_read(&snapshot).unwrap().acquisition
     else {
         panic!()
     };
     let before = context.clone();
     let mut after = context.clone();
     after.database_writable = Some(false);
-    snapshot.operations.postgres_settings.as_mut().unwrap().acquisition = PostgresSettingsAcquisition::Unqualified {
-        before: Some(before),
-        after: Some(after),
-        reason: PostgresSettingsAcquisitionGap::SourceChanged,
-    };
+    culprit_core::facts::postgres::settings_read_mut(&mut snapshot).unwrap().acquisition =
+        PostgresSettingsAcquisition::Unqualified {
+            before: Some(before),
+            after: Some(after),
+            reason: PostgresSettingsAcquisitionGap::SourceChanged,
+        };
     assert!(found(&postgres::check(&snapshot), "config:autovacuum").is_none());
     assert!(
         snapshot
@@ -524,7 +525,7 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
 }
 
 fn set_observed_postgres_setting(snapshot: &mut Snapshot, name: &str, value: &str) {
-    let read = snapshot.operations.postgres_settings.as_mut().expect("recorded native settings");
+    let read = culprit_core::facts::postgres::settings_read_mut(snapshot).expect("recorded native settings");
     let setting = read.observations.iter_mut().find(|setting| setting.name == name).expect("recorded setting");
     setting.value_in_use = Some(value.into());
 }

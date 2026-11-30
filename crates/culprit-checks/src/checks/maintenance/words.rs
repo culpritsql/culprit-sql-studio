@@ -55,12 +55,18 @@ fn every_maintenance_check_describes_itself() {
 fn multixact_age_words() {
     let ages = |ages: &[(f64, Option<f64>)]| {
         let mut s = snapshot_with(Engine::Postgres);
-        s.operations.multixacts = ages
-            .iter()
-            .enumerate()
-            .map(|(i, (age, max))| FreezeAge { subject: format!("table public.t{i}"), age: *age, freeze_max_age: *max })
-            .collect();
-        said(&multixact_age::MultixactAgeCheck, &s)
+        culprit_core::facts::postgres::set_multixacts(
+            &mut s,
+            ages.iter()
+                .enumerate()
+                .map(|(i, (age, max))| FreezeAge {
+                    subject: format!("table public.t{i}"),
+                    age: *age,
+                    freeze_max_age: *max,
+                })
+                .collect(),
+        );
+        said(&crate::checks::postgres::multixact_age::MultixactAgeCheck, &s)
     };
     pin(
         vec![

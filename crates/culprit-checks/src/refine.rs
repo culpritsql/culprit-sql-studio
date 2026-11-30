@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use culprit_core::{
-    Engine, Finding, FindingCause, FindingRole, QueryStat, Severity, Snapshot, SubjectKind, WorkloadDependency, format,
-    key, t,
+    Finding, FindingCause, FindingRole, QueryStat, Severity, Snapshot, SubjectKind, WorkloadDependency, format, key, t,
 };
 
 use crate::pipeline::Refine;

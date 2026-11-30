@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn health(report: &Report) -> Tile {
     let s = &report.snapshot;
     if s.pressure.as_ref().is_none_or(|p| p.signals.is_empty()) {
-        if let Some(resources) = &s.operations.node_resources {
+        if let Some(resources) = s.node_resources() {
             let available = resources.nodes.iter().filter(|n| n.available).count();
             let mut tile = Tile::new(
                 TileKey::Health,
@@ -49,14 +49,7 @@ pub(super) fn health(report: &Report) -> Tile {
         }
     }
     let Some(p) = &s.pressure else {
-        let o = &s.operations;
-        if !o.spaces.is_empty()
-            || !o.counters.is_empty()
-            || !o.sequences.is_empty()
-            || !o.multixacts.is_empty()
-            || o.sqlite.is_some()
-            || o.cluster.is_some()
-        {
+        if s.has_operational_health() {
             return operational(
                 report,
                 Tile::new(TileKey::Health, TileStatus::Info, t!("view.dashboard.health.operational")),

@@ -8,7 +8,7 @@ pub fn planning_time_info() -> CheckInfo {
         id: "planning-time".into(),
         title: t!("check.planning_time.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Postgres],
+        engines: Engine::engines_where(|s| s.large_rows_or_log_or_planning),
         requires: vec![],
         description: t!("check.planning_time.info.description"),
     }

@@ -491,7 +491,7 @@ fn azure_index_recommendations_are_findings_unless_another_finding_has_them() {
         ],
         ..Default::default()
     });
-    s.operations.index_usage_scope = Some(culprit_core::operations::IndexUsageScope::AllReadMembers);
+    s.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
     let report = analyze(s);
     let ids: Vec<&str> = report.findings.iter().filter(|f| f.check == "tuning-advice").map(|f| f.id.as_str()).collect();
 

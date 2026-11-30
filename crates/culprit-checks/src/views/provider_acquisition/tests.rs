@@ -71,22 +71,17 @@ fn saved_current_observation_rereads_without_credentials_and_sharing_withdraws_i
     let raw = summary(false, true);
     let mut snapshot: culprit_core::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    snapshot.operations.provider_acquisition =
-        Some(Box::new(RecordedProviderAcquisition::Available { summary: Box::new(raw.clone()) }));
+    snapshot.set_provider_acquisition(Some(Box::new(RecordedProviderAcquisition::Available {
+        summary: Box::new(raw.clone()),
+    })));
     let decoded: culprit_core::Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = explain_snapshot(&decoded).unwrap();
     assert!(matches!(*report, ProviderAcquisitionReport::Available { .. }));
     let shared = culprit_core::redact::redact_snapshot(&decoded);
-    assert!(matches!(
-        shared.operations.provider_acquisition.as_deref(),
-        Some(RecordedProviderAcquisition::Unavailable { .. })
-    ));
+    assert!(matches!(shared.provider_acquisition(), Some(RecordedProviderAcquisition::Unavailable { .. })));
     assert!(matches!(*explain_snapshot(&shared).unwrap(), ProviderAcquisitionReport::Unavailable { .. }));
     assert!(!serde_json::to_string(&shared).unwrap().contains(&raw.observation_id));
-    assert!(matches!(
-        snapshot.operations.provider_acquisition.as_deref(),
-        Some(RecordedProviderAcquisition::Available { .. })
-    ));
+    assert!(matches!(snapshot.provider_acquisition(), Some(RecordedProviderAcquisition::Available { .. })));
 }
 
 #[test]
@@ -102,8 +97,9 @@ fn saved_current_acquisition_rejects_a_foreign_logical_route_kind_or_provider_wi
             _ => edited.engine = Some(Engine::Mssql),
         };
         assert!(edited.is_valid());
-        snapshot.operations.provider_acquisition =
-            Some(Box::new(RecordedProviderAcquisition::Available { summary: Box::new(edited) }));
+        snapshot.set_provider_acquisition(Some(Box::new(RecordedProviderAcquisition::Available {
+            summary: Box::new(edited),
+        })));
         assert!(matches!(*explain_snapshot(&snapshot).unwrap(), ProviderAcquisitionReport::Unavailable { .. }));
     }
 }

@@ -15,7 +15,7 @@ fn snapshot(engine: Engine) -> Snapshot {
     )
     .unwrap();
     s.taken_at = "2026-10-20T12:00:00Z".into();
-    s.operations = Default::default();
+    s.observations.clear();
     s
 }
 
@@ -98,19 +98,19 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
         limit_bytes: None,
         reuse_wait: Some("ACTIVE_TRANSACTION".into()),
     };
-    s.operations.spaces.push(space);
+    s.push_space(space);
     let r = culprit_checks::analyze(s.clone());
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
         Actionability::Information
     );
-    s.operations.spaces[0].growth_enabled = Some(false);
+    s.spaces_mut().next().unwrap().growth_enabled = Some(false);
     let r = culprit_checks::analyze(s.clone());
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
         Actionability::NeedsAttention
     );
-    s.operations.spaces[0].scope = FileScope::Server;
+    s.spaces_mut().next().unwrap().scope = FileScope::Server;
     let r = culprit_checks::analyze(s);
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
@@ -132,21 +132,20 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
         allocated: true,
     };
     assert_eq!(seq.remaining().unwrap().0, 1);
-    s.operations.sequences.push(seq.clone());
+    s.push_sequence(seq.clone());
     assert!(culprit_checks::analyze(s.clone()).findings.iter().any(|f| f.check == "sequence-capacity"));
     seq.cycles = true;
-    s.operations.sequences = vec![seq];
+    s.set_sequences(vec![seq]);
     assert!(!culprit_checks::analyze(s).findings.iter().any(|f| f.check == "sequence-capacity"));
 }
 
 #[test]
 fn multixact_age_is_independent_of_ordinary_xid_age() {
     let mut s = snapshot(Engine::Postgres);
-    s.operations.multixacts.push(FreezeAge {
-        subject: "public.events".into(),
-        age: 1_500_000_000.0,
-        freeze_max_age: Some(400_000_000.0),
-    });
+    culprit_core::facts::postgres::push_multixact(
+        &mut s,
+        FreezeAge { subject: "public.events".into(), age: 1_500_000_000.0, freeze_max_age: Some(400_000_000.0) },
+    );
     let r = culprit_checks::analyze(s);
     assert!(r.findings.iter().any(|f| f.check == "multixact-age"));
 }
@@ -158,7 +157,7 @@ fn retained_errors_and_shared_redo_waits_are_information() {
         (Engine::Mysql, OperationalCounterKind::RedoLogWaits, FileScope::Server),
     ] {
         let mut s = snapshot(engine);
-        s.operations.counters.push(OperationalCounter {
+        s.push_counter(OperationalCounter {
             kind,
             subject: "worker".into(),
             scope,
@@ -178,7 +177,7 @@ fn retained_errors_and_shared_redo_waits_are_information() {
 fn counter_comparisons_require_same_reset_and_increasing_counts() {
     let mut a = snapshot(Engine::Postgres);
     a.taken_at = "2026-10-20T10:00:00Z".into();
-    a.operations.counters.push(OperationalCounter {
+    a.push_counter(OperationalCounter {
         kind: OperationalCounterKind::StandbyConflicts,
         subject: "db".into(),
         scope: FileScope::Database,
@@ -189,34 +188,37 @@ fn counter_comparisons_require_same_reset_and_increasing_counts() {
     });
     let mut b = a.clone();
     b.taken_at = "2026-10-20T12:00:00Z".into();
-    b.operations.counters[0].count = 25.0;
+    b.counters_mut().next().unwrap().count = 25.0;
     compare(&a, &mut b);
-    assert_eq!(b.operations.counters[0].before.as_ref().unwrap().count, 10.0);
-    b.operations.counters[0].since = Some("2026-10-20T11:00:00Z".into());
+    assert_eq!(b.counters_mut().next().unwrap().before.as_ref().unwrap().count, 10.0);
+    b.counters_mut().next().unwrap().since = Some("2026-10-20T11:00:00Z".into());
     compare(&a, &mut b);
-    assert!(b.operations.counters[0].before.is_none());
-    b.operations.counters[0].since = a.operations.counters[0].since.clone();
-    b.operations.counters[0].count = 5.0;
+    assert!(b.counters_mut().next().unwrap().before.is_none());
+    b.counters_mut().next().unwrap().since = a.counters_mut().next().unwrap().since.clone();
+    b.counters_mut().next().unwrap().count = 5.0;
     compare(&a, &mut b);
-    assert!(b.operations.counters[0].before.is_none());
+    assert!(b.counters_mut().next().unwrap().before.is_none());
 }
 
 #[test]
 fn galera_donor_and_historical_flow_control_do_not_become_outages() {
     let mut s = snapshot(Engine::Mysql);
-    s.operations.cluster = Some(ClusterHealth {
-        ready: Some(true),
-        connected: Some(true),
-        primary_component: Some(true),
-        local_state: Some("Donor/Desynced".into()),
-        flow_control_paused: Some(0.5),
-    });
+    culprit_core::facts::mysql::set_cluster_health(
+        &mut s,
+        Some(ClusterHealth {
+            ready: Some(true),
+            connected: Some(true),
+            primary_component: Some(true),
+            local_state: Some("Donor/Desynced".into()),
+            flow_control_paused: Some(0.5),
+        }),
+    );
     let r = culprit_checks::analyze(s.clone());
     assert_eq!(
         r.findings.iter().find(|f| f.check == "cluster-health").unwrap().actionability,
         Actionability::Information
     );
-    s.operations.cluster.as_mut().unwrap().ready = Some(false);
+    culprit_core::facts::mysql::cluster_health_mut(&mut s).unwrap().ready = Some(false);
     let r = culprit_checks::analyze(s);
     assert_eq!(
         r.findings.iter().find(|f| f.check == "cluster-health").unwrap().actionability,
@@ -227,7 +229,10 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
 #[test]
 fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
     let mut s = snapshot(Engine::Sqlite);
-    s.operations.sqlite = Some(SqliteFileHealth { wal_bytes: Some(512.0 * 1024.0 * 1024.0), before: None });
+    culprit_core::facts::sqlite::set_file_health(
+        &mut s,
+        Some(SqliteFileHealth { wal_bytes: Some(512.0 * 1024.0 * 1024.0), before: None }),
+    );
     let r = culprit_checks::analyze(s);
     let f = r.findings.iter().find(|f| f.check == "sqlite-wal").unwrap();
     assert_eq!(f.actionability, Actionability::Information);
@@ -238,7 +243,7 @@ fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
 #[test]
 fn a_young_small_integer_range_is_not_near_exhaustion() {
     let mut s = snapshot(Engine::Mysql);
-    s.operations.sequences.push(SequenceCapacity {
+    s.push_sequence(SequenceCapacity {
         name: "items.id".into(),
         table: Some("items".into()),
         current: "10".into(),
@@ -249,14 +254,14 @@ fn a_young_small_integer_range_is_not_near_exhaustion() {
         allocated: true,
     });
     assert!(!culprit_checks::analyze(s.clone()).findings.iter().any(|f| f.check == "sequence-capacity"));
-    s.operations.sequences[0].current = "250".into();
+    s.sequences_mut().next().unwrap().current = "250".into();
     assert!(culprit_checks::analyze(s).findings.iter().any(|f| f.check == "sequence-capacity"));
 }
 
 #[test]
 fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
     let mut s = snapshot(Engine::Mssql);
-    s.operations.sequences.push(SequenceCapacity {
+    s.push_sequence(SequenceCapacity {
         name: "items.id".into(),
         table: Some("items".into()),
         current: "2147483646".into(),
@@ -277,7 +282,7 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
 fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     let mut s = snapshot(Engine::Yugabyte);
     s.pressure = Some(culprit_core::Pressure::default());
-    s.operations.node_resources = Some(culprit_core::NodeResources {
+    s.set_node_resources(Some(culprit_core::NodeResources {
         source: culprit_core::LocalizedText::raw("shared native nodes"),
         observed_from: "2026-10-01T00:00:00Z".into(),
         observed_until: "2026-10-01T00:00:01Z".into(),
@@ -299,14 +304,14 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
                 soft_limit: Some(culprit_core::MemoryLimit::Bytes(5e8)),
             }),
         }],
-    });
+    }));
     let report = culprit_checks::analyze(s.clone());
     let dashboard = culprit_checks::dashboard(&report);
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Health).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Info);
     assert!(tile.takeaway.contains("do not grade"));
     assert!(report.snapshot.pressure.as_ref().unwrap().signals.is_empty());
-    s.operations.node_resources.as_mut().unwrap().nodes[0].available = false;
+    s.node_resources_mut().unwrap().nodes[0].available = false;
     let dashboard = culprit_checks::dashboard(&culprit_checks::analyze(s));
     assert_eq!(
         dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Health).unwrap().status,
@@ -317,7 +322,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
 #[test]
 fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates() {
     let mut s = snapshot(Engine::Yugabyte);
-    s.operations.termination_history = Some(culprit_core::TerminationHistory {
+    s.set_termination_history(Some(culprit_core::TerminationHistory {
         source: culprit_core::LocalizedText::raw("native retained buffer"),
         requested_start: "2026-10-01T00:00:00Z".into(),
         requested_end: "2026-10-08T00:00:00Z".into(),
@@ -333,7 +338,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
             ended_at: "2026-10-02T00:00:01Z".into(),
             reason: culprit_core::TerminationReason::Sigkill,
         }],
-    });
+    }));
     let report = culprit_checks::analyze(s.clone());
     let dashboard = culprit_checks::dashboard(&report);
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
@@ -341,12 +346,12 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     assert!(tile.takeaway.contains("not a failure rate"));
     assert!(tile.detail.as_ref().unwrap().contains("2026-10-01T00:00:00Z"));
     assert!(!report.findings.iter().any(|f| f.check == "failing-query" || f.check == "logged-errors"));
-    s.operations.termination_history.as_mut().unwrap().events.clear();
+    s.termination_history_mut().unwrap().events.clear();
     let dashboard = culprit_checks::dashboard(&culprit_checks::analyze(s.clone()));
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Info);
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
-    s.operations.termination_history = None;
+    s.set_termination_history(None);
     s.sources.retain(|s| s.source != culprit_core::source_id::DOCDB_TERMINATIONS);
     s.sources.push(culprit_core::SourceOutcome {
         source: culprit_core::source_id::DOCDB_TERMINATIONS.into(),
@@ -368,7 +373,7 @@ fn logs_with_observations_are_not_disabled_by_their_success_note() {
         message: culprit_core::LocalizedText::raw("Read structured error records"),
         table: None,
     });
-    s.operations.log_failures.push(LoggedFailure {
+    s.push_log_failure(LoggedFailure {
         query_id: "shape".into(),
         statement: "INSERT INTO items VALUES (?)".into(),
         code: "SQLITE_BUSY_SNAPSHOT".into(),
@@ -396,7 +401,7 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
     q.plan = None;
     w.log = Some("JSON lines".into());
     s.workload = Some(w);
-    s.operations.log_failures.push(LoggedFailure {
+    s.push_log_failure(LoggedFailure {
         query_id: "shape".into(),
         statement: "INSERT INTO items VALUES (?)".into(),
         code: "SQLITE_CORRUPT".into(),
@@ -426,7 +431,7 @@ fn logged_errors_say_what_each_code_means_in_english() {
     let said = |code: &str, last_at: Option<&str>| {
         let mut s = snapshot(Engine::Sqlite);
         s.server.capabilities.push(culprit_core::Capability::QueryLog);
-        s.operations.log_failures.push(LoggedFailure {
+        s.push_log_failure(LoggedFailure {
             query_id: "shape".into(),
             statement: "INSERT INTO items VALUES (?)".into(),
             code: code.into(),
@@ -559,7 +564,7 @@ fn catalog_only_holds_do_not_explain_application_dead_rows() {
 fn new_errors_need_a_comparison_within_the_selected_window() {
     let mut s = snapshot(Engine::Postgres);
     s.options = Some(culprit_core::SnapshotOptions { window_minutes: 60, ..Default::default() });
-    s.operations.counters.push(OperationalCounter {
+    s.push_counter(OperationalCounter {
         kind: OperationalCounterKind::SubscriptionApplyErrors,
         subject: "feed".into(),
         scope: FileScope::Database,
@@ -573,7 +578,7 @@ fn new_errors_need_a_comparison_within_the_selected_window() {
         r.findings.iter().find(|f| f.check == "operational-errors").unwrap().actionability,
         Actionability::Information
     );
-    s.operations.counters[0].before.as_mut().unwrap().at = "2026-10-20T11:15:00Z".into();
+    s.counters_mut().next().unwrap().before.as_mut().unwrap().at = "2026-10-20T11:15:00Z".into();
     let r = culprit_checks::analyze(s);
     assert_eq!(
         r.findings.iter().find(|f| f.check == "operational-errors").unwrap().actionability,

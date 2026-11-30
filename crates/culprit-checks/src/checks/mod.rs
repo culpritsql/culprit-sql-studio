@@ -57,17 +57,22 @@ macro_rules! check {
     };
 }
 
-pub(crate) mod actual;
+pub(crate) mod clickhouse;
 pub(crate) mod config;
 pub(crate) mod deadlocks;
 pub(crate) mod index_health;
 pub(crate) mod indexes;
 pub(crate) mod maintenance;
+pub(crate) mod mssql;
+pub(crate) mod mysql;
+pub(crate) mod postgres;
 pub(crate) mod posture;
 pub(crate) mod pressure;
 pub(crate) mod queries;
 pub(crate) mod signals;
+pub(crate) mod sqlite;
 pub mod tuning;
+pub(crate) mod yugabyte;
 
 /// Every area's checks, in the order they run: each area lists its own (`<area>::CHECKS`), so a new check is its file
 /// and one line in its area.
@@ -82,5 +87,5 @@ pub(crate) const AREAS: &[&[&dyn Check]] = &[
     deadlocks::CHECKS,
     pressure::CHECKS,
     signals::CHECKS,
-    actual::CHECKS,
+    mssql::actual::CHECKS,
 ];

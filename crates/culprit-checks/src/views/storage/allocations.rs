@@ -9,7 +9,7 @@ pub(crate) struct AllocationEvidence<'a> {
 impl<'a> AllocationEvidence<'a> {
     pub(crate) fn from_snapshot(snapshot: &'a Snapshot) -> Result<Self> {
         let mut spaces = BTreeMap::new();
-        if let Some(read) = &snapshot.operations.storage {
+        if let Some(read) = snapshot.storage_read() {
             if !read.is_valid() {
                 return Err(CollectionStop::InvalidPage.error());
             }
@@ -20,7 +20,7 @@ impl<'a> AllocationEvidence<'a> {
             }
         }
         let evidence = Self { spaces };
-        for projected in &snapshot.operations.spaces {
+        for projected in snapshot.spaces() {
             if projected.origin.is_some()
                 && evidence.space(projected).is_none_or(|native| !matches_projection(native, projected))
             {

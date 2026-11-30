@@ -12,7 +12,7 @@ pub fn backup_retention_short_info() -> CheckInfo {
         id: "backup-retention-short".into(),
         title: t!("check.backup_retention_short.info.title"),
         category: Category::Posture,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.network_and_backup_posture),
         requires: vec![],
         description: t!("check.backup_retention_short.info.description"),
     }

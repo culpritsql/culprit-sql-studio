@@ -1,7 +1,7 @@
 //! Compare per-call work only across measured adjacent intervals of an unchanged statement generation.
 use culprit_core::{QueryStat, StatementTemporaryWork, format, signals::StatementWorkBaseline, t};
 
-pub(super) struct WorkComparison<'a> {
+pub(crate) struct WorkComparison<'a> {
     before: &'a StatementWorkBaseline,
     after: &'a QueryStat,
     old_rate: f64,
@@ -9,7 +9,7 @@ pub(super) struct WorkComparison<'a> {
 }
 
 impl<'a> WorkComparison<'a> {
-    pub(super) fn workers(query: &'a QueryStat) -> Option<Self> {
+    pub(crate) fn workers(query: &'a QueryStat) -> Option<Self> {
         let previous = query.costs.as_ref()?.preceding_work.as_ref()?;
         let (old_requested, old_launched) = previous.parallel_workers.as_ref()?.counts()?;
         let (new_requested, new_launched) = query.costs.as_ref()?.parallel_workers.as_ref()?.counts()?;
@@ -56,7 +56,7 @@ impl<'a> WorkComparison<'a> {
             new_rate,
         })
     }
-    pub(super) fn describe(&self, measure: &str) -> String {
+    pub(crate) fn describe(&self, measure: &str) -> String {
         t!(
             "check.work_comparison.measured",
             from = &self.before.from,

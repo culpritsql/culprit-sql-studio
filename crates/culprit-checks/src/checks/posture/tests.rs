@@ -7,7 +7,7 @@ fn demo_mssql_snapshot() -> Snapshot {
 #[test]
 fn unobserved_posture_marks_checks_insufficient_without_false_clean_verdicts() {
     let mut snap = demo_mssql_snapshot();
-    snap.operations.posture = None;
+    snap.set_posture(None);
     let report = crate::analyze(snap);
 
     for check_id in [
@@ -32,7 +32,7 @@ fn unobserved_posture_marks_checks_insufficient_without_false_clean_verdicts() {
 fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
     let mut snap = demo_mssql_snapshot();
     snap.environment = Environment::Production;
-    snap.operations.posture = Some(Box::new(PostureSnapshot {
+    snap.set_posture(Some(Box::new(PostureSnapshot {
         public_network_access: Some(true),
         private_endpoint_only: Some(false),
         tls_enforced: Some(false),
@@ -45,7 +45,7 @@ fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
         last_integrity_check_days: Some(45.0),
         exported_log_types: None,
         coverage_notes: Vec::new(),
-    }));
+    })));
 
     let report = crate::analyze(snap);
     let posture_findings: Vec<_> = report.findings.iter().filter(|f| f.category == Category::Posture).collect();

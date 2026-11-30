@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<culprit_core::CompilerAdmissionReport> {
-    let captured = snapshot.operations.compiler_admission.as_ref()?;
+    let captured = snapshot.compiler_admission()?;
     let source_id = captured.source.clone();
     let source = snapshot.sources.iter().find(|source| source.source == source_id);
     let result = if captured.observations.iter().all(|row| match &row.fact {

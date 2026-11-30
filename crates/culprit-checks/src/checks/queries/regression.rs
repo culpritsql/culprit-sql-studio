@@ -24,7 +24,7 @@ pub fn regression_info() -> CheckInfo {
         id: "regression".into(),
         title: t!("check.regression.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.query_plans_or_regression),
         requires: vec![],
         description: t!("check.regression.info.description"),
     }
@@ -267,15 +267,12 @@ fn regression_finding(snapshot: &Snapshot, regression: Regression<'_>) -> Findin
             Some(culprit_core::FindingPlanChange { from: change.old.id.clone(), to: change.new.id.clone() });
     }
     f.fix = Some(match &regression.plan {
-        Some(change) if snapshot.server.engine == Engine::Mssql && numeric(&q.id) && numeric(&change.old.id) => {
+        Some(change) if snapshot.server.engine.spec().force_plan_sql(&q.id, &change.old.id).is_some() => {
             let mut fix = vec![t!("check.regression.fix.force", plan = &change.old.id)];
             fix.extend(crate::tuning::hand_forcing_note(snapshot));
             Fix {
                 summary: fix.join(" "),
-                sql: Some(format!(
-                    "EXEC sp_query_store_force_plan @query_id = {}, @plan_id = {};",
-                    q.id, change.old.id
-                )),
+                sql: snapshot.server.engine.spec().force_plan_sql(&q.id, &change.old.id),
                 cost: None,
             }
         }
@@ -380,10 +377,6 @@ fn times(factor: f64) -> String {
     let n = if factor >= 10.0 { format!("{}", factor.round()) } else { format!("{factor:.1}") };
     let n = n.strip_suffix(".0").map(str::to_string).unwrap_or(n);
     t!("common.factor", n = format::digits(n))
-}
-
-fn numeric(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Each month's short name.

@@ -9,7 +9,7 @@ pub fn unindexed_fk_info() -> CheckInfo {
         id: "unindexed-fk".into(),
         title: t!("check.unindexed_fk.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite],
+        engines: Engine::engines_where(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::TableStats],
         description: t!("check.unindexed_fk.info.description"),
     }
@@ -178,7 +178,7 @@ pub(crate) fn plan_reads_whole(snapshot: &Snapshot, q: &QueryStat, table: &str, 
         })
     };
     // SQLite's plans name no conditions: there the statement says what it looks the rows up by.
-    let sqlite = plan.engine == culprit_core::Engine::Sqlite;
+    let sqlite = plan.engine.spec().plan_omits_filter_predicates();
     let by_key = |n: &culprit_core::PlanNode| {
         let names_key = if sqlite {
             names(&q.text, true)
@@ -258,18 +258,7 @@ fn canonical_fk_type(engine: Engine, raw: &str) -> Option<String> {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if engine == Engine::Sqlite {
-        let affinity = if lower.contains("int") {
-            "integer"
-        } else if lower.contains("char") || lower.contains("clob") || lower.contains("text") {
-            "text"
-        } else if lower.contains("blob") {
-            "blob"
-        } else if lower.contains("real") || lower.contains("floa") || lower.contains("doub") {
-            "real"
-        } else {
-            "numeric"
-        };
+    if let Some(affinity) = engine.spec().fk_type_affinity(&lower) {
         return Some(affinity.into());
     }
     let mut stripped = String::with_capacity(lower.len());
@@ -501,7 +490,10 @@ pub struct UuidText<'s> {
 /// `uniqueidentifier`, `binary(16)`).
 fn uuid_text_indexed_columns(snapshot: &Snapshot) -> Vec<UuidText<'_>> {
     let engine = snapshot.server.engine;
-    if engine == Engine::Sqlite || crate::evidence::index_catalog(snapshot).is_some() || snapshot.columns.is_empty() {
+    if !engine.spec().enforces_integer_column_bounds()
+        || crate::evidence::index_catalog(snapshot).is_some()
+        || snapshot.columns.is_empty()
+    {
         return Vec::new();
     }
     let Some(native) = engine.spec().uuid_storage() else { return Vec::new() };
@@ -647,14 +639,18 @@ fn unindexed_key<'s>(snapshot: &'s Snapshot, fk: &'s ForeignKey, rows: f64) -> U
         through_foreign_key(snapshot, fk).into_iter().filter(|q| !crate::query_is_history(snapshot, q)).collect();
     let quiet_parent = parent_quiet(snapshot, fk);
     // SQLite checks foreign keys only on connections that turn PRAGMA foreign_keys on, which Culprit can't see.
-    let sqlite = snapshot.server.engine == Engine::Sqlite;
+    let sqlite = snapshot.server.engine.spec().foreign_keys_opt_in_per_connection();
     // Severity needs an amount, not the table's size alone: the parent's deletes, each a full read of this table, as a
     // rate over an hour or more of counters (or, below, the time of the statements the plans show slowed).
     let parent_deletes = snapshot.table(&fk.ref_schema, &fk.ref_table).and_then(|t| t.deletes).filter(|d| *d > 0.0);
     let deletes_a_day = parent_deletes.and_then(|d| counter_rate_per_day(snapshot, d));
     let measured = deletes_a_day.is_some_and(|d| d >= FK_MEDIUM_PARENT_DELETES_A_DAY);
     let cascading = matches!(fk.delete_rule.as_deref(), Some("CASCADE" | "SET NULL" | "SET DEFAULT"));
-    let parent_cold = (snapshot.server.engine == Engine::Postgres)
+    let parent_cold = snapshot
+        .server
+        .engine
+        .spec()
+        .tracks_heap_hot_updates()
         .then(|| {
             let pt = snapshot.table(&fk.ref_schema, &fk.ref_table)?;
             let updates = pt.updates.filter(|u| u.is_finite() && *u >= 10_000.0)?;
@@ -846,7 +842,7 @@ pub(crate) fn fk_verify(snapshot: &Snapshot, fk: &ForeignKey, slowed: &[&QuerySt
     let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
     let engine = snapshot.server.engine;
     let name = index_name(&fk.table, &fk.columns);
-    let name = if engine == Engine::Mssql { name } else { name.to_ascii_lowercase() };
+    let name = if engine.spec().preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
     let n = slowed.len();
     let mut out = Vec::new();
     if let Some(first) = slowed.first() {
@@ -857,7 +853,7 @@ pub(crate) fn fk_verify(snapshot: &Snapshot, fk: &ForeignKey, slowed: &[&QuerySt
             child = &child,
             index = &name,
             // SQLite's EXPLAIN QUERY PLAN says it in its own words (after the table's name or its alias).
-            sqlite = if engine == Engine::Sqlite { "yes" } else { "no" }
+            sqlite = if engine.spec().plan_omits_filter_predicates() { "yes" } else { "no" }
         ));
     }
     out.push(t!("check.unindexed_fk.verify.rescan", parent = &parent, child = &child));
@@ -1036,7 +1032,7 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
     f.impact.score = base_score(f.severity) + (p.small.len() as f64).log2().min(4.0);
     f.impact.set_label(t!("check.unindexed_fk.impact.pattern", unindexed = &unindexed, total = &total));
     f.confidence = Confidence::High;
-    if snapshot.server.engine == Engine::Sqlite {
+    if snapshot.server.engine.spec().foreign_keys_opt_in_per_connection() {
         f.caveats.push(t!("check.unindexed_fk.caveat.sqlite_keys"));
     }
     f.metrics.push(Metric::said(
@@ -1057,7 +1053,9 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
         ));
     }
     let mut fix = vec![t!("check.unindexed_fk.fix.pattern")];
-    if snapshot.server.engine == Engine::Postgres {
+    if snapshot.server.engine.spec().online_index_ddl()
+        == culprit_core::engines::OnlineIndexDdlKind::PostgresConcurrently
+    {
         fix.push(t!("check.unindexed_fk.fix.pattern_postgres"));
     }
     let scripts: Vec<String> = p

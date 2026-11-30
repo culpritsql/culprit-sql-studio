@@ -6,7 +6,7 @@ use culprit_core::{
 mod origin;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<DatabasePropertiesReport>> {
-    if let Some(read) = snapshot.operations.database_properties.as_deref() {
+    if let Some(read) = snapshot.database_properties() {
         return explain(read).map(Some);
     }
     if let Some(source) = snapshot.sources.iter().find(|source| source.source == DATABASE_PROPERTIES_SOURCE) {

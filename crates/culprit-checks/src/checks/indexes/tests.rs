@@ -65,6 +65,7 @@ fn filters_made_of_literal_equalities() {
 
 #[test]
 fn a_parameter_compared_on_either_side() {
+    use crate::checks::mssql::missing_index::compares_to_parameter;
     assert!(compares_to_parameter(
         "select id from [t] where (([a] = @p0) and ([is_deleted] = @par1))",
         "t",
@@ -275,11 +276,11 @@ fn yugabyte_absence_needs_historical_member_coverage_and_native_reset_dates() {
     let usage = s.sources.iter_mut().find(|o| o.source == culprit_core::source_id::DOCDB_INDEX_USAGE).unwrap();
     usage.state = culprit_core::SourceState::Collected;
     usage.reason = None;
-    s.operations.index_usage_scope = Some(culprit_core::operations::IndexUsageScope::ObservedMembers);
+    s.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ObservedMembers));
     assert!(unused_index(&s).is_empty(), "complete totals with unknown reset dates cannot establish a week");
     s.indexes[0].counters_since = Some("2026-10-15T00:00:00Z".into());
     assert!(unused_index(&s).is_empty(), "old counters on current members cannot exclude reads on a departed member");
-    s.operations.index_usage_scope = Some(culprit_core::operations::IndexUsageScope::AllReadMembers);
+    s.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
     assert_eq!(unused_index(&s).len(), 1, "every node has now watched at least a week");
     assert_eq!(crate::support::counter_days(&s), None, "independent epochs do not supply a common rate denominator");
     s.sources.iter_mut().find(|o| o.source == culprit_core::source_id::DOCDB_INDEX_USAGE).unwrap().state =

@@ -11,7 +11,7 @@ pub fn integrity_check_overdue_info() -> CheckInfo {
         id: "integrity-check-overdue".into(),
         title: t!("check.integrity_check_overdue.info.title"),
         category: Category::Posture,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.server_posture),
         requires: vec![],
         description: t!("check.integrity_check_overdue.info.description"),
     }
@@ -31,7 +31,7 @@ pub struct IntegrityOverdueCase {
 }
 
 fn decide_integrity_overdue(snapshot: &Snapshot) -> Vec<IntegrityOverdueCase> {
-    if !matches!(snapshot.server.engine, Engine::Mssql | Engine::Postgres | Engine::Mysql) {
+    if !snapshot.server.engine.spec().check_support().server_posture {
         return Vec::new();
     }
     let Some(posture) = snapshot.posture() else {

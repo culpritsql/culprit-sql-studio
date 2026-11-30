@@ -11,7 +11,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Vec<PerformanceCounterReport> 
         }
     };
     let mut reports = shared.into_iter().collect::<Vec<_>>();
-    if let Some(recorded) = snapshot.operations.database_performance_counters.as_mut() {
+    if let Some(recorded) = snapshot.database_performance_counters_mut() {
         let report = match crate::performance_counters::explain_recorded(recorded) {
             Ok(report) => report,
             Err(_) => {

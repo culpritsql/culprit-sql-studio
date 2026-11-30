@@ -51,12 +51,12 @@ pub(crate) fn can_change_plan(snapshot: &Snapshot) -> bool {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum PlanCommand {
+pub(crate) enum PlanCommand {
     Force,
     Unforce,
 }
 
-pub(super) fn plan_command(snapshot: &Snapshot, command: PlanCommand, query: &str, plan: &str) -> Option<String> {
+pub(crate) fn plan_command(snapshot: &Snapshot, command: PlanCommand, query: &str, plan: &str) -> Option<String> {
     let scope = management_scope(snapshot)?;
     let valid_id = |id: &str| id.parse::<u64>().is_ok_and(|value| value.to_string() == id);
     if !valid_id(query) || !valid_id(plan) {

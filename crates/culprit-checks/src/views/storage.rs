@@ -4,12 +4,11 @@ use culprit_core::{
 };
 pub const MAX_STORAGE_ENTRIES: usize = 256;
 mod allocations;
-mod file_summary;
 mod tempdb_log;
 pub(crate) use allocations::AllocationEvidence;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<StorageReport>> {
-    snapshot.operations.storage.as_deref().map(explain).transpose()
+    snapshot.storage_read().map(explain).transpose()
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<StorageReport> {
     if read.description.observation.snapshot().is_none_or(|header| {
@@ -90,7 +89,7 @@ pub fn explain(read: &StorageRead) -> Result<StorageReport> {
         observed_rows,
         presented_rows: entries.len() as u32,
         entries_limited,
-        file_summary: file_summary::explain(read),
+        file_summary: crate::views::mssql::file_summary::explain(read),
         title: t!("view.storage.title"),
         summary: if observed_rows == 0 {
             t!("view.storage.summary.unavailable")
@@ -101,13 +100,13 @@ pub fn explain(read: &StorageRead) -> Result<StorageReport> {
         entries,
     })
 }
-fn field(key: &str, label: String, value: Option<String>) -> StorageField {
+pub(crate) fn field(key: &str, label: String, value: Option<String>) -> StorageField {
     StorageField { key: key.into(), label, value }
 }
-fn number(key: &str, label: String, value: &Option<String>) -> StorageField {
+pub(crate) fn number(key: &str, label: String, value: &Option<String>) -> StorageField {
     field(key, label, value.clone().map(format::digits))
 }
-fn boolean(key: &str, label: String, value: Option<bool>) -> StorageField {
+pub(crate) fn boolean(key: &str, label: String, value: Option<bool>) -> StorageField {
     field(key, label, value.map(|v| if v { t!("view.storage.yes") } else { t!("view.storage.no") }))
 }
 fn allocation_fields(space: &OperationalSpace) -> Vec<StorageField> {
@@ -141,58 +140,26 @@ fn allocation_fields(space: &OperationalSpace) -> Vec<StorageField> {
     fields
 }
 fn entry(row: &OperationalObservation) -> Result<StorageEntry> {
-    let (scope, title, explanation, fields) = match &row.fact {
-        OperationalFact::Space(space) => (
-            space.scope,
-            if space.population == StoragePopulation::SharedTempdbTransactionLog {
-                t!("view.storage.temp_log.title")
-            } else {
-                space.native_name.clone().unwrap_or_else(|| population(space.population))
-            },
-            if space.population == StoragePopulation::SharedTempdbTransactionLog {
-                tempdb_log::explanation(space)
-            } else {
-                population(space.population)
-            },
-            allocation_fields(space),
-        ),
-        OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlDatabaseFile(file)) => (
-            culprit_core::FileScope::Database,
-            file.logical_name.clone(),
-            basis(file.size_basis),
-            vec![
-                field("observed_at", t!("view.storage.field.observed_at"), Some(file.observed_at.clone())),
-                field("file_id", t!("view.storage.field.file_id"), Some(file.file_id.clone())),
-                field("native_type", t!("view.storage.field.native_type"), Some(file.native_type.clone())),
-                field("native_state", t!("view.storage.field.native_state"), Some(file.native_state.clone())),
-                field("type_description", t!("view.storage.field.type_description"), file.type_description.clone()),
-                field("state_description", t!("view.storage.field.state_description"), file.state_description.clone()),
-                number("size_pages", t!("view.storage.field.size_pages"), &Some(file.size_pages.clone())),
-                field(
-                    "page_size_bytes",
-                    t!("view.storage.field.page_size_bytes"),
-                    Some(format::digits(file.page_size_bytes.to_string())),
-                ),
-                number("used_pages", t!("view.storage.field.used_pages"), &file.used_pages),
-                field(
-                    "maximum_size_pages",
-                    t!("view.storage.field.maximum_size_pages"),
-                    Some(file.maximum_size_pages.clone()),
-                ),
-                field("growth", t!("view.storage.field.growth"), Some(file.growth.clone())),
-                boolean("growth_is_percent", t!("view.storage.field.growth_is_percent"), file.growth_is_percent),
-                boolean("is_read_only", t!("view.storage.field.is_read_only"), file.is_read_only),
-                boolean("filegroup_read_only", t!("view.storage.field.filegroup_read_only"), file.filegroup_read_only),
-                boolean("is_sparse", t!("view.storage.field.is_sparse"), file.is_sparse),
-                boolean(
-                    "database_is_snapshot",
-                    t!("view.storage.field.database_is_snapshot"),
-                    file.database_is_snapshot,
-                ),
-            ],
-        ),
-        _ => return Err(CollectionStop::InvalidPage.error()),
+    if let Some(entry) = crate::views::mssql::storage_files::database_file_entry(row) {
+        return Ok(entry);
+    }
+    let OperationalFact::Space(space) = &row.fact else {
+        return Err(CollectionStop::InvalidPage.error());
     };
+    let (scope, title, explanation, fields) = (
+        space.scope,
+        if space.population == StoragePopulation::SharedTempdbTransactionLog {
+            t!("view.storage.temp_log.title")
+        } else {
+            space.native_name.clone().unwrap_or_else(|| population(space.population))
+        },
+        if space.population == StoragePopulation::SharedTempdbTransactionLog {
+            tempdb_log::explanation(space)
+        } else {
+            population(space.population)
+        },
+        allocation_fields(space),
+    );
     Ok(StorageEntry { source: row.source.clone(), observation_key: row.key.clone(), scope, title, explanation, fields })
 }
 fn population(population: StoragePopulation) -> String {
@@ -203,14 +170,6 @@ fn population(population: StoragePopulation) -> String {
         StoragePopulation::SharedTempdbTransactionLog => t!("view.storage.population.temp_log"),
     }
 }
-fn basis(basis: StorageFileSizeBasis) -> String {
-    match basis {
-        StorageFileSizeBasis::Allocated => t!("view.storage.basis.allocated"),
-        StorageFileSizeBasis::ContainerUsed => t!("view.storage.basis.container"),
-        StorageFileSizeBasis::SnapshotMaximum => t!("view.storage.basis.snapshot"),
-        StorageFileSizeBasis::Unknown => t!("view.storage.basis.unknown"),
-    }
-}
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

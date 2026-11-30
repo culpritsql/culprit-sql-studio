@@ -9,7 +9,7 @@ pub fn unused_index_info() -> CheckInfo {
         id: "unused-index".into(),
         title: t!("check.unused_index.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.index_usage_or_filtered),
         requires: vec![Capability::IndexUsage],
         description: t!("check.unused_index.info.description"),
     }
@@ -89,7 +89,7 @@ fn unused_index_cases(snapshot: &Snapshot) -> Vec<UnusedIndex<'_>> {
         .map(|(schema, table, indexes)| {
             let size: f64 = indexes.iter().filter_map(|i| i.size_bytes).sum();
             let writes = table_writes(snapshot, schema, table, &indexes);
-            let index_counted = engine == Engine::Mssql && indexes.iter().any(|i| i.writes.is_some());
+            let index_counted = engine.spec().counts_per_index_writes() && indexes.iter().any(|i| i.writes.is_some());
             // An index that may be younger than the counters has gone unread only since it may have been created.
             let youngest = indexes
                 .iter()
@@ -372,7 +372,7 @@ fn invalid_finding(snapshot: &Snapshot, v: InvalidIndex<'_>) -> Finding {
 /// "unused" of exactly these.
 pub(crate) fn unused_indexes(snapshot: &Snapshot) -> Vec<&IndexStat> {
     let redundant = covered(snapshot);
-    let mysql = snapshot.server.engine == Engine::Mysql;
+    let mysql = snapshot.server.engine.spec().foreign_key_requires_backing_index();
     snapshot
         .indexes
         .iter()

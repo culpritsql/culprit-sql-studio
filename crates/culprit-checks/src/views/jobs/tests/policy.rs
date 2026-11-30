@@ -10,14 +10,11 @@ fn snapshot() -> Box<culprit_core::Snapshot> {
     snapshot.server.engine = database.engine;
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
-    snapshot.operations.jobs =
-        Some(Box::new(JobsSnapshot::Timescale { snapshot: Box::new(read), read_complete: true }));
+    snapshot.set_jobs(Some(Box::new(JobsSnapshot::Timescale { snapshot: Box::new(read), read_complete: true })));
     snapshot
 }
 fn replace_target(snapshot: &mut culprit_core::Snapshot, change: &str) {
-    let JobsSnapshot::Timescale { snapshot: read, .. } = snapshot.operations.jobs.as_mut().unwrap().as_mut() else {
-        panic!()
-    };
+    let JobsSnapshot::Timescale { snapshot: read, .. } = snapshot.jobs_mut().unwrap() else { panic!() };
     let target = &mut read.context.target;
     let CollectionTarget::Database(database) = target else { panic!() };
     match change {
@@ -39,7 +36,7 @@ fn replace_target(snapshot: &mut culprit_core::Snapshot, change: &str) {
 #[test]
 fn matching_namespace_reuses_the_raw_view_without_modification_or_inferred_attribution() {
     let snapshot = snapshot();
-    let raw = snapshot.operations.jobs.as_ref().unwrap();
+    let raw = snapshot.jobs().unwrap();
     let expected = explain(raw).unwrap();
     let before = serde_json::to_value(raw).unwrap();
     let actual = explain_snapshot(&snapshot).unwrap().unwrap();
@@ -55,7 +52,7 @@ fn valid_foreign_job_namespaces_are_rejected_without_invalidating_independent_ar
         } else {
             replace_target(&mut snapshot, change);
         }
-        let read = snapshot.operations.jobs.as_ref().unwrap();
+        let read = snapshot.jobs().unwrap();
         assert!(read.is_valid(), "{change}: the original source remains individually valid");
         let before = serde_json::to_value(read).unwrap();
         assert!(explain_snapshot(&snapshot).is_err(), "{change}");
@@ -76,7 +73,7 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
             }
             _ => snapshot.identity.as_mut().unwrap().incarnation = Some("known-outer-db".into()),
         }
-        let read = snapshot.operations.jobs.as_ref().unwrap();
+        let read = snapshot.jobs().unwrap();
         assert_eq!(
             read.context().target.snapshot_namespace_comparison(&snapshot).reason(),
             Some(&ComparisonReason::UnknownIdentity)
@@ -91,10 +88,10 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
 fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_source_instead_of_a_job_report() {
     let mut snapshot = snapshot();
     replace_target(&mut snapshot, "database");
-    let original = serde_json::to_value(&snapshot.operations.jobs).unwrap();
+    let original = serde_json::to_value(snapshot.jobs()).unwrap();
     let report = crate::analyze(*snapshot);
     assert!(report.jobs.is_none());
-    assert_eq!(serde_json::to_value(&report.snapshot.operations.jobs).unwrap(), original);
+    assert_eq!(serde_json::to_value(report.snapshot.jobs()).unwrap(), original);
     assert!(report.snapshot.sources.iter().any(|source| source.source == TIMESCALE_JOBS_SOURCE
         && source.state == SourceState::Unavailable
         && source.reason.as_ref().and_then(culprit_core::LocalizedText::source).cloned()

@@ -16,7 +16,7 @@ pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryWait
 }
 
 pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<QueryWaitFragmentReport>> {
-    snapshot.operations.query_wait_fragments.as_deref().map(explain_recorded).transpose()
+    snapshot.query_wait_fragments().map(explain_recorded).transpose()
 }
 
 pub fn explain(read: &CapturedQueryHistoryRead) -> Result<QueryWaitFragmentReport> {

@@ -9,7 +9,7 @@ pub fn public_endpoint_info() -> CheckInfo {
         id: "public-endpoint".into(),
         title: t!("check.public_endpoint.info.title"),
         category: Category::Posture,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.network_and_backup_posture),
         requires: vec![],
         description: t!("check.public_endpoint.info.description"),
     }

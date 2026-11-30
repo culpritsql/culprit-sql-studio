@@ -10,7 +10,7 @@ pub fn held_cleanup_info() -> CheckInfo {
         id: "held-cleanup".into(),
         title: t!("check.held_cleanup.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.held_cleanup.info.description"),
     }

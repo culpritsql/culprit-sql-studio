@@ -155,7 +155,7 @@ fn mechanisms(snapshot: &Snapshot, category: &str) -> Vec<culprit_core::waits::W
 }
 
 fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
-    let history = snapshot.operations.activity_history.as_ref()?;
+    let history = snapshot.activity_history()?;
     let mut period = history.period.clone();
     let mut categories = BTreeMap::<String, ActivityCategory>::new();
     let mut total = 0.0;
@@ -410,7 +410,7 @@ mod tests {
         let mut snapshot = snapshot_with(Engine::Yugabyte);
         snapshot.waits.clear();
         let query = snapshot.queries()[0].id.clone();
-        snapshot.operations.activity_history = Some(culprit_core::ActivityHistory {
+        snapshot.set_activity_history(Some(culprit_core::ActivityHistory {
             period: culprit_core::ActivityPeriod {
                 source: culprit_core::LocalizedText::raw("Native recorded activity"),
                 requested_start: "2026-10-01T00:00:00Z".into(),
@@ -440,7 +440,7 @@ mod tests {
                 weighted_observations: weight,
             })
             .collect(),
-        });
+        }));
         snapshot
     }
 
@@ -473,7 +473,7 @@ mod tests {
     #[test]
     fn malformed_activity_is_partial_and_sample_shares_never_grade_resource_pressure() {
         let mut snapshot = sampled_activity();
-        let history = snapshot.operations.activity_history.as_mut().unwrap();
+        let history = snapshot.activity_history_mut().unwrap();
         let mut invalid = history.events[0].clone();
         invalid.weighted_observations = f64::INFINITY;
         history.events.push(invalid);

@@ -3,70 +3,57 @@
 //! last-page contention on indexes, constraints the optimizer can't trust, missing histograms, non-HOT updates and
 //! table bloat. Pure functions of the snapshot; each says plainly what its engine measures.
 
-use std::collections::BTreeMap;
+pub(crate) use std::collections::BTreeMap;
 
-use culprit_core::{
-    Category, CheckInfo, Confidence, ConstraintIssue, ConstraintKind, Engine, FileIo, FileKind, Finding, Fix,
+pub(crate) use crate::support::*;
+pub(crate) use culprit_core::{
+    Category, Check, CheckInfo, Confidence, ConstraintIssue, ConstraintKind, Engine, FileIo, FileKind, Finding, Fix,
     IndexStat, Metric, QueryRef, QueryStat, Replica, ReplicaCondition, ReplicaRole, Severity, Snapshot, SubjectKind,
-    TableStat, Unit, format, signals::plan_row_bytes,
+    TableStat, Unit, format, key, signals::plan_row_bytes, t,
 };
 
-use culprit_core::{Check, key, t};
-
-use crate::support::*;
-
 mod big_result;
-mod cluster_health;
 mod connection_churn;
 mod failing_query;
-mod hot_rows;
-mod hot_updates;
-mod jit_overhead;
-mod large_rows;
-mod last_page_insert;
-mod lock_escalations;
+pub(crate) mod large_rows;
 mod lock_time;
-mod log_reuse_blocked;
 mod log_volume;
-mod missing_histogram;
 mod operational_errors;
 mod planning_time;
 mod replica_lag;
 mod sequence_capacity;
 mod slow_storage;
-mod sqlite_wal;
-mod storage_capacity;
-mod table_bloat;
 #[cfg(test)]
 mod tests;
 mod untrusted_constraint;
 
+pub use crate::checks::mssql::hot_rows::*;
+pub use crate::checks::mssql::last_page_insert::*;
+pub use crate::checks::mssql::lock_escalations::*;
+pub use crate::checks::mysql::missing_histogram::*;
+pub use crate::checks::postgres::hot_updates::*;
+pub use crate::checks::postgres::jit_overhead::*;
+pub use crate::checks::postgres::table_bloat::*;
+pub(crate) use crate::checks::postgres::table_bloat::{expiring_partition_finding, expiring_partitions};
 pub use big_result::*;
 pub use connection_churn::*;
 pub use failing_query::*;
-pub use hot_rows::*;
-pub use hot_updates::*;
-pub use jit_overhead::*;
 pub use large_rows::*;
-pub use last_page_insert::*;
-pub use lock_escalations::*;
 pub use lock_time::*;
 pub use log_volume::*;
-pub use missing_histogram::*;
 pub use planning_time::*;
 pub use replica_lag::*;
 pub use slow_storage::*;
-pub use table_bloat::*;
 pub use untrusted_constraint::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[
-    &storage_capacity::StorageCapacityCheck,
-    &log_reuse_blocked::LogReuseBlockedCheck,
+    &crate::checks::mssql::storage_capacity::StorageCapacityCheck,
+    &crate::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck,
     &sequence_capacity::SequenceCapacityCheck,
     &operational_errors::OperationalErrorsCheck,
-    &cluster_health::ClusterHealthCheck,
-    &sqlite_wal::SqliteWalCheck,
+    &crate::checks::mysql::cluster_health::ClusterHealthCheck,
+    &crate::checks::sqlite::sqlite_wal::SqliteWalCheck,
     &FailingQueryCheck,
     &PlanningTimeCheck,
     &JitOverheadCheck,
@@ -86,7 +73,7 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
     &ReplicaLagCheck,
 ];
 
-fn capitalize(s: &str) -> String {
+pub(crate) fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
 }
@@ -119,17 +106,17 @@ pub(crate) fn event_session_drop(name: &str, azure_sql_database: bool) -> String
     format!("-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION {name} ON {scope};")
 }
 
-fn engine_name(snapshot: &Snapshot) -> &'static str {
+pub(crate) fn engine_name(snapshot: &Snapshot) -> &'static str {
     snapshot.server.name()
 }
 
-fn is_mariadb(snapshot: &Snapshot) -> bool {
+pub(crate) fn is_mariadb(snapshot: &Snapshot) -> bool {
     snapshot.server.is_mariadb()
 }
 
 /// "in the last 7 days" for windowed sources, "since its statistics began 1277 days ago" otherwise: spans in the words
 /// every window is said in ([`culprit_core::last_span`]), never "1277.0 days".
-fn window_phrase(snapshot: &Snapshot) -> String {
+pub(crate) fn window_phrase(snapshot: &Snapshot) -> String {
     match snapshot.workload.as_ref() {
         Some(w) if w.log.is_some() => t!("common.signals.window.over", window = w.window_phrase()),
         Some(w) if w.is_windowed() => {
@@ -154,7 +141,7 @@ fn began_ago(hours: f64) -> String {
 
 /// When statement `q`'s counts were made: "on Oct 11, 13:56–14:19 UTC" for runs that came in bursts
 /// ([`culprit_core::Cadence`]), otherwise the window ([`window_phrase`]).
-fn ran_phrase(snapshot: &Snapshot, q: &QueryStat) -> String {
+pub(crate) fn ran_phrase(snapshot: &Snapshot, q: &QueryStat) -> String {
     snapshot
         .workload
         .as_ref()
@@ -165,17 +152,17 @@ fn ran_phrase(snapshot: &Snapshot, q: &QueryStat) -> String {
 }
 
 /// The statement's verb, a `WITH` list resolved to the statement it leads to.
-fn verb(text: &str) -> String {
+pub(crate) fn verb(text: &str) -> String {
     main_statement(text).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("").to_ascii_lowercase()
 }
 
-fn is_read(q: &QueryStat) -> bool {
+pub(crate) fn is_read(q: &QueryStat) -> bool {
     matches!(verb(&q.text).as_str(), "select" | "with" | "values" | "table")
 }
 
 /// A read whose rows go to the client. `SELECT … INTO #t` (or a new table), `SELECT … INTO OUTFILE` and `SELECT @v = …`
 /// / `SELECT @v := …` start with SELECT but keep their rows on the server.
-fn returns_rows(q: &QueryStat) -> bool {
+pub(crate) fn returns_rows(q: &QueryStat) -> bool {
     if !is_read(q) {
         return false;
     }
@@ -221,7 +208,7 @@ fn returns_rows(q: &QueryStat) -> bool {
 
 /// A read that copies a whole table out: mysqldump's `SELECT SQL_NO_CACHE * FROM t`, or an export or ETL job reading
 /// without a filter a few times a day. Its rows are the point; paging them only spreads the same rows over more runs.
-fn looks_like_export(snapshot: &Snapshot, q: &QueryStat) -> bool {
+pub(crate) fn looks_like_export(snapshot: &Snapshot, q: &QueryStat) -> bool {
     let lower = q.text.to_ascii_lowercase();
     if lower.contains("sql_no_cache") {
         return true;
@@ -237,7 +224,7 @@ fn looks_like_export(snapshot: &Snapshot, q: &QueryStat) -> bool {
     unfiltered && few_a_day
 }
 
-fn is_write(q: &QueryStat) -> bool {
+pub(crate) fn is_write(q: &QueryStat) -> bool {
     matches!(verb(&q.text).as_str(), "insert" | "update" | "delete" | "merge" | "copy" | "replace" | "upsert")
 }
 
@@ -256,24 +243,24 @@ pub(crate) fn total_wait(ms: f64) -> String {
     if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
 }
 
-fn severity_score(f: &mut Finding) {
+pub(crate) fn severity_score(f: &mut Finding) {
     f.impact.score = f.impact.score.max(base_score(f.severity));
 }
 
 /// Where a finding on statement `q` with `severity` ranks among its check's: the score [`with_query`] and
 /// [`severity_score`] give it, so a check can order and keep its cases before wording them.
-fn query_score(snapshot: &Snapshot, q: &QueryStat, severity: Severity) -> f64 {
+pub(crate) fn query_score(snapshot: &Snapshot, q: &QueryStat, severity: Severity) -> f64 {
     query_impact(snapshot, &[q]).map_or(0.0, |impact| score_for_share(impact.share)).max(base_score(severity))
 }
 
 /// The tense a finding on statements tells them in, as its messages' `select` reads it: the past once every one of
 /// them stopped running ([`crate::all_stopped`]).
-fn tense(snapshot: &Snapshot, queries: &[&QueryStat]) -> &'static str {
+pub(crate) fn tense(snapshot: &Snapshot, queries: &[&QueryStat]) -> &'static str {
     if crate::all_stopped(snapshot, queries) { "past" } else { "present" }
 }
 
 /// Attach the query's share of database time, keep a score at least as high as the severity's.
-fn with_query(snapshot: &Snapshot, f: &mut Finding, q: &QueryStat) {
+pub(crate) fn with_query(snapshot: &Snapshot, f: &mut Finding, q: &QueryStat) {
     if let Some(impact) = query_impact(snapshot, &[q]) {
         apply_query_impact(f, &impact);
     }
@@ -282,31 +269,31 @@ fn with_query(snapshot: &Snapshot, f: &mut Finding, q: &QueryStat) {
 }
 
 /// "40%", or "almost all" when rounding would claim 100%.
-fn share_words(share: f64) -> String {
+pub(crate) fn share_words(share: f64) -> String {
     if share >= 0.97 { t!("common.signals.almost_all") } else { format::percent(share) }
 }
 
-fn per_run(total: f64, runs: f64) -> f64 {
+pub(crate) fn per_run(total: f64, runs: f64) -> f64 {
     if runs > 0.0 { total / runs } else { 0.0 }
 }
 
 /// Whether the workload window's start is only a lower bound: pg_stat_statements before PostgreSQL 14 keeps no reset
 /// time, so the window is dated from the server's start, but the counts survive a clean restart and may be far older.
-fn window_start_unknown(snapshot: &Snapshot) -> bool {
-    snapshot.server.engine == Engine::Postgres
+pub(crate) fn window_start_unknown(snapshot: &Snapshot) -> bool {
+    snapshot.server.engine.spec().workload_window_start_is_exact_reset()
         && !culprit_core::version_at_least(&snapshot.server.version, [14, 0, 0])
         && snapshot.workload.as_ref().is_some_and(|w| !w.is_windowed())
 }
 
 /// [`at_least_per_day_of`] for statement `q`'s `total` (at the rate it ran while it ran: a burst on its own total),
 /// false where the window's start is unknown (see [`window_start_unknown`]).
-fn window_at_least(snapshot: &Snapshot, q: &QueryStat, total: f64, per_day: f64) -> bool {
+pub(crate) fn window_at_least(snapshot: &Snapshot, q: &QueryStat, total: f64, per_day: f64) -> bool {
     !window_start_unknown(snapshot) && at_least_per_day_of(snapshot, q, total, per_day)
 }
 
 /// [`window_at_least`] for the runs of several statements together, each at the pace it ran
 /// ([`culprit_core::Workload::rate_per_day_of`]): a burst on its own total.
-fn runs_at_least(snapshot: &Snapshot, queries: &[&QueryStat], per_day: f64) -> bool {
+pub(crate) fn runs_at_least(snapshot: &Snapshot, queries: &[&QueryStat], per_day: f64) -> bool {
     let Some(w) = snapshot.workload.as_ref() else { return false };
     if window_start_unknown(snapshot) || w.window_unknown() {
         return false;
@@ -320,7 +307,7 @@ fn runs_at_least(snapshot: &Snapshot, queries: &[&QueryStat], per_day: f64) -> b
 /// [`rate_per_day_of`] statement `q`'s `value` for a threshold (a burst's own total, never extrapolated to a day),
 /// `None` where the window's start is unknown (see [`window_start_unknown`]): a window that may be days too short
 /// would make the rate days too high.
-fn window_rate_per_day(snapshot: &Snapshot, q: &QueryStat, value: f64) -> Option<f64> {
+pub(crate) fn window_rate_per_day(snapshot: &Snapshot, q: &QueryStat, value: f64) -> Option<f64> {
     if window_start_unknown(snapshot) {
         return None;
     }
@@ -331,7 +318,7 @@ fn window_rate_per_day(snapshot: &Snapshot, q: &QueryStat, value: f64) -> Option
 /// grades one: such a count keeps no time for each event, so a burst months ago reads the same as one this morning.
 /// It escalates only on a daily rate measured over an hour or more of counters ([`counter_rate_per_day`]) reaching
 /// `high` or `medium`; without one it is history, Low.
-fn since_start_severity(rate_per_day: Option<f64>, high: f64, medium: f64) -> Severity {
+pub(crate) fn since_start_severity(rate_per_day: Option<f64>, high: f64, medium: f64) -> Severity {
     match rate_per_day {
         Some(r) if r >= high => Severity::High,
         Some(r) if r >= medium => Severity::Medium,
@@ -339,10 +326,10 @@ fn since_start_severity(rate_per_day: Option<f64>, high: f64, medium: f64) -> Se
     }
 }
 
-const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-const MB: f64 = 1024.0 * 1024.0;
+pub(crate) const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+pub(crate) const MB: f64 = 1024.0 * 1024.0;
 
-fn index_label(i: &IndexStat) -> String {
+pub(crate) fn index_label(i: &IndexStat) -> String {
     format!("{}.{}", i.schema, i.table)
 }
 

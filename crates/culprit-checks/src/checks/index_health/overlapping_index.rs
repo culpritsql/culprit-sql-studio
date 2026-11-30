@@ -9,7 +9,7 @@ pub fn overlapping_index_info() -> CheckInfo {
         id: "overlapping-index".into(),
         title: t!("check.overlapping_index.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.index_usage_or_filtered),
         requires: vec![Capability::IndexUsage],
         description: t!("check.overlapping_index.info.description"),
     }

@@ -8,7 +8,7 @@ pub fn log_volume_info() -> CheckInfo {
         id: "log-volume".into(),
         title: t!("check.log_volume.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Postgres],
+        engines: Engine::engines_where(|s| s.large_rows_or_log_or_planning),
         requires: vec![],
         description: t!("check.log_volume.info.description"),
     }
@@ -76,8 +76,8 @@ pub enum ImagesFix {
 }
 
 fn log_writes(snapshot: &Snapshot) -> Vec<LogWrites<'_>> {
-    let pg = snapshot.server.engine == Engine::Postgres;
     let engine = snapshot.server.engine;
+    let pg = engine.spec().statement_metrics().log == culprit_core::WriteLog::Wal;
     let mut cases: Vec<(LogWrites<'_>, f64)> = app_queries(snapshot)
         .filter(|q| is_write(q))
         .filter_map(|q| {
@@ -157,7 +157,7 @@ fn log_writes(snapshot: &Snapshot) -> Vec<LogWrites<'_>> {
 
 fn log_volume_finding(snapshot: &Snapshot, w: LogWrites<'_>) -> Finding {
     let LogWrites { q, bytes, share, per_row, .. } = w;
-    let pg = snapshot.server.engine == Engine::Postgres;
+    let pg = snapshot.server.engine.spec().statement_metrics().log == culprit_core::WriteLog::Wal;
     // The log by its engine's name, as the messages' `select` reads it: WAL, or the transaction log.
     let log = if pg { "wal" } else { "transaction_log" };
     let mut f = finding("log-volume", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));

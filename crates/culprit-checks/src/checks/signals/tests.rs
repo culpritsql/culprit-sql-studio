@@ -1238,7 +1238,7 @@ fn checksum_failures_raise_high_database_attention_while_shared_connection_failu
     use culprit_core::{Actionability, FileScope};
 
     let mut s = snapshot_with(Engine::Postgres);
-    s.operations.counters = vec![
+    s.set_counters(vec![
         OperationalCounter {
             kind: OperationalCounterKind::ChecksumFailures,
             subject: "shop".into(),
@@ -1257,7 +1257,7 @@ fn checksum_failures_raise_high_database_attention_while_shared_connection_failu
             last_event_at: None,
             before: None,
         },
-    ];
+    ]);
     let out = operational_errors::OperationalErrorsCheck.run(&s);
     let checksum = out.iter().find(|f| f.id == "operational-errors:checksum-failures:shop").expect("checksum finding");
     assert_eq!(checksum.severity, Severity::High);
@@ -1365,7 +1365,7 @@ fn checksum_counter_snapshot(at: &str, count: f64, since: Option<&str>) -> Snaps
     use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
     let mut snapshot = snapshot_with(Engine::Postgres);
     snapshot.taken_at = at.into();
-    snapshot.operations.counters = vec![OperationalCounter {
+    snapshot.set_counters(vec![OperationalCounter {
         kind: OperationalCounterKind::ChecksumFailures,
         subject: snapshot.server.database.clone(),
         scope: culprit_core::FileScope::Database,
@@ -1373,7 +1373,7 @@ fn checksum_counter_snapshot(at: &str, count: f64, since: Option<&str>) -> Snaps
         since: since.map(str::to_owned),
         last_event_at: Some(at.into()),
         before: None,
-    }];
+    }]);
     snapshot
 }
 
@@ -1384,7 +1384,7 @@ fn genuine_cumulative_checksum_events_keep_exact_new_counts_and_database_attenti
     let mut current = checksum_counter_snapshot("2026-10-21T11:00:00Z", 15.0, reset);
     assert!(previous.same_database(&current));
     culprit_core::operations::compare(&previous, &mut current);
-    assert_eq!(current.operations.counters[0].before.as_ref().unwrap().count, 3.0);
+    assert_eq!(current.counters_mut().next().unwrap().before.as_ref().unwrap().count, 3.0);
     let findings = operational_errors::OperationalErrorsCheck.run(&current);
     let [finding] = findings.as_slice() else { panic!("one genuine native checksum event counter") };
     assert_eq!(
@@ -1409,7 +1409,7 @@ fn checksum_counter_reset_unknown_reset_and_shrink_do_not_manufacture_new_events
     for (count, since) in [(15.0, Some("2026-10-21T10:30:00Z")), (15.0, None), (1.0, Some("2026-10-01T00:00:00Z"))] {
         let mut current = checksum_counter_snapshot("2026-10-21T11:00:00Z", count, since);
         culprit_core::operations::compare(&previous, &mut current);
-        assert!(current.operations.counters[0].before.is_none());
+        assert!(current.counters_mut().next().unwrap().before.is_none());
         let findings = operational_errors::OperationalErrorsCheck.run(&current);
         let [finding] = findings.as_slice() else { panic!("the genuine cumulative total remains visible") };
         assert_eq!(

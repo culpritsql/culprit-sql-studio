@@ -241,7 +241,7 @@ fn native_drop_recommendation_cannot_bypass_all_read_member_usage_coverage() {
         Some(IndexUsageScope::ObservedMembers),
         Some(IndexUsageScope::AllReadMembers),
     ] {
-        snapshot.operations.index_usage_scope = scope;
+        snapshot.set_index_usage_scope(scope);
         let findings = findings(&snapshot);
         let native = findings
             .iter()

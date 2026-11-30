@@ -1,5 +1,6 @@
 use super::predicates::is_value;
 use super::*;
+use culprit_core::Capability;
 
 #[test]
 fn a_counter_rate_requires_its_own_valid_epoch_and_enough_observation_time() {
@@ -63,7 +64,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
     snapshot.taken_at = "2026-10-11T12:00:00Z".into();
     snapshot.server.started_at = Some("2026-01-01T00:00:00Z".into());
-    snapshot.operations.index_usage_scope = Some(culprit_core::operations::IndexUsageScope::AllReadMembers);
+    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
     snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
     assert_eq!(counter_rate_per_day(&snapshot, 340.0), Some(34.0));
     assert!(crate::indexes::watched_long_enough(&snapshot));

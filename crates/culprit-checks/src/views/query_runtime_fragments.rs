@@ -9,7 +9,7 @@ pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryRunt
     }
 }
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<QueryRuntimeFragmentReport>> {
-    snapshot.operations.runtime_fragments.as_deref().map(explain_recorded).transpose()
+    snapshot.runtime_fragments().map(explain_recorded).transpose()
 }
 pub fn explain(read: &CapturedQueryHistoryRead) -> Result<QueryRuntimeFragmentReport> {
     if !read.is_valid() || read.stream() != Some(TelemetryStream::QueryRuntime) {

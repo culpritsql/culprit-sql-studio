@@ -7,15 +7,11 @@ use culprit_core::{CheckEvidence, Snapshot, SourceState, source_id, t};
 /// Facts a source can contribute, independent of any check's identifier.
 #[derive(Clone, Copy, Debug)]
 pub enum Observation {
-    ClickHouse,
     LogFailures,
     RequestCounts,
     Spaces,
     Sequences,
-    Multixacts,
     OperationalCounters,
-    Cluster,
-    WalSize,
     SyncStatsWaits,
 }
 
@@ -67,6 +63,8 @@ pub enum PostureMeasure {
 #[derive(Clone, Copy, Debug)]
 pub enum Requirement<'a> {
     Observed(Observation, &'a [&'a str]),
+    /// Engine-native observation predicate owned by that engine's check module.
+    ObservedFn(fn(&Snapshot) -> bool, &'a [&'a str]),
     Source(&'a str),
     IndexCatalog,
     ForeignKeys,
@@ -205,7 +203,7 @@ pub fn index_catalog_for_table(s: &Snapshot, schema: &str, table: &str) -> Optio
 }
 
 fn catalog_of(s: &Snapshot, judged: impl Fn(&culprit_core::IndexStat) -> bool) -> Option<String> {
-    if s.server.engine == culprit_core::Engine::Yugabyte {
+    if s.server.engine.spec().requires_docdb_sharding_for_index_catalog() {
         if let Some(reason) = source_failed(s, &[source_id::TABLE_STORAGE]) {
             return Some(reason);
         }
@@ -257,38 +255,18 @@ impl Requirement<'_> {
         match self {
             Self::Observed(observation, sources) => {
                 let known = match observation {
-                    Observation::ClickHouse => !s.operations.clickhouse.is_empty(),
-                    Observation::LogFailures => !s.operations.log_failures.is_empty(),
+                    Observation::LogFailures => s.log_failures().next().is_some(),
                     Observation::RequestCounts => s.queries().iter().any(|q| q.requests.is_some()),
-                    Observation::Spaces => !s.operations.spaces.is_empty(),
-                    Observation::Sequences => !s.operations.sequences.is_empty(),
-                    Observation::Multixacts => !s.operations.multixacts.is_empty(),
-                    Observation::OperationalCounters => !s.operations.counters.is_empty(),
-                    Observation::Cluster => s.operations.cluster.is_some(),
-                    Observation::WalSize => s.operations.sqlite.as_ref().is_some_and(|w| w.wal_bytes.is_some()),
+                    Observation::Spaces => s.spaces().next().is_some(),
+                    Observation::Sequences => s.sequences().next().is_some(),
+                    Observation::OperationalCounters => s.counters().next().is_some(),
                     Observation::SyncStatsWaits => {
                         !s.waits.is_empty() || s.queries().iter().any(|q| !q.waits.is_empty())
                     }
                 };
-                if let Some(reason) = source_failed(s, sources) {
-                    return if known { Insufficient(reason) } else { Unavailable(reason) };
-                }
-                if known {
-                    return Available;
-                }
-                if !sources.is_empty()
-                    && sources
-                        .iter()
-                        .all(|name| s.source_outcome(name).is_some_and(|o| o.state == SourceState::NotApplicable))
-                {
-                    return NotApplicable(
-                        s.source_outcome(sources[0])
-                            .and_then(|o| o.reason_text().map(str::to_owned))
-                            .unwrap_or_else(|| t!("evidence.source_not_applicable")),
-                    );
-                }
-                insufficient(t!("evidence.source_not_recorded"))
+                assess_observed(s, known, sources)
             }
+            Self::ObservedFn(predicate, sources) => assess_observed(s, predicate(s), sources),
             Self::Source(name) => match s.source_outcome(name) {
                 Some(o) => match o.state {
                     SourceState::Collected | SourceState::Empty => Available,
@@ -407,6 +385,26 @@ impl Requirement<'_> {
             Self::Incomplete(key) => insufficient(culprit_core::i18n::t(key, &[])),
         }
     }
+}
+
+fn assess_observed(s: &Snapshot, known: bool, sources: &[&str]) -> CheckEvidence {
+    use CheckEvidence::*;
+    if let Some(reason) = source_failed(s, sources) {
+        return if known { Insufficient(reason) } else { Unavailable(reason) };
+    }
+    if known {
+        return Available;
+    }
+    if !sources.is_empty()
+        && sources.iter().all(|name| s.source_outcome(name).is_some_and(|o| o.state == SourceState::NotApplicable))
+    {
+        return NotApplicable(
+            s.source_outcome(sources[0])
+                .and_then(|o| o.reason_text().map(str::to_owned))
+                .unwrap_or_else(|| t!("evidence.source_not_applicable")),
+        );
+    }
+    Insufficient(t!("evidence.source_not_recorded"))
 }
 
 fn query(measure: QueryMeasure, s: &Snapshot) -> CheckEvidence {

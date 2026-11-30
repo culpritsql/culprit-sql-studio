@@ -10,7 +10,7 @@ pub fn query_family_info() -> CheckInfo {
         id: "query-family".into(),
         title: t!("check.query_family.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte],
+        engines: Engine::engines_where(|s| s.untrusted_or_query_family),
         requires: vec![],
         description: t!("check.query_family.info.description"),
     }

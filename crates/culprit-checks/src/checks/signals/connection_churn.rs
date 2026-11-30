@@ -8,7 +8,7 @@ pub fn connection_churn_info() -> CheckInfo {
         id: "connection-churn".into(),
         title: t!("check.connection_churn.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.connection_churn.info.description"),
     }
@@ -60,12 +60,10 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
         (rate, hours, None)
     };
     let engine = snapshot.server.engine;
-    // On Azure SQL Database the login counters belong to the server process behind the database, shared by its
-    // elastic pool: another database's logins aren't this one's to fix.
-    if engine == Engine::Mssql && snapshot.server.on(culprit_core::Platform::AzureSqlDatabase) {
+    let Some(spec) = engine.spec().connection_churn_spec(&snapshot.server) else {
         return Vec::new();
-    }
-    let limit = if engine == Engine::Postgres { 2.0 } else { 10.0 };
+    };
+    let limit = spec.min_per_second;
     if rate < limit {
         return Vec::new();
     }
@@ -74,8 +72,8 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
     let pooled_reuse = p.signal(culprit_core::signal_id::POOLED_REUSE).map(|s| s.value);
     // A large pool can legitimately open many long-lived sessions. Neither a rate nor a thread-cache miss ratio
     // establishes one connection per request. Known long-lived sessions / frequent pooled resets contradict it.
-    if (engine == Engine::Postgres && session_length.is_some_and(|s| s >= 60.0))
-        || (engine == Engine::Mssql && pooled_reuse.is_some_and(|s| s >= 90.0))
+    if (spec.check_long_session_length && session_length.is_some_and(|s| s >= 60.0))
+        || (spec.check_high_pooled_reuse && pooled_reuse.is_some_and(|s| s >= 90.0))
     {
         return Vec::new();
     }
@@ -98,14 +96,16 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
         pooled_reuse,
         thread_cache_misses: p.signal(culprit_core::signal_id::THREAD_CACHE_MISSES).map(|s| s.value),
         thread_cache,
-        raise_thread_cache: engine == Engine::Mysql && thread_cache.is_none_or(|n| n < THREAD_CACHE),
+        raise_thread_cache: spec.check_thread_cache && thread_cache.is_none_or(|n| n < THREAD_CACHE),
         shared,
         severity,
     }]
 }
 
 fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Finding {
+    use culprit_core::engines::{ConnectionChurnDetail, ConnectionChurnFix};
     let engine = snapshot.server.engine;
+    let spec = engine.spec().connection_churn_spec(&snapshot.server);
     // Keyed on `server`, never the connection's name: finding ids travel into exports and agent briefs.
     let mut f = finding(
         "connection-churn",
@@ -132,21 +132,20 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
             scope = culprit_core::wire_name(&engine)
         )
     }];
-    match engine {
-        Engine::Yugabyte => summary.push(t!("check.connection_churn.detail.yugabyte")),
-        Engine::Clickhouse => {}
-        Engine::Sqlite => summary.push(t!("check.connection_churn.detail.sqlite")),
-        Engine::Postgres => {
+    match spec.map(|s| s.detail).unwrap_or(ConnectionChurnDetail::None) {
+        ConnectionChurnDetail::None => {}
+        ConnectionChurnDetail::Static(key) => summary.push(culprit_core::i18n::t(key, &[])),
+        ConnectionChurnDetail::PostgresSessionLength => {
             summary.push(t!("check.connection_churn.detail.postgres"));
             if let Some(s) = churn.session_length {
                 summary.push(t!("check.connection_churn.detail.session_length", length = format::duration(s * 1000.0)));
             }
         }
-        Engine::Mssql => summary.push(match churn.pooled_reuse {
+        ConnectionChurnDetail::MssqlPooledReuse => summary.push(match churn.pooled_reuse {
             Some(pct) => t!("check.connection_churn.detail.pooled_reuse", percent = format!("{pct:.0}")),
             None => t!("check.connection_churn.detail.mssql"),
         }),
-        Engine::Mysql => summary.push(match churn.thread_cache_misses {
+        ConnectionChurnDetail::MysqlThreadCacheMisses => summary.push(match churn.thread_cache_misses {
             Some(pct) => t!("check.connection_churn.detail.thread_cache_misses", percent = format!("{pct:.0}")),
             None => t!("check.connection_churn.detail.mysql"),
         }),
@@ -164,13 +163,11 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
     let cache_change = churn
         .raise_thread_cache
         .then(|| setting_change(&snapshot.server, "thread_cache_size", &format!("{THREAD_CACHE:.0}")));
-    f.fix = Some(match engine {
-        Engine::Yugabyte => Fix { summary: t!("check.connection_churn.fix.yugabyte"), sql: None, cost: None },
-        Engine::Clickhouse => Fix { summary: t!("provider.clickhouse.connections"), sql: None, cost: None },
-        Engine::Sqlite => Fix { summary: t!("check.connection_churn.fix.sqlite"), sql: None, cost: None },
-        Engine::Postgres => Fix { summary: t!("check.connection_churn.fix.postgres"), sql: None, cost: None },
-        Engine::Mssql => Fix { summary: t!("check.connection_churn.fix.mssql"), sql: None, cost: None },
-        Engine::Mysql => Fix {
+    f.fix = Some(match spec.map(|s| s.fix) {
+        Some(ConnectionChurnFix::Static(key)) => {
+            Fix { summary: culprit_core::i18n::t(key, &[]), sql: None, cost: None }
+        }
+        Some(ConnectionChurnFix::MysqlThreadCache) => Fix {
             summary: match (&cache_change, churn.thread_cache) {
                 (Some(change), _) => t!("check.connection_churn.fix.mysql_thread_cache", how = &change.how),
                 (None, Some(n)) => t!("check.connection_churn.fix.mysql_cache_kept", threads = format::count(n)),
@@ -179,6 +176,7 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
             sql: cache_change.and_then(|c| c.sql),
             cost: None,
         },
+        None => Fix { summary: t!("check.connection_churn.fix.mssql"), sql: None, cost: None },
     });
     f.verify = vec![t!("check.connection_churn.verify")];
     f.caveats.push(if churn.native_period.is_some() {

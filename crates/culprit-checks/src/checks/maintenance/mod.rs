@@ -1,45 +1,37 @@
 //! Maintenance checks: statistics gone stale, heaps, dead rows autovacuum hasn't reached, and transaction ID age.
 //! What they share (autovacuum's thresholds for a table) is here; each check is a file of its own.
 
-use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Engine, Finding, Fix, Metric, Severity, Snapshot, SubjectKind, Unit,
-    format,
+pub(crate) use crate::support::*;
+pub(crate) use culprit_core::{
+    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, Severity, Snapshot, SubjectKind,
+    Unit, format, t,
 };
 
-use culprit_core::{Check, t};
-
-use crate::support::*;
-
-mod clickhouse_health;
-mod dead_rows;
-mod heap_table;
-mod multixact_age;
-mod stale_stats;
+pub(crate) mod stale_stats;
 #[cfg(test)]
 mod words;
-mod xid_age;
 
-pub use dead_rows::*;
-pub use heap_table::*;
+pub use crate::checks::mssql::heap_table::*;
+pub use crate::checks::postgres::dead_rows::*;
+pub use crate::checks::postgres::xid_age::*;
 pub use stale_stats::*;
-pub use xid_age::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[
-    &clickhouse_health::ClickHouseHealthCheck,
+    &crate::checks::clickhouse::clickhouse_health::ClickHouseHealthCheck,
     &StaleStatsCheck,
     &HeapTableCheck,
     &DeadRowsCheck,
     &XidAgeCheck,
-    &multixact_age::MultixactAgeCheck,
+    &crate::checks::postgres::multixact_age::MultixactAgeCheck,
 ];
 
-fn short_date(iso: &str) -> String {
+pub(crate) fn short_date(iso: &str) -> String {
     iso.get(..10).unwrap_or(iso).to_string()
 }
 
 /// What holds cleanup back, and how far behind when known: "session 4242, 5.0M transactions behind".
-pub(super) fn cleanup_holder_phrase(h: &culprit_core::OpenTransaction) -> String {
+pub(crate) fn cleanup_holder_phrase(h: &culprit_core::OpenTransaction) -> String {
     use culprit_core::CleanupHolder::{PreparedTransaction, ReplicationSlot, Session};
     let name = &h.session;
     match (h.holder, h.xid_age.filter(|a| *a > 0.0).map(format::count)) {
@@ -55,7 +47,7 @@ pub(super) fn cleanup_holder_phrase(h: &culprit_core::OpenTransaction) -> String
 }
 
 /// Native data horizons only. A larger catalog horizon cannot hide a smaller application-data hold.
-fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<culprit_core::OpenTransaction> {
+pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<culprit_core::OpenTransaction> {
     snapshot
         .pressure
         .as_ref()
@@ -73,16 +65,29 @@ fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<culprit_core::OpenTransactio
         })
         .unwrap_or_default()
 }
-fn cleanup_holders_phrase(holders: &[culprit_core::OpenTransaction]) -> String {
+pub(crate) fn cleanup_holders_phrase(holders: &[culprit_core::OpenTransaction]) -> String {
     format::list(&holders.iter().map(cleanup_holder_phrase).collect::<Vec<_>>())
 }
 
 /// Dead rows past this many times a table's autovacuum trigger mean autovacuum is behind on it, not about to run.
-const DEAD_MARGIN: f64 = 2.0;
+pub(crate) const DEAD_MARGIN: f64 = 2.0;
+
+/// An autovacuum setting as it applies to `t`: its own storage option, else the server's.
+pub(crate) fn autovacuum_setting(snapshot: &Snapshot, t: &culprit_core::TableStat, name: &str) -> Option<f64> {
+    t.storage
+        .as_ref()
+        .and_then(|s| s.option(name))
+        .or_else(|| snapshot.setting(name).and_then(|s| s.value.trim().parse::<f64>().ok()))
+}
 
 /// The rows changed (`analyze`) or dead (`vacuum`) at which autovacuum visits `t`: the table's own setting, else the
 /// server's, else PostgreSQL's default. `None` with autovacuum off for it.
-fn autovacuum_trigger(snapshot: &Snapshot, t: &culprit_core::TableStat, live: f64, kind: &str) -> Option<f64> {
+pub(crate) fn autovacuum_trigger(
+    snapshot: &Snapshot,
+    t: &culprit_core::TableStat,
+    live: f64,
+    kind: &str,
+) -> Option<f64> {
     let off = t.storage.as_ref().is_some_and(|s| s.autovacuum_off())
         || snapshot.setting("autovacuum").is_some_and(|s| !matches!(s.value.trim(), "on" | "true" | "1"));
     if off {

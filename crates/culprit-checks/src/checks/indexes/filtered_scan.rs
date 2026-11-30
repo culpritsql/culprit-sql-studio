@@ -9,7 +9,7 @@ pub fn filtered_scan_info() -> CheckInfo {
         id: "filtered-scan".into(),
         title: t!("check.filtered_scan.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.index_usage_or_filtered),
         requires: vec![Capability::QueryPlans],
         description: t!("check.filtered_scan.info.description"),
     }
@@ -90,7 +90,7 @@ pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
             // An estimate is the optimizer's word only where it isn't a default guess: PostgreSQL's for a parameter
             // compared by range, MySQL's fixed 10% for an equality it has no statistics for.
             let guessed = node.facts().selectivity_guess.is_some()
-                || (snapshot.server.engine == Engine::Mysql
+                || (snapshot.server.engine.spec().statement_metrics().reads == culprit_core::ReadUnit::RowsExamined
                     && node.facts().estimated_filtered_percent.is_some_and(|f| {
                         culprit_core::insights::mysql_guessed_filtered(
                             f,
@@ -204,14 +204,18 @@ pub(crate) fn scan_rows(snapshot: &Snapshot, node: &culprit_core::PlanNode, sche
 /// created_at > ?` returns one row however many the filter keeps, so there the plan's own estimate decides.
 /// `None` where the runs can't say: another engine, or a statement whose rows returned don't measure its filter.
 pub(super) fn measured_keeps_few(snapshot: &Snapshot, q: &QueryStat, table_rows: f64) -> Option<bool> {
-    if snapshot.server.engine != Engine::Mysql || q.executions <= 0.0 || !returns_every_kept_row(&q.text) {
+    let engine = snapshot.server.engine;
+    if engine.spec().statement_metrics().reads != culprit_core::ReadUnit::RowsExamined
+        || q.executions <= 0.0
+        || !returns_every_kept_row(&q.text, engine)
+    {
         return None;
     }
     let examined = q.logical_reads.map(|r| r / q.executions).unwrap_or(0.0);
     let returned = q.rows.map(|r| r / q.executions)?;
     // These totals group runs whose LIMIT values can differ. A literal in a sample or its captured plan establishes
     // no common limit for them, so returned rows cannot establish the filter's selectivity under a LIMIT.
-    if culprit_core::sql::has_limit(&q.text, Engine::Mysql) {
+    if culprit_core::sql::has_limit(&q.text, engine) {
         return None;
     }
     (examined >= table_rows * 0.5).then_some(returned <= table_rows * culprit_core::INDEX_KEEPS_AT_MOST)
@@ -223,7 +227,7 @@ pub(super) fn measured_keeps_few(snapshot: &Snapshot, q: &QueryStat, table_rows:
 /// silent about (MySQL's fixed `filtered` guess says nothing; the runs do). A prepare step: it adds what the runs
 /// measured, and changes nothing a plan estimated.
 pub fn mark_measured_kept(snapshot: &mut Snapshot) {
-    if snapshot.server.engine != Engine::Mysql {
+    if snapshot.server.engine.spec().statement_metrics().reads != culprit_core::ReadUnit::RowsExamined {
         return;
     }
     // A prepared snapshot analyzed again carries the annotation its earlier analysis made. Re-establish it from today's
@@ -274,7 +278,7 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot) {
 /// table, without aggregates, GROUP BY, DISTINCT, TOP or FETCH, HAVING, a set operation or a subquery. Any of those
 /// returns fewer rows than the filter keeps, and a join can return fewer or more. A LIMIT prevents the statement's
 /// returned-row totals from measuring its filter ([`measured_keeps_few`]).
-pub(super) fn returns_every_kept_row(text: &str) -> bool {
+pub(super) fn returns_every_kept_row(text: &str, engine: Engine) -> bool {
     const AGGREGATES: [&str; 14] = [
         "COUNT",
         "SUM",
@@ -307,7 +311,7 @@ pub(super) fn returns_every_kept_row(text: &str) -> bool {
             matches!(*w, "GROUP" | "DISTINCT" | "TOP" | "FETCH" | "HAVING" | "UNION" | "INTERSECT" | "EXCEPT" | "JOIN")
         })
         && !AGGREGATES.iter().any(|a| calls(a))
-        && culprit_core::sql::tables_in(text, Engine::Mysql).len() == 1
+        && culprit_core::sql::tables_in(text, engine).len() == 1
 }
 
 /// An index on a scan's first key that a statement in the workload created and the catalog doesn't hold now.

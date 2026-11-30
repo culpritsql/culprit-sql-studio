@@ -164,7 +164,7 @@ fn space(kind: FileKind, scope: FileScope, total_gb: f64, used_gb: f64) -> culpr
 
 fn storage_capacity(spaces: Vec<culprit_core::operations::SpaceUsage>) -> Vec<Finding> {
     let mut s = fixture("mssql-demo");
-    s.operations.spaces = spaces;
+    s.set_spaces(spaces);
     run("storage-capacity", &s)
 }
 
@@ -244,14 +244,17 @@ verify: Compare used/free allocation, growth settings and any log reuse reason i
 
 fn sqlite_wal(wal_mb: f64, before_mb: Option<f64>) -> Vec<Finding> {
     let mut s = fixture("sqlite-demo");
-    s.operations.sqlite = Some(culprit_core::operations::SqliteFileHealth {
-        wal_bytes: Some(wal_mb * 1024.0 * 1024.0),
-        before: before_mb.map(|mb| culprit_core::operations::CounterReading {
-            at: "2026-10-16T09:00:00Z".into(),
-            count: mb * 1024.0 * 1024.0,
-            reference: None,
+    culprit_core::facts::sqlite::set_file_health(
+        &mut s,
+        Some(culprit_core::operations::SqliteFileHealth {
+            wal_bytes: Some(wal_mb * 1024.0 * 1024.0),
+            before: before_mb.map(|mb| culprit_core::operations::CounterReading {
+                at: "2026-10-16T09:00:00Z".into(),
+                count: mb * 1024.0 * 1024.0,
+                reference: None,
+            }),
         }),
-    });
+    );
     run("sqlite-wal", &s)
 }
 
@@ -308,7 +311,7 @@ fn operational_errors_of_every_kind() {
         before: before.map(|count| CounterReading { at: "2026-10-11T10:54:21Z".into(), count, reference: None }),
     };
     let mut s = fixture("postgres-demo");
-    s.operations.counters = vec![
+    s.set_counters(vec![
         OperationalCounter {
             since: Some("2026-10-01T00:00:00Z".into()),
             ..counter(Kind::ArchiveFailures, "archiver", FileScope::Server, 3.0, None)
@@ -322,7 +325,7 @@ fn operational_errors_of_every_kind() {
             ..counter(Kind::ChecksumFailures, "demo", FileScope::Database, 2.0, None)
         },
         counter(Kind::ConnectionFailures, "server", FileScope::Server, 40.0, None),
-    ];
+    ]);
     says(
         &run("operational-errors", &s),
         r#"id: operational-errors:archive:archiver
@@ -393,21 +396,27 @@ verify: Compare two scans over a stated interval: new errors or waits should sto
 fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
     use culprit_core::operations::ClusterHealth;
     let mut s = fixture("mysql-demo");
-    s.operations.cluster = Some(ClusterHealth {
-        ready: Some(false),
-        connected: Some(true),
-        primary_component: None,
-        local_state: Some("Donor/Desynced".into()),
-        flow_control_paused: Some(0.2),
-    });
+    culprit_core::facts::mysql::set_cluster_health(
+        &mut s,
+        Some(ClusterHealth {
+            ready: Some(false),
+            connected: Some(true),
+            primary_component: None,
+            local_state: Some("Donor/Desynced".into()),
+            flow_control_paused: Some(0.2),
+        }),
+    );
     let mut findings = run("cluster-health", &s);
-    s.operations.cluster = Some(ClusterHealth {
-        ready: Some(true),
-        connected: Some(true),
-        primary_component: Some(true),
-        local_state: None,
-        flow_control_paused: Some(0.3),
-    });
+    culprit_core::facts::mysql::set_cluster_health(
+        &mut s,
+        Some(ClusterHealth {
+            ready: Some(true),
+            connected: Some(true),
+            primary_component: Some(true),
+            local_state: None,
+            flow_control_paused: Some(0.3),
+        }),
+    );
     findings.extend(run("cluster-health", &s));
     says(
         &findings,
@@ -3086,10 +3095,10 @@ fn sequences_near_their_bound() {
         allocated,
     };
     let mut s = fixture("mssql-demo");
-    s.operations.sequences = vec![
+    s.set_sequences(vec![
         sequence("dbo.order_numbers", "2147480000", true, Some("shop.orders")),
         sequence("dbo.ticket_numbers", "2127483647", false, None),
-    ];
+    ]);
     says(
         &run("sequence-capacity", &s),
         r#"id: sequence-capacity:dbo.order_numbers

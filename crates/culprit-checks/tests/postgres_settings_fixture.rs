@@ -45,14 +45,17 @@ pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: boo
         })
         .collect();
     snapshot.identity = Some(database);
-    snapshot.operations.postgres_settings = Some(Box::new(PostgresSettingsRead {
-        settings_context: NativeSettingsContext {
-            format: NativeSettingsFormat::PostgresSettings,
-            version: "180006".into(),
-        },
-        observations,
-        population_complete: true,
-        acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(context) },
-    }));
-    assert!(snapshot.operations.postgres_settings.as_ref().unwrap().is_valid());
+    culprit_core::facts::postgres::set_settings_read(
+        snapshot,
+        Some(Box::new(PostgresSettingsRead {
+            settings_context: NativeSettingsContext {
+                format: NativeSettingsFormat::PostgresSettings,
+                version: "180006".into(),
+            },
+            observations,
+            population_complete: true,
+            acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(context) },
+        })),
+    );
+    assert!(culprit_core::facts::postgres::settings_read(snapshot).unwrap().is_valid());
 }

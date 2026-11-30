@@ -2,20 +2,20 @@
 //! SQL Server (`mssql`), PostgreSQL (`postgres`), MySQL and MariaDB (`mysql`), and SQLite (`sqlite`).
 
 use crate::evidence::Requirement as Evidence;
-use culprit_core::waits::category_key;
-use culprit_core::{
+pub(crate) use crate::support::*;
+pub(crate) use culprit_core::waits::category_key;
+pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, ServerInfo, Severity, Snapshot,
     SubjectKind, Unit, format, t,
 };
 
-use crate::support::*;
-
-mod mssql;
-mod mysql;
-mod postgres;
-mod sqlite;
 #[cfg(test)]
 mod tests;
+
+use crate::checks::mssql::config as mssql;
+use crate::checks::mysql::config as mysql;
+use crate::checks::postgres::config as postgres;
+use crate::checks::sqlite::config as sqlite;
 
 pub(crate) use mssql::{read_committed_snapshot_off, row_versioning_candidate};
 
@@ -27,7 +27,7 @@ pub fn config_info() -> CheckInfo {
         id: "config".into(),
         title: t!("check.config.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql, Engine::Sqlite],
+        engines: Engine::engines_where(|s| s.config),
         requires: vec![],
         description: t!("check.config.info.description"),
     }
@@ -50,13 +50,12 @@ pub enum ConfigCase<'s> {
 }
 
 fn config_cases(snapshot: &Snapshot) -> Vec<ConfigCase<'_>> {
-    match snapshot.server.engine {
-        Engine::Mssql => mssql::decide(snapshot).into_iter().map(ConfigCase::Mssql).collect(),
-        Engine::Postgres => postgres::decide(snapshot).into_iter().map(ConfigCase::Postgres).collect(),
-        Engine::Yugabyte | Engine::Clickhouse => Vec::new(),
-        Engine::Mysql => mysql::decide(snapshot).into_iter().map(ConfigCase::Mysql).collect(),
-        Engine::Sqlite => sqlite::decide(snapshot).into_iter().map(ConfigCase::Sqlite).collect(),
-    }
+    let mut out = Vec::new();
+    out.extend(crate::checks::mssql::config_cases(snapshot));
+    out.extend(crate::checks::postgres::config_cases(snapshot));
+    out.extend(crate::checks::mysql::config_cases(snapshot));
+    out.extend(crate::checks::sqlite::config_cases(snapshot));
+    out
 }
 
 fn config_finding(snapshot: &Snapshot, case: ConfigCase<'_>) -> Finding {
@@ -92,7 +91,7 @@ pub(crate) fn value<'a>(snapshot: &'a Snapshot, names: &[&str]) -> Option<&'a st
     names.iter().find_map(|n| snapshot.setting(n).map(|s| s.value.as_str()))
 }
 
-pub(super) fn number(snapshot: &Snapshot, name: &str) -> Option<f64> {
+pub(crate) fn number(snapshot: &Snapshot, name: &str) -> Option<f64> {
     value(snapshot, &[name]).and_then(|v| v.trim().parse::<f64>().ok())
 }
 

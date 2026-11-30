@@ -1,26 +1,21 @@
 //! What the engine already knows: SQL Server's own tuning recommendations, forced plans that stopped applying, and
 //! statements the application sends with literals baked in (so each is compiled and tracked on its own).
 
-use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Engine, Finding, Fix, ForcedPlan, IndexStat, Metric, NodeKind,
+pub(crate) use crate::indexes::{is_unused, leading_index, merge_candidates, redundant_indexes, split_object};
+pub(crate) use crate::support::*;
+pub(crate) use culprit_core::{
+    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, ForcedPlan, IndexStat, Metric, NodeKind,
     QueryRef, QueryStat, RecommendedIndex, Severity, Snapshot, SubjectKind, TuningRecommendation, Unit, format,
 };
 
-use crate::indexes::{is_unused, leading_index, merge_candidates, redundant_indexes, split_object};
-use culprit_core::Check;
-
-use crate::support::*;
-
 pub use crate::views::tuning::explain;
 mod query_family;
-mod scope;
-mod tuning_advice;
+pub(crate) mod scope;
 
-use scope::{PlanCommand, plan_command};
 pub(crate) use scope::{can_change_plan, plan_workload, unpartitioned_workload};
 
+pub use crate::checks::mssql::tuning_advice::*;
 pub use query_family::*;
-pub use tuning_advice::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[&TuningAdviceCheck, &QueryFamilyCheck];

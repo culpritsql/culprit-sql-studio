@@ -12,14 +12,7 @@ pub fn unstable_query_info() -> CheckInfo {
         id: "unstable-query".into(),
         title: t!("check.unstable_query.info.title"),
         category: Category::Queries,
-        engines: vec![
-            Engine::Clickhouse,
-            Engine::Mssql,
-            Engine::Postgres,
-            Engine::Yugabyte,
-            Engine::Mysql,
-            Engine::Sqlite,
-        ],
+        engines: Engine::ALL.to_vec(),
         requires: vec![],
         description: t!("check.unstable_query.info.description"),
     }
@@ -270,11 +263,8 @@ fn verify_new_runs(snapshot: &Snapshot) -> String {
             [t!("check.unstable_query.verify.log"), compare].join(" ")
         }
         _ => {
-            let log = if snapshot.server.engine == Engine::Mysql {
-                t!("check.unstable_query.verify.slow_query_log")
-            } else {
-                t!("check.unstable_query.verify.server_log")
-            };
+            let log =
+                culprit_core::i18n::t(snapshot.server.engine.spec().unstable_query_guidance().verify_log_key, &[]);
             [
                 t!("check.unstable_query.verify.capture", log = log),
                 compare,
@@ -434,25 +424,20 @@ impl<'a> WriteWaits<'a> {
     /// an autocommit statement's commit, and the WAL flush it waits for, come after it. SQL Server's Query Store and
     /// MySQL's statement events time an autocommit statement's commit with it.
     fn storage(&self, engine: Engine) -> String {
-        match engine {
-            Engine::Clickhouse => t!("core.engines.clickhouse.inspect_query"),
-            Engine::Postgres => t!("check.unstable_query.wait.storage_checkpoint"),
-            Engine::Mssql | Engine::Yugabyte | Engine::Mysql | Engine::Sqlite => {
-                t!("check.unstable_query.wait.storage_commit")
-            }
-        }
+        culprit_core::i18n::t(engine.spec().unstable_query_guidance().storage_wait_key, &[])
     }
 
     /// What holds the referenced row a foreign key checks, the same words in the summary and the fix: PostgreSQL's
     /// FOR KEY SHARE waits only for a row lock, a delete or a change of the key; the others' shared lock waits for any
     /// change of the row.
     fn referenced(&self, engine: Engine) -> String {
-        match engine {
-            Engine::Clickhouse => t!("core.engines.clickhouse.inspect_query"),
-            Engine::Postgres | Engine::Yugabyte => {
+        use culprit_core::engines::ReferencedKeyLockKind;
+        match engine.spec().unstable_query_guidance().referenced_lock {
+            ReferencedKeyLockKind::InspectQuery => t!("core.engines.clickhouse.inspect_query"),
+            ReferencedKeyLockKind::KeyShare => {
                 t!("check.unstable_query.referenced.key_share", parents = self.parents())
             }
-            Engine::Mssql | Engine::Mysql | Engine::Sqlite => {
+            ReferencedKeyLockKind::Shared => {
                 t!("check.unstable_query.referenced.shared", parents = self.parents())
             }
         }
@@ -478,13 +463,14 @@ impl<'a> WriteWaits<'a> {
         if snapshot.workload.as_ref().and_then(|w| w.kind()) == Some(culprit_core::WorkloadKind::QueryStore) {
             return Some((t!("check.unstable_query.fix.query_store_waits"), None));
         }
-        match snapshot.server.engine {
-            Engine::Mssql => Some((t!("check.unstable_query.fix.query_store_waits"), None)),
-            Engine::Clickhouse | Engine::Sqlite => None,
-            Engine::Postgres | Engine::Yugabyte | Engine::Mysql => {
-                let LockHolder { lead, sql } = log_next_waits(snapshot, Some(bar));
-                Some((lead, sql))
-            }
+        let guidance = snapshot.server.engine.spec().unstable_query_guidance();
+        if guidance.query_store_waits_only {
+            Some((t!("check.unstable_query.fix.query_store_waits"), None))
+        } else if guidance.can_log_slow_waits {
+            let LockHolder { lead, sql } = log_next_waits(snapshot, Some(bar));
+            Some((lead, sql))
+        } else {
+            None
         }
     }
 
@@ -521,12 +507,14 @@ impl<'a> WriteWaits<'a> {
             (false, false) => t!("check.unstable_query.fix.blockers.referenced", referenced = referenced),
             (false, true) => t!("check.unstable_query.fix.blockers.table_lock"),
         });
-        match (self.io_ms.is_some(), engine) {
-            (_, Engine::Clickhouse) => {}
-            (true, Engine::Mssql | Engine::Postgres | Engine::Yugabyte | Engine::Mysql | Engine::Sqlite) => {}
-            (false, Engine::Postgres) => summary.push(t!("check.unstable_query.fix.compare_storage")),
-            (false, Engine::Mssql | Engine::Yugabyte | Engine::Mysql | Engine::Sqlite) => {
-                summary.push(t!("check.unstable_query.fix.compare_log_storage"))
+        if self.io_ms.is_none() {
+            use culprit_core::engines::StorageWaitComparison;
+            match engine.spec().unstable_query_guidance().storage_comparison {
+                StorageWaitComparison::None => {}
+                StorageWaitComparison::Checkpoint => summary.push(t!("check.unstable_query.fix.compare_storage")),
+                StorageWaitComparison::LogAndStorage => {
+                    summary.push(t!("check.unstable_query.fix.compare_log_storage"))
+                }
             }
         }
         summary.push(t!("check.unstable_query.fix.inspect"));

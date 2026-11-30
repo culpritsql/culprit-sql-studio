@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
     let original_retention = snapshot.pressure.as_ref().and_then(|pressure| pressure.retention.as_ref());
-    if original_retention.is_none() && snapshot.operations.cleanup.is_empty() {
+    if original_retention.is_none() && (snapshot.cleanups().next().is_none()) {
         return None;
     }
     let mut sources = selected_sources(snapshot);
@@ -51,7 +51,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
 
 fn selected_sources(snapshot: &Snapshot) -> Vec<SourceOutcome> {
     let population = snapshot.pressure.as_ref().and_then(|pressure| pressure.retention.as_ref());
-    let mut names = snapshot.operations.cleanup.iter().map(|read| read.source.as_str()).collect::<BTreeSet<_>>();
+    let mut names = snapshot.cleanups().map(|read| read.source.as_str()).collect::<BTreeSet<_>>();
     if let Some(population) = population {
         names.extend(population.sources.iter().map(|source| source.source.as_str()));
         names.extend(population.coverage.native_sources.iter().map(String::as_str));
@@ -120,7 +120,7 @@ fn native_points<'a>(snapshot: &'a Snapshot, invalid: &mut BTreeSet<String>) -> 
     let mut rejected = BTreeSet::new();
     let mut keys = BTreeSet::new();
     let mut points = Vec::new();
-    for read in &snapshot.operations.cleanup {
+    for read in snapshot.cleanups() {
         if !read.is_valid() {
             rejected.insert(read.source.clone());
             continue;
@@ -144,9 +144,7 @@ fn reject_source_contradictions(
     invalid: &mut BTreeSet<String>,
 ) {
     let names = snapshot
-        .operations
-        .cleanup
-        .iter()
+        .cleanups()
         .map(|read| read.source.as_str())
         .chain(native.iter().map(|row| row.source.as_str()))
         .collect::<BTreeSet<_>>();

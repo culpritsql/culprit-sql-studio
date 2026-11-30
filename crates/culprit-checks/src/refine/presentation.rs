@@ -152,7 +152,9 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     });
                 }
             }
-            Policy::Names if s.server.engine == Engine::Mssql && !s.server.database.is_empty() => {
+            Policy::Names
+                if s.server.engine.spec().strips_bracketed_database_prefix() && !s.server.database.is_empty() =>
+            {
                 let prefix = format!("[{}].[", s.server.database.replace(']', "]]"));
                 let texts = std::iter::once(&f.title)
                     .chain(std::iter::once(&f.summary))

@@ -36,7 +36,7 @@ fn identical_zero_counts_and_a_week_require_explicit_all_read_member_coverage() 
         Some(IndexUsageScope::ObservedMembers),
         Some(IndexUsageScope::AllReadMembers),
     ] {
-        snapshot.operations.index_usage_scope = scope;
+        snapshot.set_index_usage_scope(scope);
         let qualified = scope == Some(IndexUsageScope::AllReadMembers);
         assert_eq!(is_unused(&snapshot, &snapshot.indexes[0]), qualified);
         assert_eq!(unused_index(&snapshot).len(), usize::from(qualified));
@@ -65,7 +65,7 @@ fn local_or_unknown_usage_is_unassessed_and_cannot_authorize_advisor_disable_sql
         Some(IndexUsageScope::AllReadMembers),
     ] {
         let mut snapshot = snapshot();
-        snapshot.operations.index_usage_scope = scope;
+        snapshot.set_index_usage_scope(scope);
         let report = crate::analyze(snapshot);
         let qualified = scope == Some(IndexUsageScope::AllReadMembers);
         let assessment = report.assessments.iter().find(|assessment| assessment.check == "unused-index").unwrap();
@@ -98,7 +98,7 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
         wider.columns = vec!["scope_probe".into(), "kind".into(), "region".into()];
         wider.reads = Some(100_000.0);
         snapshot.indexes.push(wider);
-        snapshot.operations.index_usage_scope = Some(IndexUsageScope::AllReadMembers);
+        snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
         let qualified = crate::index_advice(&crate::analyze(snapshot.clone()));
         assert!(qualified.cleanups.iter().any(|cleanup| {
             cleanup.index == "ix_scope_probe"
@@ -106,7 +106,7 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
                 && cleanup.kind == if reads == 0.0 { CleanupKind::Unused } else { CleanupKind::Overlap }
         }));
         for scope in [None, Some(IndexUsageScope::ConnectedMember), Some(IndexUsageScope::ObservedMembers)] {
-            snapshot.operations.index_usage_scope = scope;
+            snapshot.set_index_usage_scope(scope);
             assert!(crate::index_health::overlapping_pairs(&snapshot).is_empty());
             let report = crate::analyze(snapshot.clone());
             assert!(crate::index_advice(&report).cleanups.is_empty());
@@ -121,7 +121,7 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
 #[test]
 fn incomplete_usage_does_not_remove_catalog_proven_duplicate_cleanup() {
     let mut snapshot = snapshot();
-    snapshot.operations.index_usage_scope = Some(IndexUsageScope::ConnectedMember);
+    snapshot.set_index_usage_scope(Some(IndexUsageScope::ConnectedMember));
     let mut twin = snapshot.indexes[0].clone();
     twin.name = "ix_scope_twin".into();
     snapshot.indexes.push(twin);
@@ -144,7 +144,7 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
     index.created_at_latest = None;
     snapshot.indexes = vec![index];
     snapshot.foreign_keys.clear();
-    snapshot.operations.index_usage_scope = Some(IndexUsageScope::ObservedMembers);
+    snapshot.set_index_usage_scope(Some(IndexUsageScope::ObservedMembers));
     let usage =
         snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::DOCDB_INDEX_USAGE).unwrap();
     usage.state = culprit_core::SourceState::Collected;

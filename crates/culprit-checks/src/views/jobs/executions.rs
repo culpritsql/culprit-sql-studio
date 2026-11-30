@@ -2,14 +2,9 @@
 use super::*;
 use culprit_core::{
     ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecution, JobExecutionAssessment,
-    JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionKind, JobExecutionLabel, JobExecutionLabelOrigin,
-    JobExecutionPlacement, JobExecutionProjection, JobExecutionReference, JobExecutionSourceCoverage,
-    JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES,
+    JobExecutionIdentity, JobExecutionKind, JobExecutionPlacement, JobExecutionProjection, JobExecutionReference,
+    JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES,
 };
-mod agent;
-mod mysql;
-mod timescale;
-
 fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
 }
@@ -18,18 +13,24 @@ pub(super) fn project(read: &JobsSnapshot, maximum: usize) -> Result<JobExecutio
     let acquisition = acquisition(read)?;
     let qualified_agent_window = match read {
         JobsSnapshot::MssqlAgent { snapshot, read_complete } => {
-            agent::qualified_active_bounds(snapshot, *read_complete)
+            crate::views::mssql::agent_jobs::executions::qualified_active_bounds(snapshot, *read_complete)
         }
         _ => None,
     };
     let mut entries = Vec::new();
     for row in read.observations() {
         let entry = match read {
-            JobsSnapshot::MssqlAgent { .. } => agent::entry(row, &acquisition, qualified_agent_window.as_ref()),
-            JobsSnapshot::Timescale { .. } => timescale::entry(row, &acquisition),
-            JobsSnapshot::MysqlEvents { snapshot, .. } => {
-                mysql::entry(row, &acquisition, snapshot.metadata.session_time_zone.as_deref())
+            JobsSnapshot::MssqlAgent { .. } => {
+                crate::views::mssql::agent_jobs::executions::entry(row, &acquisition, qualified_agent_window.as_ref())
             }
+            JobsSnapshot::Timescale { .. } => {
+                crate::views::postgres::timescale_jobs::executions::entry(row, &acquisition)
+            }
+            JobsSnapshot::MysqlEvents { snapshot, .. } => crate::views::mysql::event_jobs::executions::entry(
+                row,
+                &acquisition,
+                snapshot.metadata.session_time_zone.as_deref(),
+            ),
         }?;
         if let Some(entry) = entry {
             entries.push(entry);
@@ -118,7 +119,7 @@ fn acquisition(read: &JobsSnapshot) -> Result<JobAcquisitionReference> {
         observed_until: context.observed_until.clone(),
     })
 }
-fn reference(
+pub(crate) fn reference(
     row: &OperationalObservation,
     acquisition: &JobAcquisitionReference,
     native: JobExecutionIdentity,
@@ -187,7 +188,7 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
         _ => None,
     }
 }
-pub(super) fn agent_status(native: i32) -> JobExecutionStatus {
+pub(crate) fn agent_status(native: i32) -> JobExecutionStatus {
     match native {
         0 => JobExecutionStatus::Failed,
         1 => JobExecutionStatus::Succeeded,
@@ -197,7 +198,7 @@ pub(super) fn agent_status(native: i32) -> JobExecutionStatus {
         _ => JobExecutionStatus::Unknown,
     }
 }
-pub(super) fn timescale_status(point: &TimescaleJobRun) -> JobExecutionStatus {
+pub(crate) fn timescale_status(point: &TimescaleJobRun) -> JobExecutionStatus {
     match (point.succeeded, point.finished_at.as_ref()) {
         (Some(false), Some(_)) => JobExecutionStatus::Failed,
         (Some(true), Some(_)) => JobExecutionStatus::Succeeded,

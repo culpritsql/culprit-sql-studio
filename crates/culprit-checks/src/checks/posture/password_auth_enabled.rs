@@ -9,7 +9,7 @@ pub fn password_auth_enabled_info() -> CheckInfo {
         id: "password-auth-enabled".into(),
         title: t!("check.password_auth_enabled.info.title"),
         category: Category::Posture,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.server_posture),
         requires: vec![],
         description: t!("check.password_auth_enabled.info.description"),
     }
@@ -28,7 +28,7 @@ pub struct PasswordAuthCase {
 }
 
 fn decide_password_auth(snapshot: &Snapshot) -> Vec<PasswordAuthCase> {
-    if !matches!(snapshot.server.engine, Engine::Mssql | Engine::Postgres | Engine::Mysql) {
+    if !snapshot.server.engine.spec().check_support().server_posture {
         return Vec::new();
     }
     let Some(posture) = snapshot.posture() else {

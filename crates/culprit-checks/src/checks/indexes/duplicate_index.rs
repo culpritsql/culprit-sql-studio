@@ -9,7 +9,7 @@ pub fn duplicate_index_info() -> CheckInfo {
         id: "duplicate-index".into(),
         title: t!("check.duplicate_index.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite],
+        engines: Engine::engines_where(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::TableStats],
         description: t!("check.duplicate_index.info.description"),
     }

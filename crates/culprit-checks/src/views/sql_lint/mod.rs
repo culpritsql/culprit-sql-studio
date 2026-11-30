@@ -93,7 +93,9 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
         let mut emitted_fk_fixes = Vec::<String>::new();
         for f in &stmt_findings {
             if f.facts.cause == Some(FindingCause::ForeignKeyIndex)
-                && !(in_transaction && snapshot.server.engine == Engine::Postgres)
+                && !(in_transaction
+                    && snapshot.server.engine.spec().online_index_ddl()
+                        == culprit_core::engines::OnlineIndexDdlKind::PostgresConcurrently)
                 && let Some(fix_sql) = f.fix.as_ref().and_then(|fix| fix.sql.as_deref())
             {
                 let trimmed = fix_sql.trim();

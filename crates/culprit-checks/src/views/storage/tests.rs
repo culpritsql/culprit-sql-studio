@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn read() -> StorageRead {
+pub(crate) fn read() -> StorageRead {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/storage.native.json")))
             .unwrap();
@@ -72,13 +72,13 @@ fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals
         panic!()
     };
     file.file_guid = Some("private-native-file-guid-canary".into());
-    snapshot.operations.storage = Some(Box::new(read));
+    snapshot.set_storage_read(Some(Box::new(read)));
     let original = explain_snapshot(&snapshot).unwrap().unwrap();
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let replay = explain_snapshot(&restored).unwrap().unwrap();
     assert_eq!(serde_json::to_value(original).unwrap(), serde_json::to_value(replay).unwrap());
     let shared = culprit_core::redact::redact_snapshot(&snapshot);
-    assert!(shared.operations.storage.is_none());
+    assert!(shared.storage_read().is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-native-file-guid-canary"));
     assert!(
         shared.sources.iter().any(|source| source.source == culprit_core::source_id::FILE_CAPACITY

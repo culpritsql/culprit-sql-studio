@@ -31,7 +31,7 @@ fn snapshot() -> Box<Snapshot> {
         distributions: vec![],
     };
     let source = "native-counter-source";
-    snapshot.operations.statement_work = Some(Box::new(StatementCounterSnapshot {
+    snapshot.set_statement_work(Some(Box::new(StatementCounterSnapshot {
         source: source.into(),
         context: Some(Box::new(NativeReadContext {
             target: database.into(),
@@ -46,17 +46,17 @@ fn snapshot() -> Box<Snapshot> {
             key: sample.key().unwrap(),
             fact: OperationalFact::StatementCounters(Box::new(sample)),
         }],
-    }));
+    })));
     snapshot
 }
 
 #[test]
 fn the_scan_report_reuses_the_exact_shared_counter_view_without_adding_an_error_diagnosis() {
     let snapshot = snapshot();
-    let expected = crate::statement_work::explain(snapshot.operations.statement_work.as_ref().unwrap(), true).unwrap();
+    let expected = crate::statement_work::explain(snapshot.statement_work().unwrap(), true).unwrap();
     let baseline_findings = {
         let mut baseline = snapshot.clone();
-        baseline.operations.statement_work = None;
+        baseline.set_statement_work(None);
         crate::analyze(*baseline).findings.into_iter().map(|finding| finding.id).collect::<Vec<_>>()
     };
     let report = crate::analyze(*snapshot);
@@ -73,7 +73,7 @@ fn another_engine_database_or_endpoint_cannot_supply_this_scans_counter_report()
     for change in ["engine", "database", "endpoint", "incarnation"] {
         let mut snapshot = snapshot();
         let database_name = snapshot.server.database.clone();
-        let context = snapshot.operations.statement_work.as_mut().unwrap().context.as_mut().unwrap();
+        let context = snapshot.statement_work_mut().unwrap().context.as_mut().unwrap();
         let CollectionTarget::Database(database) = &mut context.target else { panic!() };
         match change {
             "engine" => database.engine = Engine::Postgres,
@@ -92,14 +92,14 @@ fn another_engine_database_or_endpoint_cannot_supply_this_scans_counter_report()
 #[test]
 fn unavailable_native_evidence_remains_unavailable_without_borrowing_metadata_or_zero_counts() {
     let mut snapshot = snapshot();
-    snapshot.operations.statement_work = Some(Box::new(StatementCounterSnapshot::unavailable(
+    snapshot.set_statement_work(Some(Box::new(StatementCounterSnapshot::unavailable(
         "native-counter-source",
         ErrorCode::PermissionDenied,
         None,
-    )));
+    ))));
     let report = super::explain(&mut snapshot).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert!(report.context.is_none() && report.entries.is_empty());
-    snapshot.operations.statement_work = None;
+    snapshot.set_statement_work(None);
     assert!(super::explain(&mut snapshot).is_none());
 }

@@ -17,7 +17,6 @@ use culprit_core::{
 
 use crate::support::{app_queries, query_handle, statement_handle, top_findings_share, window_phrase};
 
-mod clickhouse;
 mod database_time;
 mod deadlocks;
 mod findings;
@@ -25,7 +24,7 @@ mod health;
 mod indexes;
 mod plans;
 mod right_now;
-mod signal_tiles;
+pub(crate) mod signal_tiles;
 #[cfg(test)]
 mod tests;
 mod top_queries;
@@ -38,7 +37,7 @@ use health::*;
 use indexes::*;
 use plans::*;
 pub use right_now::*;
-use signal_tiles::*;
+pub(crate) use signal_tiles::*;
 use top_queries::*;
 use waits::*;
 
@@ -67,9 +66,10 @@ const PRIORITY: [TileKey; 14] = [
 fn operational_tiles(report: &Report) -> (Tile, Tile) {
     use culprit_core::engines::OperationalDashboard;
     match report.snapshot.server.engine.spec().operational_dashboard() {
-        OperationalDashboard::ClickHouseSystemTables => {
-            (clickhouse::health(report), clickhouse::replication(&report.snapshot))
-        }
+        OperationalDashboard::ClickHouseSystemTables => (
+            crate::views::clickhouse::dashboard::health(report),
+            crate::views::clickhouse::dashboard::replication(&report.snapshot),
+        ),
         OperationalDashboard::ReplicaLag { empty_status, empty_message } => {
             (health(report), replication(report, empty_status, empty_message))
         }
@@ -229,7 +229,7 @@ fn no_workload(key: TileKey, takeaway: String) -> Tile {
     t
 }
 
-fn severity_status(s: Severity) -> TileStatus {
+pub(crate) fn severity_status(s: Severity) -> TileStatus {
     match s {
         Severity::High => TileStatus::Bad,
         Severity::Medium => TileStatus::Watch,

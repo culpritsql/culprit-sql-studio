@@ -2,47 +2,35 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
-use culprit_core::waits::category_key;
-use culprit_core::{
-    Category, CheckInfo, CleanupHolder, Confidence, Engine, Finding, Fix, Metric, Pressure, QueryStat, Severity,
-    SignalStatus, SignalUnit, Snapshot, SubjectKind, TransactionActivity, Unit, format,
+pub(crate) use crate::support::*;
+pub(crate) use culprit_core::waits::category_key;
+pub(crate) use culprit_core::{
+    Category, Check, CheckInfo, CleanupHolder, Confidence, Engine, Finding, Fix, Metric, Pressure, QueryStat, Severity,
+    SignalStatus, SignalUnit, Snapshot, SubjectKind, TransactionActivity, Unit, format, key, t,
 };
 
-use culprit_core::{Check, key, t};
-
-use crate::support::*;
-
-mod checkpoint_pressure;
-mod compilation_policy;
-mod compile_pressure;
-mod compile_queue;
-mod health;
+pub(crate) mod health;
 mod held_cleanup;
-mod memory_grant;
-mod memory_queue;
 mod network_wait;
 #[cfg(test)]
 mod resource_accounting_tests;
-mod row_lock_waits;
-mod sync_stats_refresh;
 #[cfg(test)]
 mod tests;
-mod tier_limit;
 #[cfg(test)]
 pub(crate) mod words;
 mod worker_pressure;
 
-pub use checkpoint_pressure::*;
-pub use compilation_policy::*;
-pub use compile_pressure::*;
-pub use compile_queue::*;
+pub use crate::checks::mssql::compilation_policy::*;
+pub use crate::checks::mssql::compile_pressure::*;
+pub use crate::checks::mssql::compile_queue::*;
+pub use crate::checks::mssql::memory_grant::*;
+pub use crate::checks::mssql::memory_queue::*;
+pub use crate::checks::mssql::sync_stats_refresh::*;
+pub use crate::checks::mssql::tier_limit::*;
+pub use crate::checks::mysql::row_lock_waits::*;
+pub use crate::checks::postgres::checkpoint_pressure::*;
 pub use held_cleanup::*;
-pub use memory_grant::*;
-pub use memory_queue::*;
 pub use network_wait::*;
-pub use row_lock_waits::*;
-pub use sync_stats_refresh::*;
-pub use tier_limit::*;
 pub use worker_pressure::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
@@ -62,19 +50,19 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
 ];
 
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.
-const MINUTE_MS: f64 = 60_000.0;
+pub(crate) const MINUTE_MS: f64 = 60_000.0;
 
-fn pressure(snapshot: &Snapshot) -> Option<&Pressure> {
+pub(crate) fn pressure(snapshot: &Snapshot) -> Option<&Pressure> {
     snapshot.pressure.as_ref()
 }
 
-fn signal(snapshot: &Snapshot, key: &str) -> Option<f64> {
+pub(crate) fn signal(snapshot: &Snapshot, key: &str) -> Option<f64> {
     pressure(snapshot)?.signal(key).map(|s| s.value)
 }
 
 /// Hours the since-startup counters cover, when that is at least an hour: a rate over less is no rate (see
 /// [`counter_days_for_rate`]).
-fn counter_hours(snapshot: &Snapshot) -> Option<f64> {
+pub(crate) fn counter_hours(snapshot: &Snapshot) -> Option<f64> {
     pressure(snapshot)?.uptime_hours.filter(|h| *h >= culprit_core::RATE_MIN_HOURS)
 }
 
@@ -83,8 +71,8 @@ pub(crate) use health::{grade_findings, grade_on_evidence};
 
 /// How long the database-level waits (`snapshot.waits`) cover, and whether that is a measured window (Query Store's
 /// intervals) rather than totals since the server started. `None` when unknown or under an hour.
-fn waits_window(snapshot: &Snapshot) -> (Option<f64>, bool) {
-    let windowed = snapshot.server.engine == Engine::Mssql
+pub(crate) fn waits_window(snapshot: &Snapshot) -> (Option<f64>, bool) {
+    let windowed = snapshot.server.engine.spec().rounds_windowed_workload_to_intervals()
         && app_queries(snapshot).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
     let hours = if windowed {
         snapshot.workload.as_ref().map(|w| w.measurement_hours())
@@ -95,7 +83,7 @@ fn waits_window(snapshot: &Snapshot) -> (Option<f64>, bool) {
 }
 
 /// A single sighting at the moment of the scan, with nothing on record: worth watching, not acting on.
-fn seen_once() -> String {
+pub(crate) fn seen_once() -> String {
     t!(
         "common.caveat.seen_once",
         waits = culprit_core::t!("core.dashboard.tile.waits"),
@@ -105,12 +93,12 @@ fn seen_once() -> String {
 
 /// How long the counters kept since the server started have counted, as a sentence says it mid-way: "since SQL Server
 /// started 3 days ago".
-fn uptime_phrase(snapshot: &Snapshot) -> String {
+pub(crate) fn uptime_phrase(snapshot: &Snapshot) -> String {
     uptime(snapshot, false)
 }
 
 /// [`uptime_phrase`] opening a sentence: "Since SQL Server started 3 days ago".
-fn uptime_opening(snapshot: &Snapshot) -> String {
+pub(crate) fn uptime_opening(snapshot: &Snapshot) -> String {
     uptime(snapshot, true)
 }
 
@@ -146,19 +134,19 @@ fn uptime(snapshot: &Snapshot, opening: bool) -> String {
     }
 }
 
-fn capitalize(s: &str) -> String {
+pub(crate) fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
 }
 
 /// Server-level findings key on `server`, never the connection's name: finding ids travel into exports, PR comments
 /// and agent briefs, which must not name the connection. They only need to be stable within one connection's reports.
-fn server_key(_: &Snapshot) -> String {
+pub(crate) fn server_key(_: &Snapshot) -> String {
     "server".to_string()
 }
 
 /// A PostgreSQL size setting ("1GB", "512MB", "64kB", or a bare number of MB as `max_wal_size` reports it) in MB.
-fn size_in_mb(text: &str) -> Option<f64> {
+pub(crate) fn size_in_mb(text: &str) -> Option<f64> {
     let text = text.trim();
     let digits = text.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(text.len());
     let number: f64 = text[..digits].parse().ok()?;

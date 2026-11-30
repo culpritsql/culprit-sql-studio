@@ -8,7 +8,7 @@ pub fn operational_errors_info() -> CheckInfo {
         id: "operational-errors".into(),
         title: t!("check.operational_errors.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Postgres, Engine::Mysql, Engine::Mssql],
+        engines: Engine::engines_where(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.operational_errors.info.description"),
     }
@@ -47,9 +47,7 @@ fn error_counters(s: &Snapshot) -> Vec<ErrorCounter<'_>> {
     let now = parse_epoch_seconds(&s.taken_at);
     let window_secs = f64::from(s.options.as_ref().map_or(24 * 60, |o| o.window_in_minutes())) * 60.0;
     let start = now.map(|n| n - window_secs * 1.25);
-    s.operations
-        .counters
-        .iter()
+    s.counters()
         .filter_map(|c| {
             if !c.count.is_finite() || c.count <= 0.0 {
                 return None;

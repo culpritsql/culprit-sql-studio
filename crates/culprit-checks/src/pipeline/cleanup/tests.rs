@@ -9,7 +9,7 @@ fn snapshot() -> Snapshot {
     let mut snapshot = snapshot_with(Engine::Mysql);
     snapshot.sources.clear();
     snapshot.pressure = None;
-    snapshot.operations.cleanup.clear();
+    snapshot.clear_cleanups();
     snapshot
 }
 
@@ -126,7 +126,7 @@ fn install_retention(snapshot: &mut Snapshot, holders: Vec<RetentionObservation>
 #[test]
 fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_retention_horizons() {
     let mut snapshot = snapshot();
-    snapshot.operations.cleanup = vec![persistent(), horizon(false)];
+    snapshot.set_cleanups(vec![persistent(), horizon(false)]);
     snapshot.sources = vec![
         outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Collected),
         outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected),
@@ -137,19 +137,19 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
     let expected = cleanup::explain(
         CleanupEvidence {
             retention: snapshot.pressure.as_ref().unwrap().retention.as_ref(),
-            native: &snapshot.operations.cleanup.iter().flat_map(|read| &read.observations).collect::<Vec<_>>(),
+            native: &snapshot.cleanups().flat_map(|read| &read.observations).collect::<Vec<_>>(),
         },
         &snapshot.sources,
     )
     .unwrap();
     snapshot.sources.push(unrelated.clone());
-    let raw = snapshot.operations.cleanup.clone();
+    let raw: Vec<_> = snapshot.cleanups().cloned().collect();
     let retained = snapshot.pressure.as_ref().unwrap().retention.clone();
     let report = crate::analyze(snapshot);
     let explained = report.cleanup.as_ref().unwrap();
     assert_eq!(serde_json::to_value(explained).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(!explained.sources.iter().any(|source| source.source == unrelated.source));
-    assert_eq!(report.snapshot.operations.cleanup, raw);
+    assert_eq!(report.snapshot.cleanups().cloned().collect::<Vec<_>>(), raw);
     assert_eq!(report.snapshot.pressure.as_ref().unwrap().retention, retained);
     assert_eq!(explained.entries.len(), 4);
     let data = explained.boundaries.iter().find(|boundary| boundary.horizon == CleanupHorizon::Data).unwrap();
@@ -162,7 +162,7 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
 fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_original_coverage() {
     for state in [SourceState::Empty, SourceState::Collected] {
         let mut snapshot = snapshot();
-        snapshot.operations.cleanup = vec![horizon(true)];
+        snapshot.set_cleanups(vec![horizon(true)]);
         let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
         unavailable.reason = Some("original native permission failure".into());
         snapshot.sources = vec![outcome(source_id::OPEN_TRANSACTIONS, state), unavailable.clone()];
@@ -200,18 +200,18 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
             }
             _ => unreachable!(),
         }
-        snapshot.operations.cleanup = vec![invalid, horizon(false)];
+        snapshot.set_cleanups(vec![invalid, horizon(false)]);
         snapshot.sources = vec![
             outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Collected),
             outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected),
         ];
-        let raw = snapshot.operations.cleanup.clone();
+        let raw: Vec<_> = snapshot.cleanups().cloned().collect();
         let report = crate::analyze(snapshot);
         let explained = report.cleanup.as_ref().unwrap();
         assert_eq!(explained.entries.len(), 1, "{defect}");
         assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::ConfirmedDatabaseTransaction]);
-        assert_eq!(report.snapshot.operations.cleanup, raw);
-        assert_eq!(report.evidence.as_ref().unwrap().input.operations.cleanup, raw);
+        assert_eq!(report.snapshot.cleanups().cloned().collect::<Vec<_>>(), raw);
+        assert_eq!(report.evidence.as_ref().unwrap().input.cleanups().cloned().collect::<Vec<_>>(), raw);
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source_id::PERSISTENT_VERSION_STORE
             && note.message.source() == Some(&culprit_core::message!("view.cleanup.invalid"))));
         assert!(
@@ -257,7 +257,7 @@ fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs
         bad.database =
             database.map(|name| if name == "selected" { snapshot.server.database.clone() } else { name.into() });
         install_retention(&mut snapshot, vec![good.clone(), bad]);
-        snapshot.operations.cleanup = vec![persistent()];
+        snapshot.set_cleanups(vec![persistent()]);
         snapshot.sources.push(outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Collected));
         let original = snapshot.pressure.as_ref().unwrap().retention.clone();
         let report = crate::analyze(snapshot);
@@ -298,7 +298,7 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
 #[test]
 fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_positive_sources() {
     let mut snapshot = snapshot();
-    snapshot.operations.cleanup = vec![persistent(), horizon(false)];
+    snapshot.set_cleanups(vec![persistent(), horizon(false)]);
     let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
     unavailable.reason = Some("original inaccessible source".into());
     snapshot.sources = vec![unavailable.clone(), outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected)];
@@ -315,16 +315,16 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
     let mut snapshot = snapshot();
     let mut source = outcome("embedded.cleanup-source", SourceState::Unavailable);
     source.reason = Some("native source not available".into());
-    snapshot.operations.cleanup = vec![CleanupSnapshot {
+    snapshot.set_cleanups(vec![CleanupSnapshot {
         source: source.source.clone(),
         observed_from: "2026-11-13T10:00:00Z".into(),
         observed_until: "2026-11-13T10:00:01Z".into(),
         observations: vec![],
-    }];
+    }]);
     snapshot.sources = vec![source.clone(), outcome("unrelated-native-cpu", SourceState::Unavailable)];
     let report = crate::analyze(snapshot.clone());
     assert_eq!(report.cleanup.as_ref().unwrap().sources, vec![source]);
-    snapshot.operations.cleanup.clear();
+    snapshot.clear_cleanups();
     snapshot.sources.remove(0);
     assert!(crate::analyze(snapshot).cleanup.is_none());
 }

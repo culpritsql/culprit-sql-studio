@@ -9,9 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-mod persistent_versions;
 mod retention;
-mod transactions;
 
 /// Sources passed to explain are the caller's exact selected cleanup inventory, including zero-row failures.
 pub struct CleanupEvidence<'a> {
@@ -24,14 +22,8 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
     let validated = validate(evidence, &sources)?;
     let mut entries = validated.holders.iter().map(|row| retention::explain(row)).collect::<Result<Vec<_>>>()?;
     for row in &validated.points {
-        let entry = match &row.fact {
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(
-                store,
-            )) => persistent_versions::explain(row, store),
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) => {
-                transactions::explain(row, horizon)
-            }
-            _ => return Err(invalid()),
+        let Some(entry) = crate::views::mssql::cleanup_points::explain_point(row) else {
+            return Err(invalid());
         };
         entries.push(entry);
     }
@@ -79,8 +71,9 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
 }
 
 pub(crate) fn native_source_is_consistent(source: Option<&SourceOutcome>, rows: &[&OperationalObservation]) -> bool {
-    if source.is_some_and(|source| source.state == SourceState::Empty && rows.iter().all(|row| row.source == source.source))
-        && rows.iter().all(|row| matches!(&row.fact, OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) if horizon.oldest_confirmed.is_none() && horizon.oldest_unattributed_versioning.is_none()))
+    if source
+        .is_some_and(|source| source.state == SourceState::Empty && rows.iter().all(|row| row.source == source.source))
+        && rows.iter().all(|row| crate::views::mssql::cleanup_points::is_empty_cleanup_horizon(&row.fact))
     {
         return source_coverage::consistent_source(source, std::iter::empty());
     }
@@ -181,12 +174,7 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
                     return Err(invalid());
                 }
             }
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(_)) => {
-                points.push(*row)
-            }
-            OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlPersistentVersionStore(_)) => {
-                points.push(*row)
-            }
+            other if crate::views::mssql::cleanup_points::accepts_native_point(other) => points.push(*row),
             _ => return Err(invalid()),
         }
     }
@@ -259,7 +247,7 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
     })
 }
 
-fn native_reference(row: &OperationalObservation) -> CleanupReference {
+pub(crate) fn native_reference(row: &OperationalObservation) -> CleanupReference {
     CleanupReference { source: row.source.clone(), observation_key: row.key.clone(), identity: None }
 }
 

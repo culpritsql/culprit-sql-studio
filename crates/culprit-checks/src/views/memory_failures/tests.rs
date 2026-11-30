@@ -154,7 +154,7 @@ fn malformed_scope_generation_clock_or_source_cannot_be_rendered_as_qualified_ev
 fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification() {
     let captured = evidence(vec![observation(0, 11)]);
     let mut snapshot = crate::waits::snapshot_with(culprit_core::Engine::Mssql);
-    snapshot.operations.memory_failures = Some(captured.clone());
+    snapshot.set_memory_failures(Some(captured.clone()));
     let mut custom = source(&captured, SourceState::Partial);
     custom.reason = Some("bounded native read was partial".into());
     snapshot.sources = vec![custom.clone()];
@@ -163,7 +163,7 @@ fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification()
     assert_eq!(memory.source_state, Some(SourceState::Partial));
     assert_eq!(memory.source_reason.as_deref(), custom.reason_text());
     assert_eq!(memory.entries[0].position, 0);
-    assert_eq!(report.snapshot.operations.memory_failures, Some(captured));
+    assert_eq!(report.snapshot.memory_failures(), Some(&captured));
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     let mut captured = evidence(vec![observation(0, 11)]);
     captured.observed_until = "2020-01-01T00:00:00Z".into();
     let mut snapshot = crate::waits::snapshot_with(culprit_core::Engine::Mssql);
-    snapshot.operations.memory_failures = Some(captured.clone());
+    snapshot.set_memory_failures(Some(captured.clone()));
     let canonical = SourceOutcome {
         source: culprit_core::source_id::MEMORY_FAILURES.into(),
         state: SourceState::Collected,
@@ -180,7 +180,7 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     snapshot.sources = vec![source(&captured, SourceState::Collected), canonical.clone()];
     let report = crate::analyze(snapshot);
     assert!(report.memory_failures.is_none());
-    assert_eq!(report.snapshot.operations.memory_failures, Some(captured.clone()));
+    assert_eq!(report.snapshot.memory_failures(), Some(&captured));
     let custom = report.snapshot.sources.iter().find(|source| source.source == captured.source).expect("actual source");
     assert_eq!(custom.state, SourceState::Unavailable);
     assert_eq!(custom.reason_text(), Some(t!("view.memory_failures.invalid_capture").as_str()));

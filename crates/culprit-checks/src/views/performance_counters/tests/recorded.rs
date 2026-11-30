@@ -20,7 +20,7 @@ fn snapshot(recorded: RecordedPerformanceCounters) -> Snapshot {
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample()]);
-    snapshot.operations.database_performance_counters = Some(recorded);
+    snapshot.set_database_performance_counters(Some(recorded));
     snapshot
 }
 fn captured(read: CapturedOperationalRead) -> RecordedPerformanceCounters {
@@ -103,7 +103,7 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
         assert_eq!(unavailable.native_observations, None);
         assert!(unavailable.database.is_none() && unavailable.context.is_none() && unavailable.entries.is_empty());
         assert!(matches!(
-            report.snapshot.operations.database_performance_counters,
+            report.snapshot.database_performance_counters(),
             Some(RecordedPerformanceCounters::Unavailable { .. })
         ));
     }
@@ -130,7 +130,7 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
 fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_shared_source_transfer() {
     let scan = snapshot(captured(original()));
     let shared = culprit_core::redact::redact_snapshot(&scan);
-    let marker = shared.operations.database_performance_counters.as_ref().unwrap();
+    let marker = shared.database_performance_counters().unwrap();
     assert_eq!(
         marker,
         &RecordedPerformanceCounters::Unavailable {
@@ -155,7 +155,7 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
     assert!(selected.context.is_none() && selected.database.is_none() && selected.native_database_id.is_none());
     assert!(selected.entries.is_empty());
     let again = culprit_core::redact::redact_snapshot(&shared);
-    assert_eq!(again.operations.database_performance_counters, shared.operations.database_performance_counters);
+    assert_eq!(again.database_performance_counters(), shared.database_performance_counters());
     let text = serde_json::to_string(&shared).unwrap();
     for private in
         ["original-immutable-manifest", "database_guid", "recovery_fork_guid", "database_file_guid", "instance_epoch"]
@@ -190,7 +190,7 @@ fn malformed_shared_counter_rows_cannot_withdraw_or_relabel_an_authenticated_sel
     assert_eq!(report.performance_counters[1].source_state, Some(SourceState::Partial));
     assert_eq!(report.performance_counters[1].entries.len(), 1);
     assert!(matches!(
-        report.snapshot.operations.database_performance_counters,
+        report.snapshot.database_performance_counters(),
         Some(RecordedPerformanceCounters::Captured { .. })
     ));
 }

@@ -1,26 +1,21 @@
-use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Engine, Finding, Fix, IndexStat, Metric, MissingIndex, NodeKind,
-    QueryStat, Severity, Snapshot, SubjectKind, Unit, format,
+pub(crate) use crate::support::*;
+pub(crate) use culprit_core::{
+    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, IndexStat, Metric, MissingIndex,
+    NodeKind, QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
 };
-
-use culprit_core::{Check, t};
-
-use crate::support::*;
 
 mod duplicate_index;
 mod filtered_scan;
-mod missing_index;
-mod parent;
-pub(crate) use parent::permits_table_index_advice;
+pub(crate) use crate::checks::mssql::parent::permits_table_index_advice;
 pub(crate) mod notes;
 #[cfg(test)]
 mod tests;
 mod unindexed_fk;
 mod unused_index;
 
+pub use crate::checks::mssql::missing_index::*;
 pub use duplicate_index::*;
 pub use filtered_scan::*;
-pub use missing_index::*;
 pub use unindexed_fk::*;
 pub use unused_index::*;
 
@@ -90,7 +85,7 @@ pub(crate) fn new_index_fix(
         };
     }
     let mut cost = write_cost(snapshot, schema, table);
-    if snapshot.server.engine == Engine::Yugabyte {
+    if snapshot.server.engine.spec().requires_docdb_sharding_for_index_catalog() {
         let native = culprit_core::t!("common.new_index.ysql_cost");
         cost = Some(match cost {
             Some(cost) => [cost, native].join(" "),
@@ -166,7 +161,7 @@ pub(crate) fn is_unused(snapshot: &Snapshot, i: &IndexStat) -> bool {
 
 /// Local zero or low counts cannot establish that other read-serving members do not use an index.
 pub(crate) fn index_usage_covers_all_read_members(snapshot: &Snapshot) -> bool {
-    snapshot.operations.index_usage_scope == Some(culprit_core::operations::IndexUsageScope::AllReadMembers)
+    snapshot.index_usage_scope() == Some(culprit_core::operations::IndexUsageScope::AllReadMembers)
 }
 
 /// Days an index, and the counters watching it, must have existed before no reads says anything about it.
@@ -189,7 +184,7 @@ pub(crate) fn too_new(snapshot: &Snapshot, i: &IndexStat) -> bool {
     index_age_days(snapshot, i).is_some_and(|d| d < MIN_INDEX_DAYS)
 }
 
-fn definitions(list: &[&IndexStat]) -> Option<String> {
+pub(crate) fn definitions(list: &[&IndexStat]) -> Option<String> {
     let defs: Vec<String> = list.iter().filter_map(|i| i.definition.clone()).collect();
     (!defs.is_empty()).then(|| defs.join(";\n") + ";")
 }
@@ -252,7 +247,7 @@ fn prefer_drop(a: &IndexStat, b: &IndexStat) -> bool {
 /// The keeper is never a clustered index (InnoDB's PRIMARY included, which MySQL reports with the same kind as any
 /// other): seeking it reads whole rows, so a narrow index on its leading columns serves reads it can't serve as cheaply.
 pub fn redundant_indexes(snapshot: &Snapshot) -> Vec<(&IndexStat, &IndexStat)> {
-    let postgres = snapshot.server.engine == Engine::Postgres;
+    let postgres = snapshot.server.engine.spec().supports_vacuum_and_not_valid_constraints();
     let mut out = Vec::new();
     for a in &snapshot.indexes {
         if a.is_primary_key

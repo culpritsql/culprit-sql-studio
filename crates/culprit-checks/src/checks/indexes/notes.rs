@@ -87,7 +87,7 @@ fn unread(
         return Some((Severity::High, text, Some(format!("unused-index:{}.{}", i.schema, i.table))));
     }
     if let Some(fk) = fk {
-        let text = if snapshot.server.engine == Engine::Mysql {
+        let text = if snapshot.server.engine.spec().foreign_key_requires_backing_index() {
             t!("view.index_notes.foreign_key_innodb", since = since, key = &fk.name)
         } else {
             t!(

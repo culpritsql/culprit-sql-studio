@@ -9,7 +9,7 @@ pub fn untrusted_constraint_info() -> CheckInfo {
         id: "untrusted-constraint".into(),
         title: t!("check.untrusted_constraint.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte],
+        engines: Engine::engines_where(|s| s.untrusted_or_query_family),
         requires: vec![],
         description: t!("check.untrusted_constraint.info.description"),
     }

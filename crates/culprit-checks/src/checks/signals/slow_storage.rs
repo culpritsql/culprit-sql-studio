@@ -143,23 +143,22 @@ pub enum FileLabel {
 }
 
 pub(super) fn file_label(snapshot: &Snapshot, g: &FileGroup) -> FileLabel {
+    use culprit_core::engines::StorageFileGrouping;
     let one = (g.files.len() == 1).then(|| g.files[0].name.clone());
-    match (snapshot.server.engine, g.kind, g.database.as_deref()) {
-        (Engine::Mssql, _, Some("tempdb")) => FileLabel::Tempdb,
-        (Engine::Mssql, FileKind::Log, Some(db)) => FileLabel::Log(db.into()),
-        (Engine::Mssql, _, Some(db)) => match one {
+    match (snapshot.server.engine.spec().storage_file_grouping(), g.kind, g.database.as_deref()) {
+        (StorageFileGrouping::MssqlDatabaseFiles, _, Some("tempdb")) => FileLabel::Tempdb,
+        (StorageFileGrouping::MssqlDatabaseFiles, FileKind::Log, Some(db)) => FileLabel::Log(db.into()),
+        (StorageFileGrouping::MssqlDatabaseFiles, _, Some(db)) => match one {
             Some(name) => FileLabel::DataFile(db.into(), name),
             None => FileLabel::DataFiles(db.into()),
         },
-        (Engine::Postgres, FileKind::Log, _) => FileLabel::Wal,
-        (Engine::Postgres, FileKind::Temp, _) => FileLabel::TempTables,
-        (Engine::Postgres, _, _) => FileLabel::TableFiles,
-        (Engine::Mssql | Engine::Yugabyte | Engine::Mysql | Engine::Clickhouse | Engine::Sqlite, kind, _) => {
-            match one {
-                Some(name) => FileLabel::File(name),
-                None => FileLabel::Files(kind),
-            }
-        }
+        (StorageFileGrouping::PostgresClusterFiles, FileKind::Log, _) => FileLabel::Wal,
+        (StorageFileGrouping::PostgresClusterFiles, FileKind::Temp, _) => FileLabel::TempTables,
+        (StorageFileGrouping::PostgresClusterFiles, _, _) => FileLabel::TableFiles,
+        (StorageFileGrouping::MssqlDatabaseFiles | StorageFileGrouping::NamedFiles, kind, _) => match one {
+            Some(name) => FileLabel::File(name),
+            None => FileLabel::Files(kind),
+        },
     }
 }
 

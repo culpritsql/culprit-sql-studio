@@ -10,7 +10,7 @@ pub fn repeated_request_info() -> CheckInfo {
         id: "repeated-request".into(),
         title: t!("check.repeated_request.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite],
+        engines: Engine::engines_where(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::QueryLog],
         description: t!("check.repeated_request.info.description"),
     }

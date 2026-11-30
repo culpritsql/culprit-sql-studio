@@ -21,7 +21,7 @@ pub fn deadlocks_info() -> CheckInfo {
         id: "deadlocks".into(),
         title: t!("check.deadlocks.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.deadlocks),
         requires: vec![],
         description: t!("check.deadlocks.info.description"),
     }
@@ -130,7 +130,7 @@ fn deadlock_cases(snapshot: &Snapshot) -> Vec<DeadlockCase<'_>> {
             who,
             // InnoDB keeps only its most recent deadlock: one in its report says the pattern happened at least once,
             // and when it last did, never how many times.
-            latest_only: snapshot.server.engine == Engine::Mysql,
+            latest_only: snapshot.server.engine.spec().deadlocks_keep_latest_only(),
             only_latest_kept,
             since_hours: report.since_hours,
             severity: deadlock_severity(n, report.since_hours),

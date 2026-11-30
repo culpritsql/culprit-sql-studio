@@ -7,7 +7,7 @@ pub fn sequence_capacity_info() -> CheckInfo {
         id: "sequence-capacity".into(),
         title: t!("check.sequence_capacity.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.sequence_capacity.info.description"),
     }
@@ -26,15 +26,13 @@ check!(
 /// key on a huge table.
 pub enum NearLimit<'s> {
     Sequence { sequence: &'s SequenceCapacity, remaining: u128, severity: Severity },
-    Partition(super::table_bloat::ExpiringPartition),
+    Partition(super::ExpiringPartition),
     Int32Key { table: &'s TableStat, column: &'s culprit_core::ColumnInfo, rows: f64, severity: Severity },
 }
 
 fn near_limits(s: &Snapshot) -> Vec<NearLimit<'_>> {
     let mut out: Vec<NearLimit<'_>> = s
-        .operations
-        .sequences
-        .iter()
+        .sequences()
         .filter_map(|seq| {
             let (remaining, total) = seq.remaining()?;
             if total == 0 {
@@ -48,8 +46,8 @@ fn near_limits(s: &Snapshot) -> Vec<NearLimit<'_>> {
             Some(NearLimit::Sequence { sequence: seq, remaining, severity })
         })
         .collect();
-    if s.server.engine != Engine::Postgres {
-        out.extend(super::table_bloat::expiring_partitions(s).into_iter().map(NearLimit::Partition));
+    if !s.server.engine.spec().supports_vacuum_and_not_valid_constraints() {
+        out.extend(super::expiring_partitions(s).into_iter().map(NearLimit::Partition));
     }
     out.extend(int32_primary_keys_near_limit(s));
     out
@@ -58,7 +56,10 @@ fn near_limits(s: &Snapshot) -> Vec<NearLimit<'_>> {
 /// Large tables (`>= 100M` rows) whose single-column primary key is a 32-bit signed integer (`int`, `integer`, `int4`,
 /// `serial`), when not already covered by an explicit `operations.sequences` entry.
 fn int32_primary_keys_near_limit(s: &Snapshot) -> Vec<NearLimit<'_>> {
-    if s.server.engine == Engine::Sqlite || crate::evidence::index_catalog(s).is_some() || s.columns.is_empty() {
+    if !s.server.engine.spec().enforces_integer_column_bounds()
+        || crate::evidence::index_catalog(s).is_some()
+        || s.columns.is_empty()
+    {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -72,7 +73,7 @@ fn int32_primary_keys_near_limit(s: &Snapshot) -> Vec<NearLimit<'_>> {
             continue;
         };
         let qual = t.qualified();
-        let covered_by_sequence = s.operations.sequences.iter().any(|seq| {
+        let covered_by_sequence = s.sequences().any(|seq| {
             seq.table.as_deref().is_some_and(|tbl| {
                 tbl.eq_ignore_ascii_case(&qual) || tbl.rsplit('.').next().unwrap_or(tbl).eq_ignore_ascii_case(&t.name)
             })
@@ -162,7 +163,7 @@ fn sequence_capacity_finding(s: &Snapshot, case: NearLimit<'_>) -> Finding {
             f
         }
         NearLimit::Partition(partition) => {
-            let mut f = super::table_bloat::expiring_partition_finding(s, partition);
+            let mut f = super::expiring_partition_finding(s, partition);
             f.check = "sequence-capacity".into();
             f
         }

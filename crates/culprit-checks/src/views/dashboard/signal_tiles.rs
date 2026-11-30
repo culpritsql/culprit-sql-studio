@@ -9,7 +9,7 @@ mod io_tests;
 /// The worst finding of one dashboard signal slot, for a tile that leads with it.
 /// Findings arrive ranked by impact; among equally severe ones the first is the most important. (`max_by_key` keeps
 /// the last of equal maximums, hence the reversal.)
-pub(super) fn worst_finding(report: &Report, slot: DashboardSignalSlot) -> Option<&Finding> {
+pub(crate) fn worst_finding(report: &Report, slot: DashboardSignalSlot) -> Option<&Finding> {
     report
         .findings
         .iter()
@@ -384,7 +384,7 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
 /// Statements whose runs fail or are cancelled (timeouts), from the counts the engine keeps per statement.
 pub(super) fn failures(report: &Report) -> Tile {
     let s = &report.snapshot;
-    if let Some(history) = &s.operations.termination_history {
+    if let Some(history) = s.termination_history() {
         let count = history.events.len();
         let mut tile = Tile::new(
             TileKey::Failures,
@@ -436,8 +436,8 @@ pub(super) fn failures(report: &Report) -> Tile {
         tile.detail = Some(reason);
         return tile;
     }
-    if !s.operations.log_failures.is_empty() {
-        let total: f64 = s.operations.log_failures.iter().map(|f| f.count).sum();
+    if !(s.log_failures().next().is_none()) {
+        let total: f64 = s.log_failures().map(|f| f.count).sum();
         let found: Vec<_> =
             report.findings.iter().filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::LoggedErrors)).collect();
         let worst = found.iter().filter(|f| f.is_actionable()).max_by_key(|f| f.severity);

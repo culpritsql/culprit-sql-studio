@@ -12,8 +12,8 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
         return Ok(None);
     };
     // The original pool authority remains shared history. A later database scan cannot rebind it.
-    if read.pool_current.is_some() {
-        return explain(read, Engine::Mssql).map(Some);
+    if let Some(authority) = &read.pool_current {
+        return explain(read, authority.before.pool.engine).map(Some);
     }
     let comparison = read
         .context

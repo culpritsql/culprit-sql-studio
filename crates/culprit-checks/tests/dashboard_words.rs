@@ -67,6 +67,14 @@ fn edited(s: &Snapshot, edit: impl FnOnce(&mut serde_json::Value)) -> Snapshot {
     serde_json::from_value(v).expect("a snapshot")
 }
 
+fn body_data<'a>(v: &'a mut serde_json::Value, kind: &str) -> &'a mut serde_json::Value {
+    &mut v["observations"].as_array_mut().unwrap().iter_mut().find(|obs| obs["body"]["kind"] == kind).unwrap()["body"]["data"]
+}
+
+fn remove_body(v: &mut serde_json::Value, kind: &str) {
+    v["observations"].as_array_mut().unwrap().retain(|obs| obs["body"]["kind"] != kind);
+}
+
 fn timeline(w: &mut culprit_core::Workload, end: &str, hours: usize, time_ms: Vec<f64>) {
     let end_s = culprit_core::format::epoch_seconds(end).unwrap();
     let n = time_ms.len();
@@ -447,9 +455,8 @@ fn health_says_what_it_said() {
     let mut out = Vec::new();
     // Shared node measurements: several nodes, none usable, a partial read with an unknown count, none read.
     let yb = snapshot("yugabyte-demo.report.json");
-    let nodes = |s: &Snapshot, edit: &dyn Fn(&mut serde_json::Value)| {
-        edited(s, |v| edit(&mut v["operations"]["node_resources"]))
-    };
+    let nodes =
+        |s: &Snapshot, edit: &dyn Fn(&mut serde_json::Value)| edited(s, |v| edit(body_data(v, "node-resources")));
     out.push(said(
         nodes(&yb, &|r| {
             let node = r["nodes"][0].clone();
@@ -465,7 +472,7 @@ fn health_says_what_it_said() {
         }),
         TileKey::Health,
     ));
-    let mut s = edited(&yb, |v| v["operations"]["node_resources"] = json!(null));
+    let mut s = edited(&yb, |v| remove_body(v, "node-resources"));
     crate::record(
         &mut s,
         culprit_core::source_id::DOCDB_NODE_RESOURCES,
@@ -1111,14 +1118,14 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     let yb = snapshot("yugabyte-demo.report.json");
     for (events, partial) in [(0, false), (1, true), (3, false)] {
         let s = edited(&yb, |v| {
-            let h = &mut v["operations"]["termination_history"];
+            let h = body_data(v, "termination-history");
             let list: Vec<_> = h["events"].as_array().unwrap().iter().take(events).cloned().collect();
             h["events"] = json!(list);
             h["partial"] = json!(partial);
         });
         out.push(said(s, TileKey::Failures));
     }
-    let mut s = edited(&yb, |v| v["operations"]["termination_history"] = json!(null));
+    let mut s = edited(&yb, |v| remove_body(v, "termination-history"));
     crate::record(
         &mut s,
         culprit_core::source_id::DOCDB_TERMINATIONS,
@@ -1169,9 +1176,9 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     // Errors from an application log, and a log that only times statements.
     let sqlite = snapshot("sqlite-demo.report.json");
     let mut s = sqlite.clone();
-    s.operations.log_failures.clear();
+    s.clear_log_failures();
     out.push(said(s.clone(), TileKey::Failures));
-    s.operations.log_failures.push(culprit_core::operations::LoggedFailure {
+    s.push_log_failure(culprit_core::operations::LoggedFailure {
         query_id: "q1".into(),
         statement: "UPDATE orders SET status = ? WHERE id = ?".into(),
         code: "SQLITE_BUSY".into(),
@@ -1371,7 +1378,7 @@ fn top_queries_and_waits_say_what_they_said() {
     let yb = snapshot("yugabyte-demo.report.json");
     for (events, partial) in [(0, false), (257, true)] {
         let s = edited(&yb, |v| {
-            let a = &mut v["operations"]["activity_history"];
+            let a = body_data(v, "activity-history");
             let list: Vec<_> = a["events"].as_array().unwrap().iter().take(events).cloned().collect();
             a["events"] = json!(list);
             a["period"]["partial"] = json!(partial);

@@ -8,9 +8,9 @@ fn epoch(at: &str) -> Option<i64> {
     parse_epoch_seconds(at).map(|t| t.floor() as i64)
 }
 
-pub(super) type ResourcePick = fn(&ResourceSample) -> Option<f64>;
+pub(crate) type ResourcePick = fn(&ResourceSample) -> Option<f64>;
 
-pub(super) struct ResourceUsage {
+pub(crate) struct ResourceUsage {
     pub average: f64,
     pub peak: f64,
     pub at_limit: f64,
@@ -56,7 +56,7 @@ pub(crate) fn grade_findings(snapshot: &mut Snapshot, findings: &[Finding]) {
 
 /// Azure's samples cover 15 seconds each. A sparse set of points spread over an hour is not an hour of evidence;
 /// each dimension needs half an hour of actual samples and at least 80% coverage before it carries a verdict.
-pub(super) fn resource_usage(samples: &[ResourceSample], pick: ResourcePick) -> Option<ResourceUsage> {
+pub(crate) fn resource_usage(samples: &[ResourceSample], pick: ResourcePick) -> Option<ResourceUsage> {
     let mut values: Vec<_> = samples
         .iter()
         .filter_map(|s| {

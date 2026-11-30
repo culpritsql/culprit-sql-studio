@@ -55,13 +55,7 @@ fn points<'a>(originals: &'a [Original<'a>], primary: &NativeReadContext) -> Res
             if read.source_coverage(&point.source).is_none_or(|source| source.state != SourceState::Collected) {
                 continue;
             }
-            let OperationalFact::Mssql(culprit_core::telemetry::MssqlOperationalFact::MssqlCleanupHorizon(horizon)) =
-                &point.fact
-            else {
-                continue;
-            };
-            let Some(transaction) = horizon.oldest_confirmed.as_deref().filter(|point| point.log_bytes_used.is_some())
-            else {
+            let Some(transaction) = crate::views::mssql::commit_pipeline::confirmed_log_transaction(&point.fact) else {
                 continue;
             };
             if header.records == 0 {

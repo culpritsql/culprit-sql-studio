@@ -908,7 +908,7 @@ fn azure_index_recommendations_say_what_they_would_add() {
         drop_why,
     ]);
     // This positive word fixture explicitly supplies complete native read-member coverage.
-    s.operations.index_usage_scope = Some(culprit_core::operations::IndexUsageScope::AllReadMembers);
+    s.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
     let priority = s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_priority").unwrap();
     priority.definition =
         Some("CREATE INDEX [ix_support_tickets_priority] ON [shop].[support_tickets] ([priority])".into());

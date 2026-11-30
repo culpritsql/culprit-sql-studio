@@ -39,8 +39,8 @@ fn failed_route_history_keeps_original_clocks_unknown_identity_and_cost_qualific
     let mut snapshot = snapshot();
     snapshot.identity = None;
     snapshot.connection = "another-current-route".into();
-    snapshot.operations.source_acquisitions = vec![RecordedSourceAcquisition::Captured { original: original() }];
-    let original = snapshot.operations.source_acquisitions.clone();
+    snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { original: original() }]);
+    let original = snapshot.source_acquisitions_vec();
     let reports = explain(&snapshot);
     let [HistoricalSourceOverhead::Available { report, .. }] = reports.as_slice() else { panic!() };
     assert_eq!(report.evidence.engine, None);
@@ -50,7 +50,7 @@ fn failed_route_history_keeps_original_clocks_unknown_identity_and_cost_qualific
     assert!(report.limitations.contains(&culprit_core::t!("view.source_overhead.limit.incomplete")));
     assert!(report.limitations.contains(&culprit_core::t!("view.source_overhead.limit.native")));
     assert!(report.native_interval.is_none());
-    assert_eq!(snapshot.operations.source_acquisitions, original);
+    assert_eq!(snapshot.source_acquisitions_vec(), original);
 }
 #[test]
 fn tampered_or_provisional_saved_metadata_cannot_become_available_or_borrow_a_peer_original() {
@@ -62,7 +62,7 @@ fn tampered_or_provisional_saved_metadata_cannot_become_available_or_borrow_a_pe
             _ => first.seal = SourceAcquisitionSeal::Provisional,
         }
         let mut snapshot = snapshot();
-        snapshot.operations.source_acquisitions = vec![RecordedSourceAcquisition::Captured { original: first }];
+        snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { original: first }]);
         let reports = explain(&snapshot);
         assert!(
             matches!(reports.as_slice(),[HistoricalSourceOverhead::Unavailable{reason}]
@@ -79,17 +79,19 @@ fn conflicts_after_a_presentation_prefix_withdraw_all_matching_copies_and_overfl
     let second =
         Box::new(CapturedSourceAcquisition::captured(first.manifest_sha256.clone(), first.seal, changed).unwrap());
     let mut snapshot = snapshot();
-    snapshot.operations.source_acquisitions.push(RecordedSourceAcquisition::Captured { original: first });
-    snapshot.operations.source_acquisitions.extend(std::iter::repeat_n(
+    snapshot.push_source_acquisition(RecordedSourceAcquisition::Captured { original: first });
+    for item in std::iter::repeat_n(
         RecordedSourceAcquisition::Unavailable { reason: message!("view.source_overhead.initial_missing") },
         MAX_RECORDED_SOURCE_ACQUISITIONS + 1,
-    ));
-    snapshot.operations.source_acquisitions.push(RecordedSourceAcquisition::Captured { original: second });
-    let before = serde_json::to_value(&snapshot.operations.source_acquisitions).unwrap();
+    ) {
+        snapshot.push_source_acquisition(item);
+    }
+    snapshot.push_source_acquisition(RecordedSourceAcquisition::Captured { original: second });
+    let before = serde_json::to_value(snapshot.source_acquisitions_vec()).unwrap();
     let reports = explain(&snapshot);
     assert_eq!(reports.len(), MAX_RECORDED_SOURCE_ACQUISITIONS + 1);
     assert!(reports.iter().all(|report| matches!(report, HistoricalSourceOverhead::Unavailable { .. })));
-    assert_eq!(serde_json::to_value(&snapshot.operations.source_acquisitions).unwrap(), before);
+    assert_eq!(serde_json::to_value(snapshot.source_acquisitions_vec()).unwrap(), before);
     let HistoricalSourceOverhead::Unavailable { reason } = reports.last().unwrap() else { panic!() };
     assert_eq!(reason, &message!("view.source_overhead.history_overflow", shown = "32", recorded = "34").render());
 }
@@ -98,12 +100,9 @@ fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or
     let mut snapshot = snapshot();
     let original = original();
     let digest = original.manifest_sha256.clone();
-    snapshot.operations.source_acquisitions = vec![RecordedSourceAcquisition::Captured { original }];
+    snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { original }]);
     let shared = culprit_core::redact::redact_snapshot(&snapshot);
-    assert!(matches!(
-        shared.operations.source_acquisitions.as_slice(),
-        [RecordedSourceAcquisition::Unavailable { .. }]
-    ));
+    assert!(matches!(shared.source_acquisitions_vec().as_slice(), [RecordedSourceAcquisition::Unavailable { .. }]));
     let report = explain(&shared);
     assert!(matches!(report.as_slice(),[HistoricalSourceOverhead::Unavailable{reason}]
         if reason==&culprit_core::t!("view.source_overhead.sharing_withheld")));
@@ -111,13 +110,13 @@ fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or
     assert!(!encoded.contains(&digest));
     assert!(!encoded.contains("2020-01-01"));
     assert_eq!(
-        culprit_core::redact::redact_snapshot(&shared).operations.source_acquisitions,
-        shared.operations.source_acquisitions
+        culprit_core::redact::redact_snapshot(&shared).source_acquisitions_vec(),
+        shared.source_acquisitions_vec()
     );
 }
 #[test]
 fn empty_history_is_empty_rather_than_a_claim_of_zero_current_scan_work() {
     let mut snapshot = snapshot();
-    snapshot.operations.source_acquisitions.clear();
+    snapshot.clear_source_acquisitions();
     assert!(explain(&snapshot).is_empty());
 }

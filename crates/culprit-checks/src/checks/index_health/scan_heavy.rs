@@ -9,7 +9,7 @@ pub fn scan_heavy_info() -> CheckInfo {
         id: "scan-heavy".into(),
         title: t!("check.scan_heavy.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.scan_heavy),
         requires: vec![Capability::TableStats],
         description: t!("check.scan_heavy.info.description"),
     }
@@ -74,14 +74,16 @@ fn reading_in_full<'a>(snapshot: &'a Snapshot, schema: &str, table: &str) -> Vec
 /// (`Some(true)`). `None` where the counts can't say: another engine, no count, a join (its rows examined are every
 /// table's), or anything in between.
 fn examined_reads_whole(snapshot: &Snapshot, q: &QueryStat, table_rows: f64) -> Option<bool> {
-    if snapshot.server.engine != Engine::Mysql || table_rows <= 0.0 {
+    if snapshot.server.engine.spec().statement_metrics().reads != culprit_core::ReadUnit::RowsExamined
+        || table_rows <= 0.0
+    {
         return None;
     }
     let examined = q.reads_per_execution()?;
     if examined < table_rows * 0.1 {
         return Some(false);
     }
-    let one_table = culprit_core::sql::tables_in(&q.text, Engine::Mysql).len() == 1;
+    let one_table = culprit_core::sql::tables_in(&q.text, snapshot.server.engine).len() == 1;
     (examined >= table_rows * 0.5 && one_table).then_some(true)
 }
 
@@ -342,7 +344,7 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
     if let Some(rows) = t.rows {
         f.metrics.push(Metric::said(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));
     }
-    let generic = if snapshot.server.engine == Engine::Postgres { "yes" } else { "no" };
+    let generic = if snapshot.server.engine.spec().plans_may_be_generic() { "yes" } else { "no" };
     let explain = if f.queries.is_empty() {
         t!("check.scan_heavy.fix.unlisted", generic = generic)
     } else {

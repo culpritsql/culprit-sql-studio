@@ -401,8 +401,8 @@ pub(super) fn write_cost(snapshot: &Snapshot, q: &QueryStat) -> String {
         t!("check.heavy_query.write_cost.write_itself", tense = tense)
     };
     let rows = q.rows_handled_per_execution();
-    let postgres = snapshot.server.engine == Engine::Postgres;
     let log_kind = snapshot.server.engine.spec().statement_metrics().log;
+    let postgres = log_kind == culprit_core::WriteLog::Wal;
     let costs = q.costs.as_ref();
     let log = costs.and_then(|c| c.log_bytes).filter(|b| *b > 0.0 && q.executions > 0.0);
     // What a run changes, and in brackets what its rows don't show: that a get-or-create rewrites the row it finds, and

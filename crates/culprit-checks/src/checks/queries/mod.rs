@@ -2,40 +2,33 @@
 //! the worse, statements that got slower, runs that swing with their values, and spills to temporary files. What several of them share (how a slow log's time is named, the
 //! statement's shape) is here; each check is a file of its own.
 
-use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Engine, Finding, Fix, Metric, NodeKind, Plan, PlanNode, PlanVariant,
-    PlanWarning, QueryRef, QueryStat, Severity, Snapshot, SubjectKind, Unit, format,
+pub(crate) use crate::indexes::scan_groups;
+pub(crate) use crate::support::*;
+pub(crate) use culprit_core::{
+    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, NodeKind, Plan, PlanNode,
+    PlanVariant, PlanWarning, QueryRef, QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
 };
-
-use culprit_core::{Check, t};
-
-use crate::indexes::scan_groups;
-use crate::support::*;
 
 mod chatty_query;
 mod heavy_query;
-mod internal_retries;
-mod logged_errors;
-mod parallel_worker_shortfall;
 mod parameter_sensitive;
 mod plan_insights;
-mod plan_regression;
 mod plan_warnings;
-mod recorded_waits;
+pub(crate) mod recorded_waits;
 mod regression;
 mod repeated_request;
 mod temp_spill;
 mod unstable_query;
 #[cfg(test)]
 mod words;
-mod work_comparison;
+pub(crate) mod work_comparison;
 
+pub use crate::checks::mssql::plan_regression::*;
+pub use crate::checks::postgres::parallel_worker_shortfall::*;
 pub use chatty_query::*;
 pub use heavy_query::*;
-pub use parallel_worker_shortfall::*;
 pub use parameter_sensitive::*;
 pub use plan_insights::*;
-pub use plan_regression::*;
 pub use plan_warnings::*;
 pub use regression::*;
 pub use temp_spill::*;
@@ -43,10 +36,10 @@ pub use unstable_query::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[
-    &logged_errors::LoggedErrorsCheck,
+    &crate::checks::sqlite::logged_errors::LoggedErrorsCheck,
     &repeated_request::RepeatedRequestCheck,
     &HeavyQueryCheck,
-    &internal_retries::InternalRetriesCheck,
+    &crate::checks::yugabyte::internal_retries::InternalRetriesCheck,
     &ChattyQueryCheck,
     &PlanWarningsCheck,
     &PlanInsightsCheck,
@@ -58,7 +51,7 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
     &TempSpillCheck,
 ];
 
-const HEAVY_SHARE: f64 = 0.05;
+pub(crate) const HEAVY_SHARE: f64 = 0.05;
 
 /// What Culprit's own scans measured of a statement whose entry is recent, on a source of running totals: at least half
 /// of its runs came in a day or more of those scans ([`culprit_core::ScanSpan::is_recent`]), where it took a larger
@@ -105,29 +98,18 @@ pub(crate) fn average_metrics(snapshot: &Snapshot, q: &QueryStat) -> Vec<Metric>
 
 /// How one statement changes many rows by their keys (`verb` is the SQL keyword, UPDATE or DELETE), in the engine's
 /// terms.
-pub(super) fn many_keys(engine: Engine, verb: &str) -> String {
-    match engine {
-        Engine::Mssql => t!("queries.many_keys.mssql", verb = verb),
-        Engine::Postgres | Engine::Yugabyte => t!("queries.many_keys.postgres", verb = verb),
-        Engine::Clickhouse => t!("provider.clickhouse.batch"),
-        Engine::Mysql | Engine::Sqlite => t!("queries.many_keys.mysql", verb = verb),
-    }
+pub(crate) fn many_keys(engine: Engine, verb: &str) -> String {
+    engine.spec().many_keys_phrase(verb)
 }
 
 /// How one statement writes many rows, in the engine's terms.
-pub(super) fn bulk_insert(engine: Engine) -> String {
-    match engine {
-        Engine::Mssql => t!("queries.bulk_insert.mssql"),
-        Engine::Postgres | Engine::Yugabyte => t!("queries.bulk_insert.postgres"),
-        Engine::Mysql => t!("queries.bulk_insert.mysql"),
-        Engine::Clickhouse => t!("provider.clickhouse.batch"),
-        Engine::Sqlite => t!("queries.bulk_insert.sqlite"),
-    }
+pub(crate) fn bulk_insert(engine: Engine) -> String {
+    engine.spec().bulk_insert_phrase()
 }
 
 /// The columns an INSERT's column list names, unquoted: `INSERT INTO t (a, "b") VALUES …` is `a, b`. `None` without
 /// one (`INSERT INTO t VALUES …`): it sets every column.
-pub(super) fn insert_columns(text: &str) -> Option<Vec<String>> {
+pub(crate) fn insert_columns(text: &str) -> Option<Vec<String>> {
     let (at, verb) = first_verb(text)?;
     let rest = text[at + verb.len()..].trim_start();
     let open = rest.find('(')?;
@@ -150,7 +132,7 @@ pub(super) fn insert_columns(text: &str) -> Option<Vec<String>> {
 /// Whether an INSERT sets every column of a unique key of `table` (a key the database generates, an identity or a
 /// sequence, never repeats): another transaction can insert the same key, and waits for this one to commit. Unknown,
 /// with no index listed for the table, is true.
-pub(super) fn inserts_repeatable_key(snapshot: &Snapshot, q: &QueryStat, table: &culprit_core::TableStat) -> bool {
+pub(crate) fn inserts_repeatable_key(snapshot: &Snapshot, q: &QueryStat, table: &culprit_core::TableStat) -> bool {
     snapshot.indexes_on(&table.schema, &table.name).next().is_none()
         || inserted_unique_key(snapshot, q, table).is_some()
 }
@@ -158,7 +140,7 @@ pub(super) fn inserts_repeatable_key(snapshot: &Snapshot, q: &QueryStat, table: 
 /// The unique index of `table` (the primary key first) whose every column an INSERT's column list sets, or every one
 /// when it has no list: each run looks its key up there before it writes, and another transaction can insert the same
 /// key. `None` when no enabled unique index has all its columns set by it.
-pub(super) fn inserted_unique_key<'a>(
+pub(crate) fn inserted_unique_key<'a>(
     snapshot: &'a Snapshot,
     q: &QueryStat,
     table: &'a culprit_core::TableStat,
@@ -244,7 +226,7 @@ pub const WHAT_CHANGED_COMMAND: &str = "culprit changes <connection> --since <sh
 
 /// Text lowercased with names unquoted, whitespace collapsed and no space before an opening parenthesis, so `COUNT ( * )`
 /// (MySQL's digest text) and `[dbo].[f] (x)` read like `count(*)` and `dbo.f(x)`.
-fn squeeze(text: &str) -> String {
+pub(crate) fn squeeze(text: &str) -> String {
     let lower = text.to_ascii_lowercase().replace(['`', '[', ']', '"'], "");
     let collapsed = lower.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.replace(" (", "(").replace("( ", "(").replace(" )", ")").replace(" . ", ".")
@@ -277,7 +259,7 @@ pub(crate) fn apply_impact(snapshot: &Snapshot, f: &mut Finding, impact: &QueryI
 /// measured where it was (an actual plan's rows, or MySQL's rows examined per run, `examined_per_run`, when the plan reads
 /// no other table), and otherwise as the estimate it is; the table's size only for a scan that reads it in full, never
 /// for a seek.
-fn describe_node(plan: &Plan, node: &PlanNode, examined_per_run: Option<f64>) -> String {
+pub(crate) fn describe_node(plan: &Plan, node: &PlanNode, examined_per_run: Option<f64>) -> String {
     // The engine's name for the step, as a noun: "index scan", "seq scan".
     let op = node.op.to_ascii_lowercase();
     // Whether it starts with a vowel, for a language whose article says so ("an index scan", "a seq scan").
@@ -310,12 +292,12 @@ fn describe_node(plan: &Plan, node: &PlanNode, examined_per_run: Option<f64>) ->
 
 /// Whether a plan step reads rows of a table or an index (a scan, a seek, a lookup), as opposed to combining, sorting
 /// or writing what other steps read.
-fn reads_table(node: &PlanNode) -> bool {
+pub(crate) fn reads_table(node: &PlanNode) -> bool {
     matches!(node.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup)
         && (node.object.is_some() || node.index.is_some())
 }
 
-fn capitalize(s: &str) -> String {
+pub(crate) fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),

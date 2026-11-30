@@ -12,7 +12,7 @@ pub fn plan_warnings_info() -> CheckInfo {
         id: "plan-warnings".into(),
         title: t!("check.plan_warnings.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.query_plans_or_regression),
         requires: vec![Capability::QueryPlans],
         description: t!("check.plan_warnings.info.description"),
     }

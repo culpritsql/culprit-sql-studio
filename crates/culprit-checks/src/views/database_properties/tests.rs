@@ -62,13 +62,13 @@ fn persisted_raw_properties_reanalyze_to_the_same_report_and_sharing_keeps_an_ex
         group_database_id: "71bd65c3-bd16-4d08-b5ae-d72e3bf2f6d4".into(),
         is_primary: Some(true),
     });
-    snapshot.operations.database_properties = Some(Box::new(read));
+    snapshot.set_database_properties(Some(Box::new(read)));
     let before = explain_snapshot(&snapshot).unwrap().unwrap();
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let after = explain_snapshot(&restored).unwrap().unwrap();
     assert_eq!(serde_json::to_value(before).unwrap(), serde_json::to_value(after).unwrap());
     let shared = culprit_core::redact::redact_snapshot(&snapshot);
-    assert!(shared.operations.database_properties.is_none());
+    assert!(shared.database_properties().is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-collation-canary"));
     assert!(!serde_json::to_string(&shared).unwrap().contains("91487244-730d-4b83-8e49-d482241c7288"));
     let shared_report = explain_snapshot(&shared).unwrap().unwrap();

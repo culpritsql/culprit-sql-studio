@@ -9,7 +9,7 @@ pub fn audit_disabled_info() -> CheckInfo {
         id: "audit-disabled".into(),
         title: t!("check.audit_disabled.info.title"),
         category: Category::Posture,
-        engines: vec![Engine::Mssql, Engine::Postgres, Engine::Mysql],
+        engines: Engine::engines_where(|s| s.server_posture),
         requires: vec![],
         description: t!("check.audit_disabled.info.description"),
     }
@@ -28,7 +28,7 @@ pub struct AuditDisabledCase {
 }
 
 fn decide_audit_disabled(snapshot: &Snapshot) -> Vec<AuditDisabledCase> {
-    if !matches!(snapshot.server.engine, Engine::Mssql | Engine::Postgres | Engine::Mysql) {
+    if !snapshot.server.engine.spec().check_support().server_posture {
         return Vec::new();
     }
     let Some(posture) = snapshot.posture() else {

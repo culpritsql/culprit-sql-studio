@@ -5,8 +5,8 @@ use culprit_core::{
 };
 
 pub(super) fn explain(snapshot: &Snapshot) -> Vec<HistoricalSourceOverhead> {
-    let originals = &snapshot.operations.source_acquisitions;
-    let positions = source_acquisition_positions(originals);
+    let originals = snapshot.source_acquisitions_vec();
+    let positions = source_acquisition_positions(&originals);
     let count = positions.len();
     let mut reports = positions
         .into_iter()

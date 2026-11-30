@@ -9,7 +9,7 @@ pub fn stale_stats_info() -> CheckInfo {
         id: "stale-stats".into(),
         title: t!("check.stale_stats.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Mssql, Engine::Postgres],
+        engines: Engine::engines_where(|s| s.stale_stats),
         requires: vec![Capability::Statistics],
         description: t!("check.stale_stats.info.description"),
     }
@@ -34,16 +34,28 @@ pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
 pub(crate) const CHANGES_SINCE_UPDATE: &str = key!("check.stale_stats.metric.changes");
 
 pub struct Stale {
+    pub(crate) schema: String,
+    pub(crate) table: String,
+    pub(crate) rows: f64,
+    /// The most changes counted since any of its statistics was updated, and when that one was.
+    pub(crate) modifications: f64,
+    pub(crate) last_updated: Option<String>,
+    pub(crate) names: Vec<String>,
+    /// Each statistic past its threshold (SQL Server): its name, its changes and when it was last updated, the most
+    /// changed first. Empty where the engine counts per table (PostgreSQL).
+    pub(crate) each: Vec<(String, f64, Option<String>)>,
+}
+
+pub(crate) fn new_stale(
     schema: String,
     table: String,
     rows: f64,
-    /// The most changes counted since any of its statistics was updated, and when that one was.
     modifications: f64,
     last_updated: Option<String>,
     names: Vec<String>,
-    /// Each statistic past its threshold (SQL Server): its name, its changes and when it was last updated, the most
-    /// changed first. Empty where the engine counts per table (PostgreSQL).
     each: Vec<(String, f64, Option<String>)>,
+) -> Stale {
+    Stale { schema, table, rows, modifications, last_updated, names, each }
 }
 
 /// A table whose statistics are far behind its data, and what the scan establishes about it.
@@ -84,20 +96,16 @@ fn saved_plans_referencing<'a>(
 }
 
 fn stale_tables(snapshot: &Snapshot) -> Vec<StaleTable<'_>> {
-    let mut stale = match snapshot.server.engine {
-        Engine::Mssql => mssql_stale(snapshot),
-        Engine::Postgres => pg_stale(snapshot),
-        Engine::Mysql | Engine::Yugabyte => Vec::new(),
-        // SQLite has no change counters to age statistics by; a file without them is `sqlite::statistics`'s finding.
-        Engine::Clickhouse | Engine::Sqlite => Vec::new(),
-    };
+    let mut stale = Vec::new();
+    stale.extend(crate::checks::mssql::stale_stats::stale_tables(snapshot));
+    stale.extend(crate::checks::postgres::stale_stats::stale_tables(snapshot));
     stale.sort_by(|a, b| (b.modifications / b.rows.max(1.0)).total_cmp(&(a.modifications / a.rows.max(1.0))));
     stale
         .into_iter()
         .take(8)
         .map(|s| {
             let ratio = s.modifications / s.rows.max(1.0);
-            let auto_update = snapshot.server.engine == Engine::Mssql && !mssql_auto_update_off(snapshot);
+            let auto_update = crate::checks::mssql::stale_stats::auto_update_enabled(snapshot);
             let in_use =
                 if auto_update { saved_plans_referencing(snapshot, &s.schema, &s.table, &s.names) } else { Vec::new() };
             let hot = !auto_update && heavy_reads(snapshot, &s.schema, &s.table);
@@ -265,86 +273,6 @@ fn heavy_reads(snapshot: &Snapshot, schema: &str, table: &str) -> bool {
                 i.share >= crate::queries::MIN_SHARE && amount_severity_of(snapshot, &[q], i.share) >= Severity::Medium
             })
     })
-}
-
-/// Whether the database says AUTO_UPDATE_STATISTICS is off (unknown counts as on, SQL Server's default).
-pub(super) fn mssql_auto_update_off(snapshot: &Snapshot) -> bool {
-    snapshot.setting("is_auto_update_stats_on").is_some_and(|s| matches!(s.value.trim(), "0" | "false" | "False"))
-}
-
-/// The changes after which SQL Server itself considers a statistic out of date: 500 + 20% of the rows, or on
-/// compatibility level 130 and later the smaller √(1000 × rows). A statistic below it is as fresh as SQL Server keeps it.
-pub(super) fn mssql_update_threshold(snapshot: &Snapshot, rows: f64) -> f64 {
-    let classic = 500.0 + 0.2 * rows;
-    let level = snapshot.setting("compatibility_level").and_then(|s| s.value.trim().parse::<u32>().ok());
-    if level.is_none_or(|l| l >= 130) { classic.min((1000.0 * rows).sqrt()) } else { classic }
-}
-
-/// SQL Server statistics past SQL Server's own update threshold, and changed by a fifth of the table. A filtered
-/// statistic covers only some rows (`rows` counts those) while its modification counter counts changes anywhere in
-/// its column, so the table's row count is the measure.
-pub(super) fn mssql_stale(snapshot: &Snapshot) -> Vec<Stale> {
-    let mut out: Vec<Stale> = Vec::new();
-    for s in &snapshot.statistics {
-        let (Some(stat_rows), Some(mods)) = (s.rows, s.modifications) else {
-            continue;
-        };
-        let table_rows = snapshot.table(&s.schema, &s.table).and_then(|t| t.rows).unwrap_or(0.0);
-        let rows = stat_rows.max(table_rows);
-        let threshold = (rows * 0.2).max(1000.0).max(mssql_update_threshold(snapshot, rows));
-        if rows < 10_000.0 || mods < threshold {
-            continue;
-        }
-        match out.iter_mut().find(|x| x.schema == s.schema && x.table == s.table) {
-            Some(x) => {
-                x.names.push(s.name.clone());
-                x.each.push((s.name.clone(), mods, s.last_updated.clone()));
-            }
-            None => out.push(Stale {
-                schema: s.schema.clone(),
-                table: s.table.clone(),
-                rows,
-                modifications: mods,
-                last_updated: s.last_updated.clone(),
-                names: vec![s.name.clone()],
-                each: vec![(s.name.clone(), mods, s.last_updated.clone())],
-            }),
-        }
-    }
-    // The count a finding leads with is the most changed statistic's, and so is the date beside it.
-    for x in &mut out {
-        x.each.sort_by(|a, b| b.1.total_cmp(&a.1));
-        if let Some((_, mods, at)) = x.each.first() {
-            (x.modifications, x.last_updated) = (*mods, at.clone());
-        }
-    }
-    out
-}
-
-pub(super) fn pg_stale(snapshot: &Snapshot) -> Vec<Stale> {
-    snapshot
-        .tables
-        .iter()
-        .filter_map(|t| {
-            let rows = t.rows?;
-            let mods = t.modifications_since_analyze?;
-            // Autoanalyze's own rhythm isn't staleness: past twice the table's trigger (its own scale factor, else the
-            // server's), and at least a fifth of the table.
-            let trigger = autovacuum_trigger(snapshot, t, rows, "analyze").map_or(0.0, |tr| tr * DEAD_MARGIN);
-            if rows < 10_000.0 || mods < (rows * 0.2).max(10_000.0).max(trigger) {
-                return None;
-            }
-            Some(Stale {
-                schema: t.schema.clone(),
-                table: t.name.clone(),
-                rows,
-                modifications: mods,
-                last_updated: t.last_analyze.clone(),
-                names: Vec::new(),
-                each: Vec::new(),
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

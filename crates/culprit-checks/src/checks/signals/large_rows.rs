@@ -8,7 +8,7 @@ pub fn large_rows_info() -> CheckInfo {
         id: "large-rows".into(),
         title: t!("check.large_rows.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Mssql, Engine::Postgres],
+        engines: Engine::engines_where(|s| s.large_rows_or_log_or_planning),
         requires: vec![],
         description: t!("check.large_rows.info.description"),
     }
@@ -55,16 +55,7 @@ pub(super) fn split_bytes(t: &TableStat) -> Option<(f64, f64)> {
 
 /// A column type whose values the engine keeps apart from the row once they're large.
 pub(super) fn large_value_type(engine: Engine, data_type: &str) -> bool {
-    let t = data_type.to_ascii_lowercase();
-    match engine {
-        Engine::Mssql => {
-            t.ends_with("(max)") || matches!(t.as_str(), "xml" | "text" | "ntext" | "image" | "geography" | "geometry")
-        }
-        Engine::Postgres | Engine::Yugabyte => {
-            matches!(t.as_str(), "text" | "bytea" | "json" | "jsonb" | "xml" | "varchar" | "character varying")
-        }
-        Engine::Mysql | Engine::Clickhouse | Engine::Sqlite => false,
-    }
+    engine.spec().is_large_value_column_type(data_type)
 }
 
 /// Statements that read or rewrite whole rows of `t`: many pages a run, and many for each row they return or change.
@@ -114,7 +105,7 @@ pub(super) fn large_values(t: &TableStat) -> Option<(f64, f64)> {
 
 /// The rows a table holds, as far as its size per row goes. PostgreSQL's live-row counter starts again from zero after
 /// a statistics reset, a crash or a failover, while the planner's count (reltuples) doesn't: the larger of the two.
-pub(super) fn table_rows(t: &TableStat) -> Option<f64> {
+pub(crate) fn table_rows(t: &TableStat) -> Option<f64> {
     let planner = t.storage.as_ref().and_then(|s| s.planner_rows);
     match (t.rows, planner) {
         (Some(live), Some(planner)) => Some(live.max(planner)),
@@ -190,9 +181,9 @@ pub struct Growth {
 
 /// A large PostgreSQL table with columns of the legacy text-backed `json` type.
 pub struct JsonColumns<'s> {
-    table: &'s TableStat,
-    rows: f64,
-    columns: Vec<&'s str>,
+    pub(crate) table: &'s TableStat,
+    pub(crate) rows: f64,
+    pub(crate) columns: Vec<&'s str>,
 }
 
 fn large_rows(snapshot: &Snapshot) -> Vec<LargeRows<'_>> {
@@ -213,37 +204,15 @@ fn large_rows(snapshot: &Snapshot) -> Vec<LargeRows<'_>> {
             (LargeRows::Table(table), severity)
         })
         .collect();
-    cases.extend(json_columns(snapshot).into_iter().map(|json| (LargeRows::Json(json), Severity::Low)));
+    cases.extend(
+        crate::checks::postgres::json_columns::json_columns(snapshot)
+            .into_iter()
+            .map(|json| (LargeRows::Json(json), Severity::Low)),
+    );
     // Ranked by severity alone, keeping their order within one.
     cases.sort_by(|a, b| base_score(b.1).total_cmp(&base_score(a.1)));
     cases.truncate(5);
     cases.into_iter().map(|(case, _)| case).collect()
-}
-
-/// Large PostgreSQL tables (`>= 100k` rows) that use the legacy text-backed `json` type instead of binary `jsonb`.
-fn json_columns(snapshot: &Snapshot) -> Vec<JsonColumns<'_>> {
-    if snapshot.server.engine != Engine::Postgres || snapshot.columns.is_empty() {
-        return Vec::new();
-    }
-    snapshot
-        .tables
-        .iter()
-        .filter(|t| t.partition_of.is_none())
-        .filter_map(|t| {
-            let rows = table_rows(t).filter(|r| *r >= 100_000.0)?;
-            let columns: Vec<&str> = snapshot
-                .columns
-                .iter()
-                .filter(|c| {
-                    c.schema.eq_ignore_ascii_case(&t.schema)
-                        && c.table.eq_ignore_ascii_case(&t.name)
-                        && c.data_type.trim().eq_ignore_ascii_case("json")
-                })
-                .map(|c| c.name.as_str())
-                .collect();
-            (!columns.is_empty()).then_some(JsonColumns { table: t, rows, columns })
-        })
-        .collect()
 }
 
 /// What a table of large rows establishes, with the statements refine listed (`listed`) or those that read whole rows.
@@ -324,43 +293,8 @@ pub(crate) fn restate_large_rows(snapshot: &Snapshot, f: &Finding, listed: &[&Qu
 fn large_rows_finding(snapshot: &Snapshot, case: LargeRows<'_>) -> Finding {
     match case {
         LargeRows::Table(table) => large_table_finding(snapshot, table),
-        LargeRows::Json(json) => json_finding(json),
+        LargeRows::Json(json) => crate::checks::postgres::json_columns::json_finding(json),
     }
-}
-
-fn json_finding(json: JsonColumns<'_>) -> Finding {
-    let JsonColumns { table: t, rows, columns } = json;
-    let qual = t.qualified();
-    let first_col = columns[0];
-    let mut f = finding(
-        "large-rows",
-        &format!("json-column:{qual}.{}", columns.join(",")),
-        Category::Maintenance,
-        subject(SubjectKind::Table, &qual),
-    );
-    f.actionability = culprit_core::Actionability::OptionalImprovement;
-    f.severity = Severity::Low;
-    f.impact.score = base_score(Severity::Low);
-    f.impact.set_label(t!("check.large_rows.json.impact"));
-    f.confidence = Confidence::High;
-    f.title =
-        t!("check.large_rows.json.title", table = &t.name, columns = columns.join(", "), rows = format::count(rows));
-    f.summary =
-        t!("check.large_rows.json.summary", table = &qual, rows = format::count(rows), columns = columns.join("`, `"));
-    f.metrics.push(Metric::said(culprit_core::key!("check.large_rows.json.metric.rows"), rows, Unit::Rows));
-    f.metrics.push(Metric::said_text(
-        culprit_core::key!("check.large_rows.json.metric.column"),
-        format!("{}.{first_col} (json)", t.name),
-    ));
-    let target = qualified(Engine::Postgres, &t.schema, &t.name);
-    let col_ident = quote(Engine::Postgres, first_col);
-    f.fix = Some(Fix {
-        summary: t!("check.large_rows.json.fix", columns = columns.join("`, `"), table = &qual),
-        sql: Some(format!("ALTER TABLE {target} ALTER COLUMN {col_ident} TYPE jsonb USING {col_ident}::jsonb;")),
-        cost: Some(t!("check.large_rows.json.fix_cost")),
-    });
-    f.verify = vec![t!("check.large_rows.json.verify", table = &qual, column = first_col)];
-    f
 }
 
 fn large_table_finding(snapshot: &Snapshot, large: LargeTable<'_>) -> Finding {
@@ -414,7 +348,7 @@ fn large_table_finding(snapshot: &Snapshot, large: LargeTable<'_>) -> Finding {
             columns = format::list(names)
         ),
     }];
-    if engine == Engine::Postgres {
+    if engine.spec().compresses_large_values_out_of_line() {
         summary.push(t!("check.large_rows.summary.compressed"));
     }
     if let Some(dead) = large.dead {

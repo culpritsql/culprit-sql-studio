@@ -10,8 +10,8 @@ pub use handles::*;
 pub use predicates::*;
 
 use culprit_core::{
-    Capability, Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Engine, Finding, FindingFacts,
-    FindingRole, Impact, QueryRef, QueryStat, Severity, Snapshot, Subject, SubjectKind, format, key, t,
+    Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Engine, Finding, FindingFacts, FindingRole,
+    Impact, QueryRef, QueryStat, Severity, Snapshot, Subject, SubjectKind, format, key, t,
 };
 
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
@@ -387,7 +387,7 @@ fn index_sql(
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
     let dialect = engine.spec().table_dialect(kind);
     let name = index_name(table, keys);
-    let name = if engine == Engine::Mssql { name } else { name.to_ascii_lowercase() };
+    let name = if engine.spec().preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
     let online = if supports_online_index(snapshot) { culprit_core::Online::Yes } else { culprit_core::Online::No };
     dialect.create_index(&culprit_core::NewIndex {
         target: &dialect.qualified(&[schema, table]),
@@ -471,7 +471,7 @@ pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
     };
     let started = snapshot.server.started_at.as_deref().and_then(parse_epoch_seconds);
     let digests = w.window_start.as_deref().and_then(parse_epoch_seconds);
-    snapshot.server.engine == Engine::Mysql
+    snapshot.server.engine.spec().statement_digests_reset_with_table_counters()
         && started.zip(digests).is_some_and(|(started, digests)| digests - started > PS_RESET_MINUTES * 60.0)
 }
 
@@ -480,7 +480,7 @@ pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
 /// ([`counters_may_be_reset`]), the days its statement digests have counted: they start over together, so the server's
 /// uptime, which a reset leaves as it was, says nothing about how long the counters have watched.
 pub fn watched_days(snapshot: &Snapshot) -> Option<f64> {
-    if snapshot.server.engine == Engine::Yugabyte {
+    if snapshot.server.engine.spec().per_node_index_usage_resets() {
         if !snapshot
             .source_outcome(culprit_core::source_id::DOCDB_INDEX_USAGE)
             .is_some_and(|o| matches!(o.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty))
@@ -508,16 +508,19 @@ pub fn watched_days(snapshot: &Snapshot) -> Option<f64> {
 /// Whether the counters started at a statistics reset rather than at the last restart (PostgreSQL keeps statistics
 /// across a clean restart, and `pg_stat_reset()` starts them over without one).
 fn counters_since_reset(snapshot: &Snapshot) -> bool {
-    if snapshot.server.engine == Engine::Yugabyte {
-        return snapshot.pressure.as_ref().and_then(|p| p.uptime_hours).is_some();
+    use culprit_core::engines::CounterResetBasis;
+    match snapshot.server.engine.spec().counter_reset_basis() {
+        CounterResetBasis::AlwaysResetTimestamp => snapshot.pressure.as_ref().and_then(|p| p.uptime_hours).is_some(),
+        CounterResetBasis::CompareWithServerStart => {
+            let (Some(hours), Some(started)) =
+                (snapshot.pressure.as_ref().and_then(|p| p.uptime_hours), snapshot.server.started_at.as_deref())
+            else {
+                return false;
+            };
+            days_between(started, &snapshot.taken_at).map(|d| d * 24.0).is_some_and(|h| (h - hours).abs() > 0.1)
+        }
+        CounterResetBasis::ServerRestart => false,
     }
-    let (Some(hours), Some(started)) =
-        (snapshot.pressure.as_ref().and_then(|p| p.uptime_hours), snapshot.server.started_at.as_deref())
-    else {
-        return false;
-    };
-    let since_start = days_between(started, &snapshot.taken_at).map(|d| d * 24.0);
-    snapshot.server.engine == Engine::Postgres && since_start.is_some_and(|h| (h - hours).abs() > 0.1)
 }
 
 pub fn days_between(from: &str, to: &str) -> Option<f64> {
@@ -551,15 +554,21 @@ enum Counted {
 }
 
 fn counted_since(snapshot: &Snapshot) -> Counted {
-    if snapshot.server.engine == Engine::Yugabyte && counter_days(snapshot).is_none() {
-        return Counted::Since(t!("support.since.cluster_nodes"));
-    }
-    // MariaDB's userstat counters run from when userstat was turned on (or flushed), which the server doesn't say.
-    if snapshot.server.engine == Engine::Mysql
-        && !snapshot.server.has(Capability::PerformanceSchema)
-        && snapshot.server.has(Capability::IndexUsage)
+    if counter_days(snapshot).is_none()
+        && let Some(key) = snapshot.server.engine.spec().unknown_counter_start_key(&snapshot.server)
     {
-        return Counted::Since(t!("support.since.userstat"));
+        return Counted::Since(culprit_core::i18n::t(key, &[]));
+    }
+    // MariaDB's userstat counters run from when userstat was turned on (or flushed), which the server doesn't say —
+    // even when server uptime is known!
+    if let Some(key) = snapshot
+        .server
+        .engine
+        .spec()
+        .unknown_counter_start_key(&snapshot.server)
+        .filter(|k| *k == culprit_core::key!("support.since.userstat"))
+    {
+        return Counted::Since(culprit_core::i18n::t(key, &[]));
     }
     // Truncated with the statements (`sys.ps_truncate_all_tables`), the table and index counters' start is unknown:
     // named for what it may be, with no span.
@@ -834,7 +843,7 @@ pub fn summary_window_message(snapshot: &Snapshot) -> Option<Message> {
     let asked = snapshot.options.as_ref().map(|o| f64::from(o.window_in_minutes()) / 60.0);
     let Some(asked) = asked.filter(|a| {
         w.is_windowed()
-            && snapshot.server.engine == Engine::Mssql
+            && snapshot.server.engine.spec().rounds_windowed_workload_to_intervals()
             && w.measurement_hours() > *a
             && w.measurement_hours() <= a + 1.5
     }) else {
