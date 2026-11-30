@@ -1,57 +1,16 @@
-mod commit_pipeline;
+use super::*;
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
-mod clickhouse_source;
-mod columnstore;
-mod columnstore_rowgroups;
-mod full_text_populations;
-mod table_full_text;
-mod table_memory;
-use super::*;
 mod activity;
-mod backup_history;
-mod blocking;
-mod cache_entry_memory;
-mod cleanup;
-mod collector_connections;
-mod compilation;
-mod compilation_definitions;
-mod compiler_admission;
-mod completed_spills;
-mod configured_log_rates;
 mod counter_ratios;
-mod current_request_work;
-mod database_properties;
-mod diagnostics;
-mod file_io;
-mod focused_memory;
 mod grant_output;
-mod hyperscale_log_components;
 mod informational;
-mod maintenance_progress;
-mod memory_clerks;
-mod memory_feedback;
-mod object_definitions;
 mod page_server_io;
-mod page_server_reads;
-mod page_task_holders;
-mod page_writers;
-mod parameters;
-mod performance_counters;
 mod populations;
 mod queries;
-mod readable_secondary_recovery;
-mod replication;
 mod resource_io;
-mod session_census;
 mod source_overhead;
-mod source_partitions;
-mod statement_grants;
-mod statement_outcomes;
 mod statement_work;
-mod suspect_pages;
-mod tempdb_metadata_memory;
-mod tuning;
 use crate::{catalog::SchemaCatalog, client::QueryRequest, response::QueryTable, schema::Schema};
 use async_trait::async_trait;
 use culprit_collector::analytical::encoding::BatchEncoder;
@@ -650,38 +609,63 @@ async fn retained_memory_failures_use_exact_operational_readback_without_inventi
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
-mod connection_outcomes;
-mod jobs;
-
-mod query_store_statements;
-
-mod storage;
-
-mod instance_resources;
-
 mod boxed_query_history;
-
-mod group_replication;
-
-mod galera;
-
-mod pool_settings;
-
-mod managed_instance_resources;
-
-mod pool_wait_counters;
-
 mod incident_discovery;
-
-mod derived_outputs;
-
+mod instance_resources;
+mod query_store_statements;
 mod resource_discovery;
 
-mod transaction_metadata;
+struct ClickHouseMockReplies(Arc<Queries>);
+impl culprit_collector::analytical::test_support::store_conformance::StoreMockReplies for ClickHouseMockReplies {
+    fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>) {
+        let mut replies = self.0.replies.lock().unwrap();
+        replies.push_back(vec![publication]);
+        replies.push_back(vec![vec![json!(0)]]);
+        replies.extend(pages);
+    }
+}
 
-mod output_blocking;
-mod output_grant;
+struct StoreHarness;
+impl culprit_collector::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
+    const DESTINATION: &'static str = "clickhouse:test";
+    const CAPTURE_BUDGET_BYTES: u64 = 140_000;
 
-mod readable_resource_history;
+    fn new_catalog() -> Arc<dyn culprit_evidence::analytical::ProjectionCatalog> {
+        Arc::new(SchemaCatalog::new().unwrap())
+    }
 
-mod settings_findings;
+    fn returned(schema: &dyn RowProjection, encoded: &Value) -> Vec<Value> {
+        schema
+            .columns()
+            .iter()
+            .map(|column| {
+                let value = &encoded[&column.name];
+                if column.kind == ScalarType::Timestamp && !value.is_null() {
+                    let nanos = chrono::DateTime::parse_from_rfc3339(value.as_str().unwrap())
+                        .unwrap()
+                        .timestamp_nanos_opt()
+                        .unwrap();
+                    json!(nanos.to_string())
+                } else {
+                    value.clone()
+                }
+            })
+            .collect()
+    }
+
+    fn timestamp_wire(rfc3339: &str) -> Value {
+        let nanos = chrono::DateTime::parse_from_rfc3339(rfc3339).unwrap().timestamp_nanos_opt().unwrap();
+        json!(nanos.to_string())
+    }
+
+    fn new_reader(
+        indexes: Arc<culprit_evidence::analytical::indexes::ProjectionIndexes>,
+    ) -> (Box<dyn culprit_collector::analytical::test_support::store_conformance::StoreMockReplies>, EvidenceReader)
+    {
+        let query = Arc::new(Queries::default());
+        let reader = super::new(query.clone(), indexes).unwrap();
+        (Box::new(ClickHouseMockReplies(query)), reader)
+    }
+}
+
+culprit_collector::analytical_store_conformance_tests!(crate::evidence::tests::StoreHarness);

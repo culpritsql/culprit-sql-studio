@@ -1,4 +1,4 @@
-//! The existing canonical worker authenticates one selected resource-history original and its saved connection.
+//! The existing canonical worker authenticates one selected `TelemetryStream::ResourceSamples` capture and its saved connection.
 use super::{
     OutboxDelivery,
     completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead},
@@ -6,10 +6,11 @@ use super::{
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 #[derive(Debug)]
-pub struct CompletedManagedInstanceResources {
+pub struct CompletedResourceSamples {
     completed: CompletedCapture,
 }
-impl CompletedManagedInstanceResources {
+pub type CompletedManagedInstanceResources = CompletedResourceSamples;
+impl CompletedResourceSamples {
     pub fn connection(&self) -> &str {
         &self.completed.connection
     }
@@ -22,7 +23,10 @@ impl CompletedManagedInstanceResources {
     pub fn bytes_read(&self) -> u64 {
         self.completed.bytes_read
     }
-    pub fn into_read(self) -> Result<CapturedManagedInstanceResourceRead> {
+    pub fn into_samples(
+        self,
+    ) -> Result<(CollectionDescription, DiagnosticCaptureRef, Vec<CapturedSnapshotPosition>, Vec<ResourceMeasurement>)>
+    {
         if self.completed.records.len() != self.completed.row_ordinals.len() {
             return Err(DeliveryProblem::Integrity.error());
         }
@@ -42,61 +46,54 @@ impl CompletedManagedInstanceResources {
                 _ => Err(DeliveryProblem::UnsupportedSchema.error()),
             })
             .collect::<Result<Vec<_>>>()?;
-        CapturedManagedInstanceResourceRead::captured(
-            self.completed.source,
-            self.completed.capture,
-            positions,
-            observations,
-            true,
-        )
+        Ok((self.completed.source, self.completed.capture, positions, observations))
+    }
+    pub fn into_managed_instance_read(self) -> Result<CapturedManagedInstanceResourceRead> {
+        let (source, capture, positions, observations) = self.into_samples()?;
+        CapturedManagedInstanceResourceRead::captured(source, capture, positions, observations, true)
+    }
+    pub fn into_read(self) -> Result<CapturedManagedInstanceResourceRead> {
+        self.into_managed_instance_read()
     }
 }
 impl OutboxDelivery {
-    pub async fn with_completed_managed_instance_resources<T: Send + 'static>(
+    pub async fn with_completed_resource_samples<T: Send + 'static>(
         &self,
         lookup: CompletedCaptureLookup<'_>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
-        project: impl FnOnce(CompletedManagedInstanceResources) -> Result<T> + Send + 'static,
+        project: impl FnOnce(CompletedResourceSamples) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let read = CompletedCaptureRead::managed_instance_resources(lookup, budget, operation)?;
+        let read = CompletedCaptureRead::resource_samples(lookup, budget, operation)?;
         self.with_completed_capture(read, worker_guard, move |completed| {
-            project(CompletedManagedInstanceResources { completed })
+            project(CompletedResourceSamples { completed })
         })
         .await
     }
-    pub async fn completed_managed_instance_resources_for_connection(
+    pub async fn completed_resource_samples_for_connection(
         &self,
         connection: &str,
         attempt: &DiagnosticAttemptReceipt,
         budget: CompletedCaptureBudget,
         cancellation: &CollectionCancellation,
-    ) -> Result<CompletedManagedInstanceResources> {
-        let read = CompletedCaptureRead::managed_instance_resources_attempt(
-            connection,
-            attempt.clone(),
-            budget,
-            cancellation.clone(),
-        )?;
-        self.with_completed_capture(read, (), |completed| Ok(CompletedManagedInstanceResources { completed })).await
+    ) -> Result<CompletedResourceSamples> {
+        let read =
+            CompletedCaptureRead::resource_samples_attempt(connection, attempt.clone(), budget, cancellation.clone())?;
+        self.with_completed_capture(read, (), |completed| Ok(CompletedResourceSamples { completed })).await
     }
     /// Intersect an existing whole-action local-read deadline without replacing its worker or counters.
-    pub async fn completed_managed_instance_resources_for_connection_until(
+    pub async fn completed_resource_samples_for_connection_until(
         &self,
         connection: &str,
         attempt: &DiagnosticAttemptReceipt,
         budget: CompletedCaptureBudget,
         cancellation: &CollectionCancellation,
         deadline: tokio::time::Instant,
-    ) -> Result<CompletedManagedInstanceResources> {
-        let read = CompletedCaptureRead::managed_instance_resources_attempt(
-            connection,
-            attempt.clone(),
-            budget,
-            cancellation.clone(),
-        )?
-        .until(deadline)?;
-        self.with_completed_capture(read, (), |completed| Ok(CompletedManagedInstanceResources { completed })).await
+    ) -> Result<CompletedResourceSamples> {
+        let read =
+            CompletedCaptureRead::resource_samples_attempt(connection, attempt.clone(), budget, cancellation.clone())?
+                .until(deadline)?;
+        self.with_completed_capture(read, (), |completed| Ok(CompletedResourceSamples { completed })).await
     }
 }

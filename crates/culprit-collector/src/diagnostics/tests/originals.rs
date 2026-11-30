@@ -590,27 +590,22 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
     let node = "0123456789abcdef0123456789abcdef";
     let ended = "2020-01-01T11:59:59Z";
     let reason = culprit_core::TerminationReason::TempFileLimit;
-    let source = ysql_source(node, "yb_terminated_queries");
+    let source = ysql_source(node, YB_TERMINATED_QUERIES_SOURCE);
     let row_for = |emitter: &str, reason: culprit_core::TerminationReason| {
-        let id = serde_json::to_string(&("537", emitter, None::<String>, ended, reason)).unwrap();
-        let point = NativeCounterSet {
-            identity: NativeIdentity::new(id).qualified("node", node).qualified("database_oid", "16384"),
-            scope: culprit_core::MeasurementScope::Node,
-            counters: vec![],
-            ratios: vec![],
-            ratio_gaps: vec![],
-            properties: [
-                ("ended-at".into(), ended.into()),
-                ("observation-kind".into(), "retained-record".into()),
-                ("query-id".into(), "537".into()),
-                ("reason".into(), serde_json::to_value(reason).unwrap().as_str().unwrap().into()),
-            ]
-            .into(),
+        let point = YsqlTerminationObservation {
+            node: node.into(),
+            database_oid: 16384,
+            emitter_node: Some(emitter.into()),
+            query_id: Some("537".into()),
+            started_at: None,
+            ended_at: ended.into(),
+            reason,
+            history_complete: false,
         };
         TelemetryRecord::Operational(OperationalObservation {
             key: point.key().unwrap(),
-            source: "yb_terminated_queries".into(),
-            fact: OperationalFact::CounterSet(Box::new(point)),
+            source: YB_TERMINATED_QUERIES_SOURCE.into(),
+            fact: OperationalFact::YsqlTermination(Box::new(point)),
         })
     };
     for reason in [reason, culprit_core::TerminationReason::Sigkill, culprit_core::TerminationReason::Sigsegv] {
@@ -643,7 +638,7 @@ fn ysql_source(node: &str, input: &str) -> CollectionDescription {
         )
         .into(),
         partition: SourcePartition::Target,
-        source: format!("ysql-operational-{node}"),
+        source: ysql_operational_source(node),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,

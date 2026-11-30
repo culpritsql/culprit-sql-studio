@@ -7,7 +7,7 @@ use crate::delivery::evidence::{BatchManifest, RangeManifest};
 use crate::delivery::recovery::CommittedRange;
 use culprit_core::{
     Result,
-    telemetry::{DeliveryProblem, ExportedRecord, SourceObservation, TelemetryRange},
+    telemetry::{DeliveryProblem, ExportedRecord, TelemetryRange},
 };
 use serde_json::{Value, json};
 
@@ -124,73 +124,38 @@ pub fn capture_context(manifest: &RangeManifest, manifest_digest: &str) -> Resul
             context["focus_key"] = json!(key);
         }
     }
-    match &source.observation {
-        SourceObservation::RetainedSamples(history) => context["observed_at"] = json!(history.observed_at),
-        SourceObservation::MssqlReadableResources(history) => {
-            context["observed_at"] = json!(history.history.observed_at)
-        }
-        SourceObservation::MssqlManagedInstanceResources(history) => {
-            context["observed_at"] = json!(history.observed_at)
-        }
-        SourceObservation::RetainedEvents(history) => context["observed_at"] = json!(history.observed_at),
-        SourceObservation::Activity(snapshot)
-        | SourceObservation::FocusedBlocking { snapshot, .. }
-        | SourceObservation::MetadataLockContext { snapshot, .. } => {
+    use culprit_core::telemetry::SourceObservationEnvelope as Env;
+    match source.observation.envelope() {
+        Env::SampleHistory(history) => context["observed_at"] = json!(history.observed_at),
+        Env::ManagedInstanceResources(history) => context["observed_at"] = json!(history.observed_at),
+        Env::EventHistory(history) => context["observed_at"] = json!(history.observed_at),
+        Env::Activity(snapshot) => {
             context["observed_at"] = json!(snapshot.at);
             context["observed_from"] = json!(snapshot.observed_from);
             context["observed_until"] = json!(snapshot.observed_until);
         }
-        SourceObservation::Snapshot(snapshot)
-        | SourceObservation::SnapshotAcquisition { snapshot, .. }
-        | SourceObservation::LocalResource { snapshot, .. }
-        | SourceObservation::SourceRead { snapshot, .. }
-        | SourceObservation::PageWaitTargets { snapshot, .. }
-        | SourceObservation::Jobs { snapshot, .. }
-        | SourceObservation::MysqlEvents { snapshot, .. }
-        | SourceObservation::MssqlAgentJobs { snapshot, .. }
-        | SourceObservation::BackupHistory { snapshot, .. }
-        | SourceObservation::DatabasePerformanceCounters { snapshot, .. }
-        | SourceObservation::SuspectPages { snapshot, .. }
-        | SourceObservation::FocusedPageWait { snapshot, .. }
-        | SourceObservation::PageWaitWriters { snapshot, .. }
-        | SourceObservation::PageTaskHolders { snapshot, .. }
-        | SourceObservation::FocusedRequestMemory { snapshot, .. }
-        | SourceObservation::FocusedCompilationAdmission { snapshot, .. }
-        | SourceObservation::MaintenanceProgress { snapshot, .. }
-        | SourceObservation::CurrentRequestWork { snapshot, .. }
-        | SourceObservation::ColumnstoreRowgroups { snapshot, .. }
-        | SourceObservation::FullTextPopulations { snapshot, .. }
-        | SourceObservation::ClickHouseInvestigation { snapshot, .. }
-        | SourceObservation::TableMemory { snapshot, .. }
-        | SourceObservation::MssqlPoolCurrent { snapshot, .. }
-        | SourceObservation::MssqlPoolSettings { snapshot, .. }
-        | SourceObservation::MssqlReplication { snapshot, .. }
-        | SourceObservation::GroupReplication { snapshot, .. }
-        | SourceObservation::Galera { snapshot, .. }
-        | SourceObservation::CacheEntryMemory { snapshot, .. } => {
+        Env::StateSnapshot(snapshot) => {
             context["dataset"] = json!(snapshot.dataset);
             context["observed_from"] = json!(snapshot.observed_from);
             context["observed_until"] = json!(snapshot.observed_until);
         }
-        SourceObservation::CollectorConnection(description) => {
+        Env::CollectorConnection(description) => {
             let culprit_core::telemetry::CollectionTarget::ConfiguredConnection(connection) = &source.target else {
                 return Err(invalid());
             };
             context["configured_connection"] = json!(connection);
             context["collector_connection"] = json!(description);
         }
-        SourceObservation::DerivedDiagnosis(description) => {
+        Env::DerivedDiagnosis(description) => {
             context["derived"] = json!(description);
             context["observed_from"] = json!(description.observed_from);
             context["observed_until"] = json!(description.observed_until);
         }
-        SourceObservation::Diagnostics(description) => {
+        Env::Diagnostics(description) => {
             context["diagnostic"] = super::investigations::diagnostic_context(description)?
         }
-        SourceObservation::QueryHistory(_) => (),
-        SourceObservation::PagedSnapshot(_)
-        | SourceObservation::PagedSnapshotAcquisition { .. }
-        | SourceObservation::PagedSourceRead { .. } => return Err(invalid()),
+        Env::QueryHistory(_) => (),
+        Env::PagedSnapshot(_) => return Err(invalid()),
     }
     Ok(context)
 }

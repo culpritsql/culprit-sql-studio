@@ -94,7 +94,7 @@ pub(super) enum ReadRequest {
     Snapshot { attempt: DiagnosticAttemptReceipt, dataset: SnapshotDataset },
     SnapshotLookup { connection: String, observation_id: String, datasets: Vec<SnapshotDataset> },
     QueryHistory { connection: String, observation_id: String, selection: super::QueryHistoryReadKind },
-    ManagedInstanceResources { connection: String, observation_id: String, attempt: Option<DiagnosticAttemptReceipt> },
+    ResourceSamples { connection: String, observation_id: String, attempt: Option<DiagnosticAttemptReceipt> },
     DiagnosticsLookup { connection: String, observation_id: String },
     ActivityLookup { connection: String, observation_id: String },
     ActivityReference { connection: String, reference: DiagnosticCaptureRef },
@@ -107,7 +107,7 @@ impl ReadRequest {
             Self::SourceOverhead { observation_id, .. }
             | Self::SnapshotLookup { observation_id, .. }
             | Self::QueryHistory { observation_id, .. }
-            | Self::ManagedInstanceResources { observation_id, .. }
+            | Self::ResourceSamples { observation_id, .. }
             | Self::DiagnosticsLookup { observation_id, .. }
             | Self::ActivityLookup { observation_id, .. } => observation_id,
             Self::ActivityReference { reference, .. } | Self::SynthesisReference { reference } => {
@@ -124,7 +124,7 @@ impl ReadRequest {
             Self::Qualification { .. } => true,
             Self::Snapshot { dataset, .. } => stream == dataset.stream(),
             Self::SnapshotLookup { datasets, .. } => datasets.iter().any(|dataset| stream == dataset.stream()),
-            Self::ManagedInstanceResources { .. } => stream == TelemetryStream::ResourceSamples,
+            Self::ResourceSamples { .. } => stream == TelemetryStream::ResourceSamples,
             Self::QueryHistory { selection, .. } => selection.retains(stream),
             Self::ActivityLookup { .. } | Self::ActivityReference { .. } => {
                 stream == TelemetryStream::ActivityObservations
@@ -175,13 +175,13 @@ impl CompletedCaptureRead {
         )
     }
 
-    pub fn managed_instance_resources(
+    pub fn resource_samples(
         lookup: CompletedCaptureLookup<'_>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::ManagedInstanceResources {
+            ReadRequest::ResourceSamples {
                 connection: lookup.connection.into(),
                 observation_id: lookup.observation_id.into(),
                 attempt: None,
@@ -191,7 +191,7 @@ impl CompletedCaptureRead {
             operation,
         )
     }
-    pub fn managed_instance_resources_attempt(
+    pub fn resource_samples_attempt(
         connection: &str,
         attempt: DiagnosticAttemptReceipt,
         budget: CompletedCaptureBudget,
@@ -203,7 +203,7 @@ impl CompletedCaptureRead {
             return Err(DeliveryProblem::InvalidContract.error());
         }
         let deadline = Instant::now().checked_add(budget.timeout).ok_or_else(|| CollectionStop::TimedOut.error())?;
-        let request = ReadRequest::ManagedInstanceResources {
+        let request = ReadRequest::ResourceSamples {
             connection: connection.into(),
             observation_id: attempt.capture.observation_id.clone(),
             attempt: Some(attempt),
@@ -450,12 +450,7 @@ impl artifacts::VerificationObserver for CompletedCaptureRead {
                     .ok_or_else(unsupported)?
                     .records
             }
-            ReadRequest::ManagedInstanceResources { .. } => match &source.observation {
-                SourceObservation::MssqlManagedInstanceResources(history) if history.matches_source(source) => {
-                    history.coverage.records
-                }
-                _ => return Err(unsupported()),
-            },
+            ReadRequest::ResourceSamples { .. } => source.resource_sample_records().ok_or_else(unsupported)?,
             ReadRequest::QueryHistory { .. } if source.query_history().is_some() => manifest
                 .files
                 .iter()
@@ -572,7 +567,7 @@ impl Files {
             return Err(problem(OutboxProblem::MissingCapture));
         }
         match &read.request {
-            ReadRequest::ManagedInstanceResources { attempt: Some(attempt), .. }
+            ReadRequest::ResourceSamples { attempt: Some(attempt), .. }
             | ReadRequest::Snapshot { attempt, .. }
             | ReadRequest::Qualification { attempt, .. }
                 if capture.identity != attempt.capture =>
@@ -587,7 +582,7 @@ impl Files {
             ReadRequest::Qualification { connection, .. }
             | ReadRequest::SnapshotLookup { connection, .. }
             | ReadRequest::QueryHistory { connection, .. }
-            | ReadRequest::ManagedInstanceResources { connection, .. }
+            | ReadRequest::ResourceSamples { connection, .. }
             | ReadRequest::DiagnosticsLookup { connection, .. }
             | ReadRequest::ActivityLookup { connection, .. }
             | ReadRequest::ActivityReference { connection, .. }
@@ -604,7 +599,7 @@ impl Files {
         read.check()?;
         if let ReadRequest::Snapshot { attempt, .. }
         | ReadRequest::Qualification { attempt, .. }
-        | ReadRequest::ManagedInstanceResources { attempt: Some(attempt), .. } = &read.request
+        | ReadRequest::ResourceSamples { attempt: Some(attempt), .. } = &read.request
             && attempt.manifest_sha256.as_deref() != Some(&validated.manifest_sha)
         {
             return Err(DeliveryProblem::Conflict.error());

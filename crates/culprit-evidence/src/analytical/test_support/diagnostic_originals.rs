@@ -313,7 +313,7 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
         )
         .into(),
         partition: SourcePartition::Target,
-        source: format!("ysql-operational-{node}"),
+        source: ysql_operational_source(node),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,

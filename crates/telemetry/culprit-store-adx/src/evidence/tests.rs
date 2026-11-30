@@ -1,66 +1,25 @@
-mod commit_pipeline;
-use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
-mod clickhouse_source;
-mod columnstore;
-mod columnstore_rowgroups;
-mod full_text_populations;
-mod table_full_text;
-mod table_memory;
 use super::*;
 use crate::test_support::{Blobs, Fault, Queries, Recovery, Reply, returned};
 use culprit_collector::analytical::encoding::BatchEncoder;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
+use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::test_support;
 use culprit_evidence::delivery::recovery::reopen;
 use serde_json::json;
 
 mod activity;
-mod backup_history;
-mod blocking;
-mod cache_entry_memory;
 mod cached_runtime;
-mod cleanup;
-mod collector_connections;
-mod compilation;
-mod compilation_definitions;
-mod compiler_admission;
-mod completed_spills;
-mod configured_log_rates;
 mod counter_ratios;
-mod current_request_work;
-mod database_properties;
-mod diagnostics;
-mod file_io;
-mod focused_memory;
 mod grant_output;
-mod hyperscale_log_components;
 mod informational;
-mod maintenance_progress;
-mod memory_clerks;
-mod memory_feedback;
-mod object_definitions;
 mod observations;
 mod page_server_io;
-mod page_server_reads;
-mod page_task_holders;
-mod page_writers;
-mod parameters;
-mod performance_counters;
 mod populations;
 mod queries;
-mod readable_secondary_recovery;
-mod replication;
 mod resource_io;
-mod session_census;
 mod source_overhead;
-mod source_partitions;
-mod statement_grants;
-mod statement_outcomes;
-mod suspect_pages;
-mod tempdb_metadata_memory;
-mod tuning;
 mod waits;
 
 struct Fixture {
@@ -527,38 +486,60 @@ async fn an_oversized_decoded_response_is_rejected_even_if_a_transport_ignores_i
     assert_eq!(requests[0].byte_limit, 1024 * 1024);
 }
 
-mod connection_outcomes;
-mod jobs;
-
-mod query_store_statements;
-
-mod storage;
-
-mod instance_resources;
-
 mod boxed_query_history;
-
-mod group_replication;
-
-mod galera;
-
-mod pool_settings;
-
-mod managed_instance_resources;
-
-mod pool_wait_counters;
-
 mod incident_discovery;
-
-mod derived_outputs;
-
+mod instance_resources;
+mod query_store_statements;
 mod resource_discovery;
 
-mod transaction_metadata;
+struct AdxMockReplies(Arc<Queries>);
+impl culprit_collector::analytical::test_support::store_conformance::StoreMockReplies for AdxMockReplies {
+    fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>) {
+        let mut replies = self.0.replies.lock().unwrap();
+        replies.push_back(Reply::Rows(vec![publication]));
+        replies.push_back(Reply::Audit(0));
+        replies.extend(pages.into_iter().map(Reply::Rows));
+    }
+}
 
-mod output_blocking;
-mod output_grant;
+struct StoreHarness;
+impl culprit_collector::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
+    const DESTINATION: &'static str = "adx:test";
+    const CAPTURE_BUDGET_BYTES: u64 = 50_000;
 
-mod readable_resource_history;
+    fn new_catalog() -> Arc<dyn culprit_evidence::analytical::ProjectionCatalog> {
+        Arc::new(SchemaCatalog::new().unwrap())
+    }
 
-mod settings_findings;
+    fn returned(schema: &dyn culprit_evidence::analytical::RowProjection, row: &Value) -> Vec<Value> {
+        schema
+            .columns()
+            .iter()
+            .map(|column| {
+                let value = &row[&column.name];
+                match column.kind {
+                    crate::projection::ScalarType::JsonContainer => {
+                        value.as_str().map_or_else(|| json!(""), |text| json!(text))
+                    }
+                    crate::projection::ScalarType::ExactCounter => json!(value.as_str().unwrap_or_default()),
+                    _ => value.clone(),
+                }
+            })
+            .collect()
+    }
+
+    fn timestamp_wire(rfc3339: &str) -> Value {
+        json!(rfc3339)
+    }
+
+    fn new_reader(
+        indexes: Arc<ProjectionIndexes>,
+    ) -> (Box<dyn culprit_collector::analytical::test_support::store_conformance::StoreMockReplies>, EvidenceReader)
+    {
+        let query = Arc::new(Queries::default());
+        let reader = super::new(query.clone(), indexes).unwrap();
+        (Box::new(AdxMockReplies(query)), reader)
+    }
+}
+
+culprit_collector::analytical_store_conformance_tests!(crate::evidence::tests::StoreHarness);

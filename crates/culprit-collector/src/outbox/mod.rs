@@ -580,4 +580,4 @@ fn storage(error: impl std::fmt::Display) -> Error {
 }
 
 mod completed_managed_instance_resources;
-pub use completed_managed_instance_resources::CompletedManagedInstanceResources;
+pub use completed_managed_instance_resources::{CompletedManagedInstanceResources, CompletedResourceSamples};

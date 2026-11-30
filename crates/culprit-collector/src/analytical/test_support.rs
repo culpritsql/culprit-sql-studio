@@ -31,3 +31,4 @@ pub use qualification::{QualificationFixture, QualificationFixtureCase};
 
 /// Actual source captures retained by one fixture journal and the production canonical verifier.
 pub mod native_capture;
+pub mod store_conformance;
