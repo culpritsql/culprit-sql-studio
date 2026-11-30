@@ -1,5 +1,5 @@
 import type { Engine } from "../gen/Engine";
-import { can } from "./engines";
+import { can, engineFacts } from "./engines";
 import type { Finding } from "../gen/Finding";
 import type { QueryStat } from "../gen/QueryStat";
 import { t } from "./i18n";
@@ -324,7 +324,7 @@ export function prepareQueryForEditor(query: QueryStat, engine: Engine): string 
     query.plan?.facts.compiled_parameters ??
     query.plans.find((p) => p.compiled)?.compiled ??
     query.plan?.props?.Parameters;
-  const values = engine === "mssql" ? parseCompiledValues(compiled) : new Map<string, string>();
+  const values = engineFacts(engine).at_prefixed_compiled_parameters ? parseCompiledValues(compiled) : new Map<string, string>();
   if (values.size > 0) {
     const replaced = body.replace(/(?<![@A-Za-z0-9_])@[A-Za-z0-9_]+\b/g, (token) => values.get(token.toLowerCase()) ?? token);
     if (replaced !== body) {

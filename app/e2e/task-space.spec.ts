@@ -24,11 +24,7 @@ async function inject(page: Page, evidence: TaskSpaceSnapshot | null, view: Task
     report.snapshot.options.collect_task_space = true;
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.operations = {
-      ...report.snapshot.operations, spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null,
-      memory_failures: undefined, native_failures: undefined, termination_history: undefined, node_resources: undefined,
-      session_memory: undefined, page_waits: undefined, task_space: evidence ?? undefined,
-    };
+    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "task-space", data: evidence } }] : [];
     report.snapshot.sources = [source];
     report.memory_failures = undefined;
     report.native_failures = undefined;

@@ -7,6 +7,7 @@ import type { PublishedResourceSelector } from "../../gen/PublishedResourceSelec
 import type { ArchiveLookupProps } from "../../components/ProviderEvidencePanels";
 import { coordinatorExecutions, workerEvidence, workerKey } from "./clickhouseWorkers";
 import { errorMessage } from "../../lib/api";
+import { engineFacts } from "../../lib/engines";
 import { bytes, count, duration } from "../../lib/format";
 import { t } from "../../lib/i18n";
 
@@ -30,7 +31,7 @@ function coverageSummary(result: MemberResult) {
 function memberChoices(fleet: WarehouseFleetRow[], publications: PublishedDatabaseResource[], database: string) {
   const byId = new Map<string, ArchiveMember>();
   for (const row of [...fleet, ...publications]) {
-    if (row.engine !== "clickhouse" || row.database_name !== database) continue;
+    if (!engineFacts(row.engine).distributed_query_workers || row.database_name !== database) continue;
     const id = "resource_id" in row ? row.resource_id : row.position.resource_id;
     byId.set(id, { id, label: row.connection_alias || id, selector: row.selector });
   }

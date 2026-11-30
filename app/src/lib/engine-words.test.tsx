@@ -117,7 +117,7 @@ test("An unavailable wait sample uses the engine's own explanation on the dashbo
     report.snapshot.server.engine = engine;
     report.snapshot.server.product = engine;
     report.snapshot.waits = [];
-    delete report.snapshot.operations.activity_history;
+    report.snapshot.observations = (report.snapshot.observations ?? []).filter((obs) => obs.body.kind !== "activity-history");
     const html = renderToStaticMarkup(createElement(WaitsVital, { report, onOpen: () => {} }));
     check(html.includes(`title="${explanation}`) && html.includes(`class="hint">${explanation}`), html);
   }

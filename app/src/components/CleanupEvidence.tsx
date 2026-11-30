@@ -10,6 +10,7 @@ import { findingMetric } from "../lib/format";
 import { key, t } from "../lib/i18n";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { observationRowsBySource } from "../lib/observation-rows";
+import { matchNativeCleanupFact } from "../views/engine-registry";
 import { NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
@@ -30,17 +31,13 @@ export function CleanupEvidence({ reads, retention, report }: {
       const reference = entry.reference;
       const holder = reference.identity ? holders.get(reference.source)?.get(nativeIdentityKey(reference.identity)) : null;
       const row = reference.identity ? null : native.get(reference.source)?.get(reference.observation_key);
-      const fact = row?.fact;
-      const matched = holder || (fact?.kind === "mssql-persistent-version-store" || fact?.kind === "mssql-cleanup-horizon");
+      const nativeMatch = matchNativeCleanupFact(row?.fact);
+      const matched = Boolean(holder || nativeMatch);
       const entryKey = JSON.stringify([reference.source, reference.observation_key]);
       return matched ? <CleanupEntry key={entryKey} entry={entry}>
         {holder && <RetainerContext holder={holder} />}
         {row && <p className="muted">{t("ui.memory_failures.read_between", { from: row.read.observed_from, until: row.read.observed_until })}</p>}
-        {fact?.kind === "mssql-persistent-version-store" && <dl><NativeValue label={t("ui.cleanup.native_columns")} value={<code>{fact.data.available_columns.join(", ")}</code>} /></dl>}
-        {fact?.kind === "mssql-cleanup-horizon" && <>
-          {fact.data.oldest_confirmed && <TransactionContext session={fact.data.oldest_confirmed.session} transaction={fact.data.oldest_confirmed.transaction} />}
-          {fact.data.oldest_unattributed_versioning && <TransactionContext session={fact.data.oldest_unattributed_versioning.session} transaction={fact.data.oldest_unattributed_versioning.transaction} />}
-        </>}
+        {nativeMatch?.detail}
       </CleanupEntry> : <article className="operational-card" key={entryKey}><p>{t("ui.memory_failures.missing_row")}</p></article>;
     }} />;
 }
@@ -73,13 +70,6 @@ function RetainerContext({ holder }: { holder: RetentionObservation }) {
       <NativeValue label={t("ui.cleanup.native_query")} value={holder.query.identity ? <NativeReference identity={{ id: holder.query.identity.query_id, qualifiers: holder.query.identity.qualifiers }} /> : null} />
     </dl>}
   </>;
-}
-
-function TransactionContext({ session, transaction }: { session: NativeActivityIdentity | null; transaction: NativeActivityIdentity | null }) {
-  return <dl>
-    <NativeValue label={t("ui.cleanup.native_session")} value={activityReference(session)} />
-    <NativeValue label={t("ui.cleanup.native_transaction")} value={activityReference(transaction)} />
-  </dl>;
 }
 
 function activityReference(identity: NativeActivityIdentity | null): ReactNode {

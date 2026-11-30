@@ -1,8 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import captured from "../../fixtures/clickhouse-demo.json" with { type: "json" };
 import planSamples from "../../fixtures/plan-samples.json" with { type: "json" };
+import type { ClickHouseObservation } from "../src/gen/ClickHouseObservation";
 import type { Plan } from "../src/gen/Plan";
 import type { Snapshot } from "../src/gen/Snapshot";
+import { clickhouseObservations } from "../src/views/clickhouse/ClickHouseHealth";
 import { fromRust } from "../src/test/fixtures";
 import { openConnection, waitForReport } from "./demo";
 
@@ -25,8 +27,8 @@ test("a ClickHouse failure opens its native evidence and copies a selection for 
   const card = page.locator(".operational-card").filter({ has: page.getByRole("heading", { name: "ClickHouse operations" }) });
   await card.locator("summary").filter({ hasText: "Collection details" }).click();
   await card.locator("summary").filter({ hasText: "system.query_log.exceptions" }).click();
-  const original = captured.operations.clickhouse.find(row => row.kind === "failure" && row.observation.exception_name === "TOO_MANY_PARTS");
-  if (!original) throw new Error("missing failed insert");
+  const original = clickhouseObservations(fromRust<Snapshot>(captured)).find(row => row.kind === "failure" && row.observation.exception_name === "TOO_MANY_PARTS");
+  if (original?.kind !== "failure") throw new Error("missing failed insert");
   const summary = card.getByTitle(`TOO_MANY_PARTS · ${original.observation.query_id}`, { exact: true });
   await summary.click();
   const failed = summary.locator("..");
@@ -63,7 +65,7 @@ test("Health changes units between node CPU and memory on the same minute timeli
     quota_cpu_fraction:0.25 + i*0.15,host_cpu_fraction:null,resident_bytes:8000000 + i*2000000,
     cgroup_headroom_bytes:null,host_available_bytes:null,replica_queue:0,
   }}));
-  snapshot.operations.clickhouse = fromRust([...rows]);
+  snapshot.observations = fromRust<ClickHouseObservation[]>([...rows]).map((row) => ({ source: "clickhouse", scope: "database", body: { kind: "engine", data: { engine: "clickhouse", fact: { kind: "observation", data: row } } } }));
   await showSnapshot(page,snapshot);
   await page.locator('[data-tile="health"]').click();
   await expect(page.getByRole("heading",{name:"Shared node health · on-call-node"})).toBeVisible();

@@ -229,7 +229,6 @@ test("page observations start collapsed and remain bounded by the shared ten-row
 test("a requested page profile with missing source coverage stays visible in Health without a fake empty result", () => {
   const report = healthReportFixture({ snapshot: {
     server: { engine: "mssql" }, sources: [], options: { collect_page_wait_targets: true },
-    operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null },
   } });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
   expect(html).toContain(t("view.page_waits.title"));

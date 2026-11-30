@@ -28,11 +28,7 @@ async function inject(page: Page, reads: CleanupSnapshot[], retention: Retention
     report.snapshot.pressure = pressure;
     report.snapshot.resources = [];
     report.snapshot.sources = sources;
-    report.snapshot.operations = {
-      ...report.snapshot.operations, spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null,
-      memory_failures: undefined, native_failures: undefined, termination_history: undefined, node_resources: undefined,
-      session_memory: undefined, page_waits: undefined, task_space: undefined, query_compilation: undefined, cleanup: reads,
-    };
+    report.snapshot.observations = reads.map((read) => ({ source: read.source, scope: "database", body: { kind: "cleanup", data: read } }));
     report.memory_failures = undefined;
     report.native_failures = undefined;
     report.request_memory = undefined;

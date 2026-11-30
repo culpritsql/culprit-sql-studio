@@ -12,6 +12,7 @@ import { canOpenQueryInEditor, prepareQueryForEditor, prepareRawQueryTextForEdit
 import { count, duration, percent } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
+import { jobs } from "../lib/observations";
 import { samePopulation } from "../lib/report-selection";
 import { querySummary } from "../lib/query-summary";
 import { eventTime, useEventsVersion } from "../lib/events";
@@ -283,7 +284,7 @@ export default function WhatChanged({ report, request, onClose }: { report: Repo
               }
             }}
           />
-          <JobComparisonContext evidence={report.snapshot.operations.jobs} report={report.jobs} />
+          <JobComparisonContext evidence={jobs(report.snapshot)} report={report.jobs} />
           {GROUPS.map((g) => {
             const group = rows.filter((q) => q.status === g.status);
             if (!group.length) return null;

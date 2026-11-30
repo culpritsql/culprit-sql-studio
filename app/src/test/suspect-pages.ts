@@ -36,7 +36,7 @@ export function suspectPageHistoryReport(unavailable = false): SuspectPageHistor
 }
 export function suspectPageHealthReport(unavailable = false): Report {
   return healthReportFixture({
-    snapshot: { id: "suspect-history", server: { engine: "mssql" }, resources: [], pressure: null, sources: [], operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } },
+    snapshot: { id: "suspect-history", server: { engine: "mssql" }, resources: [], pressure: null, sources: [] },
     performance_counters: [],
     suspect_pages: suspectPageHistoryReport(unavailable),
   });

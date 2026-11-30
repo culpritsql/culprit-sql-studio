@@ -3,7 +3,7 @@ import type { Plan } from "../gen/Plan";
 import type { QueryStat } from "../gen/QueryStat";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import { api, errorMessage, type ApiError } from "./api";
-import { PRODUCTS } from "./engines";
+import { engineFacts, PRODUCTS } from "./engines";
 import { t } from "./i18n";
 import { planSamples } from "./plan-samples";
 import { LatestRequest } from "./requests";
@@ -191,7 +191,7 @@ export function exportable(item: LoadedPlan): { name: string; contents: string; 
   const base = item.name.replace(/[^\w .-]+/g, "-").slice(0, 70) || "plan";
   if (raw) {
     const trimmed = raw.trimStart();
-    const ext = item.plan.engine === "mssql" ? "sqlplan" : trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : "txt";
+    const ext = engineFacts(item.plan.engine).native_plan_extension ?? (trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : "txt");
     return { name: `${base}.${ext}`, contents: raw, native: true };
   }
   return { name: `${base}.plan.json`, contents: JSON.stringify(item.plan, null, 2), native: false };

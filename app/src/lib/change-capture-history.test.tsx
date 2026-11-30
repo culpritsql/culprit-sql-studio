@@ -69,10 +69,10 @@ test("native partial, denied, empty and disabled histories never disappear behin
 test("original evidence without an admitted explanation and each source-only outcome stays explicit", () => {
   for (const family of ["cdc", "change_feed"] as const) {
     const report = health();report.change_capture[family] = undefined;
-    report.snapshot.operations.change_capture[family] = [changeCaptureUnavailable()];
+    report.snapshot.observations = [{ source: "test", scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "change-capture", data: { cdc: family === "cdc" ? [changeCaptureUnavailable()] : [], change_feed: family === "change_feed" ? [changeCaptureUnavailable()] : [] } } } } }];
     let html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
     expect(html).toContain(t("view.change_capture.history.missing"));expect(html).not.toContain(t("ui.health.empty"));
-    report.snapshot.operations.change_capture.cdc = [];report.snapshot.operations.change_capture.change_feed = [];
+    report.snapshot.observations = [];
     const names = family === "cdc" ? CDC_HISTORY_SOURCES : CHANGE_FEED_HISTORY_SOURCES;
     for (const state of ["empty", "partial", "unavailable"] as const) {
       report.snapshot.sources = [{ source: names[1]!, state, reason: null }];

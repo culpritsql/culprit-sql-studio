@@ -11,7 +11,7 @@ import {
   persistentVersionObservation, persistentVersionRead, persistentVersionReport,
   preparedRetainer, retainer, retentionEvidence, retentionReport,
 } from "../test/cleanup";
-import { healthReportFixture } from "../test/health-report";
+import { healthReportFixture, observationFixture } from "../test/health-report";
 
 function show(reads: CleanupSnapshot[], retention: RetentionSnapshot | null, report: CleanupReport): string {
   return renderToStaticMarkup(<CleanupEvidence reads={reads} retention={retention} report={report} />);
@@ -101,7 +101,7 @@ test("failed reads and raw evidence without an admitted explanation remain visib
     const report = healthReportFixture({ snapshot: {
       server: { engine: "mssql" },
       sources: [{ source: PVS_SOURCE, state: failed ? "unavailable" : "collected", reason: failed ? { text: "Native cleanup permission denied." } : null }],
-      operations: { cleanup: failed ? [] : [persistentVersionRead()], spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null },
+      observations: failed ? [] : [observationFixture({ kind: "cleanup", data: persistentVersionRead() }, PVS_SOURCE)],
     } });
     const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
     expect(html).toContain(english["view.cleanup.title"]);

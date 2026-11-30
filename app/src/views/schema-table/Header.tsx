@@ -2,11 +2,7 @@ import { evidencePresentation } from "../../lib/engines";
 import { ChevronRight, Copy } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { TableSignalFacts } from "../../components/BeyondTime";
-import { FullText } from "./FullText";
-import { StorageConfiguration } from "./StorageConfiguration";
-import { TemporalConfiguration } from "./TemporalConfiguration";
-import { CdcEnrollment } from "./CdcEnrollment";
-import { IndexConfiguration } from "./IndexConfiguration";
+import { NativeSchemaTableHeaderPanels } from "../engine-registry";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
 import { copyAndTell } from "../../lib/clipboard";
@@ -22,9 +18,6 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
   const [all, setAll] = useState(false);
   const { snapshot } = report;
   const tableSourceState = snapshot.sources?.find((source) => source.source === SOURCE_IDS.TABLES)?.state ?? null;
-  const fullText = report.table_full_text;
-  const fullTextEntries = fullText?.entries.filter((entry) => entry.schema === table.schema && entry.table === table.name) ?? [];
-  const fullTextEntry = fullTextEntries.length === 1 ? fullTextEntries[0] : null;
   const data = table.data_bytes ?? 0;
   const index = table.index_bytes ?? 0;
   const total = Math.max(1, data + index);
@@ -130,11 +123,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         <TableSignalFacts report={report} table={table} />
       </div>
       <HypertableChunks key={tableKey(table)} table={table} />
-      <StorageConfiguration key={JSON.stringify(["storage", snapshot.id, table.schema, table.name, table.mssql?.storage_configuration ?? null])} engine={snapshot.server.engine} table={table} sourceState={tableSourceState} />
-      <TemporalConfiguration key={JSON.stringify(["temporal", snapshot.id, table.schema, table.name, table.mssql?.temporal_configuration ?? null])} engine={snapshot.server.engine} table={table} sourceState={tableSourceState} report={report.table_temporal} />
-      <CdcEnrollment key={JSON.stringify(["cdc", snapshot.id, table.schema, table.name, table.mssql?.tracked_by_cdc ?? null])} engine={snapshot.server.engine} table={table} sourceState={tableSourceState} />
-      <IndexConfiguration report={report} table={table} />
-      {fullText && fullTextEntry && <FullText key={JSON.stringify(["full-text", snapshot.id, table.schema, table.name, table.mssql?.full_text ?? null])} report={fullText} entry={fullTextEntry} />}
+      <NativeSchemaTableHeaderPanels report={report} table={table} sourceState={tableSourceState} />
       {findings.length > 0 && (
         <div className="td-findings">
           {shown.map((f, n) => (

@@ -13,7 +13,7 @@ import type { EscalationBaseline } from "./EscalationBaseline";
 import type { ForeignKey } from "./ForeignKey";
 import type { IndexStat } from "./IndexStat";
 import type { MissingIndex } from "./MissingIndex";
-import type { OperationalStats } from "./OperationalStats";
+import type { Observation } from "./Observation";
 import type { PlanCacheUse } from "./PlanCacheUse";
 import type { Pressure } from "./Pressure";
 import type { QueryFamily } from "./QueryFamily";
@@ -30,7 +30,7 @@ import type { TuningAdvice } from "./TuningAdvice";
 import type { WaitStat } from "./WaitStat";
 import type { Workload } from "./Workload";
 
-export type Snapshot = { operations: OperationalStats, format: number, id: string, connection: string, environment: Environment, taken_at: string, duration_ms: number, server: ServerInfo, 
+export type Snapshot = { observations?: Array<Observation>, format: number, id: string, connection: string, environment: Environment, taken_at: string, duration_ms: number, server: ServerInfo, 
 /**
  * Alternatives discovered by the native workload source, even when no workload could be read.
  * A catalog is neither a selected population nor proof of current physical-replica ownership.

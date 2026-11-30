@@ -68,7 +68,6 @@ function waitOnlyHealthReport(): Report {
   return healthReportFixture({
     snapshot: {
       id: "wait-only-snapshot", server: { engine: "mssql" }, pressure: null, sources: [],
-      operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null },
     },
   });
 }

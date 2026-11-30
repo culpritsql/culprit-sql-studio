@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PageServerReads } from "../components/PageServerReads";
-import { QueryCompilation } from "../components/QueryCompilation";
+import { QueryCompilation } from "../views/mssql/QueryCompilation";
 import { QueryStoreStatement } from "../components/QueryStoreStatement";
 import { compilationEvidence, compilationObservation, compilationReport } from "../test/compilation";
 import { pageServerStatementReport, queryStoreStatement } from "../test/query-store-statements";

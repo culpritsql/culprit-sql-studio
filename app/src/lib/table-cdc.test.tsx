@@ -4,7 +4,7 @@ import type { Engine } from "../gen/Engine";
 import type { SourceState } from "../gen/SourceState";
 import type { TableStat } from "../gen/TableStat";
 import { partial } from "../test/fixtures";
-import { CdcEnrollment } from "../views/schema-table/CdcEnrollment";
+import { CdcEnrollment } from "../views/mssql/CdcEnrollment";
 import { t } from "./i18n";
 
 function render(tracked: boolean | null, sourceState: SourceState | null = "collected", engine: Engine = "mssql") {

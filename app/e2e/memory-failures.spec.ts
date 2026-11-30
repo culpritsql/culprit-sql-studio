@@ -91,11 +91,7 @@ async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, 
     const report = structuredClone(state.report.report);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.operations = {
-      source_acquisitions: [], process_cpu_originals: [], indexed_views: null, indexed_view_originals: [], numa_nodes: [], index_configuration: [], change_capture: { cdc: [], change_feed: [] },
-      log_failures: [], full_text_populations: [], group_replication: [], galera: [], table_memory: [], spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null,
-      memory_failures: evidence ?? undefined,
-    };
+    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "server", body: { kind: "memory-failures", data: evidence } }] : [];
     report.snapshot.sources = [source];
     report.memory_failures = view ?? undefined;
     setState({ report: { ...state.report, report } });

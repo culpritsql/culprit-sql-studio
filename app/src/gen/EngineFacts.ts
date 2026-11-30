@@ -25,4 +25,4 @@ limitations: Array<string>,
 /**
  * The reason for every ability it lacks, by ability.
  */
-refusals: { [key in string]: Refusal }, sql_syntax: SqlSyntax, statement_metrics: StatementMetrics, constraint_validation: ConstraintValidation, cleanup_evidence: CleanupEvidence, integrity_history_note: string | null, wait_sampling: WaitSampling | null, connection_security: ConnectionSecuritySpec | null, };
+refusals: { [key in string]: Refusal }, sql_syntax: SqlSyntax, statement_metrics: StatementMetrics, constraint_validation: ConstraintValidation, cleanup_evidence: CleanupEvidence, integrity_history_note: string | null, wait_sampling: WaitSampling | null, connection_security: ConnectionSecuritySpec | null, native_plan_extension: string | null, native_plan_save_label: string, native_plan_save_hint: string, at_prefixed_compiled_parameters: boolean, primary_key_size_note: string | null, distributed_query_workers: boolean, };

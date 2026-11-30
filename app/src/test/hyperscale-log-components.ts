@@ -20,6 +20,6 @@ export function hyperscaleLogComponentsReport(count = 11): HyperscaleLogComponen
 export function hyperscaleLogHealthReport(): Report {
   return healthReportFixture({
     hyperscale_log_components: hyperscaleLogComponentsReport(),
-    snapshot: partial<Report["snapshot"]>({ id: "native-hs-components", server: partial({ engine: "mssql" }), operations: partial({ spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null }), sources: [] }),
+    snapshot: partial<Report["snapshot"]>({ id: "native-hs-components", server: partial({ engine: "mssql" }), sources: [] }),
   });
 }

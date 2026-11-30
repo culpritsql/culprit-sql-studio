@@ -17,7 +17,7 @@ async function inject(page: Page, evidence: StatementCounterSnapshot, view: Stat
     const report = structuredClone(state.report.report);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.operations.statement_work = evidence;
+    report.snapshot.observations = [...(report.snapshot.observations ?? []).filter((o) => o.body.kind !== "statement-work"), { source: evidence.source, scope: "database", body: { kind: "statement-work", data: evidence } }];
     report.statement_work = view ?? undefined;
     setState({ report: { ...state.report, report } });
   }, { path: "/src/lib/store.ts", evidence, view });

@@ -4,7 +4,7 @@ import type { TableTemporalReport } from "../gen/TableTemporalReport";
 import type { TableStat } from "../gen/TableStat";
 import type { SourceState } from "../gen/SourceState";
 import { partial } from "../test/fixtures";
-import { TemporalConfiguration } from "../views/schema-table/TemporalConfiguration";
+import { TemporalConfiguration } from "../views/mssql/TemporalConfiguration";
 import { t } from "./i18n";
 const table = partial<TableStat>({ schema: "dbo", name: "Original", mssql: { temporal_configuration: { temporal_type: 2 } } });
 function report(): TableTemporalReport {

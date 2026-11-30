@@ -6,7 +6,7 @@ import type { IndexStat } from "../gen/IndexStat";
 import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import { partial } from "../test/fixtures";
-import { ColumnstoreConfiguration } from "../views/schema-table/ColumnstoreConfiguration";
+import { ColumnstoreConfiguration } from "../views/mssql/ColumnstoreConfiguration";
 import { Indexes } from "../views/schema-table/Indexes";
 import { t } from "./i18n";
 

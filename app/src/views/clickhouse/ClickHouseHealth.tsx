@@ -1,19 +1,29 @@
-import sourceNames from "../gen/clickhouse-observation-sources.json" with { type: "json" };
-import { useState } from "react";
 import { ChevronRight, Database } from "lucide-react";
-import type { SourceOutcome } from "../gen/SourceOutcome";
-import type { ClickHouseObservation } from "../gen/ClickHouseObservation";
-import type { Snapshot } from "../gen/Snapshot";
-import { ClickHouseQueryWork, CollectorSelection, ExecutionDetails } from "./ClickHouseExecutions";
-import { ClickHouseTimeline } from "./ClickHouseTimeline";
-import "./clickhouse-health.css";
-import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
-import { count, when } from "../lib/format";
-import { t } from "../lib/i18n";
+import { useState } from "react";
+import { ClickHouseQueryWork, CollectorSelection, ExecutionDetails } from "../../components/ClickHouseExecutions";
+import { ClickHouseTimeline } from "../../components/ClickHouseTimeline";
+import "../../components/clickhouse-health.css";
+import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
+import sourceNames from "../../gen/clickhouse-observation-sources.json" with { type: "json" };
+import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
+import type { Snapshot } from "../../gen/Snapshot";
+import type { SourceOutcome } from "../../gen/SourceOutcome";
+import { count, when } from "../../lib/format";
+import { t } from "../../lib/i18n";
 
 const sources = sourceNames satisfies Record<ClickHouseObservation["kind"], string>;
 
 const pageSize = 10;
+
+export function clickhouseObservations(snapshot: Pick<Snapshot, "observations">): ClickHouseObservation[] {
+  const out: ClickHouseObservation[] = [];
+  for (const obs of snapshot.observations ?? []) {
+    if (obs.body.kind === "engine" && obs.body.data.engine === "clickhouse" && obs.body.data.fact.kind === "observation") {
+      out.push(obs.body.data.fact.data);
+    }
+  }
+  return out;
+}
 
 function recordLabel(point: ClickHouseObservation): string {
   switch (point.kind) {
@@ -91,7 +101,7 @@ function SourceCoverage({ outcomes, rows, target }: {
 }
 
 export function ClickHouseHealth({ snapshot }: { snapshot: Snapshot }) {
-  const rows = snapshot.operations.clickhouse ?? [];
+  const rows = clickhouseObservations(snapshot);
   const outcomes = (snapshot.sources ?? []).filter(outcome => Object.values(sources).some(name => name === outcome.source));
   return <section className="operational-card ch-health">
     <h3>{t("provider.clickhouse.health_title")}</h3>

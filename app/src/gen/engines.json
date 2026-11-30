@@ -136,7 +136,13 @@
       ],
       "trust_certificate_option": "trustServerCertificate",
       "hostname_option": "hostNameInCertificate"
-    }
+    },
+    "native_plan_extension": "sqlplan",
+    "native_plan_save_label": "ui.plans.share.save_sqlplan",
+    "native_plan_save_hint": "ui.plans.share.save_sqlplan_hint",
+    "at_prefixed_compiled_parameters": true,
+    "primary_key_size_note": null,
+    "distributed_query_workers": false
   },
   "postgres": {
     "default_port": 5432,
@@ -309,7 +315,13 @@
       ],
       "trust_certificate_option": null,
       "hostname_option": null
-    }
+    },
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": null,
+    "distributed_query_workers": false
   },
   "yugabyte": {
     "default_port": 5433,
@@ -480,7 +492,13 @@
       ],
       "trust_certificate_option": null,
       "hostname_option": null
-    }
+    },
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": "ui.indexes.yugabyte_pk_size",
+    "distributed_query_workers": false
   },
   "mysql": {
     "default_port": 3306,
@@ -666,7 +684,13 @@
       ],
       "trust_certificate_option": null,
       "hostname_option": null
-    }
+    },
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": null,
+    "distributed_query_workers": false
   },
   "sqlite": {
     "default_port": null,
@@ -788,7 +812,13 @@
     "cleanup_evidence": "file-lock",
     "integrity_history_note": null,
     "wait_sampling": null,
-    "connection_security": null
+    "connection_security": null,
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": null,
+    "distributed_query_workers": false
   },
   "clickhouse": {
     "default_port": 8443,
@@ -933,6 +963,12 @@
       ],
       "trust_certificate_option": null,
       "hostname_option": null
-    }
+    },
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": null,
+    "distributed_query_workers": true
   }
 }

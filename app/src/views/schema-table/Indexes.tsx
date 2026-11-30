@@ -4,13 +4,13 @@ import type { IndexNote } from "../../gen/IndexNote";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
+import { engineFacts } from "../../lib/engines";
 import { bytes, count, oneLine } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import { indexKey, indexUsage, plannedQueryCount } from "../../lib/index-usage";
 import { setState } from "../../lib/store";
-import { ColumnstoreConfiguration } from "./ColumnstoreConfiguration";
-import { IndexConfiguration } from "./IndexConfiguration";
+import { NativeSchemaIndexRows } from "../engine-registry";
 
 /** Each index: keys, the captured queries that use it, reads and writes, size, and what its counters do and don't show. */
 export function Indexes({ report, table, indexes }: { report: Report; table: TableStat; indexes: IndexStat[] }) {
@@ -136,7 +136,7 @@ export function Indexes({ report, table, indexes }: { report: Report; table: Tab
                       )}
                     </td>
                     <td className="r ix-size">
-                      <span className="size-cell" title={engine === "yugabyte" && i.is_primary_key ? t("ui.indexes.yugabyte_pk_size") : undefined}>
+                      <span className="size-cell" title={i.is_primary_key && engineFacts(engine).primary_key_size_note ? t(engineFacts(engine).primary_key_size_note!) : undefined}>
                         <span className="bar">
                           <span
                             style={{
@@ -165,8 +165,7 @@ export function Indexes({ report, table, indexes }: { report: Report; table: Tab
                       </td>
                     </tr>
                   )}
-                  <ColumnstoreConfiguration engine={engine} index={i} sourceState={sourceState} />
-                  <IndexConfiguration report={report} index={i} />
+                  <NativeSchemaIndexRows report={report} index={i} sourceState={sourceState} />
                   {expanded && (
                     <tr className="ix-uses" id={usesId}>
                       <td colSpan={5}>

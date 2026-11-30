@@ -2,7 +2,7 @@ import type { WindowClickHouseCapture } from "../gen/WindowClickHouseCapture";
 import { useState } from "react";
 import { ClickHouseExecutionHistory } from "./ClickHouseExecutionHistory";
 import { ClickHouseTimeline } from "./ClickHouseTimeline";
-import { SourceRecords } from "./ClickHouseHealth";
+import { SourceRecords } from "../views/clickhouse/ClickHouseHealth";
 import { t } from "../lib/i18n";
 import type { WindowTelemetry } from "../gen/WindowTelemetry";
 

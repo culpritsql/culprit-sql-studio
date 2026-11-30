@@ -28,7 +28,7 @@ import {
 } from "../lib/plans";
 import { deliver, exportOptions } from "../lib/share";
 import { toast } from "../lib/store";
-import { planEngineName } from "../lib/engines";
+import { engineFacts, planEngineName } from "../lib/engines";
 import { keys } from "../lib/keys";
 import { copyAndTell } from "../lib/clipboard";
 
@@ -265,8 +265,8 @@ function Single({ item }: { item: LoadedPlan }) {
             {
               id: "native",
               icon: <FileDown size={15} />,
-              label: plan.engine === "mssql" ? t("ui.plans.share.save_sqlplan") : t("ui.plans.share.save_native"),
-              hint: plan.engine === "mssql" ? t("ui.plans.share.save_sqlplan_hint") : t("ui.plans.share.save_native_hint"),
+              label: t(engineFacts(plan.engine).native_plan_save_label),
+              hint: t(engineFacts(plan.engine).native_plan_save_hint),
               redacts: true,
               unavailable: file.native || item.source ? undefined : t("ui.plans.share.no_native"),
               run: (redact) =>

@@ -2,8 +2,8 @@ import type { Engine } from "../../gen/Engine";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { MssqlCatalogAvailability } from "../../gen/MssqlCatalogAvailability";
 import type { SourceState } from "../../gen/SourceState";
-import { digits } from "../../lib/format";
 import { contextPreview } from "../../lib/context-preview";
+import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 
 const MAX_COLUMNS = 16;

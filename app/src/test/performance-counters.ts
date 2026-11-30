@@ -36,8 +36,7 @@ export function performanceCounterReport(count = 12): PerformanceCounterReport {
 export function performanceCounterHealthReport(view: PerformanceCounterReport | null = performanceCounterReport()): Report {
   return healthReportFixture({
     snapshot: { id: "counter-presentation", server: { engine: "mssql" }, resources: [], pressure: null,
-      sources: [{ source: "performance counters", state: view ? "partial" : "unavailable", reason: null }],
-      operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } },
+      sources: [{ source: "performance counters", state: view ? "partial" : "unavailable", reason: null }] },
     performance_counters: view ? [view] : [],
   });
 }

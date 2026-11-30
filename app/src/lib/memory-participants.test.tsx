@@ -280,7 +280,6 @@ test("Health shows requested participant profiles with unknown source coverage i
   const value = healthReportFixture({
     snapshot: {
       server: { engine: "mysql" }, options: { collect_request_memory: true, collect_session_memory: true }, sources: [],
-      operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null },
     },
   });
   const html = renderToStaticMarkup(<HealthTab pressure={null} resources={[]} report={value} engineLabel="MySQL" />);

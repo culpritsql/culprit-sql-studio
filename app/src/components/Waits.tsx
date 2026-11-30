@@ -6,6 +6,7 @@ import { percent } from "../lib/format";
 import { foldActivity, foldWaits, signalValue, waitColor } from "../lib/waits";
 import { can, waitHistoryExplanation } from "../lib/engines";
 import { t, useLanguage } from "../lib/i18n";
+import { activityHistory, nodeResources } from "../lib/observations";
 
 /** Which part of the waits panel to open. */
 export type WaitsTab = "waits" | "now" | "health";
@@ -42,7 +43,7 @@ function activate(e: KeyboardEvent, run: () => void) {
  * place on every engine; when the scan recorded no waits it offers a live sample instead.
  */
 export function WaitsVital({ report, onOpen }: { report: Report; onOpen: OpenWaits }) {
-  const activity = report.snapshot.operations.activity_history;
+  const activity = activityHistory(report.snapshot);
   // Folding labels the activity in the app's language, so a new language folds it again.
   const language = useLanguage();
   const sampled = useMemo(() => {
@@ -120,7 +121,7 @@ const RANK: Record<Signal["status"], number> = { bad: 0, watch: 1, info: 2, good
 /** One calm line under the vitals: the signals that need a look, or a note that all is well. */
 export function HealthLine({ report, onOpen }: { report: Report; onOpen: OpenWaits }) {
   const signals = report.snapshot.pressure?.signals ?? [];
-  const resources = report.snapshot.operations.node_resources;
+  const resources = nodeResources(report.snapshot);
   const resourceMissing = report.snapshot.sources?.some((s) => s.source === "docdb-node-resources" && s.state === "unavailable");
   if (signals.length === 0 && !resources && !resourceMissing) return null;
   const notable = signals.filter((s) => s.status === "bad" || s.status === "watch").sort((a, b) => RANK[a.status] - RANK[b.status]);

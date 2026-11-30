@@ -1,12 +1,12 @@
-import type { CompilationReport } from "../gen/CompilationReport";
-import type { CompilationSnapshot } from "../gen/CompilationSnapshot";
-import { findingMetric } from "../lib/format";
-import { t } from "../lib/i18n";
-import { nativeIdentityKey } from "../lib/native-identity";
-import { observationRows } from "../lib/observation-rows";
-import { NativeReference, NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
-import { QueryStoreStatement } from "./QueryStoreStatement";
+import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
+import { QueryStoreStatement } from "../../components/QueryStoreStatement";
+import type { CompilationReport } from "../../gen/CompilationReport";
+import type { CompilationSnapshot } from "../../gen/CompilationSnapshot";
+import { findingMetric } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { nativeIdentityKey } from "../../lib/native-identity";
+import { observationRows } from "../../lib/observation-rows";
 
 /** The explanation must name this exact native observation; a reused query number cannot supply another row. */
 export function QueryCompilation({ evidence, report }: { evidence: CompilationSnapshot; report: CompilationReport }) {

@@ -24,7 +24,6 @@ export function replicationOnlyReport(replication: ReplicationReport): Report {
     findings: [], replication,
     snapshot: {
       id: "replication-ui-test", server: { engine: "mssql" }, sources: [], pressure: null, resources: [],
-      operations: { log_failures: [], spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null },
     },
   });
 }

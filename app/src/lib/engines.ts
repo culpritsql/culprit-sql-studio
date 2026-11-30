@@ -17,6 +17,7 @@ const FACTS = engines as Record<Engine, EngineFacts>;
 export const ENGINES = Object.keys(FACTS) as Engine[];
 /** Products and their execution providers, from the same generated catalog as core. */
 export const PRODUCTS = ENGINES.flatMap((engine) => FACTS[engine].products.map((product) => ({ ...product, engine })));
+export const engineFacts = (engine: Engine): EngineFacts => FACTS[engine];
 export const sqlSyntax = (engine: Engine) => FACTS[engine].sql_syntax;
 export const statementMetrics = (engine: Engine) => FACTS[engine].statement_metrics;
 /** The meaning of a collected constraint issue comes from the engine, independently of its SQL grammar. */

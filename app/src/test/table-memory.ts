@@ -29,7 +29,6 @@ export function tableMemoryReport(index = 0): TableMemoryReport {
 }
 export function tableMemoryHealthReport(reports: TableMemoryReport[]): Report {
   return healthReportFixture({ table_memory: reports, performance_counters: [],
-    snapshot: { id: "selected-table-presentation", server: { engine: "mssql" }, pressure: null, resources: [], sources: [],
-      operations: { table_memory: [], spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } },
+    snapshot: { id: "selected-table-presentation", server: { engine: "mssql" }, pressure: null, resources: [], sources: [] },
   });
 }

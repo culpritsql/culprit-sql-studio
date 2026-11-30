@@ -7,7 +7,7 @@ import type { Report } from "../gen/Report";
 import { fromRust, partial } from "../test/fixtures";
 import demo from "../../../fixtures/mssql-demo.report.json";
 import { Header } from "../views/schema-table/Header";
-import { StorageConfiguration } from "../views/schema-table/StorageConfiguration";
+import { StorageConfiguration } from "../views/mssql/StorageConfiguration";
 import { t } from "./i18n";
 
 function table(memory: boolean | null, code: number | null, description: string | null): TableStat {

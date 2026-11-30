@@ -16,7 +16,10 @@ async function inject(page: Page, evidence: CompilerAdmissionSnapshot | null, vi
     const report = structuredClone(state.report.report);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.operations = { ...report.snapshot.operations, compiler_admission: evidence ?? undefined };
+    report.snapshot.observations = [
+      ...(report.snapshot.observations ?? []).filter((o) => o.body.kind !== "compiler-admission"),
+      ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "compiler-admission" as const, data: evidence } }] : []),
+    ];
     report.snapshot.sources = [source];
     report.compiler_admission = view ?? undefined;
     setState({ report: { ...state.report, report } });

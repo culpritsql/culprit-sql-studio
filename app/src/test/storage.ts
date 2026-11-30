@@ -16,7 +16,6 @@ export function storageHealthReport(view: StorageReport | null = storageReport()
       resources: [],
       pressure: null,
       sources: view ? [] : [{ source: "file_capacity", state: "unavailable", reason: null }],
-      operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null },
     },
     storage: view ?? undefined,
   });

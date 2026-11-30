@@ -89,8 +89,7 @@ export function unavailableConnectionOutcomeRead(): ConnectionOutcomeSnapshot {
 export function connectionOutcomeHealthReport(view: ConnectionOutcomeReport | null = connectionOutcomeReport()): Report {
   return healthReportFixture({
     snapshot: { id: "connection-outcome-presentation", server: { engine: "postgres" }, sources: [], resources: [],
-      pressure: view ? null : { signals: [], files: [], replicas: [], connection_outcomes: unavailableConnectionOutcomeRead() },
-      operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } },
+      pressure: view ? null : { signals: [], files: [], replicas: [], connection_outcomes: unavailableConnectionOutcomeRead() } },
     connection_outcomes: view ?? undefined,
   });
 }

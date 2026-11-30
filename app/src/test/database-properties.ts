@@ -41,8 +41,7 @@ export function databasePropertiesReport(): DatabasePropertiesReport {
 }
 export function databasePropertiesHealthReport(view: DatabasePropertiesReport | null = databasePropertiesReport()): Report {
   return healthReportFixture({ snapshot: { id: "database-properties-test", server: { engine: "mssql" }, resources: [], pressure: null,
-    sources: [{ source: "database-properties", state: view ? "partial" : "unavailable", reason: null }],
-    operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } },
+    sources: [{ source: "database-properties", state: view ? "partial" : "unavailable", reason: null }] },
     database_properties: view ?? undefined,
   });
 }

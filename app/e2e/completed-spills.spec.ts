@@ -16,7 +16,10 @@ async function inject(page: Page, read: CachedRuntimeRead | null, view: Complete
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
-    report.snapshot.operations.cached_runtime = read ?? undefined;
+    report.snapshot.observations = [
+      ...(report.snapshot.observations ?? []).filter((o) => !(o.body.kind === "engine" && o.body.data.engine === "mssql" && o.body.data.fact.kind === "cached-runtime")),
+      ...(read ? [{ source: "statement-runtime-cache", scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "cached-runtime" as const, data: read } } } }] : []),
+    ];
     report.completed_spills = view ?? undefined;
     report.snapshot.sources = source ? [source] : [];
     setState({ report: { ...state.report, report } });

@@ -5,7 +5,7 @@ import { HealthTab } from "../components/Health";
 import type { Report } from "../gen/Report";
 import { statementEvidence, statementPoint, statementReport } from "../test/statement-work";
 import { t } from "./i18n";
-import { healthReportFixture } from "../test/health-report";
+import { healthReportFixture, observationFixture } from "../test/health-report";
 
 test("statement points stay folded and paged with exact backend counts and complete native identities", () => {
   const rows = Array.from({ length: 12 }, (_, index) => statementPoint(index));
@@ -81,9 +81,9 @@ function health(report: Report): string {
   return renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="MySQL" />);
 }
 
-function healthReport(): Report {
+function healthReport(evidence = statementEvidence()): Report {
   return healthReportFixture({ snapshot: { id: "counter-snapshot", server: { engine: "mysql" }, sources: [],
-    operations: { statement_work: statementEvidence(), spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } },
+    observations: [observationFixture({ kind: "statement-work", data: evidence }, evidence.source)] },
     statement_work: statementReport(),
   });
 }
@@ -98,15 +98,16 @@ test("Health exposes admitted native outcomes even with no other signals or pres
 
 test("Health never hides retained native counters when their explanation was withheld", () => {
   for (const state of ["collected", "unavailable"] as const) {
-    const report = healthReport();
-    delete report.statement_work;
-    report.snapshot.operations.statement_work!.coverage.state = state;
+    const evidence = statementEvidence();
+    evidence.coverage.state = state;
     if (state === "unavailable") {
-      report.snapshot.operations.statement_work!.context = null;
-      report.snapshot.operations.statement_work!.observations = [];
-      report.snapshot.operations.statement_work!.coverage.records = 0;
-      report.snapshot.operations.statement_work!.coverage.error_code = "permission_denied";
+      evidence.context = null;
+      evidence.observations = [];
+      evidence.coverage.records = 0;
+      evidence.coverage.error_code = "permission_denied";
     }
+    const report = healthReport(evidence);
+    delete report.statement_work;
     const html = health(report);
     expect(html).toContain(t("view.statement_work.title"));
     expect(html).toContain(t("view.statement_work.invalid"));
@@ -116,11 +117,11 @@ test("Health never hides retained native counters when their explanation was wit
 });
 
 test("Health preserves an unavailable native report without fabricating healthy empty counts", () => {
-  const report = healthReport();
-  report.snapshot.operations.statement_work = statementEvidence([]);
-  report.snapshot.operations.statement_work.context = null;
-  report.snapshot.operations.statement_work.coverage.state = "unavailable";
-  report.snapshot.operations.statement_work.coverage.error_code = "permission_denied";
+  const evidence = statementEvidence([]);
+  evidence.context = null;
+  evidence.coverage.state = "unavailable";
+  evidence.coverage.error_code = "permission_denied";
+  const report = healthReport(evidence);
   report.statement_work = statementReport([]);
   report.statement_work.source_state = "unavailable";
   report.statement_work.source_reason = "The native counters were not readable.";

@@ -21,11 +21,7 @@ async function inject(page: Page, evidence: CompilationSnapshot | null, view: Co
     const report = structuredClone(state.report.report);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.operations = {
-      ...report.snapshot.operations, spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null,
-      memory_failures: undefined, native_failures: undefined, termination_history: undefined, node_resources: undefined,
-      session_memory: undefined, page_waits: undefined, task_space: undefined, query_compilation: evidence ?? undefined,
-    };
+    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "query-compilation", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
     report.memory_failures = undefined;
     report.native_failures = undefined;

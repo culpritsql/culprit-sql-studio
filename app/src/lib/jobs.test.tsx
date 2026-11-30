@@ -30,8 +30,7 @@ test("continuous-aggregate settings render as exact folded text without becoming
 });
 
 test("an unavailable continuous-aggregate catalog remains visible in Health without a raw point", () => {
-  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, sources: [{ source: "timescale-continuous-aggregates", state: "unavailable", reason: { text: "Native aggregate catalog permission denied." } }],
-    operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } } });
+  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, sources: [{ source: "timescale-continuous-aggregates", state: "unavailable", reason: { text: "Native aggregate catalog permission denied." } }] } });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(html).toContain("Native aggregate catalog permission denied.");
   expect(html).not.toContain(t("ui.health.empty"));
@@ -66,8 +65,7 @@ test("a missing, duplicate, foreign-source or different-job row cannot supply di
 });
 
 test("failed scan acquisition stays visible under Health without a typed raw job wrapper", () => {
-  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }],
-    operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } } });
+  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }] } });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(html).toContain(t("view.jobs.title"));
   expect(html).toContain("Native job permission denied.");
@@ -85,8 +83,7 @@ test("a view from different native read bounds cannot authorize job detail prese
 
 test("Jobs assesses the native-failure opt-in while an explicitly recorded log-source gap remains visible", () => {
   const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, options: { collect_native_failures: true },
-    sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }],
-    operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } } });
+    sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }] } });
   const render = () => renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(render()).not.toContain(`aria-label="${t("view.native_failures.title")}"`);
   report.snapshot.sources!.push({ source: "native failures", state: "unavailable", reason: { text: "Original native-log permission failure." } });
@@ -106,14 +103,14 @@ test("Agent history reuses folded exact text, local-clock limits and source bind
   const mismatch=renderToStaticMarkup(<Jobs evidence={evidence} report={report}/>);expect(mismatch).toContain(t("ui.memory_failures.missing_row"));expect(mismatch).not.toContain("2147483647");
 });
 test("Agent source-only gap cannot fall through to healthy Health emptiness", () => {
-  const report=healthReportFixture({snapshot:{server:{engine:"mssql"},sources:[{source:"mssql-agent-jobs",state:"unavailable",reason:{ text: "Native msdb visibility denied." }}],operations:{spaces:[],counters:[],sequences:[],multixacts:[],sqlite:null,cluster:null}}});
+  const report=healthReportFixture({snapshot:{server:{engine:"mssql"},sources:[{source:"mssql-agent-jobs",state:"unavailable",reason:{ text: "Native msdb visibility denied." }}]}});
   const html=renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server"/>);
   expect(html).toContain(t("view.mssql_agent_jobs.title"));expect(html).toContain("Native msdb visibility denied.");expect(html).not.toContain(t("ui.health.empty"));
 });
 
 test("Agent not-applicable and acquired-without-view markers retain explicit Health coverage", () => {
   for (const state of ["not-applicable","collected"] as const) {
-    const report=healthReportFixture({snapshot:{server:{engine:"mssql"},sources:[{source:"mssql-agent-jobs",state,reason:null}],operations:{spaces:[],counters:[],sequences:[],multixacts:[],sqlite:null,cluster:null}}});
+    const report=healthReportFixture({snapshot:{server:{engine:"mssql"},sources:[{source:"mssql-agent-jobs",state,reason:null}]}});
     const html=renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server"/>);
     expect(html).toContain(t("view.mssql_agent_jobs.title"));expect(html).not.toContain(t("ui.health.empty"));
     if (state==="collected") expect(html).toContain(t("view.jobs.invalid"));
@@ -134,7 +131,7 @@ test("scheduled-event context stays folded plain text and requires its original 
 });
 
 test("unavailable scheduled-event catalog keeps its own source title without Agent or empty-health labels", () => {
-  const report = healthReportFixture({ snapshot: { server: { engine: "mysql" }, sources: [{ source: "mysql-scheduled-events", state: "unavailable", reason: { text: "Native event catalog permission denied." } }], operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } } });
+  const report = healthReportFixture({ snapshot: { server: { engine: "mysql" }, sources: [{ source: "mysql-scheduled-events", state: "unavailable", reason: { text: "Native event catalog permission denied." } }] } });
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="MySQL" />);
   expect(html).toContain(t("view.mysql_events.title")); expect(html).toContain("Native event catalog permission denied.");
   expect(html).not.toContain(t("view.mssql_agent_jobs.title")); expect(html).not.toContain(t("ui.health.empty"));

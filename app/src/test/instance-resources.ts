@@ -20,7 +20,6 @@ export function instanceResourceHealthReport(name: keyof typeof nativeCases = "e
       resources: [],
       sources: [{ source: "instance-resources", state: report.source_state, reason: null }],
       pressure: { instance_resources: read, signals: [], files: [], replicas: [], grants: [] },
-      operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null },
     },
   });
 }

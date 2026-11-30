@@ -54,8 +54,10 @@ async function inject(page: Page, evidence: NativeFailureSnapshot | null, view: 
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.options.collect_native_failures = requested;
-    report.snapshot.operations.native_failures = evidence ?? undefined;
-    report.snapshot.operations.memory_failures = undefined;
+    report.snapshot.observations = [
+      ...(report.snapshot.observations ?? []).filter((o) => o.body.kind !== "native-failures" && o.body.kind !== "memory-failures"),
+      ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "native-failures" as const, data: evidence } }] : []),
+    ];
     report.snapshot.sources = [source];
     report.memory_failures = undefined;
     report.native_failures = view ?? undefined;

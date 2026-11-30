@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { QueryCompilation } from "../components/QueryCompilation";
+import { QueryCompilation } from "../views/mssql/QueryCompilation";
 import { HealthTab } from "../components/Health";
 import { compilationComparisonReport, compilationEvidence, compilationObservation, compilationReport, unavailableCompilationComparisonReport } from "../test/compilation";
 import { t } from "./i18n";
@@ -38,7 +38,7 @@ test("native context stays text and a failed read remains visible without an adm
   const html = renderToStaticMarkup(<QueryCompilation evidence={compilationEvidence([row])} report={compilationReport([row])} />);
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<script>");
-  const report = healthReportFixture({ snapshot: { server: { engine: "mssql" }, sources: [{ source: "query compilation", state: "unavailable", reason: { text: "Native permission denied." } }], operations: { spaces: [], counters: [], sequences: [], multixacts: [], sqlite: null, cluster: null } } });
+  const report = healthReportFixture({ snapshot: { server: { engine: "mssql" }, sources: [{ source: "query compilation", state: "unavailable", reason: { text: "Native permission denied." } }] } });
   const failed = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
   expect(failed).toContain(t("view.compilation.title"));
   expect(failed).toContain("Native permission denied.");

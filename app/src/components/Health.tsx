@@ -1,60 +1,64 @@
-import { healthPanelFor } from "./ProviderEvidencePanels";
-import { IncidentHistoryImport } from "./IncidentHistory";
-import { ProviderAcquisition } from "./ProviderAcquisition";
-import { SourceAcquisitions } from "./SourceAcquisitions";
-import { ChangeCaptureHistory, changeCaptureHistoryState, CDC_HISTORY_SOURCES, CHANGE_FEED_HISTORY_SOURCES } from "./ChangeCaptureHistory";
-import { ManagedInstanceResources } from "./ManagedInstanceResources";
-import { evidencePresentation } from "../lib/engines";
 import { useState, type MouseEvent } from "react";
 import type { Engine } from "../gen/Engine";
 import type { OpenTransaction } from "../gen/OpenTransaction";
 import type { Pressure } from "../gen/Pressure";
 import type { Report } from "../gen/Report";
-import type { SignalStatus } from "../gen/SignalStatus";
 import type { ResourceSample } from "../gen/ResourceSample";
 import type { Signal } from "../gen/Signal";
+import type { SignalStatus } from "../gen/SignalStatus";
+import { evidencePresentation } from "../lib/engines";
 import { dateFormat, duration, percent, percentValue } from "../lib/format";
 import { findingStatus, transactionState, worstFinding } from "../lib/health";
 import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
+import {
+  cleanupReads as cleanupReadsOf,
+  compilerAdmission as compilerAdmissionOf,
+  databasePropertiesRead as databasePropertiesReadOf,
+  jobs as jobsOf,
+  memoryFailures as memoryFailuresOf,
+  nativeFailures as nativeFailuresOf,
+  pageWaits as pageWaitsOf,
+  sessionMemory as sessionMemoryOf,
+  statementWork as statementWorkOf,
+  storageRead as storageReadOf,
+  taskSpace as taskSpaceOf,
+} from "../lib/observations";
 import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits";
+import {
+  hasNativeHealthEvidence,
+  hasNativeHealthReadIssue,
+  hasNativeInstanceResourceOriginals,
+  NativeHealthPanels,
+  resolveNativeJobsHeader,
+} from "../views/engine-registry";
 import { Replication, StorageLatency } from "./BeyondTime";
-import { OperationalHealth, hasOperationalHealth } from "./OperationalHealth";
-import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "./RetainedMemoryFailures";
-import { NativeFailureSourceIssue, RetainedNativeFailures, nativeFailureReadIssue } from "./RetainedNativeFailures";
+import { CleanupEvidence } from "./CleanupEvidence";
+import { CompilerAdmission } from "./CompilerAdmission";
+import { ConfiguredLogRates } from "./ConfiguredLogRates";
+import { ConnectionOutcomes } from "./ConnectionOutcomes";
+import { CounterRatios } from "./CounterRatios";
+import { DatabaseProperties } from "./DatabaseProperties";
+import { IncidentHistoryImport } from "./IncidentHistory";
+import { InstanceResources } from "./InstanceResources";
+import { JOBS_SOURCES, Jobs } from "./Jobs";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
+import { OperationalHealth, hasOperationalHealth } from "./OperationalHealth";
 import { PageWaitTargets } from "./PageWaitTargets";
-import { TaskSpace } from "./TaskSpace";
-import { QueryCompilation } from "./QueryCompilation";
-import { CompletedSpills } from "./CompletedSpills";
-import { CompilerAdmission } from "./CompilerAdmission";
-import { CleanupEvidence } from "./CleanupEvidence";
-import { StatementWork } from "./StatementWork";
-import { SuspectPageHistory } from "./SuspectPageHistory";
 import { PerformanceCounters } from "./PerformanceCounters";
-import { CounterRatios } from "./CounterRatios";
-import { MemoryClerks } from "./MemoryClerks";
-import { TempdbMetadataMemory } from "./TempdbMetadataMemory";
-import { TableMemory } from "./TableMemory";
-import { IndexConfigurations } from "./IndexConfigurations";
-import { IndexedViews } from "./IndexedViews";
+import { ProviderAcquisition } from "./ProviderAcquisition";
+import { healthPanelFor } from "./ProviderEvidencePanels";
 import { QueryWaitFragments } from "./QueryWaitFragments";
+import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "./RetainedMemoryFailures";
+import { NativeFailureSourceIssue, RetainedNativeFailures, nativeFailureReadIssue } from "./RetainedNativeFailures";
 import { RuntimeFragments } from "./RuntimeFragments";
-import { GroupReplication } from "./GroupReplication";
-import { Galera } from "./Galera";
-import { FullTextPopulations } from "./FullTextPopulations";
-import { HyperscaleLogComponents } from "./HyperscaleLogComponents";
-import { DatabaseProperties } from "./DatabaseProperties";
-import { PoolSettings } from "./PoolSettings";
+import { SourceAcquisitions } from "./SourceAcquisitions";
+import { StatementWork } from "./StatementWork";
 import { StorageEvidence } from "./StorageEvidence";
-import { InstanceResources } from "./InstanceResources";
-import { ConfiguredLogRates } from "./ConfiguredLogRates";
+import { TaskSpace } from "./TaskSpace";
 import { WaitCounters } from "./WaitCounters";
-import { ConnectionOutcomes } from "./ConnectionOutcomes";
-import { PageServerReads, pageServerReadIssue } from "./PageServerReads";
-import { Jobs, JOBS_SOURCES, AGENT_JOB_SOURCES, MYSQL_EVENTS_SOURCE } from "./Jobs";
 
 const RANK: Record<Signal["status"], number> = { bad: 0, watch: 1, good: 2, info: 3 };
 
@@ -119,124 +123,142 @@ export function HealthTab({
   const signals = [...(pressure?.signals ?? [])].sort((a, b) => RANK[a.status] - RANK[b.status]);
   const currentSignals = signals.filter((s) => !isHistoricalSignalScope(s.scope));
   const historicalSignals = signals.filter((s) => isHistoricalSignalScope(s.scope));
-  const memoryFailures = report.snapshot.operations.memory_failures;
+  const sources = report.snapshot.sources ?? [];
+  const memoryFailures = memoryFailuresOf(report.snapshot);
   const memoryReport = report.memory_failures;
-  const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, report.snapshot.sources ?? [], report.snapshot.options?.collect_memory_failures === true);
-  const nativeFailures = report.snapshot.operations.native_failures;
+  const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.options?.collect_memory_failures === true);
+  const nativeFailures = nativeFailuresOf(report.snapshot);
   const nativeReport = report.native_failures;
-  const jobs = report.snapshot.operations.jobs;
+  const jobs = jobsOf(report.snapshot);
   const jobsReport = report.jobs;
-  const agentJobs = jobs?.kind === "mssql-agent" || (report.snapshot.sources ?? []).some((outcome) => AGENT_JOB_SOURCES.some((source) => source === outcome.source));
-  const mysqlEvents = jobs?.kind === "mysql-events" || (report.snapshot.sources ?? []).some((outcome) => outcome.source === MYSQL_EVENTS_SOURCE);
-  const jobsTitle = t(mysqlEvents ? "view.mysql_events.title" : agentJobs ? "view.mssql_agent_jobs.title" : "view.jobs.title");
-  const jobsAssessed = Boolean(jobs) || (report.snapshot.sources ?? []).some((outcome) => JOBS_SOURCES.some((source) => source === outcome.source));
-  const explicitNativeFailureSource = (report.snapshot.sources ?? []).some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
-  const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, report.snapshot.sources ?? [], report.snapshot.options?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
+  const jobsTitle = resolveNativeJobsHeader(jobs, sources).title;
+  const jobsAssessed = Boolean(jobs) || sources.some((outcome) => JOBS_SOURCES.some((source) => source === outcome.source));
+  const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
+  const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.options?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
   const requests = report.snapshot.pressure?.request_memory;
   const requestReport = report.request_memory;
-  const requestIssue = observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, report.snapshot.sources ?? [], report.snapshot.options?.collect_request_memory === true);
-  const sessions = report.snapshot.operations.session_memory;
+  const requestIssue = observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, report.snapshot.options?.collect_request_memory === true);
+  const sessions = sessionMemoryOf(report.snapshot);
   const sessionReport = report.session_memory;
-  const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, report.snapshot.sources ?? [], report.snapshot.options?.collect_session_memory === true);
-  const pageWaits = report.snapshot.operations.page_waits;
+  const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.options?.collect_session_memory === true);
+  const pageWaits = pageWaitsOf(report.snapshot);
   const pageReport = report.page_waits;
-  const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, report.snapshot.sources ?? [], report.snapshot.options?.collect_page_wait_targets === true);
-  const tasks = report.snapshot.operations.task_space;
+  const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.options?.collect_page_wait_targets === true);
+  const tasks = taskSpaceOf(report.snapshot);
   const taskReport = report.task_space;
-  const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, report.snapshot.sources ?? [], report.snapshot.options?.collect_task_space === true);
-  const compilation = report.snapshot.operations.query_compilation;
-  const compilationReport = report.query_compilation;
-  const compilationIssue = observationReadIssue(compilation?.source ?? SOURCE_IDS.QUERY_COMPILATION, report.snapshot.sources ?? []);
-  const completedSpillRead = report.snapshot.operations.cached_runtime;
-  const completedSpillReport = report.completed_spills;
-  const completedSpillIssue = observationReadIssue(SOURCE_IDS.STATEMENT_RUNTIME_CACHE, report.snapshot.sources ?? []);
-  const completedSpillUnexplained = Boolean((completedSpillRead || completedSpillReport) && !(completedSpillRead && completedSpillReport));
-  const compilerAdmission = report.snapshot.operations.compiler_admission;
+  const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.options?.collect_task_space === true);
+  const compilerAdmission = compilerAdmissionOf(report.snapshot);
   const compilerAdmissionReport = report.compiler_admission;
-  const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, report.snapshot.sources ?? []);
-  const jobsSources = (report.snapshot.sources ?? []).filter((outcome) => JOBS_SOURCES.some((source) => source === outcome.source));
+  const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, sources);
+  const jobsSources = sources.filter((outcome) => JOBS_SOURCES.some((source) => source === outcome.source));
   const jobsIssues = jobsSources.map((source) => observationReadIssue(source.source, jobsSources, true)).filter((source) => source !== undefined);
-  const statementWork = report.snapshot.operations.statement_work;
+  const statementWork = statementWorkOf(report.snapshot);
   const statementWorkReport = report.statement_work;
   const statementWorkUnexplained = Boolean(statementWork && !statementWorkReport);
   const waitCounters = report.wait_counters;
   const waitCounterRead = pressure?.wait_counters;
-  const waitCounterIssue = observationReadIssue(SOURCE_IDS.WAITS, report.snapshot.sources ?? []);
-  const performanceCounters = report.performance_counters;
+  const waitCounterIssue = observationReadIssue(SOURCE_IDS.WAITS, sources);
+  const performanceCounters = report.performance_counters ?? [];
   const hasSharedPerformanceCounters = performanceCounters.some((counters) => counters.population === "shared-server");
-  const performanceRecorded = (report.snapshot.sources ?? []).some((source) => source.source === SOURCE_IDS.PERFORMANCE_COUNTERS);
-  const performanceIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, report.snapshot.sources ?? [], performanceRecorded);
+  const performanceRecorded = sources.some((source) => source.source === SOURCE_IDS.PERFORMANCE_COUNTERS);
+  const performanceIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources, performanceRecorded);
   const counterRatios = report.counter_ratios;
   const counterRatioRead = pressure?.resource_counters?.some((sample) => sample.ratios.length > 0) ?? false;
-  const counterRatioIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, report.snapshot.sources ?? []);
+  const counterRatioIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources);
   const instanceResources = report.instance_resources;
   const instanceResourceRead = pressure?.instance_resources;
-  const instanceResourceRecorded = report.snapshot.operations.process_cpu_originals.length > 0 || (report.snapshot.sources ?? []).some((source) => source.source === SOURCE_IDS.INSTANCE_RESOURCES || source.source === SOURCE_IDS.SCHEDULERS);
-  const instanceResourceIssue = observationReadIssue(SOURCE_IDS.INSTANCE_RESOURCES, report.snapshot.sources ?? [], Boolean(instanceResourceRead))
-    ?? observationReadIssue(SOURCE_IDS.SCHEDULERS, report.snapshot.sources ?? []);
+  const instanceResourceRecorded = hasNativeInstanceResourceOriginals(report.snapshot)
+    || sources.some((source) => source.source === SOURCE_IDS.INSTANCE_RESOURCES || source.source === SOURCE_IDS.SCHEDULERS);
+  const instanceResourceIssue = observationReadIssue(SOURCE_IDS.INSTANCE_RESOURCES, sources, Boolean(instanceResourceRead))
+    ?? observationReadIssue(SOURCE_IDS.SCHEDULERS, sources);
   const storage = report.storage;
-  const storageRead = report.snapshot.operations.storage;
-  const storageIssue = observationReadIssue(SOURCE_IDS.FILE_CAPACITY, report.snapshot.sources ?? [], Boolean(storageRead));
-  const suspectPages = report.suspect_pages;
-  const suspectRecorded = Boolean(report.snapshot.operations.suspect_pages) || (report.snapshot.sources ?? []).some((source) => source.source === SOURCE_IDS.SUSPECT_PAGES);
-  const suspectIssue = observationReadIssue(SOURCE_IDS.SUSPECT_PAGES, report.snapshot.sources ?? [], suspectRecorded);
+  const storageRead = storageReadOf(report.snapshot);
+  const storageIssue = observationReadIssue(SOURCE_IDS.FILE_CAPACITY, sources, Boolean(storageRead));
   const databaseProperties = report.database_properties;
-  const managedInstanceResources = report.managed_instance_resources;
-  const managedInstanceResourcesRead = report.snapshot.operations.managed_instance_resources;
-  const poolSettings = report.pool_settings;
-  const poolSettingsRead = report.snapshot.operations.pool_settings;
-  const databasePropertiesRead = report.snapshot.operations.database_properties;
-  const databasePropertiesRecorded = (report.snapshot.sources ?? []).some((source) => source.source === SOURCE_IDS.DATABASE_PROPERTIES);
-  const databasePropertiesIssue = observationReadIssue(SOURCE_IDS.DATABASE_PROPERTIES, report.snapshot.sources ?? [], Boolean(databasePropertiesRead || databasePropertiesRecorded));
-  const cdcHistory = changeCaptureHistoryState(report.change_capture.cdc, report.snapshot.operations.change_capture.cdc.length, CDC_HISTORY_SOURCES, report.snapshot.sources ?? []);
-  const changeFeedHistory = changeCaptureHistoryState(report.change_capture.change_feed, report.snapshot.operations.change_capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, report.snapshot.sources ?? []);
-  const numaNodes = report.numa_nodes ?? [];
-  const numaRecorded = report.snapshot.operations.numa_nodes.length > 0 || (report.snapshot.sources ?? []).some((source) => source.source === SOURCE_IDS.MSSQL_CPU_NODES || source.source === SOURCE_IDS.MSSQL_MEMORY_NODES);
-  const sourceAcquisitions = report.source_acquisitions;
-  const tableMemory = report.table_memory ?? [];
-  const indexConfiguration = report.index_configuration;
+  const databasePropertiesRead = databasePropertiesReadOf(report.snapshot);
+  const databasePropertiesRecorded = sources.some((source) => source.source === SOURCE_IDS.DATABASE_PROPERTIES);
+  const databasePropertiesIssue = observationReadIssue(SOURCE_IDS.DATABASE_PROPERTIES, sources, Boolean(databasePropertiesRead || databasePropertiesRecorded));
+  const sourceAcquisitions = report.source_acquisitions ?? [];
   const queryWaitFragments = report.query_wait_fragments;
   const runtimeFragments = report.runtime_fragments;
-  const groupReplication = report.group_replication ?? [];
-  const galera = report.galera ?? [];
-  const fullTextPopulations = report.full_text_populations ?? [];
-  const tempdbMetadataMemory = report.tempdb_metadata_memory;
-  const tempdbMetadataRead = report.snapshot.operations.tempdb_metadata_memory;
-  const tempdbMetadataRecorded = Boolean(tempdbMetadataRead) || (report.snapshot.sources ?? []).some((source) => source.source === SOURCE_IDS.TEMPDB_METADATA_MEMORY);
-  const tempdbMetadataIssue = observationReadIssue(SOURCE_IDS.TEMPDB_METADATA_MEMORY, report.snapshot.sources ?? [], tempdbMetadataRecorded);
-  const memoryClerks = report.memory_clerks;
-  const memoryClerkRecorded = (report.snapshot.sources ?? []).some((source) => source.source === SOURCE_IDS.MEMORY_CLERKS);
-  const memoryClerkIssue = observationReadIssue(SOURCE_IDS.MEMORY_CLERKS, report.snapshot.sources ?? [], memoryClerkRecorded);
-  const hyperscaleLogComponents = report.hyperscale_log_components;
-  const hyperscaleLogRead = report.snapshot.operations.hyperscale_log_components;
-  const hyperscaleLogRecorded = (report.snapshot.sources ?? []).some((source) => source.source === SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS);
-  const hyperscaleLogIssue = observationReadIssue(SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS, report.snapshot.sources ?? [], hyperscaleLogRecorded);
   const configuredLogRates = report.configured_log_rates;
   const configuredLogRateRead = report.snapshot.pressure?.configured_log_rates;
-  const configuredLogRateIssue = observationReadIssue(SOURCE_IDS.CONFIGURED_LOG_RATES, report.snapshot.sources ?? []);
+  const configuredLogRateIssue = observationReadIssue(SOURCE_IDS.CONFIGURED_LOG_RATES, sources);
   const connectionOutcomes = report.connection_outcomes;
   const connectionOutcomesRead = report.snapshot.pressure?.connection_outcomes;
-  const connectionOutcomesIssue = observationReadIssue(SOURCE_IDS.SESSIONS, report.snapshot.sources ?? []);
-  const pageServerReads = report.page_server_reads;
-  const pageServerCarrier = report.snapshot.workload?.queries.some((query) => query.plans?.some((plan) => Boolean(plan.page_server_reads))) ?? false;
-  const pageServerIssue = pageServerReadIssue(report.snapshot.sources ?? []);
+  const connectionOutcomesIssue = observationReadIssue(SOURCE_IDS.SESSIONS, sources);
   const cleanup = report.cleanup;
-  const cleanupReads = report.snapshot.operations.cleanup ?? [];
+  const cleanupReads = cleanupReadsOf(report.snapshot);
   const retention = pressure?.retention ?? null;
   const cleanupSources = new Set([SOURCE_IDS.PERSISTENT_VERSION_STORE, SOURCE_IDS.OPEN_TRANSACTIONS, ...cleanupReads.map((read) => read.source), ...(retention?.sources.map((source) => source.source) ?? [])]);
-  const cleanupIssues = [...cleanupSources].map((source) => observationReadIssue(source, report.snapshot.sources ?? [])).filter((source) => source !== undefined);
+  const cleanupIssues = [...cleanupSources].map((source) => observationReadIssue(source, sources)).filter((source) => source !== undefined);
   const cleanupUnexplained = !cleanup && (cleanupReads.length > 0 || retention !== null);
-  const HealthPanel = healthPanelFor(engine ?? report.snapshot.server.engine);
-  const hasDetailedEvidence = [HealthPanel, report.provider_acquisition, sourceAcquisitions.length > 0, numaNodes.length > 0, numaRecorded, cdcHistory.present, changeFeedHistory.present, memoryFailures && memoryReport, nativeFailures && nativeReport, requests && requestReport,
-    sessions && sessionReport, pageWaits && pageReport, tasks && taskReport, compilation && compilationReport, completedSpillRead, completedSpillReport, compilerAdmission && compilerAdmissionReport, statementWork, waitCounters, waitCounterRead, performanceCounters.length > 0, runtimeFragments, queryWaitFragments, indexConfiguration.length > 0, tableMemory.length > 0, groupReplication.length > 0, galera.length > 0, fullTextPopulations.length > 0, performanceRecorded, counterRatios, counterRatioRead, instanceResources, instanceResourceRead, instanceResourceRecorded, storage, storageRead, suspectPages, suspectRecorded, databaseProperties, databasePropertiesRead, databasePropertiesRecorded, managedInstanceResources, managedInstanceResourcesRead, poolSettings, poolSettingsRead, memoryClerks, memoryClerkRecorded, tempdbMetadataMemory, tempdbMetadataRead, tempdbMetadataRecorded, hyperscaleLogComponents, hyperscaleLogRead, hyperscaleLogRecorded, configuredLogRates, configuredLogRateRead, connectionOutcomes, connectionOutcomesRead, pageServerReads, pageServerCarrier, jobs, jobsSources.length > 0, cleanup, cleanupUnexplained, report.replication].some(Boolean);
-  const hasReadIssue = [cdcHistory.issue, changeFeedHistory.issue, memoryIssue, nativeIssue, requestIssue, sessionIssue, pageIssue, taskIssue, compilationIssue, completedSpillIssue, compilerAdmissionIssue, waitCounterIssue, performanceIssue, counterRatioIssue, instanceResourceIssue, storageIssue, suspectIssue, databasePropertiesIssue, memoryClerkIssue, tempdbMetadataIssue, hyperscaleLogIssue, configuredLogRateIssue, connectionOutcomesIssue, pageServerIssue].some(Boolean) || cleanupIssues.length > 0;
+  const targetEngine = engine ?? report.snapshot.server?.engine;
+  const HealthPanel = healthPanelFor(targetEngine);
+  const hasDetailedEvidence = [
+    HealthPanel,
+    report.provider_acquisition,
+    sourceAcquisitions.length > 0,
+    memoryFailures && memoryReport,
+    nativeFailures && nativeReport,
+    requests && requestReport,
+    sessions && sessionReport,
+    pageWaits && pageReport,
+    tasks && taskReport,
+    compilerAdmission && compilerAdmissionReport,
+    statementWork,
+    waitCounters,
+    waitCounterRead,
+    performanceCounters.length > 0,
+    runtimeFragments,
+    queryWaitFragments,
+    performanceRecorded,
+    counterRatios,
+    counterRatioRead,
+    instanceResources,
+    instanceResourceRead,
+    instanceResourceRecorded,
+    storage,
+    storageRead,
+    databaseProperties,
+    databasePropertiesRead,
+    databasePropertiesRecorded,
+    configuredLogRates,
+    configuredLogRateRead,
+    connectionOutcomes,
+    connectionOutcomesRead,
+    jobs,
+    jobsSources.length > 0,
+    cleanup,
+    cleanupUnexplained,
+    report.replication,
+    hasNativeHealthEvidence(report),
+  ].some(Boolean);
+  const hasReadIssue = [
+    memoryIssue,
+    nativeIssue,
+    requestIssue,
+    sessionIssue,
+    pageIssue,
+    taskIssue,
+    compilerAdmissionIssue,
+    waitCounterIssue,
+    performanceIssue,
+    counterRatioIssue,
+    instanceResourceIssue,
+    storageIssue,
+    databasePropertiesIssue,
+    configuredLogRateIssue,
+    connectionOutcomesIssue,
+    hasNativeHealthReadIssue(report),
+  ].some(Boolean) || cleanupIssues.length > 0;
   if (!signals.length && !resources.length && !hasOperationalHealth(report) && !hasDetailedEvidence && !hasReadIssue) {
     return (
       <div className="health-tab">
         <div className="waits-empty">
           <h3>{t("ui.health.empty")}</h3>
           <p>
-            {t(evidencePresentation(engine ?? report.snapshot.server.engine).health_empty)}
+            {targetEngine ? t(evidencePresentation(targetEngine).health_empty) : ""}
           </p>
         </div>
         <IncidentHistoryImport key={`incident-history:${report.snapshot.connection}`} />
@@ -266,7 +288,7 @@ export function HealthTab({
           )}
         </>
       )}
-      {report.snapshot.server.platform === "azure-sql-database" && !signals.some((s) => s.key === "cpu-use") && (
+      {report.snapshot.server?.platform === "azure-sql-database" && !signals.some((s) => s.key === "cpu-use") && (
         <p className="muted">{t("ui.health.cpu_unmeasured")}</p>
       )}
       {pressure?.oldest_transaction && <OpenTransactionCard txn={pressure.oldest_transaction} status={findingStatus(worstFinding(report, (f) => f.check === "held-cleanup"))} />}
@@ -288,11 +310,6 @@ export function HealthTab({
       {!(pageWaits && pageReport) && pageIssue && <ObservationSourceIssue source={pageIssue} title={t("view.page_waits.title")} />}
       {tasks && taskReport && <TaskSpace key={`task-space:${tasks.observed_until}`} evidence={tasks} report={taskReport} />}
       {!(tasks && taskReport) && taskIssue && <ObservationSourceIssue source={taskIssue} title={t("view.task_space.title")} />}
-      {compilation && compilationReport && <QueryCompilation key={`query-compilation:${compilation.observed_until}`} evidence={compilation} report={compilationReport} />}
-      {!(compilation && compilationReport) && compilationIssue && <ObservationSourceIssue source={compilationIssue} title={t("view.compilation.title")} />}
-      {completedSpillRead && completedSpillReport && <CompletedSpills key={`completed-spills:${report.snapshot.id}`} report={completedSpillReport} />}
-      {!(completedSpillRead && completedSpillReport) && completedSpillIssue && <ObservationSourceIssue source={completedSpillIssue} title={t("view.completed_spills.title")} />}
-      {completedSpillUnexplained && !completedSpillIssue && <ObservationExplanationIssue title={t("view.completed_spills.title")} reason={t("view.completed_spills.invalid")} />}
       {compilerAdmission && compilerAdmissionReport && <CompilerAdmission key={`compiler-admission:${report.snapshot.id}`} evidence={compilerAdmission} report={compilerAdmissionReport} />}
       {!(compilerAdmission && compilerAdmissionReport) && compilerAdmissionIssue && <ObservationSourceIssue source={compilerAdmissionIssue} title={t("view.compiler_admission.title")} />}
       {jobs && jobsReport && <Jobs key={`jobs:${report.snapshot.id}`} evidence={jobs} report={jobsReport} />}
@@ -300,26 +317,18 @@ export function HealthTab({
       {!(jobs && jobsReport) && (jobs || jobsSources.length > 0) && jobsIssues.length === 0 && <ObservationExplanationIssue title={jobsTitle} reason={t("view.jobs.invalid")} />}
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
       {statementWorkUnexplained && <ObservationExplanationIssue title={t("view.statement_work.title")} reason={t("view.statement_work.invalid")} />}
-      {hyperscaleLogComponents && <HyperscaleLogComponents key={`hyperscale-log-components:${report.snapshot.id}`} report={hyperscaleLogComponents} />}
-      {!hyperscaleLogComponents && hyperscaleLogIssue && <ObservationSourceIssue source={hyperscaleLogIssue} title={t("view.hyperscale_log_components.title")} />}
-      {!hyperscaleLogComponents && (hyperscaleLogRead || hyperscaleLogRecorded) && !hyperscaleLogIssue && <ObservationExplanationIssue title={t("view.hyperscale_log_components.title")} reason={t("view.hyperscale_log_components.invalid")} />}
       {configuredLogRates && <ConfiguredLogRates key={`configured-log-rates:${report.snapshot.id}`} report={configuredLogRates} />}
       {!configuredLogRates && configuredLogRateIssue && <ObservationSourceIssue source={configuredLogRateIssue} title={t("view.configured_log_rates.title")} />}
       {!configuredLogRates && configuredLogRateRead && !configuredLogRateIssue && <ObservationExplanationIssue title={t("view.configured_log_rates.title")} reason={t("view.configured_log_rates.invalid")} />}
       {waitCounters && <WaitCounters key={`wait-counters:${report.snapshot.id}`} report={waitCounters} />}
       {!waitCounters && waitCounterIssue && <ObservationSourceIssue source={waitCounterIssue} title={t("view.wait_counters.title")} />}
       {!waitCounters && waitCounterRead && !waitCounterIssue && <ObservationExplanationIssue title={t("view.wait_counters.title")} reason={t("view.wait_counters.invalid")} />}
-      {suspectPages && <SuspectPageHistory key={`suspect-page-history:${report.snapshot.id}`} report={suspectPages} />}
-      {!suspectPages && suspectIssue && <ObservationSourceIssue source={suspectIssue} title={t("view.suspect_pages.title")} />}
-      {!suspectPages && suspectRecorded && !suspectIssue && <ObservationExplanationIssue title={t("view.suspect_pages.title")} reason={t("view.suspect_pages.invalid")} />}
       {performanceCounters.map((counters) => <PerformanceCounters key={`performance-counters:${report.snapshot.id}:${counters.population}`} report={counters} />)}
       {!hasSharedPerformanceCounters && performanceIssue && <ObservationSourceIssue source={performanceIssue} title={t("view.performance_counters.title")} />}
       {!hasSharedPerformanceCounters && performanceRecorded && !performanceIssue && <ObservationExplanationIssue title={t("view.performance_counters.title")} reason={t("view.performance_counters.invalid")} />}
       {!performanceCounters.some((counters) => counters.ratios) && counterRatios && <CounterRatios key={`counter-ratios:${report.snapshot.id}`} report={counterRatios} />}
       {!hasSharedPerformanceCounters && !counterRatios && counterRatioIssue && <ObservationSourceIssue source={counterRatioIssue} title={t("view.counter_ratios.title")} />}
       {!hasSharedPerformanceCounters && !counterRatios && counterRatioRead && !counterRatioIssue && <ObservationExplanationIssue title={t("view.counter_ratios.title")} reason={t("view.counter_ratios.invalid")} />}
-      {numaNodes.map((nodes, index) => <InstanceResources key={`numa-nodes:${report.snapshot.id}:${index}`} report={nodes} />)}
-      {numaNodes.length === 0 && numaRecorded && <ObservationExplanationIssue title={t("view.numa_nodes.title")} reason={t("view.numa_nodes.invalid")} />}
       {instanceResources && <InstanceResources key={`instance-resources:${report.snapshot.id}`} report={instanceResources} />}
       {!instanceResources && instanceResourceIssue && <ObservationSourceIssue source={instanceResourceIssue} title={t("view.instance_resources.title")} />}
       {!instanceResources && (instanceResourceRead || instanceResourceRecorded) && !instanceResourceIssue && <ObservationExplanationIssue title={t("view.instance_resources.title")} reason={t("view.instance_resources.invalid")} />}
@@ -327,32 +336,12 @@ export function HealthTab({
       {!storage && storageIssue && <ObservationSourceIssue source={storageIssue} title={t("view.storage.title")} />}
       {!storage && storageRead && !storageIssue && <ObservationExplanationIssue title={t("view.storage.title")} reason={t("view.storage.invalid")} />}
       {databaseProperties && <DatabaseProperties key={`database-properties:${report.snapshot.id}`} report={databaseProperties} />}
-      {poolSettings && <PoolSettings key={`pool-settings:${report.snapshot.id}`} report={poolSettings} />}
-      {!poolSettings && poolSettingsRead && <ObservationExplanationIssue title={t("view.pool_settings.title")} reason={t("view.pool_settings.invalid")} />}
       {!databaseProperties && databasePropertiesIssue && <ObservationSourceIssue source={databasePropertiesIssue} title={t("view.database_properties.title")} />}
       {!databaseProperties && (databasePropertiesRead || databasePropertiesRecorded) && !databasePropertiesIssue && <ObservationExplanationIssue title={t("view.database_properties.title")} reason={t("view.database_properties.invalid")} />}
-      <ChangeCaptureHistory title={t("view.change_capture.history.cdc")} reports={cdcHistory.reports} unexplained={cdcHistory.unexplained} />
-      <ChangeCaptureHistory title={t("view.change_capture.history.change_feed")} reports={changeFeedHistory.reports} unexplained={changeFeedHistory.unexplained} />
       {runtimeFragments && <RuntimeFragments report={runtimeFragments} />}
       {queryWaitFragments && <QueryWaitFragments report={queryWaitFragments} />}
-      <IndexConfigurations key={`index-configurations:${report.snapshot.id}`} reports={indexConfiguration} />
-      <IndexedViews key={`indexed-views:${report.snapshot.id}`} reports={report.indexed_views} />
-      {tableMemory.length > 0 && <TableMemory key={`table-memory:${report.snapshot.id}`} reports={tableMemory} />}
-      {groupReplication.length > 0 && <GroupReplication key={`group-replication:${report.snapshot.id}`} reports={groupReplication} />}
-      {managedInstanceResources && <ManagedInstanceResources key={`managed-instance-resources:${managedInstanceResourcesRead?.kind === "captured" ? managedInstanceResourcesRead.read.origin.capture.manifest_sha256 : report.snapshot.id}`} report={managedInstanceResources} />}
-      {managedInstanceResourcesRead && !managedInstanceResources && <ObservationExplanationIssue title={t("view.mi_resources.title")} reason={t("view.mi_resources.invalid")} />}
-      {galera.length > 0 && <Galera key={`galera:${report.snapshot.id}`} reports={galera} />}
-      {fullTextPopulations.length > 0 && <FullTextPopulations key={`full-text-populations:${report.snapshot.id}`} reports={fullTextPopulations} />}
-      {tempdbMetadataMemory && <TempdbMetadataMemory key={`tempdb-metadata-memory:${report.snapshot.id}`} report={tempdbMetadataMemory} />}
-      {!tempdbMetadataMemory && tempdbMetadataIssue && <ObservationSourceIssue source={tempdbMetadataIssue} title={t("view.tempdb_metadata_memory.title")} />}
-      {!tempdbMetadataMemory && tempdbMetadataRecorded && !tempdbMetadataIssue && <ObservationExplanationIssue title={t("view.tempdb_metadata_memory.title")} reason={t("view.tempdb_metadata_memory.invalid")} />}
-      {memoryClerks && <MemoryClerks key={`memory-clerks:${report.snapshot.id}`} report={memoryClerks} />}
-      {!memoryClerks && memoryClerkIssue && <ObservationSourceIssue source={memoryClerkIssue} title={t("collected.memory_clerks.title")} />}
-      {!memoryClerks && memoryClerkRecorded && !memoryClerkIssue && <ObservationExplanationIssue title={t("collected.memory_clerks.title")} reason={t("collected.memory_clerks.invalid")} />}
+      <NativeHealthPanels report={report} />
       {connectionOutcomes && <ConnectionOutcomes key={`connection-outcomes:${report.snapshot.id}`} report={connectionOutcomes} />}
-      {pageServerReads && <PageServerReads key={`page-server-reads:${report.snapshot.id}`} report={pageServerReads} />}
-      {!pageServerReads && pageServerIssue && <ObservationSourceIssue source={pageServerIssue} title={t("view.page_server_reads.title")} />}
-      {!pageServerReads && !pageServerIssue && pageServerCarrier && <ObservationExplanationIssue title={t("view.page_server_reads.title")} reason={t("view.page_server_reads.invalid")} />}
       {!connectionOutcomes && connectionOutcomesIssue && <ObservationSourceIssue source={connectionOutcomesIssue} title={t("view.connection_outcomes.title")} />}
       {connectionOutcomesRead && !connectionOutcomes && !connectionOutcomesIssue && <ObservationExplanationIssue title={t("view.connection_outcomes.title")} reason={t("view.connection_outcomes.invalid")} />}
       {cleanup && <CleanupEvidence key={`cleanup-evidence:${report.snapshot.id}`} reads={cleanupReads} retention={retention} report={cleanup} />}

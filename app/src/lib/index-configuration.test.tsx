@@ -4,7 +4,7 @@ import { IndexConfigurations } from "../components/IndexConfigurations";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import { partial } from "../test/fixtures";
 import { indexConfigurationReport, selectedIndexConfiguration } from "../test/index-configuration";
-import { IndexConfiguration } from "../views/schema-table/IndexConfiguration";
+import { IndexConfiguration } from "../views/mssql/IndexConfiguration";
 import { t } from "./i18n";
 
 
