@@ -1,7 +1,8 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 fn selected() -> CollectionRequest {
     let mut r = request();
-    r.selection = CollectionSelection::plain_snapshot(SnapshotDataset::ChangeFeed);
+    r.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed));
     r
 }
 fn native_replies() -> Vec<ReadResult<Vec<Rec>>> {
@@ -19,7 +20,7 @@ async fn change_feed_reuses_original_lifecycle_twelve_reads_plus_one_reserved_se
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 12);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(description.observation.snapshot().unwrap().dataset, SnapshotDataset::ChangeFeed);
+    assert_eq!(description.observation.snapshot().unwrap().dataset, SnapshotDataset::Mssql(MssqlDataset::ChangeFeed));
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|row|matches!(row,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(point))) if point.fits_source(&description)))));
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);

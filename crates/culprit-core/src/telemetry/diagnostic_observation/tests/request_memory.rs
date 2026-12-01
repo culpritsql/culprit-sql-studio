@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 fn memory_actor() -> ActivityObservation {
     let mut row = actor();
@@ -93,7 +94,7 @@ fn captured(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::focused_request_memory(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::CurrentRequestMemory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
                 observed_from: value.observed_at.clone(),
                 observed_until: value.observed_at.clone(),
                 records: count,
@@ -173,7 +174,8 @@ fn with_peers(
         .collect::<Vec<_>>();
     let SourceObservation::Snapshot {
         snapshot,
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedRequestMemoryScope { result })),
         ..
     } = &mut source.observation
     else {

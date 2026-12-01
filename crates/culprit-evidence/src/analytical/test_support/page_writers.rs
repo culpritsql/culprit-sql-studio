@@ -1,6 +1,7 @@
 //! Source-owned selected writer facts built from canonical original Activity and mapped-page receipts.
 use super::*;
 use culprit_core::Engine;
+use culprit_core::telemetry::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 820_001;
 const PAGE_SEQUENCE: u64 = 820_002;
@@ -179,7 +180,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitWriters,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: 1,

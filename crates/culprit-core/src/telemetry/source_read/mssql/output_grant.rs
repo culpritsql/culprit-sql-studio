@@ -1,5 +1,7 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -23,10 +25,11 @@ pub struct OutputGrantRetentionAnswer {
 }
 impl SourceReadFocus {
     pub fn output_request(&self) -> Option<&ActivityRequestFocus> {
-        if self.question != SourceReadQuestion::OutputGrantRetention || !self.is_valid() {
+        if self.question != SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention) || !self.is_valid() {
             return None;
         }
-        let SourceReadPrerequisite::ObservedClientOutputWait { request } = &self.prerequisite else {
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) = &self.prerequisite
+        else {
             return None;
         };
         (request.parent == *self.basis && request.target == self.target).then_some(request)
@@ -41,7 +44,7 @@ impl SourceReadFocus {
         if !episode.is_valid() {
             return Err(invalid());
         }
-        if episode.source_reads.get(SourceReadQuestion::OutputGrantRetention).is_some()
+        if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).is_some()
             || !matches!(&episode.signal, DiagnosticSignal::ClientResultOutput { statement_identity: Some(_), .. })
             || reference != &episode.first
         {
@@ -61,8 +64,10 @@ impl SourceReadFocus {
         let focus = Self {
             basis: Box::new(reference.clone()),
             target: source.target.clone(),
-            question: SourceReadQuestion::OutputGrantRetention,
-            prerequisite: SourceReadPrerequisite::ObservedClientOutputWait { request: Box::new(request) },
+            question: SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
+            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {
+                request: Box::new(request),
+            }),
         };
         if !focus.is_valid() {
             return Err(invalid());
@@ -83,7 +88,7 @@ impl OutputGrantRetentionAnswer {
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: None,
+            scope: Some(_),
         } = &source.observation
         else {
             return Err(invalid());
@@ -92,9 +97,9 @@ impl OutputGrantRetentionAnswer {
         if !focus.matches_basis(original_source, original, &scope)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || header.question != focus.question
+            || source.observation.source_read_question() != Some(focus.question)
             || header.focus_key != focus.key()?
-            || snapshot.dataset != SnapshotDataset::CurrentRequestMemory
+            || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)
             || !capture.is_valid()
             || capture.capture == focus.basis.capture
             || source.captured_range()?.scope_id != capture.source_scope_id
@@ -216,7 +221,7 @@ impl OutputGrantRetentionAnswer {
         self.observed_output_wait_ms.as_deref() == output_wait_ms(grant, engine)
     }
     pub fn matches_prerequisite(&self, prerequisite: &SourceReadPrerequisite) -> bool {
-        matches!(prerequisite,SourceReadPrerequisite::ObservedClientOutputWait {request}
+        matches!(prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {request})
             if request.is_output_memory_focus() && request.parent==self.basis
                 && request.target == self.basis_context.target
                 && request.partition == self.basis_context.partition
@@ -266,7 +271,7 @@ impl DiagnosticEpisode {
         self.transition_source_read(
             focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::OutputGrantRetention(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(Box::new(answer)))),
             },
         )
     }

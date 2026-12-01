@@ -271,6 +271,71 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_native_variants_must_stay_with_their_own_engine_in_each_capture_consumer(self):
+        for crate in ("culprit-evidence", "culprit-collector", "culprit-synthesis", "culprit-warehouse"):
+            with self.subTest(crate=crate), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "crates" / crate / "src"
+                for owner in ("mssql", "postgres"):
+                    (source / owner).mkdir(parents=True)
+                (source / "dispatch.rs").write_text("match scope { EngineFact::Mssql(fact) => mssql::project(fact) }")
+                (source / "mssql/project.rs").write_text("match fact { MssqlFact::Sample(point) => project(point) }")
+                with redirect_stdout(StringIO()):
+                    BOUNDARIES.verify_semantic_boundaries(root)
+                for path, body in (
+                    ("publish.rs", "match fact { MssqlFact\n::Sample(point) => project(point) }"),
+                    ("postgres/project.rs", "use mssql::MssqlFact as Native;"),
+                    ("latest.rs", "type Native = MssqlFact;"),
+                ):
+                    leak = source / path
+                    leak.write_text(body)
+                    with self.assertRaisesRegex(RuntimeError, "inspects mssql fact outside mssql/"):
+                        BOUNDARIES.verify_semantic_boundaries(root)
+                    leak.unlink()
+
+    def test_shared_lifecycle_and_storage_delegate_native_question_proofs(self):
+        for crate in ("core", "checks", "evidence", "collector", "synthesis", "warehouse"):
+            with self.subTest(crate=crate), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "crates" / f"culprit-{crate}" / "src"
+                (source / "mysql").mkdir(parents=True)
+                (source / "mysql/question.rs").write_text("MysqlQuestion::MetadataLockContext")
+                shared = source / "replay.rs"
+                shared.write_text("let catalogs = MysqlQuestion::ALL;")
+                with redirect_stdout(StringIO()):
+                    BOUNDARIES.verify_semantic_boundaries(root)
+                shared.write_text("match proof { MysqlPrerequisite::\n  ObservedMetadataLockWait { .. } => true }")
+                with self.assertRaisesRegex(RuntimeError, "inspects mysql prerequisite outside mysql/"):
+                    BOUNDARIES.verify_semantic_boundaries(root)
+
+    def test_native_questions_proofs_and_answers_cannot_join_the_shared_catalog(self):
+        for file, name in (("source_read/question.rs", "SourceReadQuestion"),
+                           ("source_read.rs", "SourceReadPrerequisite"),
+                           ("source_read/answer.rs", "SourceReadAnswer")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                model = root / "crates/culprit-core/src/telemetry" / file
+                model.parent.mkdir(parents=True)
+                model.write_text(f"pub enum {name} {{ Mssql(MssqlItem), NativeProbe }}")
+                with self.assertRaisesRegex(RuntimeError, f"non-portable variant.*{name}"):
+                    BOUNDARIES.verify_semantic_boundaries(root)
+
+    def test_a_shared_dataset_needs_two_providers_that_declare_or_acquire_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            model = root / "crates/culprit-core/src/telemetry/state.rs"
+            model.parent.mkdir(parents=True)
+            model.write_text("pub enum SnapshotDataset { Example, Mssql(MssqlDataset) }")
+            paths = [root / "crates/providers" / engine / "src/read.rs" for engine in ("culprit-mssql", "culprit-mysql")]
+            for path in paths:
+                path.parent.mkdir(parents=True)
+            paths[0].write_text("StateSnapshotDescription { dataset: SnapshotDataset::Example }")
+            paths[1].write_text("match requested { SnapshotDataset::Example => Err(unsupported()) }")
+            with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
+                BOUNDARIES.verify_dataset_owners(root)
+            paths[1].write_text("TelemetryCollection::Snapshot(SnapshotDataset::Example)")
+            BOUNDARIES.verify_dataset_owners(root)
+
     def test_actual_repository_passes_semantic_boundaries(self):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)

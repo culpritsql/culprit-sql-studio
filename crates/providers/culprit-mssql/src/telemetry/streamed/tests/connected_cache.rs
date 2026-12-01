@@ -4,6 +4,7 @@ use crate::telemetry::{
     cached_runtime::CachedRuntime,
     retained_definitions::{RetainedPlans, bounded_budget},
 };
+use culprit_core::telemetry::MssqlDataset;
 
 #[derive(Clone, Copy)]
 enum Owner {
@@ -29,7 +30,7 @@ fn authority(edition: i64, writable: Option<bool>) -> Rec {
 }
 
 fn base_row(dataset: SnapshotDataset) -> Rec {
-    if dataset == SnapshotDataset::CachedRuntime {
+    if dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) {
         crate::cached_runtime::tests::row()
     } else {
         crate::cached_definitions::tests::row()
@@ -80,12 +81,14 @@ fn source<D: SnapshotRecipe>(
         crate::resources::test_support::instance_pressure_row()
     }]));
     match D::DATASET {
-        SnapshotDataset::CachedRuntime => replies.push(Ok(crate::cached_runtime::tests::spill_columns())),
+        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => {
+            replies.push(Ok(crate::cached_runtime::tests::spill_columns()))
+        }
         SnapshotDataset::RetainedPlans => {
             replies.push(Ok(vec![crate::retained_definitions::tests::feature(1, 1)]));
             replies.push(Ok(vec![Rec::of(&[("value", Val::Int(1))])]));
         }
-        SnapshotDataset::CachedDefinitions => {}
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) => {}
         _ => panic!("only the three local cache recipes"),
     }
     replies.push(Ok(vec![if edition == 5 {
@@ -93,7 +96,7 @@ fn source<D: SnapshotRecipe>(
     } else {
         crate::resources::test_support::instance_pressure_row()
     }]));
-    if D::DATASET != SnapshotDataset::CachedRuntime {
+    if D::DATASET != SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) {
         let context = crate::cached_statements::context(&native_row(D::DATASET)).unwrap();
         replies.push(Ok(vec![crate::relational_inputs::tests::binding_row(&context)]));
     }
@@ -185,11 +188,17 @@ async fn unknown_updateability_member_or_native_process_cannot_authorize_a_reada
             refuses_unknown_owner(RetainedPlans, edition, Owner::Stable, native).await;
         }
     }
-    for recipe in [SnapshotDataset::CachedRuntime, SnapshotDataset::CachedDefinitions, SnapshotDataset::RetainedPlans] {
+    for recipe in [
+        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        SnapshotDataset::RetainedPlans,
+    ] {
         let native = authority(3, Some(false));
         match recipe {
-            SnapshotDataset::CachedRuntime => refuses_unknown_owner(CachedRuntime, 3, Owner::Hidden, native).await,
-            SnapshotDataset::CachedDefinitions => {
+            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => {
+                refuses_unknown_owner(CachedRuntime, 3, Owner::Hidden, native).await
+            }
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) => {
                 refuses_unknown_owner(CachedDefinitions, 3, Owner::Hidden, native).await
             }
             _ => refuses_unknown_owner(RetainedPlans, 3, Owner::Hidden, native).await,
@@ -300,7 +309,7 @@ async fn cached_definition_json_prerequisite_is_independent_of_runtime_and_retai
         Owner::Stable,
         native.clone(),
         native,
-        native_row(SnapshotDataset::CachedDefinitions),
+        native_row(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)),
     );
     assert_eq!(definitions.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
     assert_eq!(definitions.query_count(), 3);
@@ -311,8 +320,14 @@ async fn cached_definition_json_prerequisite_is_independent_of_runtime_and_retai
     }
     assert!(!crate::probe::supports_current_type_schema(3, 12));
     let native = replace(&authority(3, Some(false)), &[("major", Val::Int(12))]);
-    let mut runtime =
-        source(CachedRuntime, 3, Owner::Stable, native.clone(), native, native_row(SnapshotDataset::CachedRuntime));
+    let mut runtime = source(
+        CachedRuntime,
+        3,
+        Owner::Stable,
+        native.clone(),
+        native,
+        native_row(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)),
+    );
     let initial = runtime.describe().await.unwrap();
     runtime.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert!(initial.completed(runtime.finish().await.unwrap()).unwrap().is_some());

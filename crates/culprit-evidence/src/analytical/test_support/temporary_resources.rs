@@ -1,5 +1,6 @@
 //! One controlled native corpus feeds the actual controller and source-free consumer controls.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 
 pub fn temporary_resource_basis() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, records) = cleanup_evidence(CleanupCase::LocalSnapshotProtector);
@@ -97,7 +98,10 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
     // source question executes. Answer transitions preserve that settled original analysis independently.
     let episode =
         observed.checkpoint.episodes.into_iter().next().unwrap().finish_original_observation_planning().unwrap();
-    let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+        .unwrap()
+        .unwrap();
     let execution = SourceReadExecutionScope::from_context(
         focus.question,
         &NativeReadContext::from_snapshot(&basis_source).unwrap(),
@@ -143,7 +147,9 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
         .unwrap()
         .transition_source_read(
             &focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::TemporaryResources(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(Box::new(answer)))),
+            },
         )
         .unwrap();
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:12Z").unwrap().unwrap();
@@ -196,12 +202,16 @@ mod tests {
             assert!(revision.is_valid());
             assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
             assert_eq!(revision.episode.issue, Some(DiagnosticAnalysisIssue::Unsupported));
-            let SourceReadStageState::Answered { answer } =
-                &revision.episode.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().state
+            let SourceReadStageState::Answered { answer } = &revision
+                .episode
+                .source_reads
+                .get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+                .unwrap()
+                .state
             else {
                 panic!("the final canonical revision must retain its completed typed answer");
             };
-            let SourceReadAnswer::TemporaryResources(answer) = answer.as_ref() else {
+            let SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(answer)) = answer.as_ref() else {
                 panic!("the original answer family must remain exact");
             };
             assert_eq!(

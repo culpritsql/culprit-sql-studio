@@ -33,7 +33,7 @@ fn original_activity() -> Frame {
 fn current_frame(focus: &ActivityRequestFocus, case: MssqlWorkCase) -> Frame {
     let (mut source, records) = mssql_current_work_evidence(case);
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &mut source.observation
     else {

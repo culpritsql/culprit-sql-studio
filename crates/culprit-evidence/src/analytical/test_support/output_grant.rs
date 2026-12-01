@@ -1,5 +1,7 @@
 //! Controlled canonical shapes reuse native memory fixtures; these originals do not qualify production work.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputGrantCase {
     Held,
@@ -67,7 +69,7 @@ pub fn output_grant_original() -> OutputGrantOriginal {
         .unwrap()
         .clone();
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::OutputGrantRetention,
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
         &episode,
         &source,
         &reference,
@@ -156,7 +158,7 @@ pub fn output_grant_result(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::CurrentRequestMemory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: rows.len() as u32,

@@ -1,5 +1,7 @@
 //! Real planner/scheduler/Outbox answer ownership over controlled native-shaped inputs; no native approval.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::{worker_starvation_basis, worker_starvation_result};
 
 pub(in crate::fleet::investigations) fn frame(focus: &SourceReadFocus, execution: &SourceReadExecutionScope) -> Frame {
@@ -14,13 +16,14 @@ async fn fixture(shared: bool, qualified: bool) -> Harness {
         Harness::with_activity(Frame { source, records }).await
     };
     fixture.backend.recipe.id = "fixture.worker-starvation".into();
-    fixture.backend.recipe.selector = SourceReadQuestion::WorkerStarvation.selector();
+    fixture.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector();
     let context = SourceReadExecutionScope::context_from_source(&fixture.backend.activity.source).unwrap();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.selector = fixture.backend.recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
-        SourceReadExecutionScope::from_context(SourceReadQuestion::WorkerStarvation, &context).unwrap(),
+        SourceReadExecutionScope::from_context(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation), &context)
+            .unwrap(),
     );
     if !qualified {
         fixture.backend.recipe.admission = RecipeAdmission::Unqualified;
@@ -40,8 +43,8 @@ async fn owed(runtime: &Runtime) -> Vec<DiagnosticEpisode> {
         .filter(|episode| {
             episode
                 .source_reads
-                .get(SourceReadQuestion::WorkerStarvation)
-                .is_some_and(|stage| stage.focus.question == SourceReadQuestion::WorkerStarvation)
+                .get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
+                .is_some_and(|stage| stage.focus.question == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
         })
         .collect()
 }
@@ -75,8 +78,10 @@ async fn answered(runtime: &Runtime) -> DiagnosticEpisode {
                     }) if revision
                         .episode
                         .source_reads
-                        .get(SourceReadQuestion::WorkerStarvation)
-                        .is_some_and(|stage| stage.focus.question == SourceReadQuestion::WorkerStarvation) =>
+                        .get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
+                        .is_some_and(|stage| {
+                            stage.focus.question == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)
+                        }) =>
                     {
                         Some(revision.episode.clone())
                     }
@@ -119,11 +124,11 @@ async fn request_and_sessionless_shared_originals_plan_one_bounded_question_and_
         assert_eq!(completed.first, original.first);
         assert_eq!(completed.report, original.report);
         let SourceReadStageState::Answered { answer } =
-            &completed.source_reads.get(SourceReadQuestion::WorkerStarvation).unwrap().state
+            &completed.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().state
         else {
             panic!()
         };
-        let SourceReadAnswer::WorkerStarvation(answer) = answer.as_ref() else { panic!() };
+        let SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(answer)) = answer.as_ref() else { panic!() };
         assert_eq!(answer.result, capture);
         assert_eq!(answer.evidence.unassigned_threadpool_waits, 1);
         assert_eq!(answer.evidence.assigned_workers, 4);
@@ -143,7 +148,7 @@ async fn unqualified_worker_recipes_retain_both_original_trigger_shapes_and_open
         let episodes = owed(&runtime).await;
         assert_eq!(episodes.len(), 1);
         assert!(matches!(
-            episodes[0].source_reads.get(SourceReadQuestion::WorkerStarvation).unwrap().state,
+            episodes[0].source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().state,
             SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }
         ));
         assert!(!runtime.enroll().await);
@@ -161,7 +166,7 @@ async fn qualified_complete_actor_disappearance_stops_new_worker_escalation_and_
     assert_eq!(recovered.first, original.first);
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(matches!(
-        recovered.source_reads.get(SourceReadQuestion::WorkerStarvation).unwrap().state,
+        recovered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().state,
         SourceReadStageState::Recovered
     ));
     assert!(recovered.recovery.is_some());
@@ -182,12 +187,17 @@ async fn source_failure_cancel_and_context_change_are_persisted_without_successf
         runtime.reconcile().await;
         let status = runtime.fixture.outbox.status(100, None).await.unwrap();
         assert!(!status.entries.iter().any(|entry| entry.request.collection()
-            == TelemetryCollection::Snapshot(SnapshotDataset::WorkerStarvation)
+            == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation))
             && entry.state == OutboxCaptureState::Ready));
         let retained = answered(&runtime).await;
         assert_eq!(retained.first, first);
         assert!(!matches!(
-            retained.source_reads.get(SourceReadQuestion::WorkerStarvation).unwrap().clone().state,
+            retained
+                .source_reads
+                .get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
+                .unwrap()
+                .clone()
+                .state,
             SourceReadStageState::Answered { .. }
         ));
     }

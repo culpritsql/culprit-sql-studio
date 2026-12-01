@@ -1,5 +1,6 @@
 //! Explicit companion selections share one action budget; their native and archive scopes stay independent.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 pub(super) struct EvidenceSelection {
     pub common: CommonArgs,
@@ -62,9 +63,9 @@ impl DefinitionKind {
             }
             Self::QueryStoreCompilation | Self::CachedStatement => {
                 let dataset = if self == Self::QueryStoreCompilation {
-                    culprit_core::telemetry::SnapshotDataset::QueryCompilation
+                    culprit_core::telemetry::SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
                 } else {
-                    culprit_core::telemetry::SnapshotDataset::CachedRuntime
+                    culprit_core::telemetry::SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
                 };
                 source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == dataset)
             }

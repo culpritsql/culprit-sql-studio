@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, Engine, SourceState};
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
@@ -202,7 +203,7 @@ fn topology_original_requires_qualified_native_header_not_a_generic_row_derived_
                 else {
                     panic!()
                 };
-                snapshot.dataset = SnapshotDataset::WaitCounters;
+                snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::WaitCounters);
             }
             "complete" => {
                 let SourceObservation::Snapshot {

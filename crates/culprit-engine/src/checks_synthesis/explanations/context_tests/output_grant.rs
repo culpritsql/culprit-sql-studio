@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::{OutputGrantCase as Case, output_grant_original, output_grant_result};
 async fn scenario(
     case: Case,
@@ -33,7 +34,7 @@ async fn scenario_with_peer_count(
         .unwrap()
         .clone();
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::OutputGrantRetention,
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
         &episode,
         basis.source(),
         &reference,
@@ -69,7 +70,7 @@ async fn scenario_with_peer_count(
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { .. })),
-            scope: None,
+            scope: Some(_),
         } = &mut source.observation
         else {
             panic!()
@@ -101,7 +102,7 @@ async fn scenario_with_peer_count(
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::OutputGrantRetention(Box::new(answer.clone()))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(Box::new(answer.clone())))),
             },
         )
         .unwrap();
@@ -190,7 +191,7 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
     .unwrap();
     assert!(
         SourceReadFocus::from_followup_input(
-            SourceReadQuestion::OutputGrantRetention,
+            SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
             &scalar,
             &input.source,
             reference,
@@ -203,7 +204,8 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
     let mut read = result.verified_original().unwrap().operational_read().unwrap();
     let mut changed_original_role = answer.clone();
     changed_original_role.basis_context.database_writable = Some(false);
-    let matched_focus = episode.source_read_focus(SourceReadQuestion::OutputGrantRetention).unwrap().unwrap();
+    let matched_focus =
+        episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().unwrap();
     assert!(answer.matches_prerequisite(&matched_focus.prerequisite));
     assert!(!changed_original_role.matches_prerequisite(&matched_focus.prerequisite));
     let mut edited_duration = answer.clone();
@@ -221,7 +223,10 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
     ));
     assert!(culprit_checks::output_grant_retention::explain(&answer, &read, None).is_err());
     let mut bad = input.focus.clone();
-    let SourceReadPrerequisite::ObservedClientOutputWait { request } = &mut bad.prerequisite else { panic!() };
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) = &mut bad.prerequisite
+    else {
+        panic!()
+    };
     request.original.key.request.as_mut().unwrap().generation = "another-request".into();
     assert!(!bad.matches_original(&input.source, &input.original));
 }
@@ -285,13 +290,25 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
         "2020-01-01T12:00:11Z",
     )
     .unwrap();
-    assert!(update.revisions.iter().any(|revision| revision.episode.lifecycle == DiagnosticLifecycle::Resolved
-        && matches!(
-            revision.episode.source_reads.get(SourceReadQuestion::OutputGrantRetention).unwrap().state,
-            SourceReadStageState::Recovered
-        )));
+    assert!(update.revisions.iter().any(|revision| {
+        revision.episode.lifecycle == DiagnosticLifecycle::Resolved
+            && matches!(
+                revision
+                    .episode
+                    .source_reads
+                    .get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
+                    .unwrap()
+                    .state,
+                SourceReadStageState::Recovered
+            )
+    }));
     assert!(
-        episode.source_reads.get(SourceReadQuestion::OutputGrantRetention).unwrap().result().is_some(),
+        episode
+            .source_reads
+            .get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
+            .unwrap()
+            .result()
+            .is_some(),
         "a terminal sibling answer remains original history"
     );
 }
@@ -444,7 +461,7 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
         .find(|ep| matches!(ep.signal, DiagnosticSignal::ClientResultOutput { .. }))
         .unwrap();
     let failed_focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::OutputGrantRetention,
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
         &base_ep,
         failed_basis.source(),
         &failed_ref,

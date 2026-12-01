@@ -16,18 +16,11 @@ pub fn append(
             let TelemetryRecord::Operational(observation) = &original.records()[position].row().record else {
                 return Err(invalid());
             };
-            let (fits, membership, focus_original) = match &observation.body {
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ReadableSecondaryRecovery(point),
-                )) => (point.fits_source(original.source()), point.membership, &point.focus.original),
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
-                )) => (point.fits_source(original.source()), point.membership, &point.focus.original),
-                _ => return Err(invalid()),
-            };
-            if !fits {
-                return Err(invalid());
-            }
+            let (membership, focus_original) = observation
+                .body
+                .engine_fact()
+                .and_then(|fact| fact.recovery_reader(original.source()))
+                .ok_or_else(invalid)?;
             Ok((observation, membership, focus_original))
         })
         .transpose()?;

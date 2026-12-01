@@ -5,6 +5,7 @@ use crate::{
     native::{self, galera},
     read::ReadSession,
 };
+use culprit_core::telemetry::MysqlDataset;
 
 async fn owned() -> (crate::MysqlProvider, galera::Context) {
     let owner = std::env::var("CULPRIT_SMOKE_OWNER").expect("owned supervisor nonce");
@@ -49,7 +50,7 @@ fn capture(
 ) -> impl std::future::Future<Output = Box<super::capture::Capture>> {
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: context.instance.resource.clone() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Galera),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
         budget: crate::galera::budget(),
     };
     super::capture::original(provider, request, "owned-galera-node")

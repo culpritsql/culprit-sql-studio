@@ -1,8 +1,9 @@
 //! One closed Pool WaitCounters profile, sharing StateSource, membership, clocks and one SET reservation.
 pub(in crate::telemetry) use super::wait_counters::bounded_budget;
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 pub(super) fn selected(request: &CollectionRequest) -> bool {
-    request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters)
+    request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
         && matches!(&request.subject,CollectionSubject::Shared{resource} if resource.engine==culprit_core::Engine::Mssql && resource.kind==SharedResourceKind::Pool)
 }
 pub(super) async fn subject<R: NativeRead>(

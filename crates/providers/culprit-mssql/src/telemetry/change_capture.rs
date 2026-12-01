@@ -6,6 +6,7 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ErrorCode, Result, telemetry::*};
 use std::sync::Arc;
 
@@ -94,9 +95,9 @@ async fn availability(
     }
 }
 fn family(selection: &CollectionSelection) -> Result<MssqlChangeCaptureFamily> {
-    if *selection == CollectionSelection::plain_snapshot(SnapshotDataset::Cdc) {
+    if *selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc)) {
         Ok(MssqlChangeCaptureFamily::Cdc)
-    } else if *selection == CollectionSelection::plain_snapshot(SnapshotDataset::ChangeFeed) {
+    } else if *selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)) {
         Ok(MssqlChangeCaptureFamily::ChangeFeed)
     } else {
         Err(invalid_data())

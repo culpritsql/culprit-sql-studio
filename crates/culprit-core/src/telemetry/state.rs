@@ -1,141 +1,63 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
 use super::*;
+mod mssql;
+mod mysql;
+mod postgres;
 use crate::{FileKind, FileScope, SourceState};
+pub use mssql::MssqlDataset;
+pub use mysql::MysqlDataset;
+pub use postgres::PostgresDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum SnapshotDataset {
     StatementCounters,
-    RuntimeDistributions,
     StatementDefinitions,
     Sequences,
     Cleanup,
-    Cdc,
-    ChangeFeed,
-    BackupHistory,
-    ColumnstoreRowgroups,
-    TableMemory,
-    GroupReplication,
-    Galera,
-    FullTextPopulations,
     Operational,
-    NumaNodes,
-    ProcessCpu,
-    DatabasePerformanceCounters,
-    SuspectPages,
-    HyperscaleLogComponents,
-    WaitCounters,
     Replication,
     Settings,
-    PlanCacheSummary,
-    CacheEntryMemory,
-    Tuning,
-    StatementGrants,
-    CurrentRequestMemory,
     CurrentRequestWork,
-    SessionMemory,
-    PageWaitTargets,
-    PageWaitWriters,
-    PageTaskHolders,
-    TaskSpace,
-    TransactionMetadata,
     ReadableSecondaryRecovery,
-    MemoryFailures,
     NativeFailures,
     Jobs,
-    IndexOperations,
     Tables,
     ForeignKeys,
     Columns,
     Statistics,
     Indexes,
     CheckConstraints,
-    MissingIndexes,
-    QueryCompilation,
-    CompilerAdmission,
-    WorkerStarvation,
-    CurrentExecutionProfile,
     MaintenanceProgress,
-    CachedRuntime,
     Objects,
     Triggers,
     Partitions,
-    CachedDefinitions,
     RetainedPlans,
+    Mssql(MssqlDataset),
+    Mysql(MysqlDataset),
+    Postgres(PostgresDataset),
 }
 impl SnapshotDataset {
-    /// Existing native SQL Server catalog profiles can retain an exact local database acquisition owner.
-    /// This is data-shape eligibility, not live platform, permission, role or source admission.
-    pub fn is_mssql_database_catalog(self) -> bool {
-        matches!(
-            self,
-            Self::Tables
-                | Self::Indexes
-                | Self::IndexOperations
-                | Self::Partitions
-                | Self::Columns
-                | Self::Statistics
-                | Self::ForeignKeys
-                | Self::CheckConstraints
-                | Self::Objects
-                | Self::Triggers
-                | Self::MissingIndexes
-        )
-    }
     pub fn stream(self) -> TelemetryStream {
         self.streams()[0]
     }
     pub fn streams(self) -> &'static [TelemetryStream] {
         match self {
             Self::StatementCounters
-            | Self::RuntimeDistributions
             | Self::Sequences
             | Self::Cleanup
-            | Self::Cdc
-            | Self::ChangeFeed
-            | Self::BackupHistory
-            | Self::ColumnstoreRowgroups
-            | Self::TableMemory
-            | Self::GroupReplication
-            | Self::Galera
-            | Self::FullTextPopulations
             | Self::Operational
-            | Self::ProcessCpu
-            | Self::NumaNodes
-            | Self::DatabasePerformanceCounters
-            | Self::SuspectPages
-            | Self::HyperscaleLogComponents
-            | Self::PlanCacheSummary
-            | Self::CacheEntryMemory
-            | Self::StatementGrants
-            | Self::CurrentRequestMemory
             | Self::CurrentRequestWork
-            | Self::SessionMemory
-            | Self::PageWaitTargets
-            | Self::PageWaitWriters
-            | Self::PageTaskHolders
-            | Self::TaskSpace
-            | Self::TransactionMetadata
             | Self::ReadableSecondaryRecovery
-            | Self::MemoryFailures
             | Self::NativeFailures
             | Self::Jobs
-            | Self::IndexOperations
             | Self::Tables
             | Self::Statistics
             | Self::Indexes
-            | Self::MissingIndexes
-            | Self::QueryCompilation
-            | Self::WorkerStarvation
-            | Self::CurrentExecutionProfile
-            | Self::CompilerAdmission
-            | Self::MaintenanceProgress
-            | Self::CachedRuntime => &[TelemetryStream::OperationalSamples],
-            Self::WaitCounters => &[TelemetryStream::WaitCounterSamples],
+            | Self::MaintenanceProgress => &[TelemetryStream::OperationalSamples],
             Self::Replication => &[TelemetryStream::ReplicationSamples],
             Self::Settings => &[TelemetryStream::SettingObservations],
-            Self::Tuning => &[TelemetryStream::TuningObservations],
             Self::StatementDefinitions
             | Self::ForeignKeys
             | Self::Columns
@@ -143,8 +65,10 @@ impl SnapshotDataset {
             | Self::Objects
             | Self::Triggers
             | Self::Partitions
-            | Self::CachedDefinitions
             | Self::RetainedPlans => &[TelemetryStream::ObjectDefinitions],
+            Self::Mssql(dataset) => dataset.streams(),
+            Self::Mysql(dataset) => dataset.streams(),
+            Self::Postgres(dataset) => dataset.streams(),
         }
     }
 }
@@ -607,5 +531,15 @@ impl WaitCounterObservation {
                 .into_iter()
                 .all(|value| valid_counter(value))
             && valid_reset(&self.reset)
+    }
+}
+
+impl SnapshotDataset {
+    pub(in crate::telemetry) fn permits_plain_capture(self) -> bool {
+        match self {
+            Self::Jobs | Self::MaintenanceProgress | Self::CurrentRequestWork => false,
+            Self::Mssql(dataset) => dataset.permits_plain_capture(),
+            _ => true,
+        }
     }
 }

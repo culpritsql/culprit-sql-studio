@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 const FIRST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000000000098 AnyReleasor: 0)";
 const LAST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 0 Task: 0x0000000000000099 AnyReleasor: 1)";
@@ -118,7 +119,7 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 observed_from: original.observed_from.clone(),
                 observed_until: original.observed_until.clone(),
                 records: 1,

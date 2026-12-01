@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MysqlDataset;
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
         group_id: "group-native".into(),
@@ -30,7 +31,7 @@ fn source_with_statistics() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::GroupReplication,
+                dataset: SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,

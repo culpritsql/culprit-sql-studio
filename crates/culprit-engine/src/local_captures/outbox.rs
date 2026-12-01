@@ -199,7 +199,7 @@ impl OutboxCaptureReader {
                 delivery
                     .with_completed_snapshot(
                         lookup,
-                        SnapshotDataset::WaitCounters,
+                        SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
                         self.budget,
                         request.operation,
                         permit,

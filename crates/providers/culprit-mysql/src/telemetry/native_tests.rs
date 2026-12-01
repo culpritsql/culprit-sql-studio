@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 use culprit_core::{ConnectionSpec, Engine, Provider};
 
 pub(in crate::telemetry) mod capture;
@@ -91,7 +92,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
 
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::RuntimeDistributions),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     };
     let mut source = provider.telemetry_source(&request).unwrap();
@@ -615,7 +616,9 @@ fn construction_declares_only_real_support_without_a_runtime_or_database_probe()
     let source = provider.telemetry_source(&request()).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-    for dataset in [SnapshotDataset::PlanCacheSummary, SnapshotDataset::TaskSpace] {
+    for dataset in
+        [SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary), SnapshotDataset::Mssql(MssqlDataset::TaskSpace)]
+    {
         let unsupported = CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),
@@ -841,7 +844,9 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     assert_eq!(discovered[0].identity, context.instance.resource);
     assert!(discovered[0].collections.contains(&TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)));
     assert_eq!(
-        discovered[0].collections.contains(&TelemetryCollection::Snapshot(SnapshotDataset::SessionMemory)),
+        discovered[0]
+            .collections
+            .contains(&TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory))),
         culprit_core::version_at_least(provider.connector.version().expect("qualified native version"), [8, 0, 31]),
     );
     let request = CollectionRequest {
@@ -1029,7 +1034,7 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
 
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: captured.snapshot.resource },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::SessionMemory),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
         budget: crate::session_memory::budget(),
     };
     let (description, records, queries) = capture_requested(&provider, &request).await;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::telemetry::activity_frame::tests::{borrowed, references, request, source};
 use crate::{ObservedWaitResource, WaitResourceKind};
 
@@ -93,7 +94,7 @@ impl Fixture {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: self.page.observed_from.clone(),
                     observed_until: self.page.observed_until.clone(),
                     records: 1,

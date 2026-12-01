@@ -1,5 +1,6 @@
 use super::shared::seal;
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::PageWriterCase;
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_evidence::analytical::test_support::page_writer_fixture;
@@ -91,7 +92,7 @@ impl WriterInvestigation {
             }),
         );
         let page_request = request(CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::PageWaitTargets,
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             original_focus.clone(),
         ));
         assert!(

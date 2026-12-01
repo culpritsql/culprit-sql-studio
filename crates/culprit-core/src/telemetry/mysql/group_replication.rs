@@ -1,5 +1,6 @@
 //! Original MySQL Group Replication points. A group view is not a counter-reset epoch.
 use super::*;
+use crate::telemetry::MysqlDataset;
 
 pub const MYSQL_GROUP_REPLICATION_SOURCE: &str = "mysql-group-replication";
 pub const MYSQL_GROUP_MEMBERS_SOURCE: &str = "group-replication-members";
@@ -189,7 +190,7 @@ pub(in crate::telemetry) fn mysql_group_point_key(
 
 pub fn group_replication_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::GroupReplication
+        && snapshot.dataset == SnapshotDataset::Mysql(MysqlDataset::GroupReplication)
         && snapshot.records <= (MYSQL_GROUP_MAX_MEMBERS * 2) as u32
         && snapshot.sources.len() == 2
         && snapshot.sources.iter().all(|row| {

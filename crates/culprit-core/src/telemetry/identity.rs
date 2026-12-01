@@ -7,7 +7,7 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 91;
+pub const EXPORT_FORMAT_VERSION: u32 = 92;
 pub const REPRESENTATION_VERSION: u32 = 4;
 pub(super) use super::primitives::{parse_utc_instant, valid_utc_instant};
 

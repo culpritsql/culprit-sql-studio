@@ -4,6 +4,7 @@
 //! PVS/ADR retention vs tempdb data/log capacity vs XTP metadata memory vs shared PFS/GAM/SGAM,
 //! missing task generations, request reuse, and recovery before enrichment.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{
     SourceOutcome, SourceState, TaskAllocationActivity, collected_analysis::EvidenceGapReason, source_id,
 };
@@ -77,7 +78,10 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
     .unwrap();
     let episode =
         observed.checkpoint.episodes.into_iter().next().unwrap().finish_original_observation_planning().unwrap();
-    let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+        .unwrap()
+        .unwrap();
     let execution = SourceReadExecutionScope::from_context(
         focus.question,
         &NativeReadContext::from_snapshot(basis_orig.source()).unwrap(),
@@ -161,7 +165,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { .. })),
-            scope: None,
+            scope: Some(_),
         } = &mut result_source.observation
         else {
             panic!()
@@ -207,7 +211,9 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         .unwrap()
         .transition_source_read(
             &focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::TemporaryResources(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(Box::new(answer)))),
+            },
         )
         .unwrap();
     let revision = DiagnosticRevision::between(None, answered, "2020-01-01T12:00:12Z").unwrap().unwrap();
@@ -350,7 +356,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
                 )
             })
             .unwrap();
-        let explanation = explanations::request_memory(&orig, waiter_pos).unwrap();
+        let explanation = explanations::mssql::request_memory(&orig, waiter_pos).unwrap();
         if idx == 0 {
             assert_eq!(explanation.candidates.len(), 1);
             assert!(
@@ -400,7 +406,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             )
         })
         .unwrap();
-    let gov_exp = explanations::request_memory(&gov_orig, gov_waiter).unwrap();
+    let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter).unwrap();
     assert!(gov_exp.mechanism.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.violations", count = "3")));
     assert!(gov_exp.action.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.investigation")));
     assert!(gov_exp.limitations.contains(&t!("view.request_memory.tempdb.limit")));
@@ -427,7 +433,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             )
         })
         .unwrap();
-    let maint_exp = explanations::request_memory(&maint_orig, maint_waiter).unwrap();
+    let maint_exp = explanations::mssql::request_memory(&maint_orig, maint_waiter).unwrap();
     assert_eq!(maint_exp.candidates.len(), 1);
     let DefinitionPayload::Available { text, .. } = &maint_exp.candidates[0].sql else { panic!() };
     assert!(text.contains("ALTER INDEX"));

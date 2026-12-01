@@ -1,9 +1,10 @@
 use super::*;
 use culprit_core::collected_resource_analysis::CollectedInstanceResourceAnalysis;
+use culprit_core::telemetry::MssqlDataset;
 
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(invalid)?.dataset;
-    if dataset == SnapshotDataset::ProcessCpu {
+    if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
         let original = super::references::operational_read(capture, dataset)?;
         let report = culprit_checks::instance_resources::explain_captured(&original)?;
         return Ok(CollectedInstanceResourceAnalysis {
@@ -11,7 +12,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
             report: Box::new(report),
         });
     }
-    if !matches!(dataset, SnapshotDataset::Operational | SnapshotDataset::NumaNodes) {
+    if !matches!(dataset, SnapshotDataset::Operational | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let inputs = CapturedState::sources(capture, dataset)?;
@@ -31,7 +32,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
             report: Box::new(report),
         });
     }
-    if dataset == SnapshotDataset::NumaNodes {
+    if dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes) {
         for input in &inputs {
             input.shared(&[SharedResourceKind::Instance])?;
         }
@@ -81,7 +82,7 @@ pub fn process_cpu_interval(
     first: &EvidenceCapture,
     second: &EvidenceCapture,
 ) -> Result<culprit_core::ProcessCpuIntervalReport> {
-    let first = super::references::operational_read(first, SnapshotDataset::ProcessCpu)?;
-    let second = super::references::operational_read(second, SnapshotDataset::ProcessCpu)?;
+    let first = super::references::operational_read(first, SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))?;
+    let second = super::references::operational_read(second, SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))?;
     culprit_checks::instance_resources::compare_cpu_originals(&first, &second)
 }

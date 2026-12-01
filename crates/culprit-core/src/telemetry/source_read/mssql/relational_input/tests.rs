@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlQuestion;
 use crate::{DatabaseIdentity, Engine, MeasurementScope, SourceState};
 
 struct Fixture {
@@ -169,7 +170,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: work_ref.clone() });
     assert!(episode.is_valid());
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::RelationalInputContext,
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &episode,
         &work_source,
         &work_ref,
@@ -207,7 +208,7 @@ fn result(
                     false,
                 )],
             },
-            SourceReadQuestion::RelationalInputContext,
+            SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
             f.focus.key().unwrap(),
             Box::new(context),
         ),
@@ -296,7 +297,7 @@ fn later_current_work_parent(f: &mut Fixture) -> (CollectionDescription, Exporte
         DiagnosticEvidenceRef::from_export(&later_source, &digest(b"later-adverse-original-manifest"), &later, 0)
             .unwrap();
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &mut f.work_source.observation
     else {
@@ -323,7 +324,7 @@ fn later_authenticated_current_work_parent_is_the_basis_while_the_first_observat
     assert_ne!(selected, first);
     assert_eq!(selected.source_scope_id, first.source_scope_id);
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::RelationalInputContext,
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &f.episode,
         &f.work_source,
         &f.work_ref,
@@ -367,7 +368,7 @@ fn type_or_cached_plan_without_adverse_original_and_complete_current_binding_can
     f.episode.analysis = DiagnosticAnalysisStatus::Pending;
     assert!(
         SourceReadFocus::from_followup_input(
-            SourceReadQuestion::RelationalInputContext,
+            SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
             &f.episode,
             &f.work_source,
             &f.work_ref,
@@ -383,7 +384,7 @@ fn type_or_cached_plan_without_adverse_original_and_complete_current_binding_can
     snapshot.sources[0].complete_scope = false;
     assert!(
         SourceReadFocus::from_followup_input(
-            SourceReadQuestion::RelationalInputContext,
+            SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
             &f.episode,
             &source,
             &f.work_ref,
@@ -407,11 +408,13 @@ fn selected_unavailable_body_remains_answered_context_without_runtime_or_harm_cl
     assert_eq!(stored, answer);
     assert!(stored.is_valid());
     let mut foreign = f.focus.clone();
-    let SourceReadPrerequisite::ObservedCurrentRequestPlan { context, .. } = &mut foreign.prerequisite else {
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context, .. }) =
+        &mut foreign.prerequisite
+    else {
         panic!()
     };
     context.identity.plan_generation = "2".into();
-    assert!(!SourceReadAnswer::RelationalInputs(Box::new(answer)).matches_focus(&foreign));
+    assert!(!SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer))).matches_focus(&foreign));
 }
 #[test]
 fn completed_absence_and_changed_incarnation_are_distinct_and_neither_substitutes_originals() {
@@ -685,7 +688,9 @@ fn catalog_refresh_cannot_rewrite_completed_partial_primary_or_an_actual_answer_
     let mut next = before
         .transition_source_read(
             &f.focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::RelationalInputs(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
+            },
         )
         .unwrap();
     next.analysis = DiagnosticAnalysisStatus::Deferred;

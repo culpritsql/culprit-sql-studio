@@ -1,5 +1,6 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 use test_support::{worker_starvation_basis, worker_starvation_result};
 
 async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpisode) {
@@ -47,7 +48,7 @@ async fn answered(
     mutate: impl FnOnce(&mut MssqlWorkerStarvationPoint),
 ) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture) {
     let (original, episode) = basis(shared, sequence).await;
-    let focus = episode.source_read_focus(SourceReadQuestion::WorkerStarvation).unwrap().unwrap();
+    let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().unwrap();
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(original.source()).unwrap())
             .unwrap();
@@ -81,7 +82,9 @@ async fn answered(
         .unwrap()
         .transition_source_read(
             &focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::WorkerStarvation(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(Box::new(answer)))),
+            },
         )
         .unwrap();
     drop(input);
@@ -150,7 +153,13 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
         "an answered shared capture-point is retired only from working state"
     );
     assert!(
-        retained_revision.episode.source_reads.get(SourceReadQuestion::WorkerStarvation).unwrap().result().is_some()
+        retained_revision
+            .episode
+            .source_reads
+            .get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
+            .unwrap()
+            .result()
+            .is_some()
     );
     let diagnosis = project(&[&history, &original, &result], vec![]).unwrap();
     let incident = &diagnosis.incidents[0];
@@ -195,9 +204,12 @@ async fn shared_worker_scope_and_actual_point_are_required_and_a_tampered_answer
     };
     let mut episode = revision.episode.clone();
     let mut stages = episode.source_reads.iter().cloned().collect::<Vec<_>>();
-    let stage = stages.iter_mut().find(|stage| stage.focus.question == SourceReadQuestion::WorkerStarvation).unwrap();
+    let stage = stages
+        .iter_mut()
+        .find(|stage| stage.focus.question == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
+        .unwrap();
     let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
-    let SourceReadAnswer::WorkerStarvation(answer) = answer.as_mut() else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(answer)) = answer.as_mut() else { panic!() };
     answer.evidence.assigned_workers += 1;
     let projections = [
         history.verified_original().unwrap(),
@@ -297,7 +309,8 @@ async fn unavailable_diagnostic_worker_preserves_starvation_episode_without_fals
     {
         let seq = 870_100 + idx as u64 * 10;
         let (original, episode) = basis(shared, seq).await;
-        let focus = episode.source_read_focus(SourceReadQuestion::WorkerStarvation).unwrap().unwrap();
+        let focus =
+            episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().unwrap();
         let stopped = episode
             .enroll_source_read(focus.clone())
             .unwrap()

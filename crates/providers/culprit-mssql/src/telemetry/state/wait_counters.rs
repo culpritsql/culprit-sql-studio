@@ -1,5 +1,6 @@
 //! The pool and instance wait profiles share one existing response envelope, never an inferred counter reset.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 // Instance: initial identity2 + clocks2 + native waits1 + final identity2 + owned setup1.
 // Pool: existing platform/membership/admission/native/final7 + owned setup1.
@@ -24,7 +25,7 @@ pub(in crate::telemetry) fn bounded_budget(caller: &CollectionBudget) -> Collect
 }
 
 pub(super) fn instance_selected(request: &CollectionRequest) -> bool {
-    request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters)
+    request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
         && matches!(&request.subject, CollectionSubject::Shared { resource }
             if resource.engine == culprit_core::Engine::Mssql && resource.kind == SharedResourceKind::Instance)
 }

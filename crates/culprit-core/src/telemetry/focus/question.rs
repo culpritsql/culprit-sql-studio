@@ -1,5 +1,6 @@
 //! Implemented questions retain an exact original receipt; only request questions carry an Activity participant.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -149,14 +150,14 @@ impl DiagnosticFocus {
             CollectionSelection::SourceRead { focus, .. } => Some(Self::SourceRead { focus: focus.clone() }),
             CollectionSelection::Activity { focus: Some(focus) } => Some(Self::Blocking { focus: focus.clone() }),
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 source: None,
                 focus: Some(SnapshotSelectionFocus::Wait(focus)),
                 target: None,
                 ..
             } => Some(Self::PageWait { focus: focus.clone() }),
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::CurrentRequestMemory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
                 source: None,
                 focus: Some(SnapshotSelectionFocus::Request(focus)),
                 target: None,
@@ -170,7 +171,7 @@ impl DiagnosticFocus {
                 partition: None,
             } => Some(Self::CurrentRequestWork { focus: focus.clone() }),
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::CompilerAdmission,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                 source: None,
                 focus: Some(SnapshotSelectionFocus::Request(focus)),
                 target: None,
@@ -235,17 +236,20 @@ impl DiagnosticFocus {
             Self::RecordedExecution { focus } => focus.selection(),
             Self::SourceRead { .. } => return None,
             Self::Blocking { focus } => CollectionSelection::focused_blocking(focus.clone()),
-            Self::PageWait { focus } => {
-                CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, focus.clone())
-            }
+            Self::PageWait { focus } => CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                focus.clone(),
+            ),
             Self::PageWaitWriters { focus } => focus.selection(),
             Self::PageTaskHolders { focus } => focus.selection(),
-            Self::RequestMemory { focus } => {
-                CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestMemory, focus.clone())
-            }
-            Self::CompilationAdmission { focus } => {
-                CollectionSelection::focused_request_snapshot(SnapshotDataset::CompilerAdmission, focus.clone())
-            }
+            Self::RequestMemory { focus } => CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+                focus.clone(),
+            ),
+            Self::CompilationAdmission { focus } => CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                focus.clone(),
+            ),
             Self::CurrentRequestWork { focus } => {
                 CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus.clone())
             }

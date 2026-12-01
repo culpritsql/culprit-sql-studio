@@ -1,5 +1,6 @@
 use super::streamed::{SnapshotAcquisition, SnapshotRecipe};
 use crate::{cached_definitions, read::NativeRead, value::Rec};
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct CachedDefinitions;
 pub(super) struct Layout {
@@ -11,7 +12,7 @@ pub(super) struct Layout {
 impl SnapshotRecipe for CachedDefinitions {
     type Layout = Layout;
     const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::KnownReadableDatabaseCache;
-    const DATASET: SnapshotDataset = SnapshotDataset::CachedDefinitions;
+    const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions);
     const NAME: &'static str = "cached-definitions-state";
     const SOURCE: &'static Source = &crate::sources::PLAN_CACHE;
     fn require_platform(&self, context: &crate::local_source::Context) -> Result<()> {
@@ -79,7 +80,8 @@ mod tests {
             })
             .collect::<Vec<_>>();
         recipe.observe_batch(&rows, &mut layout).unwrap();
-        let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::CachedDefinitions);
+        let source =
+            culprit_plans::mssql::test_support::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
         let first = recipe.decode(&rows[0], &layout, &source).unwrap();
         assert!(recipe.complete_record_scope(&first));
         let overflow = recipe.decode(rows.last().unwrap(), &layout, &source).unwrap();

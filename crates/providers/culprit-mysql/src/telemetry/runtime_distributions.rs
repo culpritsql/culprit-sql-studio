@@ -34,7 +34,9 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::RuntimeDistributions) {
+    if request.selection
+        != CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))
+    {
         return Err(native::invalid());
     }
     let budget = bounded_budget(&request.budget);
@@ -168,7 +170,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             source: "mysql-runtime-distributions".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::RuntimeDistributions,
+                dataset: SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
                 observed_from: before.at.clone(),
                 observed_until: after.at,
                 records: records.len() as u32,

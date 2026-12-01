@@ -1,5 +1,6 @@
 //! Controlled facts exercise the real outbox, scheduler and admission path; no fixture approves native cost.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::hyperscale_log_component_evidence_cases;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
@@ -33,7 +34,7 @@ async fn fixture(cost_qualified: bool) -> Harness {
     wait.native_type = Some("LOG_RATE_GOVERNOR".into());
     let mut harness = Harness::with_activity(Frame { source, records: vec![row] }).await;
     harness.backend.recipe.id = "fixture.hyperscale-log-components".into();
-    harness.backend.recipe.selector = SourceReadQuestion::HyperscaleLogComponents.selector();
+    harness.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents).selector();
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
     receipt.recipe_id = harness.backend.recipe.id.clone();
     receipt.selector = harness.backend.recipe.selector.clone();
@@ -72,7 +73,7 @@ async fn unqualified_log_component_question_keeps_original_incident_without_open
     let incident = log_episode(&mut runtime).await;
     assert!(incident.report.is_none());
     assert!(matches!(
-        incident.source_reads.get(SourceReadQuestion::HyperscaleLogComponents).unwrap().state,
+        incident.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents)).unwrap().state,
         SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }
     ));
     let before = runtime.native_calls();
@@ -90,8 +91,8 @@ async fn native_log_wait_routes_directly_to_one_authenticated_component_capture_
     assert!(runtime.enroll().await);
     let intent = runtime.fixture.journal.focused_intents().await.unwrap().remove(0);
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
-    assert_eq!(focus.question, SourceReadQuestion::HyperscaleLogComponents);
-    assert_eq!(focus.prerequisite, SourceReadPrerequisite::ObservedLogRateWait);
+    assert_eq!(focus.question, SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents));
+    assert_eq!(focus.prerequisite, SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedLogRateWait));
     assert_eq!(intent.focus.references().collect::<Vec<_>>(), [&original.first]);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
@@ -107,7 +108,10 @@ async fn native_log_wait_routes_directly_to_one_authenticated_component_capture_
     let answered = log_episode(&mut runtime).await;
     assert_eq!(answered.first, original.first);
     assert!(answered.report.is_none(), "affected query and component limits are not a fabricated root cause");
-    assert_eq!(answered.source_read_capture(SourceReadQuestion::HyperscaleLogComponents), Some(&capture));
+    assert_eq!(
+        answered.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents)),
+        Some(&capture)
+    );
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), [2; 5], "one baseline and one component read, no compiler prerequisite");

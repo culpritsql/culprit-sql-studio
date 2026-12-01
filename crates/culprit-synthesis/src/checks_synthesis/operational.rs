@@ -1,4 +1,5 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, and Cleanup captures.
+mod mssql;
 use super::*;
 use crate::collected_evidence::catalogs::CatalogContext;
 use culprit_evidence::original_projection::OriginalProjection;
@@ -50,30 +51,7 @@ fn references(
                 matches!(obs.body, culprit_core::ObservationBody::OperationalSpace(_))
             }
             (TelemetryRecord::Operational(obs), "query-family") => obs.source == source_id::PLAN_CACHE_USE,
-            (TelemetryRecord::Operational(obs), "held-cleanup") => {
-                matches!(
-                    obs.body,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
-                    ))
-                )
-            }
-            (TelemetryRecord::Operational(obs), "integrity-check-overdue") => {
-                matches!(
-                    obs.body,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::DatabaseProperties(_)
-                    ))
-                )
-            }
-            (TelemetryRecord::Operational(obs), "backup-retention-short") => {
-                matches!(
-                    obs.body,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlBackupHistory(_)
-                    ))
-                )
-            }
+            (TelemetryRecord::Operational(obs), check) if mssql::supports_finding(&obs.body, check) => true,
             (TelemetryRecord::Operational(obs), "sequence-capacity") => {
                 obs.source == source_id::SEQUENCE_CAPACITY
                     || matches!(&obs.body, culprit_core::ObservationBody::CatalogCounters(c)

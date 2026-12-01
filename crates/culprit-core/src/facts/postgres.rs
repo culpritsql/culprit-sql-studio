@@ -12,6 +12,8 @@ use ts_rs::TS;
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum PostgresFact {
+    SourceQuestion(PostgresQuestion),
+    ReadableSecondaryRecoveryScope,
     SettingsRead(Box<PostgresSettingsRead>),
     MultixactFreezeAge(FreezeAge),
     TimescaleJobs { snapshot: Box<TimescaleJobsSnapshot>, read_complete: bool },
@@ -32,6 +34,61 @@ pub enum PostgresFact {
 }
 
 impl PostgresFact {
+    pub(super) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis> {
+        None
+    }
+
+    pub(super) fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
+        match self {
+            Self::SourceQuestion(question) => Some(SourceReadQuestion::Postgres(*question)),
+            Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn recovery_reader(
+        &self,
+        source: &CollectionDescription,
+    ) -> Option<(FocusedRequestMembership, &ActivityObservation)> {
+        match self {
+            Self::ReadableSecondaryRecovery(point) if point.fits_source(source) => {
+                Some((point.membership, &point.focus.original))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_jobs_scope(&self) -> bool {
+        matches!(self, Self::TimescaleJobsScope { .. })
+    }
+
+    pub(crate) fn definition_key(&self) -> crate::Result<String> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn is_valid_definition(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_definition(&mut self, _engine: crate::Engine) -> crate::Result<()> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+        None
+    }
+
+    pub(crate) fn as_multixact(&self) -> Option<&FreezeAge> {
+        match self {
+            Self::MultixactFreezeAge(age) => Some(age),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+        None
+    }
+
     pub(crate) fn is_valid_sample(&self) -> bool {
         match self {
             Self::PostgresTransactionMetadata(obs) => obs.is_valid(),
@@ -205,21 +262,6 @@ impl PostgresFact {
 
     pub(crate) fn clear_recorded_text(&mut self) {}
 
-    pub(crate) fn as_multixact(&self) -> Option<&FreezeAge> {
-        match self {
-            Self::MultixactFreezeAge(age) => Some(age),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
-        None
-    }
-
-    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
-        None
-    }
-
     pub(crate) fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
         match self {
             Self::SettingsRead(_) => Some((source_id::SETTINGS, MeasurementScope::Database)),
@@ -257,10 +299,6 @@ impl PostgresFact {
         _row: &ResourceMeasurement,
     ) -> bool {
         false
-    }
-
-    pub(crate) fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription> {
-        None
     }
 
     pub(crate) fn is_valid_focused_blocking_scope(
@@ -307,6 +345,10 @@ impl PostgresFact {
             Self::TimescaleJobsScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
             _ => TelemetryCollection::Snapshot(snapshot.dataset),
         }
+    }
+
+    pub(crate) fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
+        None
     }
 
     pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
@@ -429,9 +471,10 @@ impl PostgresFact {
             (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
                 point.fits_source(source)
             }
-            (SnapshotDataset::TransactionMetadata, Self::PostgresTransactionMetadata(point)) => {
-                point.fits_source_scope(source)
-            }
+            (
+                SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
+                Self::PostgresTransactionMetadata(point),
+            ) => point.fits_source_scope(source),
             _ => false,
         }
     }
@@ -466,7 +509,7 @@ impl PostgresFact {
 
     pub(crate) fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
         match self {
-            Self::ReadableSecondaryRecovery(point) => answer.matches_postgres_point(point),
+            Self::ReadableSecondaryRecovery(point) => point.matches_answer(answer),
             _ => false,
         }
     }
@@ -764,6 +807,14 @@ pub fn blocking_maintenance_progress(
             scope: Some(EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point))),
             ..
         } => Some(point),
+        _ => None,
+    }
+}
+
+pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
+    match question {
+        SourceReadQuestion::Postgres(q) => Some(PostgresFact::SourceQuestion(q).into()),
+        SourceReadQuestion::ReadableSecondaryRecovery => Some(PostgresFact::ReadableSecondaryRecoveryScope.into()),
         _ => None,
     }
 }

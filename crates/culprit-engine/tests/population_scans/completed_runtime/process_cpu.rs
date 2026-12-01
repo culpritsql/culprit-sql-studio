@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::ProcessCpuIntervalCase;
 use culprit_evidence::analytical::test_support::process_cpu_interval_evidence;
 
@@ -163,7 +164,7 @@ async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
         blocking_delivery
             .with_completed_snapshot(
                 CompletedCaptureLookup { connection: "shop", observation_id: &observation },
-                SnapshotDataset::ProcessCpu,
+                SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
                 CompletedCaptureBudget::default(),
                 operation,
                 guard,

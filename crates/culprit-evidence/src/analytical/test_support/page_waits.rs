@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ObservedWaitResource, WaitResourceKind};
 
 pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -76,7 +77,7 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
             let mut source = manifest.source.clone();
             source.observation = SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),
                     records: records.len() as u32,
@@ -154,7 +155,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     source.source = culprit_core::source_id::PAGE_WAIT_TARGETS.into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
-            dataset: SnapshotDataset::PageWaitTargets,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 1,

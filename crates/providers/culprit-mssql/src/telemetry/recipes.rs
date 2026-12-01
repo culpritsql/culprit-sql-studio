@@ -84,10 +84,10 @@ impl Registration {
 }
 
 macro_rules! streamed {
-    ($id:literal, $dataset:ident, $recipe:path) => {
+    ($id:literal, $dataset:expr, $recipe:path) => {
         Registration::database(
             $id,
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::$dataset)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot($dataset)),
             |pool, request, host, port| {
                 Ok(Box::new(streamed::StreamedSnapshot::new(pool, request, host, port, $recipe)?))
             },
@@ -95,10 +95,10 @@ macro_rules! streamed {
     };
 }
 macro_rules! state {
-    ($id:literal, $dataset:ident) => {
+    ($id:literal, $dataset:expr) => {
         Registration::database(
             $id,
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::$dataset)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot($dataset)),
             |pool, request, host, port| Ok(Box::new(state::StateSource::new(pool, request, host, port)?)),
         )
     };
@@ -114,7 +114,9 @@ const REGISTRATIONS: &[Registration] = &[
     .bounded(readable_secondary_recovery::bounded_budget),
     Registration::database(
         "mssql.current-execution-profile",
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentExecutionProfile)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::CurrentExecutionProfile,
+        ))),
         |pool, request, host, port| {
             Ok(Box::new(current_execution_profile::CurrentExecutionProfileSource::new(pool, request, host, port)?))
         },
@@ -124,7 +126,7 @@ const REGISTRATIONS: &[Registration] = &[
     .bounded(current_execution_profile::bounded_budget),
     Registration::database(
         "mssql.worker-starvation",
-        RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation),
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector(),
         |pool, request, host, port| {
             Ok(Box::new(worker_starvation::WorkerStarvationSource::new(pool, request, host, port)?))
         },
@@ -136,11 +138,14 @@ const REGISTRATIONS: &[Registration] = &[
     ])
     .on_editions(&[2, 3, 4, 5, 8])
     .bounded(worker_starvation::bounded_budget),
-    state!("mssql.database-performance-counters", DatabasePerformanceCounters)
+    state!("mssql.database-performance-counters", SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
         .on_editions(&[2, 3, 4])
         .bounded(state::local_point_budget)
         .version(3),
-    state!("mssql.suspect-pages", SuspectPages).on_editions(&[2, 3, 4]).bounded(state::local_point_budget).version(3),
+    state!("mssql.suspect-pages", SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
+        .on_editions(&[2, 3, 4])
+        .bounded(state::local_point_budget)
+        .version(3),
     Registration::database(
         "mssql.agent-jobs",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Jobs)),
@@ -151,7 +156,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(2),
     streamed!(
         "mssql.hyperscale-log-components",
-        HyperscaleLogComponents,
+        SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
         hyperscale_log_components::HyperscaleLogComponents
     )
     .bounded(hyperscale_log_components::bounded_budget)
@@ -228,7 +233,9 @@ const REGISTRATIONS: &[Registration] = &[
         .version(3),
     Registration::database(
         "mssql.page-wait-targets",
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::PageWaitTargets)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::PageWaitTargets,
+        ))),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .bounded(page_waits::bounded_budget)
@@ -242,7 +249,9 @@ const REGISTRATIONS: &[Registration] = &[
     .version(5),
     Registration::database(
         "mssql.shared-tempdb-page-wait-targets",
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::PageWaitTargets)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::PageWaitTargets,
+        ))),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
@@ -298,7 +307,9 @@ const REGISTRATIONS: &[Registration] = &[
     .version(4),
     Registration::database(
         "mssql.current-request-memory",
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory,
+        ))),
         |pool, request, host, port| Ok(Box::new(request_memory::MemorySource::new(pool, request, host, port)?)),
     )
     .bounded(request_memory::bounded_budget)
@@ -328,7 +339,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(3),
     Registration::database(
         "mssql.task-space",
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::TaskSpace)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))),
         |pool, request, host, port| Ok(Box::new(task_space::TaskSpaceSource::new(pool, request, host, port)?)),
     )
     .bounded(task_space::bounded_budget)
@@ -369,51 +380,51 @@ const REGISTRATIONS: &[Registration] = &[
     .version(2),
     Registration::database(
         "mssql.cdc",
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cdc)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc))),
         |pool, request, host, port| Ok(Box::new(change_capture::ChangeCaptureSource::new(pool, request, host, port)?)),
     )
     .bounded(change_capture::bounded_budget)
     .version(3),
     Registration::database(
         "mssql.change-feed",
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ChangeFeed)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed))),
         |pool, request, host, port| Ok(Box::new(change_capture::ChangeCaptureSource::new(pool, request, host, port)?)),
     )
     .bounded(change_capture::bounded_budget)
     .version(2),
     Registration::database(
         "mssql.backup-history",
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::BackupHistory)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory))),
         |pool, request, host, port| Ok(Box::new(backup_history::BackupHistorySource::new(pool, request, host, port)?)),
     )
     .bounded(backup_history::bounded_budget)
     .on_editions(&[2, 3, 4, 5, 8])
     .version(3),
-    state!("mssql.operational", Operational)
+    state!("mssql.operational", SnapshotDataset::Operational)
         .bounded(state::operational_budget)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .version(13),
-    state!("mssql.process-cpu", ProcessCpu)
+    state!("mssql.process-cpu", SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
         .on_editions(&[2, 3, 4])
         .bounded(state::process_cpu_budget),
-    state!("mssql.numa-nodes", NumaNodes)
+    state!("mssql.numa-nodes", SnapshotDataset::Mssql(MssqlDataset::NumaNodes))
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
         .on_editions(crate::instance::SUPPORTED_EDITIONS)
         .bounded(state::numa_nodes_budget),
-    state!("mssql.pool-operational", Operational)
+    state!("mssql.pool-operational", SnapshotDataset::Operational)
         .baseline()
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
         .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
         .bounded(state::pool_operational_budget)
         .version(2),
-    state!("mssql.shared-operational", Operational)
+    state!("mssql.shared-operational", SnapshotDataset::Operational)
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
         .bounded(state::operational_budget)
         .baseline()
         .version(13),
-    state!("mssql.memory-failures", MemoryFailures)
+    state!("mssql.memory-failures", SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance), RecipeSubject::Shared(SharedResourceKind::Pool)])
         .bounded(state::memory_failure_budget)
         .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, crate::probe::ENGINE_EDITION_MANAGED_INSTANCE])
@@ -434,23 +445,23 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(crate::native_failures::collection_budget),
-    state!("mssql.plan-cache-summary", PlanCacheSummary).baseline().version(2),
-    state!("mssql.missing-indexes", MissingIndexes)
+    state!("mssql.plan-cache-summary", SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)).baseline().version(2),
+    state!("mssql.missing-indexes", SnapshotDataset::Mssql(MssqlDataset::MissingIndexes))
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(3),
-    state!("mssql.tuning", Tuning).bounded(state::tuning_budget).version(4),
-    state!("mssql.pool-wait-counters", WaitCounters)
+    state!("mssql.tuning", SnapshotDataset::Mssql(MssqlDataset::Tuning)).bounded(state::tuning_budget).version(4),
+    state!("mssql.pool-wait-counters", SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
         .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
         .bounded(state::pool_current_budget),
-    state!("mssql.wait-counters", WaitCounters)
+    state!("mssql.wait-counters", SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
         .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
         .bounded(state::wait_counter_budget)
         .baseline()
         .version(3),
-    state!("mssql.instance-wait-counters", WaitCounters)
+    state!("mssql.instance-wait-counters", SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
         .on_editions(crate::instance::SUPPORTED_EDITIONS)
         .bounded(state::wait_counter_budget)
@@ -464,7 +475,7 @@ const REGISTRATIONS: &[Registration] = &[
     .bounded(replication::bounded_budget)
     .baseline()
     .version(4),
-    state!("mssql.settings", Settings).bounded(state::settings_budget).baseline().version(8),
+    state!("mssql.settings", SnapshotDataset::Settings).bounded(state::settings_budget).baseline().version(8),
     Registration::database(
         "mssql.resource-pool-settings",
         culprit_core::facts::MssqlFact::resource_pool_settings_selector(),
@@ -473,63 +484,82 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)])
     .on_editions(&[5])
     .bounded(state::pool_settings_budget),
-    streamed!("mssql.statement-grants", StatementGrants, grants::Grants).version(3),
-    streamed!("mssql.index-operations", IndexOperations, index_operations::IndexOperations)
-        .baseline()
-        .on_editions(&[2, 3, 4, 5, 8])
-        .bounded(streamed::catalog_budget)
+    streamed!("mssql.statement-grants", SnapshotDataset::Mssql(MssqlDataset::StatementGrants), grants::Grants)
         .version(3),
-    streamed!("mssql.tables", Tables, tables::Tables)
+    streamed!(
+        "mssql.index-operations",
+        SnapshotDataset::Mssql(MssqlDataset::IndexOperations),
+        index_operations::IndexOperations
+    )
+    .baseline()
+    .on_editions(&[2, 3, 4, 5, 8])
+    .bounded(streamed::catalog_budget)
+    .version(3),
+    streamed!("mssql.tables", SnapshotDataset::Tables, tables::Tables)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(9),
-    streamed!("mssql.foreign-keys", ForeignKeys, foreign_keys::ForeignKeys)
+    streamed!("mssql.foreign-keys", SnapshotDataset::ForeignKeys, foreign_keys::ForeignKeys)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(3),
-    streamed!("mssql.columns", Columns, columns::Columns)
+    streamed!("mssql.columns", SnapshotDataset::Columns, columns::Columns)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(3),
-    streamed!("mssql.statistics", Statistics, statistics::Statistics)
+    streamed!("mssql.statistics", SnapshotDataset::Statistics, statistics::Statistics)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(3),
-    streamed!("mssql.indexes", Indexes, indexes::Indexes)
+    streamed!("mssql.indexes", SnapshotDataset::Indexes, indexes::Indexes)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(6),
-    streamed!("mssql.check-constraints", CheckConstraints, check_constraints::CheckConstraints)
+    streamed!("mssql.check-constraints", SnapshotDataset::CheckConstraints, check_constraints::CheckConstraints)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(3),
-    streamed!("mssql.query-compilation", QueryCompilation, compilation::QueryCompilation)
-        .bounded(compilation::bounded_budget)
-        .version(6),
-    streamed!("mssql.cached-runtime", CachedRuntime, cached_runtime::CachedRuntime).version(4),
-    streamed!("mssql.objects", Objects, objects::Objects)
+    streamed!(
+        "mssql.query-compilation",
+        SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+        compilation::QueryCompilation
+    )
+    .bounded(compilation::bounded_budget)
+    .version(6),
+    streamed!(
+        "mssql.cached-runtime",
+        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+        cached_runtime::CachedRuntime
+    )
+    .version(4),
+    streamed!("mssql.objects", SnapshotDataset::Objects, objects::Objects)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(3),
-    streamed!("mssql.triggers", Triggers, triggers::Triggers)
+    streamed!("mssql.triggers", SnapshotDataset::Triggers, triggers::Triggers)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(3),
-    streamed!("mssql.partitions", Partitions, partitions::Partitions)
+    streamed!("mssql.partitions", SnapshotDataset::Partitions, partitions::Partitions)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .bounded(streamed::catalog_budget)
         .version(3),
-    streamed!("mssql.cached-definitions", CachedDefinitions, cached_definitions::CachedDefinitions).version(7),
-    streamed!("mssql.retained-plans", RetainedPlans, retained_definitions::RetainedPlans)
+    streamed!(
+        "mssql.cached-definitions",
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        cached_definitions::CachedDefinitions
+    )
+    .version(7),
+    streamed!("mssql.retained-plans", SnapshotDataset::RetainedPlans, retained_definitions::RetainedPlans)
         .version(9)
         .bounded(retained_definitions::bounded_budget),
 ];
@@ -543,10 +573,10 @@ pub(super) fn profile_selectors() -> Vec<RecipeSelector> {
         RecipeSelector::Collection(TelemetryCollection::Activity),
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::MemoryFailures)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::WaitCounters)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
     ]
 }
 
@@ -559,11 +589,7 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
         if registration.subjects.iter().any(|kind| kind.accepts(&subject))
             && (registration.editions.is_empty() || registration.editions.contains(&edition))
         {
-            let collection = match &registration.selector {
-                RecipeSelector::Collection(collection) => *collection,
-                RecipeSelector::Source { collection, .. } => *collection,
-                _ => continue,
-            };
+            let Some(collection) = registration.selector.discoverable_collection() else { continue };
             if !collections.contains(&collection) {
                 collections.push(collection);
             }

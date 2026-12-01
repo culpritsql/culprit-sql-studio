@@ -8,6 +8,7 @@ use culprit_collector::{
     synthesis::{SynthesisInput, SynthesisRequest},
 };
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{blocking::*, limits::OperationGuard};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_mysql::{
@@ -175,7 +176,7 @@ fn original_question(basis: &Captured, victim: u32) -> Result<(Box<DiagnosticEpi
         .find(|(_, row)| row.record.native_identity() == episode.first.native_key)
         .ok_or_else(invalid)?;
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::MetadataLockContext,
+        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
         &episode,
         basis.source()?,
         &basis.reference(position)?,
@@ -292,7 +293,7 @@ async fn gold(
         .transition_source_read(
             focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::MetadataLockContext(Box::new(answer.clone()))),
+                answer: Box::new(SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(Box::new(answer.clone())))),
             },
         )?;
     let revision = DiagnosticRevision::between(None, recorded, input.recorded_at())?.ok_or_else(invalid)?;

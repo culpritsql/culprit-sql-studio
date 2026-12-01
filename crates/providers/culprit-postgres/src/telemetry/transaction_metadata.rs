@@ -5,6 +5,8 @@ use crate::native::{
     local_context::{self, Context, SameConnection},
 };
 use crate::read::QueryRead;
+use culprit_core::telemetry::PostgresDataset;
+use culprit_core::telemetry::PostgresQuestion;
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::collections::BTreeSet;
 
@@ -93,7 +95,7 @@ fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceRea
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
         return Err(native::invalid());
     };
-    if focus.question != SourceReadQuestion::TransactionMetadata
+    if focus.question != SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
         || focus.target.engine() != culprit_core::Engine::Postgres
         || !execution.accepts_question(focus.question)
         || !execution.matches_target(&focus.target)
@@ -170,7 +172,9 @@ async fn capture<R: NativeRead>(
         if !execution.matches_context(&initial) || !execution.matches_target(&focus.target) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        if let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } = &focus.prerequisite
+        if let SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation {
+            continuation,
+        }) = &focus.prerequisite
             && ObservationBounds::new(&continuation.request.original_observed_at, &initial.observed_from).is_none()
         {
             return Err(CollectionStop::SourceChanged.error());
@@ -181,9 +185,9 @@ async fn capture<R: NativeRead>(
     if current(&first)?.is_some_and(|actor| {
         same_request(actor, key, statement)
             && match &focus.prerequisite {
-                SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } => {
-                    actor.wait.as_ref().and_then(|wait| wait.class) == Some(continuation.mechanism.class())
-                }
+                SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation {
+                    continuation,
+                }) => actor.wait.as_ref().and_then(|wait| wait.class) == Some(continuation.mechanism.class()),
                 _ => true,
             }
     }) {
@@ -210,13 +214,13 @@ async fn capture<R: NativeRead>(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::TransactionMetadata,
+                dataset: SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: count,
                 sources: vec![coverage],
             },
-            SourceReadQuestion::TransactionMetadata,
+            SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
             focus.key()?,
             Box::new(context),
         ),

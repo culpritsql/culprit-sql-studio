@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 /// Structurally valid controlled shared authority; no actual native read or production qualification is claimed.
 pub(in crate::telemetry::mssql::page_waits) fn shared_target(
@@ -393,7 +394,7 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
@@ -470,7 +471,7 @@ fn a_parallel_task_page_cannot_be_reconstructed_as_a_coordinator_writer_question
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 observed_from: page.observed_from.clone(),
                 observed_until: page.observed_until.clone(),
                 records: 1,

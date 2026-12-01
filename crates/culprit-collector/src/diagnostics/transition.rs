@@ -97,14 +97,7 @@ async fn update_analysis(
             return Err(DeliveryProblem::Integrity.error());
         }
         let (source, native) = outbox.diagnostic_evidence(page).await?;
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(point),
-                )),
-            ..
-        }) = &native.record
-        else {
+        let Some(point) = native.record.operational().and_then(|row| row.body.page_wait()) else {
             return Err(DeliveryProblem::Integrity.error());
         };
         let plan = plan_page_task_holder_focus(&source, point, page, &input.activity_frame()?)?;

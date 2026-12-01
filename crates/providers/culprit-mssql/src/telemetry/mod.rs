@@ -1,4 +1,6 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 mod backup_history;
 mod blocking;
 mod cache_entry_memory;
@@ -79,8 +81,8 @@ pub(crate) fn profile_source(
         RecipeSelector::Collection(TelemetryCollection::Snapshot(
             SnapshotDataset::Settings
             | SnapshotDataset::Operational
-            | SnapshotDataset::MemoryFailures
-            | SnapshotDataset::WaitCounters,
+            | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
+            | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
         )) => state::profile_source(pool, request, host, port, profile),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)) => {
             cleanup::profile_source(pool, request, host, port, profile)
@@ -111,8 +113,8 @@ pub(crate) fn safety_source(
             SnapshotDataset::Settings
             | SnapshotDataset::Operational
             | SnapshotDataset::Cleanup
-            | SnapshotDataset::MemoryFailures
-            | SnapshotDataset::WaitCounters,
+            | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
+            | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
         )) => profile_source(pool, request, host, port, profile),
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
             blocking::profile_source(pool, request, host, port, profile)
@@ -120,7 +122,7 @@ pub(crate) fn safety_source(
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)) => {
             readable_secondary_recovery::profile_source(pool, request, host, port, profile)
         }
-        RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation) => {
+        selector if selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() => {
             if worker_starvation::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -140,7 +142,9 @@ pub(crate) fn safety_source(
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Focused(FocusedRecipeKind::RequestMemory)
-        | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory)) => {
+        | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory,
+        ))) => {
             if request_memory::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -166,7 +170,9 @@ pub(crate) fn safety_source(
             let inner = page_waits::PageWaitSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::HyperscaleLogComponents)) => {
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::HyperscaleLogComponents,
+        ))) => {
             if hyperscale_log_components::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -190,7 +196,9 @@ pub(crate) fn safety_source(
             let inner = current_request_work::Source::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentExecutionProfile)) => {
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::CurrentExecutionProfile,
+        ))) => {
             if current_execution_profile::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -208,7 +216,7 @@ pub(crate) fn safety_source(
             let inner = cache_entry_memory::CacheEntryMemorySource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::TaskSpace)) => {
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))) => {
             let bounded = task_space::bounded_request(request)?;
             if bounded.budget != request.budget {
                 return Err(crate::read::invalid_data());
@@ -228,7 +236,9 @@ pub(crate) fn safety_source(
                 streamed::StreamedSnapshot::with_io(io, request, host, port, retained_definitions::RetainedPlans)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::QueryCompilation)) => {
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::QueryCompilation,
+        ))) => {
             if compilation::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -260,9 +270,9 @@ pub(crate) fn qualification_source(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     if request.collection()
-        != culprit_core::telemetry::TelemetryCollection::Snapshot(
-            culprit_core::telemetry::SnapshotDataset::QueryCompilation,
-        )
+        != culprit_core::telemetry::TelemetryCollection::Snapshot(culprit_core::telemetry::SnapshotDataset::Mssql(
+            MssqlDataset::QueryCompilation,
+        ))
     {
         return Err(CollectionStop::InvalidPage.error());
     }

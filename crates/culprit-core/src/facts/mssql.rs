@@ -1,5 +1,7 @@
 //! SQL Server native facts (`MssqlFact`).
 
+mod investigations;
+pub use investigations::PageWaitTargetCapture;
 mod snapshot;
 mod telemetry;
 pub use snapshot::*;
@@ -14,6 +16,11 @@ use ts_rs::TS;
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum MssqlFact {
+    SourceQuestion(MssqlQuestion),
+    FocusedRequestMemoryScope {
+        result: Box<ActivityRequestMemoryFocusResult>,
+    },
+    ReadableSecondaryRecoveryScope,
     // Snapshot & read containers
     IndexedViews(Box<MssqlIndexedViewCatalog>),
     IndexedViewOriginal(RecordedOperationalRead),
@@ -190,6 +197,42 @@ pub enum MssqlFact {
 }
 
 impl MssqlFact {
+    pub(super) fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
+        match self {
+            Self::SourceQuestion(question) => Some(SourceReadQuestion::Mssql(*question)),
+            Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn recovery_reader(
+        &self,
+        source: &CollectionDescription,
+    ) -> Option<(FocusedRequestMembership, &ActivityObservation)> {
+        match self {
+            Self::ReadableSecondaryRecovery(point) if point.fits_source(source) => {
+                Some((point.membership, &point.focus.original))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_jobs_scope(&self) -> bool {
+        matches!(self, Self::MssqlAgentJobsScope { .. })
+    }
+
+    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+        None
+    }
+
+    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+        None
+    }
+
+    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+        None
+    }
+
     pub(crate) fn is_valid_sample(&self) -> bool {
         match self {
             Self::MssqlDatabaseFile(file) => file.is_valid(),
@@ -633,18 +676,6 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
-        None
-    }
-
-    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
-        None
-    }
-
-    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
-        None
-    }
-
     pub(crate) fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
         use crate::{MeasurementScope, source_id};
         match self {
@@ -806,4 +837,12 @@ pub(super) fn native_failures_from_observations(
     rows.sort_by_key(|row| row.position);
     let snapshot = MssqlExtendedEventsSnapshot { source, observed_from, observed_until, resource, observations: rows };
     snapshot.is_valid().then(|| MssqlFact::ExtendedEvents(Box::new(snapshot))).ok_or_else(invalid)
+}
+
+pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
+    match question {
+        SourceReadQuestion::Mssql(q) => Some(MssqlFact::SourceQuestion(q).into()),
+        SourceReadQuestion::ReadableSecondaryRecovery => Some(MssqlFact::ReadableSecondaryRecoveryScope.into()),
+        _ => None,
+    }
 }

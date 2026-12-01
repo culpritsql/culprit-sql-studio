@@ -1,6 +1,7 @@
 //! Genuine canonical readers supply all four originals before the pure synthesizer runs.
 use super::*;
 use culprit_core::collected_analysis::EvidenceGapReason;
+use culprit_core::telemetry::MssqlQuestion;
 use test_support::{TvpLoopCase, relational_input_question_fixture};
 
 struct Captures {
@@ -87,7 +88,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
     let basis = reference(&activity, 0);
     let mut work_source = fixture.work_source;
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &mut work_source.observation
     else {
@@ -113,7 +114,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: reference(&work, 0) });
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::RelationalInputContext,
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &episode,
         work.source(),
         &reference(&work, 0),
@@ -171,7 +172,9 @@ async fn captures(case: TvpLoopCase) -> Captures {
         .unwrap()
         .transition_source_read(
             &focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::RelationalInputs(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
+            },
         )
         .unwrap();
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:05Z").unwrap().unwrap();
@@ -293,7 +296,7 @@ async fn custom_retained_gold(
     .await;
     let basis = reference(&activity, 0);
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &mut fixture.work_source.observation
     else {
@@ -319,7 +322,7 @@ async fn custom_retained_gold(
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: reference(&work, 0) });
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::RelationalInputContext,
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &episode,
         work.source(),
         &reference(&work, 0),
@@ -403,7 +406,9 @@ async fn custom_retained_gold(
         .unwrap()
         .transition_source_read(
             &focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::RelationalInputs(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
+            },
         )
         .unwrap();
 

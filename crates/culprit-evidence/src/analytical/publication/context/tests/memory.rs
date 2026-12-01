@@ -43,8 +43,11 @@ async fn a_different_structurally_valid_memory_question_cannot_borrow_the_sealed
     let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records, 240_000);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-        scope: None,
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+                result,
+            })),
         ..
     } = &mut recovery.manifest.source.observation
     else {

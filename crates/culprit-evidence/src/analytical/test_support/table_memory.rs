@@ -1,5 +1,6 @@
 //! Exact selected-object memory gauges, reused unchanged by SDK and both offline destinations.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableMemoryCase {
@@ -114,7 +115,7 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::TableMemory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: records.len() as u32,

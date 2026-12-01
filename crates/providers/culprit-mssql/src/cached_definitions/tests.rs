@@ -1,5 +1,6 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
+use culprit_core::telemetry::MssqlDataset;
 pub(crate) const XML: &str = "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"SELECT 'private-value'\" /></Statements></Batch></BatchSequence></ShowPlanXML>";
 pub(crate) fn row() -> Rec {
     let sql = "SELECT 'private-value' AS canary";
@@ -87,7 +88,8 @@ pub(crate) fn joined_parameter_row(count: usize) -> Rec {
 
 #[test]
 fn the_native_binding_limit_retains_payloads_when_optional_classification_exceeds_its_envelope() {
-    let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::CachedDefinitions);
+    let source =
+        culprit_plans::mssql::test_support::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
     for count in [MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_BINDINGS + 1] {
         let row = joined_parameter_row(count);

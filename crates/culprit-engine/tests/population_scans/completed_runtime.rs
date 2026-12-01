@@ -5,6 +5,7 @@ use culprit_collector::capture::SourceFactory;
 use culprit_collector::outbox::CompletedCaptureBudget;
 use culprit_collector::outbox::Outbox;
 use culprit_collector::outbox::OutboxDelivery;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
 use culprit_engine::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 use culprit_evidence::analytical::test_support::cached_runtime_evidence_cases;
@@ -330,7 +331,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
         .delivery()
         .completed_snapshot(
             &captured.attempt,
-            SnapshotDataset::CachedRuntime,
+            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
             CompletedCaptureBudget::default(),
             &CollectionCancellation::default(),
         )

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{ConnectionSpec, Engine, SourceState};
 use mysql_async::Value;
 
@@ -22,7 +23,7 @@ fn connector() -> Arc<Connector> {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::RuntimeDistributions),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }

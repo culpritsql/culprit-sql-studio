@@ -20,6 +20,7 @@ use culprit_collector::{
 };
 use culprit_core::Provider;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::PostgresQuestion;
 use culprit_postgres::{
     PostgresProvider,
     native_test_support::{
@@ -283,7 +284,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     let SourceObservation::Snapshot {
         snapshot: ended_snap,
         header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { .. })),
-        scope: None,
+        scope: Some(_),
     } = &ended_desc.observation
     else {
         panic!()
@@ -457,7 +458,10 @@ async fn build_basis_episode(
         .into_iter()
         .find(|ep| matches!(ep.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
         .unwrap();
-    let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        .unwrap()
+        .unwrap();
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
             .unwrap();
@@ -491,7 +495,7 @@ async fn evaluate_single_point(
         .transition_source_read(
             focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
             },
         )
         .unwrap();
@@ -554,7 +558,7 @@ async fn evaluate_with_prior_slru(
         .transition_source_read(
             focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
             },
         )
         .unwrap();

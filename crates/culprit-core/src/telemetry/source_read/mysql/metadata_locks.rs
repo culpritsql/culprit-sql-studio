@@ -1,7 +1,23 @@
 //! One selected metadata-ticket question preserves candidates and the native pending-edge limitation.
 use super::*;
 use crate::blocking::{MetadataQueueEvidence, MetadataQueueIssue, MetadataQueueStatus};
+use crate::telemetry::MysqlQuestion;
 use std::collections::BTreeSet;
+
+impl SourceObservation {
+    pub fn metadata_lock_context(
+        &self,
+    ) -> Option<(&ActivitySnapshotDescription, &SourceReadHeader, &MetadataLockContextDescription)> {
+        match self {
+            Self::Activity {
+                snapshot,
+                header: Some(ActivityCaptureHeader::SourceRead(header)),
+                scope: Some(scope),
+            } => scope.metadata_lock_context().map(|ctx| (snapshot, header, ctx)),
+            _ => None,
+        }
+    }
+}
 
 impl ActivityRequestFocus {
     pub fn is_metadata_lock_focus(&self) -> bool {
@@ -19,8 +35,10 @@ impl SourceReadFocus {
         let focus = Self {
             basis: Box::new(request.parent.clone()),
             target: request.target.clone(),
-            question: SourceReadQuestion::MetadataLockContext,
-            prerequisite: SourceReadPrerequisite::ObservedMetadataLockWait { request: Box::new(request) },
+            question: SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+            prerequisite: SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait {
+                request: Box::new(request),
+            }),
         };
         if !focus.is_valid() {
             return Err(invalid());
@@ -28,10 +46,11 @@ impl SourceReadFocus {
         Ok(focus)
     }
     pub fn metadata_lock_request(&self) -> Option<&ActivityRequestFocus> {
-        if self.question != SourceReadQuestion::MetadataLockContext || !self.is_valid() {
+        if self.question != SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) || !self.is_valid() {
             return None;
         }
-        let SourceReadPrerequisite::ObservedMetadataLockWait { request } = &self.prerequisite else {
+        let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) = &self.prerequisite
+        else {
             return None;
         };
         (request.parent == *self.basis && request.target == self.target).then_some(request)
@@ -45,7 +64,7 @@ impl SourceReadFocus {
         if !episode.is_valid() {
             return Err(invalid());
         }
-        if episode.source_reads.get(SourceReadQuestion::MetadataLockContext).is_some()
+        if episode.source_reads.get(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)).is_some()
             || reference != &episode.first
             || !matches!(episode.signal, DiagnosticSignal::LockWait { .. })
         {
@@ -174,7 +193,7 @@ impl MetadataLockContextAnswer {
             && self.evidence.candidates.iter().all(|candidate| candidate.is_valid())
     }
     pub fn matches_prerequisite(&self, prerequisite: &SourceReadPrerequisite) -> bool {
-        matches!(prerequisite,SourceReadPrerequisite::ObservedMetadataLockWait {request}
+        matches!(prerequisite,SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait {request})
             if request.is_metadata_lock_focus() && request.parent==self.basis && request.target==self.basis_context.target
                 && request.partition==self.basis_context.partition && request.database_writable==self.basis_context.database_writable
                 && ObservationBounds::new(&self.basis_context.observed_from,&self.basis_context.observed_until)
@@ -209,7 +228,7 @@ impl DiagnosticEpisode {
         self.transition_source_read(
             focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::MetadataLockContext(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(Box::new(answer)))),
             },
         )
     }

@@ -216,10 +216,11 @@ pub(in crate::telemetry) fn storage_scope_fits_source(
         return false;
     }
     match &source.observation {
-        SourceObservation::PagedSnapshot {
+        SourceObservation::PagedSnapshot { snapshot: header, header: None, scope: None }
+        | SourceObservation::PagedSnapshot {
             snapshot: header,
-            header: None | Some(PagedCaptureHeader::SourceRead(_)),
-            scope: None,
+            header: Some(PagedCaptureHeader::SourceRead(_)),
+            scope: Some(_),
         } => {
             // Acquisition has only a declared lower bound. The final closed description must admit every row
             // again before publication; accepting this point does not establish completion or an end clock.

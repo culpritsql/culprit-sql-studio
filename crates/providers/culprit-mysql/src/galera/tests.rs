@@ -1,12 +1,13 @@
 use super::*;
 use crate::{native::galera::tests as rows, read::test_support::Read};
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{ConnectionSpec, Engine};
 use mysql_async::Value;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: rows::resource() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Galera),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
         budget: budget(),
     }
 }

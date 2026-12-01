@@ -209,12 +209,7 @@ impl Journal {
         if let Some(focus) = DiagnosticFocus::from_selection(&request.selection) {
             prerequisites.extend(focus.references().map(|reference| reference.capture.observation_id.clone()));
         }
-        if let CollectionSelection::Snapshot { target: Some(target), .. } = &request.selection
-            && let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTasksSelection {
-                activity,
-                ..
-            }) = target.as_ref()
-        {
+        if let Some(activity) = super::mssql::task_activity(&request.selection) {
             prerequisites.insert(activity.capture.observation_id.clone());
         }
         for parent in prerequisites {

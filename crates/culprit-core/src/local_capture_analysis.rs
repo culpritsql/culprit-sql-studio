@@ -1,4 +1,5 @@
 //! Closed local-capture analysis choices and typed snapshot report wrappers shared across synthesis and workspace readers.
+use crate::telemetry::{MssqlDataset, MysqlDataset};
 use crate::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -116,29 +117,35 @@ impl LocalCaptureAnalysisKind {
             | Self::ConfiguredLogRates
             | Self::ConnectionOutcomes
             | Self::Storage => Snapshot(&[Dataset::Operational]),
-            Self::InstanceResources => Snapshot(&[Dataset::Operational, Dataset::NumaNodes, Dataset::ProcessCpu]),
-            Self::PerformanceCounters => Snapshot(&[Dataset::Operational, Dataset::DatabasePerformanceCounters]),
-            Self::HyperscaleLogComponents => Snapshot(&[Dataset::HyperscaleLogComponents]),
-            Self::SuspectPages => Snapshot(&[Dataset::SuspectPages]),
+            Self::InstanceResources => Snapshot(&[
+                Dataset::Operational,
+                Dataset::Mssql(MssqlDataset::NumaNodes),
+                Dataset::Mssql(MssqlDataset::ProcessCpu),
+            ]),
+            Self::PerformanceCounters => {
+                Snapshot(&[Dataset::Operational, Dataset::Mssql(MssqlDataset::DatabasePerformanceCounters)])
+            }
+            Self::HyperscaleLogComponents => Snapshot(&[Dataset::Mssql(MssqlDataset::HyperscaleLogComponents)]),
+            Self::SuspectPages => Snapshot(&[Dataset::Mssql(MssqlDataset::SuspectPages)]),
             Self::IndexConfiguration => Snapshot(&[Dataset::Indexes, Dataset::Tables]),
             Self::IndexedViews => Snapshot(&[Dataset::Indexes]),
             Self::TableFullText | Self::TableTemporal => Snapshot(&[Dataset::Tables]),
-            Self::Compilation => Snapshot(&[Dataset::QueryCompilation]),
+            Self::Compilation => Snapshot(&[Dataset::Mssql(MssqlDataset::QueryCompilation)]),
             Self::Jobs => Snapshot(&[Dataset::Jobs]),
-            Self::Cdc => Snapshot(&[Dataset::Cdc]),
-            Self::ChangeFeed => Snapshot(&[Dataset::ChangeFeed]),
-            Self::ColumnstoreRowgroups => Snapshot(&[Dataset::ColumnstoreRowgroups]),
-            Self::FullTextPopulations => Snapshot(&[Dataset::FullTextPopulations]),
-            Self::TableMemory => Snapshot(&[Dataset::TableMemory]),
-            Self::GroupReplication => Snapshot(&[Dataset::GroupReplication]),
-            Self::Galera => Snapshot(&[Dataset::Galera]),
-            Self::BackupHistory => Snapshot(&[Dataset::BackupHistory]),
-            Self::RequestMemory => Snapshot(&[Dataset::CurrentRequestMemory]),
-            Self::TaskSpace => Snapshot(&[Dataset::TaskSpace]),
+            Self::Cdc => Snapshot(&[Dataset::Mssql(MssqlDataset::Cdc)]),
+            Self::ChangeFeed => Snapshot(&[Dataset::Mssql(MssqlDataset::ChangeFeed)]),
+            Self::ColumnstoreRowgroups => Snapshot(&[Dataset::Mssql(MssqlDataset::ColumnstoreRowgroups)]),
+            Self::FullTextPopulations => Snapshot(&[Dataset::Mssql(MssqlDataset::FullTextPopulations)]),
+            Self::TableMemory => Snapshot(&[Dataset::Mssql(MssqlDataset::TableMemory)]),
+            Self::GroupReplication => Snapshot(&[Dataset::Mysql(MysqlDataset::GroupReplication)]),
+            Self::Galera => Snapshot(&[Dataset::Mysql(MysqlDataset::Galera)]),
+            Self::BackupHistory => Snapshot(&[Dataset::Mssql(MssqlDataset::BackupHistory)]),
+            Self::RequestMemory => Snapshot(&[Dataset::Mssql(MssqlDataset::CurrentRequestMemory)]),
+            Self::TaskSpace => Snapshot(&[Dataset::Mssql(MssqlDataset::TaskSpace)]),
             Self::CurrentRequestWork => Snapshot(&[Dataset::CurrentRequestWork]),
             Self::StatementWork => Snapshot(&[Dataset::StatementCounters]),
             Self::MaintenanceProgress => Snapshot(&[Dataset::MaintenanceProgress]),
-            Self::CompletedSpills => Snapshot(&[Dataset::CachedRuntime]),
+            Self::CompletedSpills => Snapshot(&[Dataset::Mssql(MssqlDataset::CachedRuntime)]),
         }
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 fn target() -> MssqlObjectIdentity {
     MssqlObjectIdentity { database_id: 7, object_id: 100, created_without_offset: "2019-01-01T00:00:00.0000000".into() }
 }
@@ -29,7 +30,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::TableMemory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
@@ -189,7 +190,7 @@ fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_a
     assert!(RecipeSelector::Focused(FocusedRecipeKind::TableMemory).matches(&request));
     assert!(!RecipeSelector::Collection(request.collection()).matches(&request));
     let mut generic = request.clone();
-    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::TableMemory);
+    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TableMemory));
     assert!(generic.validate().is_err());
     let mut changed = request;
     let CollectionSelection::Snapshot { target: Some(target_fact), .. } = &mut changed.selection else { panic!() };

@@ -78,6 +78,61 @@ impl From<SqliteFact> for EngineFact {
 }
 
 impl EngineFact {
+    pub(crate) fn definition_key(&self) -> crate::Result<String> {
+        match self {
+            Self::Mssql(fact) => fact.definition_key(),
+            Self::Postgres(fact) => fact.definition_key(),
+            Self::Mysql(fact) => fact.definition_key(),
+            Self::Yugabyte(fact) => fact.definition_key(),
+            Self::Clickhouse(fact) => fact.definition_key(),
+            Self::Sqlite(fact) => fact.definition_key(),
+        }
+    }
+
+    pub(crate) fn is_valid_definition(&self) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.is_valid_definition(),
+            Self::Postgres(fact) => fact.is_valid_definition(),
+            Self::Mysql(fact) => fact.is_valid_definition(),
+            Self::Yugabyte(fact) => fact.is_valid_definition(),
+            Self::Clickhouse(fact) => fact.is_valid_definition(),
+            Self::Sqlite(fact) => fact.is_valid_definition(),
+        }
+    }
+
+    pub(crate) fn redact_definition(&mut self, engine: crate::Engine) -> crate::Result<()> {
+        match self {
+            Self::Mssql(fact) => fact.redact_definition(engine),
+            Self::Postgres(fact) => fact.redact_definition(engine),
+            Self::Mysql(fact) => fact.redact_definition(engine),
+            Self::Yugabyte(fact) => fact.redact_definition(engine),
+            Self::Clickhouse(fact) => fact.redact_definition(engine),
+            Self::Sqlite(fact) => fact.redact_definition(engine),
+        }
+    }
+
+    pub fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
+        match self {
+            Self::Mssql(fact) => fact.captured_question(),
+            Self::Postgres(fact) => fact.captured_question(),
+            Self::Mysql(fact) => fact.captured_question(),
+            Self::Yugabyte(fact) => fact.captured_question(),
+            Self::Clickhouse(fact) => fact.captured_question(),
+            Self::Sqlite(fact) => fact.captured_question(),
+        }
+    }
+
+    pub(crate) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis> {
+        match self {
+            Self::Mssql(fact) => fact.focused_analysis(),
+            Self::Postgres(fact) => fact.focused_analysis(),
+            Self::Mysql(fact) => fact.focused_analysis(),
+            Self::Sqlite(fact) => fact.focused_analysis(),
+            Self::Clickhouse(fact) => fact.focused_analysis(),
+            Self::Yugabyte(fact) => fact.focused_analysis(),
+        }
+    }
+
     pub fn engine(&self) -> crate::Engine {
         match self {
             Self::Mssql(_) => crate::Engine::Mssql,
@@ -152,6 +207,26 @@ impl EngineFact {
             Self::Yugabyte(fact) => fact.default_sample_scope(),
             Self::Clickhouse(fact) => fact.default_sample_scope(),
             Self::Sqlite(fact) => fact.default_sample_scope(),
+        }
+    }
+
+    pub fn recovery_reader(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+    ) -> Option<(crate::telemetry::FocusedRequestMembership, &crate::telemetry::ActivityObservation)> {
+        match self {
+            Self::Postgres(fact) => fact.recovery_reader(source),
+            Self::Mssql(fact) => fact.recovery_reader(source),
+            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) | Self::Yugabyte(_) => None,
+        }
+    }
+
+    pub fn is_jobs_scope(&self) -> bool {
+        match self {
+            Self::Postgres(fact) => fact.is_jobs_scope(),
+            Self::Mysql(fact) => fact.is_jobs_scope(),
+            Self::Mssql(fact) => fact.is_jobs_scope(),
+            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -343,17 +418,6 @@ impl EngineFact {
         }
     }
 
-    pub fn as_multixact(&self) -> Option<&FreezeAge> {
-        match self {
-            Self::Mssql(fact) => fact.as_multixact(),
-            Self::Postgres(fact) => fact.as_multixact(),
-            Self::Mysql(fact) => fact.as_multixact(),
-            Self::Yugabyte(fact) => fact.as_multixact(),
-            Self::Clickhouse(fact) => fact.as_multixact(),
-            Self::Sqlite(fact) => fact.as_multixact(),
-        }
-    }
-
     pub fn as_file_health(&self) -> Option<&SqliteFileHealth> {
         match self {
             Self::Mssql(fact) => fact.as_file_health(),
@@ -362,6 +426,17 @@ impl EngineFact {
             Self::Yugabyte(fact) => fact.as_file_health(),
             Self::Clickhouse(fact) => fact.as_file_health(),
             Self::Sqlite(fact) => fact.as_file_health(),
+        }
+    }
+
+    pub fn as_multixact(&self) -> Option<&FreezeAge> {
+        match self {
+            Self::Mssql(fact) => fact.as_multixact(),
+            Self::Postgres(fact) => fact.as_multixact(),
+            Self::Mysql(fact) => fact.as_multixact(),
+            Self::Yugabyte(fact) => fact.as_multixact(),
+            Self::Clickhouse(fact) => fact.as_multixact(),
+            Self::Sqlite(fact) => fact.as_multixact(),
         }
     }
 
@@ -465,17 +540,6 @@ impl EngineFact {
         }
     }
 
-    pub fn metadata_lock_context(&self) -> Option<&crate::telemetry::MetadataLockContextDescription> {
-        match self {
-            Self::Mssql(fact) => fact.metadata_lock_context(),
-            Self::Postgres(fact) => fact.metadata_lock_context(),
-            Self::Mysql(fact) => fact.metadata_lock_context(),
-            Self::Yugabyte(fact) => fact.metadata_lock_context(),
-            Self::Clickhouse(fact) => fact.metadata_lock_context(),
-            Self::Sqlite(fact) => fact.metadata_lock_context(),
-        }
-    }
-
     pub(crate) fn is_valid_focused_blocking_scope(
         &self,
         snapshot: &crate::telemetry::ActivitySnapshotDescription,
@@ -547,7 +611,18 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn scope_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
+    pub(crate) fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
+        match self {
+            Self::Mssql(fact) => fact.activity_blocking_result(),
+            Self::Postgres(fact) => fact.activity_blocking_result(),
+            Self::Mysql(fact) => fact.activity_blocking_result(),
+            Self::Yugabyte(fact) => fact.activity_blocking_result(),
+            Self::Clickhouse(fact) => fact.activity_blocking_result(),
+            Self::Sqlite(fact) => fact.activity_blocking_result(),
+        }
+    }
+
+    pub fn scope_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
         match self {
             Self::Mssql(fact) => fact.scope_activity_focus(),
             Self::Postgres(fact) => fact.scope_activity_focus(),
@@ -1141,3 +1216,17 @@ impl Snapshot {
 
 #[cfg(test)]
 mod tests;
+
+impl crate::telemetry::SourceReadQuestion {
+    pub fn snapshot_scope(self, engine: crate::Engine) -> Option<EngineFact> {
+        use crate::Engine;
+        match engine {
+            Engine::Mssql => mssql::snapshot_question_scope(self),
+            Engine::Postgres => postgres::snapshot_question_scope(self),
+            Engine::Mysql => mysql::snapshot_question_scope(self),
+            Engine::Yugabyte => yugabyte::snapshot_question_scope(self),
+            Engine::Sqlite => sqlite::snapshot_question_scope(self),
+            Engine::Clickhouse => clickhouse::snapshot_question_scope(self),
+        }
+    }
+}

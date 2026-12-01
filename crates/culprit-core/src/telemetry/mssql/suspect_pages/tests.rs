@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
         .qualified("kind", "sql-server-local-database-recovery-epoch")
@@ -25,7 +26,7 @@ fn fixture_source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::SuspectPages,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::SuspectPages),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,

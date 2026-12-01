@@ -41,7 +41,7 @@ impl BuiltinRecipeSafety {
                 }
                 RecipePurpose::Investigation => {
                     !matches!(&self.selector, RecipeSelector::Collection(_))
-                        || SourceReadQuestion::ALL.iter().any(|question| question.selector() == self.selector)
+                        || SourceReadQuestion::all().any(|question| question.selector() == self.selector)
                 }
             }
     }
@@ -60,9 +60,8 @@ impl BuiltinRecipeSafety {
                     &self.selector,
                     RecipeSelector::Focused(FocusedRecipeKind::PageWait | FocusedRecipeKind::CompilationAdmission)
                 ),
-                RecipeCostScope::NativeRead(execution) => SourceReadQuestion::ALL
-                    .iter()
-                    .any(|question| question.selector() == self.selector && execution.accepts_question(*question)),
+                RecipeCostScope::NativeRead(execution) => SourceReadQuestion::all()
+                    .any(|question| question.selector() == self.selector && execution.accepts_question(question)),
             }
     }
     pub fn matches_recipe(&self, recipe: &RecipeDescriptor) -> bool {

@@ -1,4 +1,5 @@
 //! Source-owned assessment of actual captured work; no client timer, cap or unrelated fixture grants approval.
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{RecipeQualificationAssessment, RecipeQualificationGap, Result, telemetry::*};
 
 /// The normal admitted native reader supplied these counters and settled its own session. The private proof is
@@ -10,7 +11,11 @@ pub fn assess_recipe_qualification(
     source: &CollectionDescription,
 ) -> Result<RecipeQualificationAssessment> {
     let mut gaps = Vec::new();
-    if !source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::QueryCompilation) {
+    if !source
+        .observation
+        .snapshot()
+        .is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))
+    {
         gaps.push(RecipeQualificationGap::UnsupportedNativeProfile);
     }
     match measured_interval(manifest, source) {

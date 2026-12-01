@@ -6,6 +6,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{artifacts, completed_capture::ReadControl};
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, Result, limits::OperationHandle, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -70,7 +71,12 @@ impl CompletedSnapshot {
     }
     /// Move the original rows once into the shared model; no fake native read or warehouse wrapper is introduced.
     pub fn into_cached_runtime_read(self) -> Result<CachedRuntimeRead> {
-        if !self.source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::CachedRuntime) {
+        if !self
+            .source
+            .observation
+            .snapshot()
+            .is_some_and(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))
+        {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
         self.validate_original_positions()?;

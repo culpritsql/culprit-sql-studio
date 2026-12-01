@@ -1,5 +1,6 @@
 //! One independently adverse later original can owe one second metadata point, never an unbounded sampler.
 use super::*;
+use crate::telemetry::PostgresQuestion;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -48,10 +49,7 @@ impl TransactionMetadataContinuation {
             && episode.matches_recorded_request_origin(&self.request)
             && matches!(&episode.signal, DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism }
                 if key == &self.request.original.key && statement == &self.request.statement_identity && *mechanism == self.mechanism)
-            && episode.source_reads.get(SourceReadQuestion::TransactionMetadata).is_some_and(|stage| {
-                matches!(&stage.state, SourceReadStageState::Answered { answer }
-                    if matches!(answer.as_ref(), SourceReadAnswer::TransactionMetadata(first) if self.matches_first(first)))
-            })
+            && self.first_answer(&episode.source_reads).is_some()
     }
     pub(in crate::telemetry::source_read) fn matches_input<'a>(
         &self,
@@ -95,14 +93,18 @@ impl TransactionMetadataContinuation {
 impl SourceReadFocus {
     /// Both observations delegate to the same participant grammar and native reader.
     pub fn transaction_metadata_participant(&self) -> Option<(&ActivityKey, &NativeIdentity, TransactionMetadataWait)> {
-        if self.question != SourceReadQuestion::TransactionMetadata {
+        if self.question != SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata) {
             return None;
         }
         match &self.prerequisite {
-            SourceReadPrerequisite::ObservedTransactionMetadataWait { key, statement_identity, mechanism } => {
-                Some((key, statement_identity, *mechanism))
-            }
-            SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } => Some((
+            SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataWait {
+                key,
+                statement_identity,
+                mechanism,
+            }) => Some((key, statement_identity, *mechanism)),
+            SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation {
+                continuation,
+            }) => Some((
                 &continuation.request.original.key,
                 &continuation.request.statement_identity,
                 continuation.mechanism,
@@ -123,19 +125,22 @@ impl SourceReadFocus {
             || episode
                 .source_reads
                 .iter()
-                .filter(|stage| stage.focus.question == SourceReadQuestion::TransactionMetadata)
+                .filter(|stage| {
+                    stage.focus.question == SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
+                })
                 .count()
                 != 1
         {
             return Ok(None);
         }
-        let Some(first) = episode.source_reads.get(SourceReadQuestion::TransactionMetadata) else {
+        let Some(first) = episode.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        else {
             return Ok(None);
         };
         let SourceReadStageState::Answered { answer } = &first.state else {
             return Ok(None);
         };
-        let SourceReadAnswer::TransactionMetadata(answer) = answer.as_ref() else {
+        let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = answer.as_ref() else {
             return Ok(None);
         };
         let Some(previous) = &answer.observation else {
@@ -161,14 +166,52 @@ impl SourceReadFocus {
         let focus = Self {
             basis: Box::new(reference.clone()),
             target: source.target.clone(),
-            question: SourceReadQuestion::TransactionMetadata,
-            prerequisite: SourceReadPrerequisite::ObservedTransactionMetadataContinuation {
-                continuation: Box::new(continuation),
-            },
+            question: SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+            prerequisite: SourceReadPrerequisite::Postgres(
+                PostgresPrerequisite::ObservedTransactionMetadataContinuation { continuation: Box::new(continuation) },
+            ),
         };
         if !focus.is_valid() {
             return Err(invalid());
         }
         Ok(Some(focus))
+    }
+}
+
+impl TransactionMetadataContinuation {
+    pub(in crate::telemetry::source_read) fn first_answer<'a>(
+        &self,
+        stages: &'a SourceReadStages,
+    ) -> Option<&'a TransactionMetadataAnswer> {
+        let stage = stages.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))?;
+        let SourceReadStageState::Answered { answer } = &stage.state else { return None };
+        let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(first)) = answer.as_ref() else {
+            return None;
+        };
+        (stage.focus.observation_ordinal() == ObservationOrdinal::Initial && self.matches_first(first)).then_some(first)
+    }
+    fn due(&self, episode: &DiagnosticEpisode, cooldown_seconds: u32) -> bool {
+        let Some(first) = self.first_answer(&episode.source_reads) else {
+            return false;
+        };
+        let (Ok(first_until), Ok(fresh_at)) = (
+            chrono::DateTime::parse_from_rfc3339(&first.result_context.observed_until),
+            chrono::DateTime::parse_from_rfc3339(&self.request.original_observed_at),
+        ) else {
+            return false;
+        };
+        first_until
+            .checked_add_signed(chrono::Duration::seconds(i64::from(cooldown_seconds)))
+            .is_some_and(|after| fresh_at >= after)
+    }
+}
+impl SourceReadFocus {
+    pub fn continuation_due(&self, episode: &DiagnosticEpisode, cooldown_seconds: u32) -> bool {
+        match &self.prerequisite {
+            SourceReadPrerequisite::Postgres(proof) => {
+                proof.continuation().is_none_or(|continuation| continuation.due(episode, cooldown_seconds))
+            }
+            _ => true,
+        }
     }
 }

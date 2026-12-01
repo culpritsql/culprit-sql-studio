@@ -1,5 +1,6 @@
 use super::*;
 use crate::analytical::{envelope, test_support};
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine};
 
 const PRIVATE_VALUES: &[&str] = &[
@@ -90,7 +91,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> test_support::Reco
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,

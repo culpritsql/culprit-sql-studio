@@ -4,6 +4,7 @@ use crate::telemetry::{
     index_operations::IndexOperations, indexes::Indexes, objects::Objects, partitions::Partitions,
     statistics::Statistics, tables::Tables, triggers::Triggers,
 };
+use culprit_core::telemetry::MssqlDataset;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
 const UNTIL: &str = "2020-01-01T06:02:01Z";
@@ -37,7 +38,7 @@ fn script<D: SnapshotRecipe>(edition: i64, before: Rec, after: Rec) -> Vec<ReadR
         replies.push(Ok(vec![clock(FROM)]));
     }
     replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
-    if D::DATASET == SnapshotDataset::IndexOperations {
+    if D::DATASET == SnapshotDataset::Mssql(MssqlDataset::IndexOperations) {
         replies.push(Ok(vec![crate::index_operations::tests::layout_row(true, &[])]));
     }
     replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));

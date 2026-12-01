@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::ConnectionSpec;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MysqlDataset;
 
 fn connector() -> Connector {
     Connector::new(&ConnectionSpec {
@@ -63,9 +65,9 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         SnapshotDataset::Cleanup,
         SnapshotDataset::Sequences,
         SnapshotDataset::Replication,
-        SnapshotDataset::PageWaitTargets,
-        SnapshotDataset::RuntimeDistributions,
-        SnapshotDataset::TaskSpace,
+        SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+        SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
+        SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
         SnapshotDataset::NativeFailures,
     ] {
         let request = CollectionRequest {

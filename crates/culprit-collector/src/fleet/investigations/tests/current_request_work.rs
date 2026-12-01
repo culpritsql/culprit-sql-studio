@@ -127,7 +127,7 @@ fn missing_frame(focus: &ActivityRequestFocus) -> Frame {
     let mut frame = focused_frame(focus);
     let SourceObservation::Snapshot {
         snapshot,
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &mut frame.source.observation
     else {

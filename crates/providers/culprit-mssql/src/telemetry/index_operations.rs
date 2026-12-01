@@ -4,12 +4,13 @@ use crate::{
     read::NativeRead,
     value::Rec,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct IndexOperations;
 #[async_trait::async_trait]
 impl SnapshotRecipe for IndexOperations {
     type Layout = Layout;
-    const DATASET: SnapshotDataset = SnapshotDataset::IndexOperations;
+    const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::IndexOperations);
     const NAME: &'static str = "index-operational-state";
     const SOURCE: &'static Source = &crate::sources::INDEX_OPERATIONS;
     const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::DatabaseCatalog;

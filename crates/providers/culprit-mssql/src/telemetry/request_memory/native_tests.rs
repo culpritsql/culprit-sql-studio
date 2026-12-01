@@ -1,6 +1,7 @@
 //! Exercise the production constructor on an admitted empty boxed database without application execution.
 use super::*;
 use crate::test_support::OwnedSourceFixture;
+use culprit_core::telemetry::MssqlDataset;
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned loopback SQL Server fixture; read-only source lifecycle, not cost qualification"]
@@ -8,7 +9,7 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     let requested = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         budget: CollectionBudget {
             max_queries: 9 + crate::read::ReadSession::SESSION_SETUP_QUERIES,
             max_snapshot_rows: 64,
@@ -45,7 +46,7 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
     ));
     assert!(NativeReadContext::from_snapshot(&description).unwrap().has_qualified_local_owner());
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::CurrentRequestMemory);
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
     assert_eq!(snapshot.records, 0, "the owned baseline has no application grant actors");
     let CollectionRead::Page { records, next_cursor } = page else { panic!("one empty frozen source page") };
     assert!(records.is_empty() && next_cursor.is_none());

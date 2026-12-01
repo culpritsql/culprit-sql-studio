@@ -1,6 +1,7 @@
 //! Actual controller/scheduler/Outbox ownership with controlled native facts; no test approves native source cost.
 use super::*;
 use crate::fleet::investigations::tests::support::capture_frame;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::temporary_resource_basis;
 use culprit_evidence::analytical::test_support::temporary_resource_result;
 use culprit_read::cancellation::CollectionCancellation;
@@ -43,13 +44,13 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
     }
     let mut harness = Harness::with_activity(Frame { source, records }).await;
     harness.backend.recipe.id = "fixture.temporary-resource-context".into();
-    harness.backend.recipe.selector = SourceReadQuestion::TemporarySpaceContributors.selector();
+    harness.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors).selector();
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
     receipt.recipe_id = harness.backend.recipe.id.clone();
     receipt.selector = harness.backend.recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
-            SourceReadQuestion::TemporarySpaceContributors,
+            SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
             &NativeReadContext::from_snapshot(&harness.backend.activity.source).unwrap(),
         )
         .unwrap(),
@@ -202,14 +203,22 @@ async fn recover(runtime: &mut Runtime) {
 async fn cleanup_signal_enrolls_one_qualified_question_and_retains_multiple_nonexclusive_native_contexts() {
     let mut runtime = Runtime::from_fixture(fixture(true, true).await).await;
     let original = episode(&runtime).await;
-    assert!(original.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().needs_admission());
+    assert!(
+        original
+            .source_reads
+            .get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+            .unwrap()
+            .needs_admission()
+    );
     let (capture, answered) = complete(&mut runtime).await;
     let SourceReadStageState::Answered { answer } =
-        &answered.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().state
+        &answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).unwrap().state
     else {
         panic!()
     };
-    let SourceReadAnswer::TemporaryResources(answer) = answer.as_ref() else { panic!("temporary resource answer") };
+    let SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(answer)) = answer.as_ref() else {
+        panic!("temporary resource answer")
+    };
     assert_eq!(answer.basis, original.first);
     assert_eq!(answer.result, capture);
     assert_eq!(answer.observed_tasks, 2);
@@ -237,7 +246,7 @@ async fn unqualified_and_healthy_originals_open_no_competing_source_and_keep_exp
     let mut unqualified = Runtime::from_fixture(fixture(false, true).await).await;
     let original = episode(&unqualified).await;
     assert!(matches!(
-        original.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().state,
+        original.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).unwrap().state,
         SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }
     ));
     assert!(!unqualified.enroll().await);
@@ -251,7 +260,8 @@ async fn unqualified_and_healthy_originals_open_no_competing_source_and_keep_exp
 async fn partial_native_allocations_answer_only_context_and_preserve_missing_competing_mechanisms() {
     let mut runtime = Runtime::from_fixture(fixture(true, true).await).await;
     let original = episode(&runtime).await;
-    let focus = &original.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().focus;
+    let focus =
+        &original.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).unwrap().focus;
     let execution = SourceReadExecutionScope::from_context(
         focus.question,
         &NativeReadContext::from_snapshot(&runtime.fixture.backend.activity.source).unwrap(),
@@ -261,11 +271,13 @@ async fn partial_native_allocations_answer_only_context_and_preserve_missing_com
     runtime.fixture.backend.source_read_result = Some(Frame { source, records });
     let (_, answered) = complete(&mut runtime).await;
     let SourceReadStageState::Answered { answer } =
-        &answered.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().state
+        &answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).unwrap().state
     else {
         panic!()
     };
-    let SourceReadAnswer::TemporaryResources(answer) = answer.as_ref() else { panic!("temporary resource answer") };
+    let SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(answer)) = answer.as_ref() else {
+        panic!("temporary resource answer")
+    };
     assert_eq!(answer.source_state, culprit_core::SourceState::Partial);
     assert_eq!(answer.observed_tasks, 5);
     assert_eq!(answer.checked_task_context_count, 2);
@@ -292,10 +304,16 @@ async fn source_failure_and_cancellation_keep_attempt_original_and_native_retire
         let stopped = episode(&runtime).await;
         assert_eq!(stopped.first, original.first);
         assert!(matches!(
-            stopped.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().state,
+            stopped
+                .source_reads
+                .get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+                .unwrap()
+                .state,
             SourceReadStageState::Stopped { .. }
         ));
-        assert!(stopped.source_read_capture(SourceReadQuestion::TemporarySpaceContributors).is_none());
+        assert!(
+            stopped.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).is_none()
+        );
         assert_eq!(runtime.native_calls()[3], 1, "failed source is not verified after failure");
         assert_eq!(runtime.native_calls()[4], 2, "same admitted reader retains close ownership");
         if stop != CollectionStop::CancellationUnconfirmed {
@@ -312,7 +330,7 @@ async fn qualified_recovery_stops_new_question_but_preserves_prior_answer_and_ne
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(recovered.first, before.first);
     assert_eq!(
-        recovered.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().state,
+        recovered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).unwrap().state,
         SourceReadStageState::Recovered
     );
     assert!(episodes(&pending).await.is_empty(), "terminal cleanup work leaves the live working set");
@@ -348,13 +366,17 @@ async fn ordinary_or_unknown_age_boundaries_remain_visible_without_taskspace_enr
 async fn the_existing_attention_boundary_enrolls_only_with_its_exact_native_original_and_cost_gate() {
     let mut runtime = Runtime::from_fixture(fixture_with_age(true, true, Some("1800")).await).await;
     let original = episode(&runtime).await;
-    let stage = original.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap();
+    let stage =
+        original.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).unwrap();
     assert_eq!(*stage.focus.basis, original.first);
     assert_ne!(*stage.focus.basis, original.latest, "a later baseline cannot replace the first adverse receipt");
-    assert!(matches!(stage.focus.prerequisite, SourceReadPrerequisite::ObservedCleanupBoundary { .. }));
+    assert!(matches!(
+        stage.focus.prerequisite,
+        SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { .. })
+    ));
     let (_, answered) = complete(&mut runtime).await;
     assert!(matches!(
-        answered.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().state,
+        answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)).unwrap().state,
         SourceReadStageState::Answered { .. }
     ));
     assert_eq!(runtime.native_calls(), [2; 5]);

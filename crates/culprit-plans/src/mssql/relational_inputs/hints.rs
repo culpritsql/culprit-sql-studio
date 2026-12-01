@@ -1,5 +1,6 @@
 //! Exercise the one cached-statement parser under real SQL hint syntax; syntax supplies no input-kind authority.
 use crate::mssql::{CachedInputContext, PlanInputOrigin, parse_cached_statement, test_read_context};
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{plan_facts::RelationalInputKind, telemetry::*};
 
 const SQL: &str = "SELECT COUNT_BIG(*) AS completed FROM @Rows AS r INNER HASH JOIN dbo.Items AS s WITH(READCOMMITTEDLOCK) ON s.id=r.id OPTION(FORCE ORDER,MAXDOP 1,USE HINT('QUERY_PLAN_PROFILE'))";
@@ -111,7 +112,7 @@ fn stored_payload(text: &str, redact: fn(&str, culprit_core::Engine) -> Definiti
 
 #[test]
 fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampered_proof_cannot_rebind() {
-    let source = crate::mssql::test_source(SnapshotDataset::CachedDefinitions);
+    let source = crate::mssql::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let definition = stored_definition(&source);
     assert!(definition.is_valid());
     let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };

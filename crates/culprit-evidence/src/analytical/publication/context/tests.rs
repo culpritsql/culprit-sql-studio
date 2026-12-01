@@ -1,3 +1,4 @@
+use culprit_core::telemetry::MssqlDataset;
 mod blocking;
 mod compiler_admission;
 mod maintenance_progress;
@@ -9,6 +10,7 @@ use crate::{
     analytical::{catalog::PhysicalCatalog, envelope, test_support},
     delivery::recovery::reopen,
 };
+use culprit_core::ObservedWaitResource;
 use culprit_core::{Engine, WaitResourceKind};
 
 fn focused_source() -> CollectionDescription {
@@ -76,7 +78,7 @@ fn focused_source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,

@@ -1,6 +1,7 @@
 //! Synthetic original CDC conformance points. Native acceptance is a separate owned experiment.
 use super::*;
 use culprit_core::ErrorCode;
+use culprit_core::telemetry::MssqlDataset;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CdcCase {
     ErrorAndProgress,
@@ -136,7 +137,7 @@ pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecor
         source: "mssql-cdc".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Cdc,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::Cdc),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: rows.len() as u32,

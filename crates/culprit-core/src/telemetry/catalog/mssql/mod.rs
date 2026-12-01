@@ -28,57 +28,51 @@ pub(in crate::telemetry) fn mssql_datetime(value: &str) -> Option<NaiveDateTime>
     ((1753..=9999).contains(&time.year()) && time.nanosecond() < 1_000_000_000).then_some(time)
 }
 
-pub(super) fn engine_definition_key(fact: &crate::facts::EngineFact) -> Result<String> {
-    match fact {
-        crate::facts::EngineFact::Mssql(mssql) => match mssql {
-            crate::facts::MssqlFact::MssqlForeignKey(key) => key.identity.key(),
-            crate::facts::MssqlFact::MssqlColumn(column) => column.key(),
-            crate::facts::MssqlFact::MssqlCheckConstraint(constraint) => constraint.identity.key(),
-            crate::facts::MssqlFact::MssqlObject(object) => object.identity.key(),
-            crate::facts::MssqlFact::MssqlDmlTrigger(trigger) => trigger.identity.key(),
-            crate::facts::MssqlFact::MssqlPartitionBoundary(boundary) => boundary.key(),
-            crate::facts::MssqlFact::MssqlCachedDefinition(definition) => definition.context.identity.key(),
-            crate::facts::MssqlFact::MssqlRetainedPlan(definition) => definition.context.identity.key(),
+impl crate::facts::MssqlFact {
+    pub(crate) fn definition_key(&self) -> Result<String> {
+        match self {
+            Self::MssqlForeignKey(key) => key.identity.key(),
+            Self::MssqlColumn(column) => column.key(),
+            Self::MssqlCheckConstraint(constraint) => constraint.identity.key(),
+            Self::MssqlObject(object) => object.identity.key(),
+            Self::MssqlDmlTrigger(trigger) => trigger.identity.key(),
+            Self::MssqlPartitionBoundary(boundary) => boundary.key(),
+            Self::MssqlCachedDefinition(definition) => definition.context.identity.key(),
+            Self::MssqlRetainedPlan(definition) => definition.context.identity.key(),
             _ => Err(CollectionStop::InvalidPage.error()),
-        },
-        _ => Err(CollectionStop::InvalidPage.error()),
+        }
     }
-}
-
-pub(super) fn engine_definition_is_valid(fact: &crate::facts::EngineFact) -> bool {
-    match fact {
-        crate::facts::EngineFact::Mssql(mssql) => match mssql {
-            crate::facts::MssqlFact::MssqlForeignKey(key) => key.is_valid(),
-            crate::facts::MssqlFact::MssqlColumn(column) => column.is_valid(),
-            crate::facts::MssqlFact::MssqlCheckConstraint(constraint) => constraint.is_valid(),
-            crate::facts::MssqlFact::MssqlObject(object) => object.is_valid(),
-            crate::facts::MssqlFact::MssqlDmlTrigger(trigger) => trigger.identity.is_valid() && trigger.is_valid(),
-            crate::facts::MssqlFact::MssqlPartitionBoundary(boundary) => boundary.is_valid(),
-            crate::facts::MssqlFact::MssqlCachedDefinition(definition) => definition.is_valid(),
-            crate::facts::MssqlFact::MssqlRetainedPlan(definition) => definition.is_valid(),
+    pub(crate) fn is_valid_definition(&self) -> bool {
+        match self {
+            Self::MssqlForeignKey(key) => key.is_valid(),
+            Self::MssqlColumn(column) => column.is_valid(),
+            Self::MssqlCheckConstraint(constraint) => constraint.is_valid(),
+            Self::MssqlObject(object) => object.is_valid(),
+            Self::MssqlDmlTrigger(trigger) => trigger.identity.is_valid() && trigger.is_valid(),
+            Self::MssqlPartitionBoundary(boundary) => boundary.is_valid(),
+            Self::MssqlCachedDefinition(definition) => definition.is_valid(),
+            Self::MssqlRetainedPlan(definition) => definition.is_valid(),
             _ => false,
-        },
-        _ => false,
+        }
     }
-}
-
-pub(super) fn redact_engine_definition(fact: &mut crate::facts::EngineFact, engine: crate::Engine) {
-    if let crate::facts::EngineFact::Mssql(mssql) = fact {
-        match mssql {
-            crate::facts::MssqlFact::MssqlCheckConstraint(constraint) => constraint.definition.redact(engine),
-            crate::facts::MssqlFact::MssqlCachedDefinition(definition) => definition.redact(engine),
-            crate::facts::MssqlFact::MssqlRetainedPlan(definition) => definition.redact(engine),
-            crate::facts::MssqlFact::MssqlPartitionBoundary(boundary) => {
+    pub(crate) fn redact_definition(&mut self, engine: crate::Engine) -> Result<()> {
+        match self {
+            Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(engine),
+            Self::MssqlCachedDefinition(definition) => definition.redact(engine),
+            Self::MssqlRetainedPlan(definition) => definition.redact(engine),
+            Self::MssqlPartitionBoundary(boundary) => {
                 if let Some(value) = &mut boundary.display_value {
                     value.redact_partition_bound(engine);
                 }
             }
-            crate::facts::MssqlFact::MssqlColumn(column) => {
+            Self::MssqlColumn(column) => {
                 for expression in [&mut column.default, &mut column.computed].into_iter().flatten() {
                     expression.redact(engine);
                 }
             }
-            _ => {}
+            Self::MssqlForeignKey(_) | Self::MssqlObject(_) | Self::MssqlDmlTrigger(_) => {}
+            _ => return Err(CollectionStop::InvalidPage.error()),
         }
+        Ok(())
     }
 }

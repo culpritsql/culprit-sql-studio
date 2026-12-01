@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 struct PopulationCase {
     source: CollectionDescription,
@@ -132,7 +133,7 @@ impl PopulationCase {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: "2020-01-01T00:01:01Z".into(),
                     observed_until: "2020-01-01T00:01:02Z".into(),
                     records: 0,
@@ -160,7 +161,7 @@ fn paired_question_retains_the_full_native_frame_context_without_fabricating_a_c
     assert!(matches!(
         &selection,
         CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::PageWaitTargets,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             source: None,
             focus: None,
             target: Some(target),

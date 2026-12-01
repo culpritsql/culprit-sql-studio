@@ -105,7 +105,11 @@ async fn focused_memory_keeps_the_exact_original_and_later_participant_clocks_in
         let (mut source, mut rows) = focused_request_memory_evidence();
         let SourceObservation::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+                    result,
+                })),
             ..
         } = &mut source.observation
         else {

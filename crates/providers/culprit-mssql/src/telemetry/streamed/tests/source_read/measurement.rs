@@ -3,6 +3,7 @@ use super::*;
 use crate::read::session_work::{Observation, SessionWork};
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{RecipeQualificationAssessment, RecipeQualificationGap};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Mutex;
@@ -54,13 +55,16 @@ struct OwnedSource<R: NativeStreamRead>(Mutex<Option<StreamedSnapshot<QueryCompi
 #[async_trait::async_trait]
 impl<R: NativeStreamRead + 'static> SourceFactory for OwnedSource<R> {
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        assert_eq!(request.selection, CollectionSelection::plain_snapshot(SnapshotDataset::QueryCompilation));
+        assert_eq!(
+            request.selection,
+            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))
+        );
         Ok(Box::new(self.0.lock().unwrap().take().unwrap()))
     }
 }
 fn measurement_request() -> CollectionRequest {
     CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::QueryCompilation),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
         budget: CollectionBudget { max_queries: 8, ..Default::default() },
         ..request()
     }

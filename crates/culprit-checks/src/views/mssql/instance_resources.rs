@@ -1,4 +1,5 @@
 //! One interpretation of retained native shared-instance resource facts; no native access or pressure grading.
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     InstanceResourceField, InstanceResourceGroup, InstanceResourceReport, Result, Snapshot, SourceState, t,
     telemetry::*,
@@ -14,12 +15,20 @@ pub fn explain_source(
     observations: &[culprit_core::Observation],
     read_complete: bool,
 ) -> Result<InstanceResourceReport> {
-    if source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::ProcessCpu) {
+    if source
+        .observation
+        .snapshot()
+        .is_some_and(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))
+    {
         let mut report = unavailable();
         report.process_cpu = Some(Box::new(process_cpu::explain_profile(source, observations, read_complete)?));
         return Ok(report);
     }
-    if source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::NumaNodes) {
+    if source
+        .observation
+        .snapshot()
+        .is_some_and(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes))
+    {
         return numa_nodes::explain_source(source, observations, read_complete);
     }
     let pool = mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());

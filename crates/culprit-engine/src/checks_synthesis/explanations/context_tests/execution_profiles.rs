@@ -1,5 +1,6 @@
 //! The existing neutral EOF/proof reader authenticates all inputs before shared source-free synthesis.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 use test_support::{ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result};
 async fn captures(
     case: ExecutionProfileCase,
@@ -43,7 +44,7 @@ async fn captures_from_fixture(
     let first = original.reference(0).unwrap();
     let mut work_source = fixture.work_source;
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &mut work_source.observation
     else {
@@ -63,7 +64,7 @@ async fn captures_from_fixture(
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: work_ref.clone() });
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::CurrentExecutionProfile,
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         &episode,
         detail.source(),
         &work_ref,
@@ -73,7 +74,7 @@ async fn captures_from_fixture(
     .unwrap();
     if include_context {
         let retained = SourceReadFocus::from_followup_input(
-            SourceReadQuestion::RelationalInputContext,
+            SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
             &episode,
             detail.source(),
             &work_ref,
@@ -114,7 +115,7 @@ async fn captures_from_fixture(
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::CurrentExecutionProfile(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)))),
             },
         )
         .unwrap();
@@ -203,10 +204,12 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
     };
     let mut episode = revision.episode.clone();
     let mut stages = episode.source_reads.iter().cloned().collect::<Vec<_>>();
-    let stage =
-        stages.iter_mut().find(|stage| stage.focus.question == SourceReadQuestion::CurrentExecutionProfile).unwrap();
+    let stage = stages
+        .iter_mut()
+        .find(|stage| stage.focus.question == SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
+        .unwrap();
     let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
-    let SourceReadAnswer::CurrentExecutionProfile(answer) = answer.as_mut() else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = answer.as_mut() else { panic!() };
     answer.evidence.nodes[0].rows_returned.maximum = Some("9007199254740992".into());
     let originals = [
         basis.verified_original().unwrap(),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::delivery::evidence::RowReceipt;
+use culprit_core::telemetry::MssqlQuestion;
 use serde_json::{Map, Value, json};
 
 #[tokio::test]
@@ -89,7 +90,7 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
         let keys = public.as_object().unwrap().keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(keys, ["question", "focus_key", "state", "result", "content_sha256"].into_iter().collect());
         assert_eq!(public["state"], "answered");
-        assert_eq!(public["question"], "temporary-space-contributors");
+        assert_eq!(public["question"], serde_json::json!({"mssql": "temporary-space-contributors"}));
         assert!(valid_digest(public["content_sha256"].as_str().unwrap()));
         let schema = catalog.get(batch.stream).unwrap();
         let values: Map<String, Value> = schema
@@ -112,12 +113,16 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
         else {
             panic!()
         };
-        let SourceReadStageState::Answered { answer } =
-            &revision.episode.source_reads.get(SourceReadQuestion::TemporarySpaceContributors).unwrap().state
+        let SourceReadStageState::Answered { answer } = &revision
+            .episode
+            .source_reads
+            .get(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+            .unwrap()
+            .state
         else {
             panic!()
         };
-        let SourceReadAnswer::TemporaryResources(answer) = answer.as_ref() else {
+        let SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(answer)) = answer.as_ref() else {
             panic!("expected temporary-resource answer")
         };
         assert!(answer.basis_context.has_qualified_local_owner());
@@ -158,8 +163,8 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
     let focus = SourceReadFocus {
         basis: Box::new(reference),
         target: source.target.clone(),
-        question: SourceReadQuestion::HyperscaleLogComponents,
-        prerequisite: SourceReadPrerequisite::ObservedLogRateWait,
+        question: SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedLogRateWait),
     };
     let result = DiagnosticCaptureRef {
         capture: CaptureIdentity {

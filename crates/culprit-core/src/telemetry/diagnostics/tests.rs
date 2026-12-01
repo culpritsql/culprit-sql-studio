@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 fn reference(id: &str) -> DiagnosticEvidenceRef {
     let capture = CaptureIdentity {
@@ -304,7 +305,7 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,

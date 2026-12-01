@@ -4,6 +4,7 @@ use super::{
     fixture::{self, Fixture, invalid},
     workload::{WRITER_APPLICATIONS, WRITERS_PER_PATTERN},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{PageWaitActivityEvidence, PageWaitReport, Result, SourceOutcome, WaitResourceKind, telemetry::*};
 use std::time::{Duration, Instant};
 
@@ -59,7 +60,10 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         invalid("finite native work exposed no complete original page-latch Activity capture; no incident proof")
     })?;
     let detail = captures
-        .capture(CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, focus.clone()))
+        .capture(CollectionSelection::focused_wait_snapshot(
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            focus.clone(),
+        ))
         .await?;
     require_readable_capture(&detail)?;
     let source = detail.source()?;

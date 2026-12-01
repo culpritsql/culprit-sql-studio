@@ -100,9 +100,19 @@ impl CollectionDescription {
         }
         if matches!(
             &self.observation,
-            SourceObservation::Snapshot { header: Some(_), scope: Some(_), .. }
-                | SourceObservation::PagedSnapshot { scope: Some(_), .. }
-                | SourceObservation::Activity { header: None, scope: Some(_), .. }
+            SourceObservation::Snapshot {
+                header: Some(
+                    SnapshotCaptureHeader::Acquisition { .. }
+                        | SnapshotCaptureHeader::FocusedRequest(_)
+                        | SnapshotCaptureHeader::LocalResource { .. }
+                ),
+                scope: Some(_),
+                ..
+            } | SourceObservation::PagedSnapshot {
+                header: None | Some(PagedCaptureHeader::Acquisition { .. }),
+                scope: Some(_),
+                ..
+            } | SourceObservation::Activity { header: None, scope: Some(_), .. }
                 | SourceObservation::EventHistory { scope: Some(_), .. }
         ) {
             return false;
@@ -129,35 +139,13 @@ impl CollectionDescription {
         if mssql_pool_operational_candidate(self) {
             return false;
         }
-        if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::WaitCounters)
-            && super::mssql::forbids_pool_wait_counters(&self.target)
-        {
-            return false;
-        }
-        if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::ProcessCpu) {
-            return cpu_profile_header_is_valid(self);
-        }
-        if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NumaNodes) {
-            return numa_node_header_is_valid(self);
-        }
-        if matches!(
-            self.observation.collection(),
-            TelemetryCollection::Snapshot(
-                SnapshotDataset::SuspectPages
-                    | SnapshotDataset::DatabasePerformanceCounters
-                    | SnapshotDataset::BackupHistory
-                    | SnapshotDataset::GroupReplication
-                    | SnapshotDataset::Galera
-            )
-        ) {
-            return false;
-        }
-        if matches!(
-            &self.observation,
-            SourceObservation::Snapshot { snapshot, header: None, scope: None }
-                if snapshot.dataset == SnapshotDataset::PageWaitTargets
-        ) {
-            return false;
+        let dataset_verdict = match self.observation.collection() {
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(dataset)) => dataset.partition_verdict(self),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(dataset)) => dataset.partition_verdict(),
+            _ => None,
+        };
+        if let Some(valid) = dataset_verdict {
+            return valid;
         }
         if let SourceObservation::Snapshot {
             snapshot,
@@ -189,20 +177,23 @@ impl CollectionDescription {
                 && header.execution.database_writable == snapshot.database_writable;
         }
         if let Some(header) = self.observation.source_read_header() {
-            let Ok(scope) = SourceReadExecutionScope::from_context(header.question, &header.execution) else {
+            let Some(question) = self.observation.source_read_question() else { return false };
+            let Ok(scope) = SourceReadExecutionScope::from_context(question, &header.execution) else {
                 return false;
             };
             let header_valid = match &self.observation {
                 SourceObservation::Snapshot {
-                    header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, ..
+                    header: Some(SnapshotCaptureHeader::SourceRead(_)),
+                    scope: Some(_),
+                    ..
                 } => self.observation.covers_request(),
                 SourceObservation::PagedSnapshot {
                     snapshot,
                     header: Some(PagedCaptureHeader::SourceRead(header)),
-                    scope: None,
+                    scope: Some(_),
                 } => {
                     snapshot.is_valid()
-                        && header.question.accepts_dataset(snapshot.dataset)
+                        && question.accepts_dataset(snapshot.dataset)
                         && valid_digest(&header.focus_key)
                         && same_time(&snapshot.observed_from, &header.execution.observed_from)
                 }
@@ -229,7 +220,7 @@ impl CollectionDescription {
         }
         if let SourceObservation::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
             scope: None,
         } = &self.observation
         {

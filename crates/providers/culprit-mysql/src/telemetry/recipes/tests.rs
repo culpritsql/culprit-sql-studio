@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::telemetry::MysqlQuestion;
+use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 use culprit_core::{ConnectionSpec, Engine};
 
 fn connector() -> Arc<Connector> {
@@ -172,7 +174,7 @@ async fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension
     assert_eq!((blocking.budget.max_queries, blocking.budget.max_snapshot_rows), (33, MAX_BLOCKING_PARTICIPANTS));
     assert_eq!((blocking.budget.statement_timeout_ms, blocking.budget.total_timeout_ms), (1000, 5000));
     let metadata = declarations().into_iter().find(|recipe| recipe.id == "mysql.metadata-lock-context").unwrap();
-    assert_eq!(metadata.selector, RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext));
+    assert_eq!(metadata.selector, SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector());
     assert!(matches!(metadata.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((metadata.budget.max_queries, metadata.budget.max_snapshot_rows), (37, MAX_BLOCKING_PARTICIPANTS));
     assert_eq!((metadata.budget.statement_timeout_ms, metadata.budget.total_timeout_ms), (1000, 5000));
@@ -247,8 +249,8 @@ fn unsupported_native_selections_are_explicit_and_never_construct_a_fallback() {
             from: "2020-01-01T00:00:00Z".into(),
             until: "2020-01-01T01:00:00Z".into(),
         },
-        CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
-        CollectionSelection::plain_snapshot(SnapshotDataset::MemoryFailures),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
     ] {
         let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() };
         request.validate().unwrap();
@@ -326,7 +328,7 @@ fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cos
     {
         let request = CollectionRequest {
             subject: CollectionSubject::Shared { resource: wrong },
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Galera),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
             budget: recipe.budget.clone(),
         };
         assert!(crate::telemetry::source(connector(), &request).is_err());

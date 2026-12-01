@@ -1,5 +1,6 @@
 //! One selected native table's current XTP allocations. These are not row counts or pressure evidence.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 pub const MSSQL_TABLE_MEMORY_SOURCE: &str = "memory-optimized table memory";
 
@@ -101,7 +102,7 @@ impl MssqlTableMemory {
 
 pub fn table_memory_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::TableMemory
+        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::TableMemory)
         && snapshot.records <= 1
         && matches!(snapshot.sources.as_slice(), [source] if source.source == MSSQL_TABLE_MEMORY_SOURCE
             && source.records == snapshot.records)

@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 fn point() -> MssqlChangeFeedObservation {
     MssqlChangeFeedObservation {
         context: crate::telemetry::native_read_context::tests::read_context(),
@@ -23,7 +24,7 @@ fn source(point: &MssqlChangeFeedObservation) -> CollectionDescription {
         source: "mssql-change-feed".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::ChangeFeed,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::ChangeFeed),
             observed_from: point.context.observed_from.clone(),
             observed_until: point.context.observed_until.clone(),
             records: 1,
@@ -81,7 +82,7 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
                 let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut s.observation else {
                     unreachable!()
                 };
-                h.dataset = SnapshotDataset::Cdc;
+                h.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc);
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut s.target else { unreachable!() };

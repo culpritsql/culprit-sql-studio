@@ -1,3 +1,4 @@
+use culprit_core::telemetry::MssqlQuestion;
 mod cleanup;
 mod commit_log;
 mod readable_secondary_recovery;
@@ -206,7 +207,10 @@ async fn temporary(
             .unwrap();
     let episode =
         observed.checkpoint.episodes.into_iter().next().unwrap().finish_original_observation_planning().unwrap();
-    let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+        .unwrap()
+        .unwrap();
     let execution = SourceReadExecutionScope::from_context(
         focus.question,
         &NativeReadContext::from_snapshot(original.source()).unwrap(),
@@ -251,11 +255,16 @@ async fn temporary(
     (basis, result, episode, answer)
 }
 fn answered(episode: DiagnosticEpisode, answer: TemporaryResourceAnswer) -> DiagnosticEpisode {
-    let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+        .unwrap()
+        .unwrap();
     episode
         .transition_source_read(
             &focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::TemporaryResources(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(Box::new(answer)))),
+            },
         )
         .unwrap()
 }
@@ -515,3 +524,5 @@ mod native_commit_pipeline;
 mod native_output_blocking;
 #[cfg(feature = "postgres-native-tests")]
 mod native_transaction_metadata;
+
+use culprit_synthesis::checks_synthesis::explanations::mssql::{compilation, holders, request_memory, writers};

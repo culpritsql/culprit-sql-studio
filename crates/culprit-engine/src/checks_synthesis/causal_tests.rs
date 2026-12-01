@@ -65,7 +65,7 @@ async fn native_reported_task_holder_survives_unavailable_sql_without_promoting_
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let original = captured.verified_original().unwrap();
-        let explanation = explanations::holders(&original, 0).unwrap();
+        let explanation = explanations::mssql::holders(&original, 0).unwrap();
         assert_eq!(explanation.culprits.len(), expected, "{case:?}");
         for culprit in &explanation.culprits {
             assert_eq!(culprit.causal_role.as_ref().unwrap().kind, DerivedCausalRoleKind::NativeReportedTaskHolder);
@@ -100,7 +100,7 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
             if grant.state == ExecutionGrantState::Waiting)
             })
             .unwrap();
-        let explanation = explanations::request_memory(&original, waiter).unwrap();
+        let explanation = explanations::mssql::request_memory(&original, waiter).unwrap();
         assert_eq!(explanation.culprits.len(), expected, "{case:?}");
         for culprit in &explanation.culprits {
             assert_eq!(

@@ -6,12 +6,13 @@ use crate::{
     resources::test_support::{instance_pressure_row, latest_row, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, SourceState};
 use std::sync::atomic::Ordering;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::BackupHistory),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }

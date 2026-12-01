@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
 const UNTIL: &str = "2020-01-01T06:02:01Z";
@@ -56,7 +57,7 @@ fn script(edition: i64, visible: bool, links: bool, empty: bool, after: Rec) -> 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MissingIndexes),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
         budget: crate::telemetry::streamed::catalog_budget(&CollectionBudget::default()),
     }
 }

@@ -1,5 +1,6 @@
 //! Current pool-native visibility and anchor membership. Neither a pool incarnation nor historical membership.
 use super::*;
+use crate::telemetry::MssqlDataset;
 mod native;
 pub use native::*;
 
@@ -141,7 +142,11 @@ impl MssqlPoolCurrentAuthority {
                 && !snapshot.sources[0].complete_scope
     }
     pub fn dataset(&self) -> SnapshotDataset {
-        if self.native.is_some() { SnapshotDataset::Operational } else { SnapshotDataset::WaitCounters }
+        if self.native.is_some() {
+            SnapshotDataset::Operational
+        } else {
+            SnapshotDataset::Mssql(MssqlDataset::WaitCounters)
+        }
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         self.is_valid()

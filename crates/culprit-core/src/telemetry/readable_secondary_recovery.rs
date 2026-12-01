@@ -108,13 +108,16 @@ pub(super) fn recovery_point_key(
 }
 
 pub(super) fn recovery_fits_source(valid: bool, context: &NativeReadContext, source: &CollectionDescription) -> bool {
-    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), scope: None } =
-        &source.observation
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::SourceRead(header)),
+        scope: Some(_),
+    } = &source.observation
     else {
         return false;
     };
     valid
-        && header.question == SourceReadQuestion::ReadableSecondaryRecovery
+        && source.observation.source_read_question() == Some(SourceReadQuestion::ReadableSecondaryRecovery)
         && header.execution.as_ref() == context
         && snapshot.dataset == SnapshotDataset::ReadableSecondaryRecovery
         && snapshot.records == 1
@@ -168,5 +171,5 @@ fn bounded_name(value: &str, limit: usize) -> bool {
     !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }
 pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: crate::Engine) -> bool {
-    engine == postgres::RECOVERY_ENGINE || engine == mssql::RECOVERY_ENGINE
+    SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine).is_some()
 }

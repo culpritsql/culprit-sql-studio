@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 
 fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {
     CollectionRequest {
@@ -61,7 +62,7 @@ async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_
     };
     focus.statements.clear();
     assert!(CacheEntryMemorySource::new(pool.clone(), &requested, "unused.invalid".into(), 1).is_err());
-    requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::CacheEntryMemory);
+    requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory));
     assert!(CacheEntryMemorySource::new(pool, &requested, "unused.invalid".into(), 1).is_err());
 }
 

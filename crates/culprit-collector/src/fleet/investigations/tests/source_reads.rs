@@ -32,7 +32,7 @@ pub(super) fn frame(focus: &SourceReadFocus, execution: &NativeSourceReadScope) 
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::source_read(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::QueryCompilation,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
                     records: records.len() as u32,
                     observed_from: "2020-01-01T12:00:02Z".into(),
                     observed_until: "2020-01-01T12:00:03Z".into(),
@@ -82,7 +82,7 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
     receipt.tested_budget.page_rows = 64;
     let mut history = fixture.backend.recipe.clone();
     history.id = "fixture.automatic-compilation-history".into();
-    history.selector = SourceReadQuestion::CompilationHistory.selector();
+    history.selector = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory).selector();
     let RecipeAdmission::Measured(receipt) = &mut history.admission else { panic!() };
     receipt.recipe_id = history.id.clone();
     receipt.selector = history.selector.clone();
@@ -133,7 +133,9 @@ async fn episode(runtime: &mut Runtime) -> DiagnosticEpisode {
 async fn finite_native_history_question_preserves_gateway_answer_and_retains_one_control_capture_not_rows() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
     let original = gateway_answer(&mut runtime).await;
-    assert!(original.source_reads.get(SourceReadQuestion::CompilationHistory).unwrap().needs_work());
+    assert!(
+        original.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().needs_work()
+    );
     assert_eq!(original.analysis, DiagnosticAnalysisStatus::Analyzed);
     assert!(runtime.enroll().await);
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
@@ -157,7 +159,13 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
     assert_eq!(context.partition, SourcePartition::Target);
     assert_eq!(context.database_writable, None);
     assert_eq!(
-        episode(&mut runtime).await.source_reads.get(SourceReadQuestion::CompilationHistory).unwrap().clone().state,
+        episode(&mut runtime)
+            .await
+            .source_reads
+            .get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory))
+            .unwrap()
+            .clone()
+            .state,
         SourceReadStageState::Collecting
     );
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
@@ -172,7 +180,10 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
     assert_eq!(answered.report, original.report);
     assert_eq!(answered.analysis, original.analysis);
     assert_eq!(answered.first, original.first);
-    assert_eq!(answered.source_read_capture(SourceReadQuestion::CompilationHistory), Some(&capture));
+    assert_eq!(
+        answered.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)),
+        Some(&capture)
+    );
     assert_eq!(
         runtime.fixture.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Consumed

@@ -7,6 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, SourceState};
 use culprit_read::ObservationReader;
 
@@ -160,7 +161,7 @@ async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or
     else {
         panic!()
     };
-    snapshot.dataset = SnapshotDataset::WaitCounters;
+    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::WaitCounters);
     assert!(ExportedRecord::new(&wrong_dataset, &capture, rows[0].clone()).is_err());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 7);

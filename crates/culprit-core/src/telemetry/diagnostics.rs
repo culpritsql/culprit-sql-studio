@@ -4,6 +4,8 @@ use super::*;
 use crate::SourceState;
 use std::collections::BTreeSet;
 mod mssql;
+mod participants;
+pub use mssql::ReportActivityEvidence;
 mod originals;
 mod tasks;
 pub use originals::*;
@@ -894,10 +896,7 @@ impl DiagnosticReport {
                 SourceObservation::Snapshot {
                     snapshot,
                     header:
-                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                            profile: Some(_),
-                            result,
-                        })),
+                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
                     scope: None,
                 },
                 TelemetryRecord::Operational(crate::Observation { body: crate::ObservationBody::Engine(fact), .. }),

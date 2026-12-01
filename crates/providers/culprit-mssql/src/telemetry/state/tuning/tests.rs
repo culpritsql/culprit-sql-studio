@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, QueryStoreScope, SourceState, source_id};
 
 struct Reader {
@@ -31,7 +32,7 @@ impl NativeRead for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Tuning),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
         budget: CollectionBudget::default(),
     }
 }
@@ -250,9 +251,10 @@ async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory()
 #[tokio::test]
 async fn selected_boxed_tuning_does_not_admit_azure_only_plan_cache_or_shared_tuning() {
     let mut wrong = request();
-    wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::PlanCacheSummary);
+    wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary));
     assert!(matches!(
-        subject::DatabaseAuthority::for_source(SnapshotDataset::PlanCacheSummary, &wrong.subject).unwrap(),
+        subject::DatabaseAuthority::for_source(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary), &wrong.subject)
+            .unwrap(),
         subject::DatabaseAuthority::AzureOnly
     ));
     let mut source = source_with_replies(vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])], &wrong);

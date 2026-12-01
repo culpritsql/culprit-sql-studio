@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ConnectionSpec, Environment, MeasurementScope, Provider};
 fn spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
@@ -30,7 +31,9 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
     };
     let source = provider.telemetry_source(&request).unwrap();
     assert_eq!(source.query_count(), 0);
-    for dataset in [SnapshotDataset::MissingIndexes, SnapshotDataset::TaskSpace] {
+    for dataset in
+        [SnapshotDataset::Mssql(MssqlDataset::MissingIndexes), SnapshotDataset::Mssql(MssqlDataset::TaskSpace)]
+    {
         let unsupported = CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),

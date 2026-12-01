@@ -7,11 +7,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::MssqlDataset;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -54,7 +55,7 @@ async fn explicit_request_memory_pages_export_the_same_typed_participants_and_gu
     let mut source = source(context());
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::CurrentRequestMemory);
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Collected);
     assert_eq!(source.query_count(), 5);

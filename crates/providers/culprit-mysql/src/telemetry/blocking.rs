@@ -1,6 +1,7 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
+use culprit_core::telemetry::MysqlQuestion;
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, SourceProfileGuard};
 use mysql_async::Value;
 mod edges;
@@ -97,7 +98,7 @@ pub(super) fn metadata_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
 ) -> Result<Box<dyn TelemetrySource>> {
-    if !matches!(&request.selection,CollectionSelection::SourceRead {focus,..} if focus.question==SourceReadQuestion::MetadataLockContext)
+    if !matches!(&request.selection,CollectionSelection::SourceRead {focus,..} if focus.question==SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext))
     {
         return Err(native::invalid());
     }
@@ -109,7 +110,7 @@ pub(super) fn metadata_profile_source(
     admission: &SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
     if metadata_budget(&request.budget) != request.budget
-        || admission.selector() != RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext)
+        || admission.selector() != SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector()
     {
         return Err(native::invalid());
     }
@@ -221,7 +222,7 @@ async fn capture<R: QueryRead>(
         return Err(CollectionStop::SourceUnavailable.error());
     }
     if let CollectionSelection::SourceRead { execution, .. } = &request.selection
-        && (!execution.accepts_question(SourceReadQuestion::MetadataLockContext)
+        && (!execution.accepts_question(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext))
             || !execution.matches_context(&initial))
     {
         return Err(CollectionStop::SourceChanged.error());

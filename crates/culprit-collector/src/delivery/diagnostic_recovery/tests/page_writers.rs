@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::PageWriterCase;
 use culprit_evidence::analytical::test_support::page_writer_fixture;
 
@@ -73,7 +74,7 @@ impl WriterArchive {
             root.path(),
             &contract,
             page_capture,
-            request(CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets)),
+            request(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))),
             None,
             fixture.page_source.clone(),
             fixture.page_rows.clone(),

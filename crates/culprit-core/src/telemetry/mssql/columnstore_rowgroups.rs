@@ -1,5 +1,6 @@
 //! Selected current catalog rows. Rowgroup numbers and HoBTs establish neither continuity nor reclaimable bytes.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 pub const MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE: &str = "columnstore rowgroups";
 pub const MAX_COLUMNSTORE_ROWGROUPS: u32 = 128;
@@ -110,7 +111,7 @@ impl MssqlColumnstoreRowgroup {
 
 pub fn columnstore_rowgroup_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::ColumnstoreRowgroups
+        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)
         && snapshot.records <= MAX_COLUMNSTORE_ROWGROUPS
         && matches!(snapshot.sources.as_slice(), [source] if source.source == MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE)
 }

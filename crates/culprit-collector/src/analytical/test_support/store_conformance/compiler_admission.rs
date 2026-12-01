@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use std::sync::atomic::Ordering;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -26,7 +27,7 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
     };
     let observations = decoded_observations(&capture);
     assert!(result.matches_observations(observations.iter().copied()));
-    assert_eq!(snapshot.dataset, SnapshotDataset::CompilerAdmission);
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission));
     assert_eq!(observations.len(), 3);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::CompilerWaiter(waiter),

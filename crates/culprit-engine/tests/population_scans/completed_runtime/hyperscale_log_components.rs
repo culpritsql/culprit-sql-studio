@@ -1,5 +1,6 @@
 //! Original component captures use the existing verified local reader and one normal scan owner.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_engine::{
     LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalHyperscaleLogComponents,
     OutboxCaptureReader,
@@ -185,7 +186,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .delivery()
         .completed_snapshot(
             &captured.attempt,
-            SnapshotDataset::HyperscaleLogComponents,
+            SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
             CompletedCaptureBudget::default(),
             &CollectionCancellation::default(),
         )

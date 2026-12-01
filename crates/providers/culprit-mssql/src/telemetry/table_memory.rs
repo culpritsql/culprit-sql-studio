@@ -6,6 +6,7 @@ use crate::{
     read::{NativeRead, ReadError, ReadSession, invalid_data},
     table_memory as native,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     Error, ErrorCode, Result, SourceState,
     serialization::{JsonSizeError, json_size},
@@ -54,7 +55,7 @@ impl<R: NativeRead> TableMemorySource<R> {
         request.validate()?;
         request.subject.require_database()?;
         let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::TableMemory,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
             source: None,
             focus: None,
             target: Some(target),
@@ -167,7 +168,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::TableMemory,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
                     observed_from: context.observed_from,
                     observed_until: context.observed_until,
                     records: records.len() as u32,

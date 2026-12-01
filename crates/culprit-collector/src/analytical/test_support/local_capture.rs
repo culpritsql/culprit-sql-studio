@@ -326,8 +326,11 @@ fn selection(source: &CollectionDescription) -> CollectionSelection {
         return CollectionSelection::SourceRead {
             focus: Box::new(SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap()),
             execution: Box::new(
-                SourceReadExecutionScope::from_context(SourceReadQuestion::MetadataLockContext, &header.execution)
-                    .unwrap(),
+                SourceReadExecutionScope::from_context(
+                    SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+                    &header.execution,
+                )
+                .unwrap(),
             ),
         };
     }
@@ -336,7 +339,7 @@ fn selection(source: &CollectionDescription) -> CollectionSelection {
     }
     if let Some((_, result)) = source.observation.focused_request_memory_result() {
         return CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::CurrentRequestMemory,
+            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             Box::new(result.focus.clone()),
         );
     }
@@ -480,12 +483,15 @@ async fn retain_focused_parent(outbox: &mut Outbox, source: &mut CollectionDescr
             ..
         } => &mut result.request.focus,
         SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-            scope: None,
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+                    result,
+                })),
             ..
         } => &mut result.focus,
         SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
             scope: None,
             ..
         } => result.focus.as_mut().expect("focused fixture retains its original actor"),

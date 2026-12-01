@@ -126,7 +126,7 @@ fn cached_and_retained_apply_originals_replay_the_same_exact_binding_and_reject_
         let source = culprit_plans::mssql::test_support::test_source(if retained {
             SnapshotDataset::RetainedPlans
         } else {
-            SnapshotDataset::CachedDefinitions
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
         });
         let mut foreign = source.clone();
         foreign.source = "another-original-source".into();

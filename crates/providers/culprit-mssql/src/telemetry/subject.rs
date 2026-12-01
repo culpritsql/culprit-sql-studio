@@ -5,6 +5,7 @@ use crate::{
     read::{NativeRead, invalid_data},
     resources::pool,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
 
 #[derive(Clone, PartialEq)]
@@ -148,7 +149,7 @@ pub(super) enum DatabaseAuthority {
 }
 impl DatabaseAuthority {
     pub fn for_source(dataset: SnapshotDataset, subject: &CollectionSubject) -> Result<Self> {
-        if dataset == SnapshotDataset::MissingIndexes {
+        if dataset == SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) {
             subject.require_database()?;
             return Ok(Self::Catalog);
         }
@@ -157,10 +158,10 @@ impl DatabaseAuthority {
         }
         if !matches!(
             dataset,
-            SnapshotDataset::Tuning
+            SnapshotDataset::Mssql(MssqlDataset::Tuning)
                 | SnapshotDataset::Settings
-                | SnapshotDataset::DatabasePerformanceCounters
-                | SnapshotDataset::SuspectPages
+                | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+                | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
         ) {
             return Ok(Self::AzureOnly);
         }
@@ -253,20 +254,23 @@ pub(super) fn is_shared(subject: &CollectionSubject) -> Result<bool> {
 
 pub(super) fn validate_dataset(subject: &CollectionSubject, dataset: SnapshotDataset) -> Result<()> {
     is_shared(subject)?;
-    if matches!(dataset, SnapshotDataset::NumaNodes | SnapshotDataset::ProcessCpu)
-        && !matches!(subject,CollectionSubject::Shared{resource} if resource.engine==culprit_core::Engine::Mssql && resource.kind==SharedResourceKind::Instance)
+    if matches!(
+        dataset,
+        SnapshotDataset::Mssql(MssqlDataset::NumaNodes) | SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
+    ) && !matches!(subject,CollectionSubject::Shared{resource} if resource.engine==culprit_core::Engine::Mssql && resource.kind==SharedResourceKind::Instance)
     {
         return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }
     if (matches!(subject, CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool)
         && !matches!(
             dataset,
-            SnapshotDataset::MemoryFailures
+            SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
                 | SnapshotDataset::Settings
-                | SnapshotDataset::WaitCounters
+                | SnapshotDataset::Mssql(MssqlDataset::WaitCounters)
                 | SnapshotDataset::Operational
         ))
-        || (dataset == SnapshotDataset::MemoryFailures && matches!(subject, CollectionSubject::Database))
+        || (dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
+            && matches!(subject, CollectionSubject::Database))
     {
         return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }

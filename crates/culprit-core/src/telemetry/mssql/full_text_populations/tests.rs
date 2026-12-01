@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, Engine, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +115,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::FullTextPopulations,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: rows.len() as u32,
@@ -248,10 +249,12 @@ fn a_selected_runtime_recipe_cannot_be_invoked_by_an_unqualified_broad_snapshot_
     assert!(request.validate().is_ok());
     assert!(source.matches_request(&request));
     let mut broad = request.clone();
-    broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::FullTextPopulations);
+    broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations));
     assert!(broad.validate().is_err());
     assert!(
-        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::FullTextPopulations))
-            .matches(&request)
+        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::FullTextPopulations
+        )))
+        .matches(&request)
     );
 }

@@ -1,4 +1,5 @@
 //! Genuine native writer-plan acceptance remains separate from latch ownership and controlled causal work.
+use culprit_core::telemetry::MssqlDataset;
 pub(super) mod workload;
 use super::{
     durable_capture::{Captured, OwnedCaptures, require_readable_capture},
@@ -42,7 +43,10 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
             continue;
         };
         let page_capture = captures
-            .capture(CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, waiter.clone()))
+            .capture(CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                waiter.clone(),
+            ))
             .await;
         report_phase(started, "focused-page-returned", attempt, &outcomes);
         let page_capture = page_capture?;
@@ -419,7 +423,7 @@ mod tests {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: focused.capture.snapshot.observed_from.clone(),
                     observed_until: focused.capture.snapshot.observed_until.clone(),
                     records: 1,

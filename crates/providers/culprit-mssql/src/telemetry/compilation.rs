@@ -4,6 +4,8 @@ use crate::{
     read::{NativeRead, Parameter},
     value::Rec,
 };
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, Source, telemetry::*};
 
 pub(super) struct QueryCompilation;
@@ -25,11 +27,11 @@ pub(super) struct CompilationLayout {
 #[async_trait::async_trait]
 impl SnapshotRecipe for QueryCompilation {
     type Layout = CompilationLayout;
-    const DATASET: SnapshotDataset = SnapshotDataset::QueryCompilation;
+    const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
     const NAME: &'static str = "query-compilation-state";
     const SOURCE: &'static Source = &crate::sources::QUERY_COMPILATION;
     const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::AzureDatabase;
-    const SOURCE_READ: Option<SourceReadQuestion> = Some(SourceReadQuestion::CompilationHistory);
+    const SOURCE_READ: Option<SourceReadQuestion> = Some(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory));
     const REQUIRES_FULL_METADATA: bool = true;
 
     async fn layout<R: NativeRead>(
@@ -42,7 +44,8 @@ impl SnapshotRecipe for QueryCompilation {
     fn select(&self, layout: &mut CompilationLayout, request: &CollectionRequest) -> Result<()> {
         layout.query_id = None;
         if let CollectionSelection::SourceRead { focus, .. } = &request.selection
-            && let SourceReadPrerequisite::ObservedQueryHistoryFailure { query } = &focus.prerequisite
+            && let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) =
+                &focus.prerequisite
         {
             // Use only the known native query number for acquisition. Incarnation changes must remain visible
             // to the original comparison; neither a hash nor current text may substitute for that proof.

@@ -1,5 +1,7 @@
 //! A later lookup can explain retained evidence without rewriting its original native observation.
 use super::*;
+mod analysis;
+pub use analysis::{FocusedAnalysis, FocusedAnalysisInput, ReferencedObservation};
 mod blocking;
 mod current_request_work;
 mod mssql;

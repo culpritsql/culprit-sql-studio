@@ -1,6 +1,7 @@
 //! The actual controller, scheduler, canonical Outbox and verifier operate over controlled originals.
 //! This proves lifecycle ownership, not a native metadata wait or production cost qualification.
 use super::*;
+use culprit_core::telemetry::PostgresQuestion;
 use culprit_evidence::analytical::test_support::{
     TransactionMetadataContinuationCase as Case, TransactionMetadataObservation as Observation,
     transaction_metadata_continuation_result, transaction_metadata_original, transaction_metadata_original_at,
@@ -15,7 +16,7 @@ async fn fixture() -> Harness {
     let recipe = &mut fixture.backend.recipe;
     recipe.id = "controlled.transaction-metadata".into();
     recipe.version = 2;
-    recipe.selector = SourceReadQuestion::TransactionMetadata.selector();
+    recipe.selector = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata).selector();
     recipe.budget.max_queries = 12;
     recipe.budget.max_snapshot_rows = 32;
     recipe.budget.page_rows = 32;
@@ -28,7 +29,11 @@ async fn fixture() -> Harness {
     receipt.recipe_version = recipe.version;
     receipt.selector = recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
-        SourceReadExecutionScope::from_context(SourceReadQuestion::TransactionMetadata, &context).unwrap(),
+        SourceReadExecutionScope::from_context(
+            SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+            &context,
+        )
+        .unwrap(),
     );
     receipt.tested_budget = recipe.budget.clone();
     fixture
@@ -68,7 +73,7 @@ async fn admitted(
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
-    assert_eq!(focus.question, SourceReadQuestion::TransactionMetadata);
+    assert_eq!(focus.question, SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata));
     let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
     assert_eq!(intent.budget.max_queries, 12);
     let (source, records) = transaction_metadata_continuation_result(focus, execution, case, observation);
@@ -95,7 +100,8 @@ async fn fresh_baseline(runtime: &mut Runtime, at: &str) {
 async fn one_post_cooldown_observation_survives_ready_restart_and_never_replays_or_replaces_first_answer() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
     let first = initial(&mut runtime).await;
-    let first_stage = first.source_reads.get(SourceReadQuestion::TransactionMetadata).unwrap().clone();
+    let first_stage =
+        first.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)).unwrap().clone();
     fresh_baseline(&mut runtime, "2020-01-01T12:00:30Z").await;
     assert_eq!(
         episode(&runtime).await.source_reads.len(),
@@ -107,9 +113,17 @@ async fn one_post_cooldown_observation_survives_ready_restart_and_never_replays_
     let nominated = episode(&runtime).await;
     assert_eq!(nominated.id, first.id);
     assert_eq!(nominated.first, first.first);
-    assert_eq!(nominated.source_reads.get(SourceReadQuestion::TransactionMetadata), Some(&first_stage));
+    assert_eq!(
+        nominated.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)),
+        Some(&first_stage)
+    );
     assert_eq!(nominated.source_reads.len(), MAX_TRANSACTION_METADATA_OBSERVATIONS);
-    let second_focus = nominated.source_reads.latest(SourceReadQuestion::TransactionMetadata).unwrap().focus.clone();
+    let second_focus = nominated
+        .source_reads
+        .latest(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        .unwrap()
+        .focus
+        .clone();
     assert_ne!(*second_focus.basis, first.first);
     let (job, result) = admitted(&mut runtime, Observation::Continued, Case::Continued).await;
     assert_ne!(job.episode_stage_key, first_stage.key(&first.id).unwrap());
@@ -120,7 +134,10 @@ async fn one_post_cooldown_observation_survives_ready_restart_and_never_replays_
     assert!(runtime.scheduler.focused_state(&job.key).unwrap().source_work == SourceWorkState::Unconfirmed);
     consume(&mut runtime).await;
     let answered = episode(&runtime).await;
-    assert_eq!(answered.source_reads.get(SourceReadQuestion::TransactionMetadata), Some(&first_stage));
+    assert_eq!(
+        answered.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)),
+        Some(&first_stage)
+    );
     assert_eq!(answered.source_reads.get_focus(&second_focus).unwrap().result(), Some(&capture));
     assert_eq!(runtime.native_calls(), calls);
     assert!(matches!(
@@ -128,9 +145,10 @@ async fn one_post_cooldown_observation_survives_ready_restart_and_never_replays_
         Some(FocusedStage::Completed)
     ));
     let revisions = runtime.revisions(&capture.capture).await;
-    assert!(revisions.iter().all(
-        |revision| revision.episode.source_reads.get(SourceReadQuestion::TransactionMetadata) == Some(&first_stage)
-    ));
+    assert!(revisions.iter().all(|revision| {
+        revision.episode.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+            == Some(&first_stage)
+    }));
     fresh_baseline(&mut runtime, "2020-01-01T12:02:30Z").await;
     let before = runtime.native_calls();
     assert!(!runtime.enroll().await);
@@ -143,7 +161,12 @@ async fn recovery_retires_only_the_unstarted_second_question_and_retains_initial
     let first = initial(&mut runtime).await;
     fresh_baseline(&mut runtime, "2020-01-01T12:01:10Z").await;
     let nominated = episode(&runtime).await;
-    let second = nominated.source_reads.latest(SourceReadQuestion::TransactionMetadata).unwrap().focus.clone();
+    let second = nominated
+        .source_reads
+        .latest(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        .unwrap()
+        .focus
+        .clone();
     assert!(nominated.source_reads.get_focus(&second).unwrap().needs_admission());
     let SourceObservation::Activity { snapshot: frame, .. } = &mut runtime.fixture.backend.activity.source.observation
     else {
@@ -158,8 +181,8 @@ async fn recovery_retires_only_the_unstarted_second_question_and_retains_initial
     assert!(recovered.recovery.is_some());
     assert_eq!(recovered.first, first.first);
     assert_eq!(
-        recovered.source_reads.get(SourceReadQuestion::TransactionMetadata),
-        first.source_reads.get(SourceReadQuestion::TransactionMetadata)
+        recovered.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)),
+        first.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
     );
     assert_eq!(recovered.source_reads.get_focus(&second).unwrap().state, SourceReadStageState::Recovered);
     let calls = runtime.native_calls();
@@ -176,7 +199,11 @@ async fn unqualified_or_refused_selected_profile_cannot_spend_continuation_budge
     fresh_baseline(&mut runtime, "2020-01-01T12:01:10Z").await;
     let continued = episode(&runtime).await;
     assert_eq!(
-        continued.source_reads.latest(SourceReadQuestion::TransactionMetadata).unwrap().state,
+        continued
+            .source_reads
+            .latest(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+            .unwrap()
+            .state,
         SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }
     );
     let calls = runtime.native_calls();
@@ -190,7 +217,7 @@ async fn unqualified_or_refused_selected_profile_cannot_spend_continuation_budge
     assert_eq!(runtime.native_calls(), calls);
     assert!(runtime.fixture.backend.verified.load(Ordering::SeqCst) > 0);
     assert_eq!(
-        episode(&runtime).await.source_reads.get(SourceReadQuestion::TransactionMetadata),
-        first.source_reads.get(SourceReadQuestion::TransactionMetadata)
+        episode(&runtime).await.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)),
+        first.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
     );
 }

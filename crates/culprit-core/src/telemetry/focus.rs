@@ -59,7 +59,12 @@ impl ActivityRequestFocus {
     /// Scope consistency only. The native reader still rechecks the original participant and both resource owners;
     /// the caller separately authenticates the original parent. Database and instance epochs have distinct meaning.
     pub fn matches_capture_scope(&self, source: &CollectionDescription) -> bool {
-        if !self.is_valid() || !source.partition_is_consistent() {
+        source.partition_is_consistent() && self.matches_target_partition(source)
+    }
+
+    /// The partition validator compares the original owner without re-entering source validation.
+    pub(crate) fn matches_target_partition(&self, source: &CollectionDescription) -> bool {
+        if !self.is_valid() {
             return false;
         }
         match &source.target {

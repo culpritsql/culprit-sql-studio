@@ -1,4 +1,5 @@
 //! Native completed spills name a cache incarnation, not its operator, current request, elapsed cost or cause.
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport, CompletedSpillState,
     CompletedSpillStatementBinding, Engine, Metric, Result, SourceOutcome, SourceState, format, key, t, telemetry::*,
@@ -27,7 +28,7 @@ pub fn explain(
     runtime: CompletedSpillEvidence<'_>,
     definitions: Option<CompletedSpillEvidence<'_>>,
 ) -> Result<CompletedSpillReport> {
-    let context = validation::capture(&runtime, SnapshotDataset::CachedRuntime)?;
+    let context = validation::capture(&runtime, SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))?;
     let definition_context = definitions
         .as_ref()
         .map(|input| {
@@ -38,7 +39,10 @@ pub fn explain(
                     .observation
                     .snapshot()
                     .filter(|snapshot| {
-                        matches!(snapshot.dataset, SnapshotDataset::CachedDefinitions | SnapshotDataset::RetainedPlans)
+                        matches!(
+                            snapshot.dataset,
+                            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans
+                        )
                     })
                     .ok_or_else(invalid)?
                     .dataset,

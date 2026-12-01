@@ -4,6 +4,7 @@ use crate::{
     native::{self, galera},
     read::{OwnedRead, ReadSession},
 };
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{ErrorCode, Result, SourceState, telemetry::*};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
@@ -111,7 +112,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Galera,
+                    dataset: SnapshotDataset::Mysql(MysqlDataset::Galera),
                     observed_from: from,
                     observed_until: until.clone(),
                     records: records.len() as u32,

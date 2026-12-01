@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::PostgresQuestion;
 use culprit_evidence::analytical::test_support::{
     TransactionMetadataCase as Case, transaction_metadata_answer, transaction_metadata_original,
     transaction_metadata_result,
@@ -46,7 +47,10 @@ async fn scenario_point(
         reference,
     )
     .unwrap();
-    let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        .unwrap()
+        .unwrap();
     let mut execution =
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
             .unwrap();
@@ -102,7 +106,7 @@ async fn scenario_point(
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
             },
         )
         .unwrap();
@@ -457,7 +461,10 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
             episode.signal,
             DiagnosticSignal::TransactionMetadataWait { mechanism: actual, .. } if actual == mechanism
         ));
-        let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
+        let focus = episode
+            .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+            .unwrap()
+            .unwrap();
         let execution =
             SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
                 .unwrap();
@@ -484,7 +491,7 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
             .transition_source_read(
                 &focus,
                 SourceReadStageState::Answered {
-                    answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                    answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
                 },
             )
             .unwrap();
@@ -564,7 +571,10 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
             first_ref,
         )
         .unwrap();
-        let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
+        let focus = episode
+            .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+            .unwrap()
+            .unwrap();
         let execution =
             SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
                 .unwrap();
@@ -666,7 +676,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
             .transition_source_read(
                 &focus,
                 SourceReadStageState::Answered {
-                    answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                    answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
                 },
             )
             .unwrap();

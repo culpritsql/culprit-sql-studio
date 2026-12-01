@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 mod blocking;
 mod originals;
@@ -156,7 +157,10 @@ impl Harness {
                         ..
                     })),
                 ..
-            } => CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, result.focus.clone()),
+            } => CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                result.focus.clone(),
+            ),
             SourceObservation::Snapshot {
                 scope:
                     Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
@@ -183,7 +187,7 @@ impl Harness {
                         ..
                     })),
                 ..
-            } => CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
+            } => CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
             SourceObservation::Snapshot {
                 scope:
                     Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
@@ -350,7 +354,7 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: clock(second),
                     observed_until: clock(second + 1),
                     records: 0,

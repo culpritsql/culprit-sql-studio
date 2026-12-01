@@ -9,6 +9,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::MssqlQuestion;
 
 pub(crate) fn authority(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     if edition == 5 {
@@ -86,7 +87,7 @@ pub(crate) async fn context_from_owner(edition: i64, shared: bool) -> NativeRead
 }
 pub(crate) async fn expected_from_owner(edition: i64, shared: bool) -> SourceReadExecutionScope {
     SourceReadExecutionScope::from_context(
-        SourceReadQuestion::WorkerStarvation,
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
         &context_from_owner(edition, shared).await,
     )
     .unwrap()

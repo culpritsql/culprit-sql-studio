@@ -55,10 +55,7 @@ pub(super) struct DiagnosticReferenceRows {
 
 impl DiagnosticReferenceRows {
     fn original_rows(&self) -> Vec<DiagnosticOriginalRow<'_>> {
-        self.rows
-            .iter()
-            .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-            .collect()
+        self.rows.iter().map(DiagnosticInputRow::original).collect()
     }
 }
 
@@ -453,24 +450,8 @@ impl Files {
         let parent =
             self.diagnostic_input(&focus.participant.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let frame = parent.activity_frame()?;
-        if !focus.matches_activity_frame(&frame) {
-            return Err(integrity());
-        }
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(page),
-                )),
-            ..
-        }) = &row.record
-        else {
-            return Err(integrity());
-        };
-        if !focus.matches_page(&source, page, &focus.page) {
-            return Err(integrity());
-        }
-        Ok(())
+        focus.authenticates_originals(&source, &row.record, &frame).then_some(()).ok_or_else(integrity)
     }
 
     pub(super) fn page_writer_contexts(&mut self, focus: &PageWaitWriterFocus) -> Result<Vec<DiagnosticEvidenceRef>> {
@@ -480,49 +461,21 @@ impl Files {
         let original = &focus.waiter.participant;
         let parent = self.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let frame = parent.activity_frame()?;
-        if !focus.matches_activity_frame(&frame) {
-            return Err(integrity());
-        }
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(page),
-                )),
-            ..
-        }) = &row.record
-        else {
-            return Err(integrity());
-        };
-        if !focus.matches_page(&source, page, &focus.page) {
-            return Err(integrity());
-        }
-        let participation = culprit_core::page_wait_blocking_participation(&source, page, original, &frame)?;
-        Ok(participation.references().cloned().collect())
+        focus.blocking_contexts_from_originals(&source, &row.record, &frame)
     }
     pub(in crate::outbox) fn verify_source_read_parent(
         &mut self,
         focus: &SourceReadFocus,
         execution: &SourceReadExecutionScope,
     ) -> Result<()> {
-        let purpose = match focus.prerequisite {
-            SourceReadPrerequisite::CompilationAdmission { .. }
-            | SourceReadPrerequisite::ObservedCurrentRequestPlan { .. }
-            | SourceReadPrerequisite::ObservedCurrentExecutionRequest { .. }
-            | SourceReadPrerequisite::ObservedReadableSecondaryReader { .. }
-            | SourceReadPrerequisite::ObservedLogRateWait
-            | SourceReadPrerequisite::ObservedClientOutputWait { .. }
-            | SourceReadPrerequisite::ObservedMetadataLockWait { .. }
-            | SourceReadPrerequisite::ObservedTransactionMetadataWait { .. }
-            | SourceReadPrerequisite::ObservedTransactionMetadataContinuation { .. } => ReferenceUse::ActivityAuthority,
-            SourceReadPrerequisite::ObservedWorkerQueue
-                if focus.basis.stream == TelemetryStream::ActivityObservations =>
-            {
-                ReferenceUse::ActivityAuthority
-            }
-            SourceReadPrerequisite::ObservedWorkerQueue
-            | SourceReadPrerequisite::ObservedCleanupBoundary { .. }
-            | SourceReadPrerequisite::ObservedQueryHistoryFailure { .. } => ReferenceUse::Evidence,
+        if !focus.is_valid() {
+            return Err(integrity());
+        }
+        let purpose = if focus.basis.stream == TelemetryStream::ActivityObservations {
+            ReferenceUse::ActivityAuthority
+        } else {
+            ReferenceUse::Evidence
         };
         let (source, row) = self.diagnostic_reference_for(&focus.basis, purpose)?;
         if !focus.matches_basis(&source, &row, execution) {
@@ -806,16 +759,7 @@ impl Files {
 }
 
 fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()> {
-    if let SourceObservation::Snapshot {
-        header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                original_activity: Some(activity),
-                ..
-            })),
-        ..
-    } = &input.source.observation
-    {
+    if let Some(activity) = input.source.observation.page_wait_targets().and_then(|capture| capture.original_activity) {
         tx.execute(
             "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
             params![format!("focus:{}",input.parent.capture.observation_id),activity.capture.observation_id,input.parent.capture.observation_id],

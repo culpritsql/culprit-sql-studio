@@ -12,6 +12,7 @@ use crate::{
 };
 use culprit_collector::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, Environment, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
@@ -145,7 +146,9 @@ fn assert_original_cache(
     let snapshot = source.observation.snapshot().unwrap();
     assert!(matches!(
         snapshot.dataset,
-        SnapshotDataset::CachedRuntime | SnapshotDataset::CachedDefinitions | SnapshotDataset::RetainedPlans
+        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
+            | SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
+            | SnapshotDataset::RetainedPlans
     ));
     assert!(!capture.records.is_empty());
     assert!(capture.records.iter().all(|row| native_context(&row.record).database_id == expected[0].database_id));
@@ -264,7 +267,7 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
             Ok(())
         }).unwrap();
         let mut receipts = Vec::new();
-        for dataset in [SnapshotDataset::CachedRuntime, SnapshotDataset::CachedDefinitions, SnapshotDataset::RetainedPlans] {
+        for dataset in [SnapshotDataset::Mssql(MssqlDataset::CachedRuntime), SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions), SnapshotDataset::RetainedPlans] {
             let captured = captures.capture_with_factory(CollectionSelection::plain_snapshot(dataset), &cancellation, &factory).await.unwrap();
             receipts.push(assert_original_cache(&captured, &activity, &expected, &foreign));
             captures.verify_retained(&captured).await.unwrap();

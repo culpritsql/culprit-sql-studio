@@ -1,5 +1,6 @@
 //! Original per-entry cache observations stay separate from query-hash workload aggregates.
 use super::*;
+use crate::telemetry::MssqlDataset;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod origin;
@@ -95,7 +96,7 @@ impl CachedRuntimeRead {
 fn runtime_snapshot(description: &CollectionDescription) -> Option<&StateSnapshotDescription> {
     match &description.observation {
         SourceObservation::Snapshot { snapshot, header: None, scope: None }
-            if snapshot.dataset == SnapshotDataset::CachedRuntime =>
+            if snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) =>
         {
             Some(snapshot)
         }
@@ -118,7 +119,9 @@ pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescript
     if !valid_digest(read_id)
         || !matches!(
             snapshot.dataset,
-            SnapshotDataset::CachedRuntime | SnapshotDataset::CachedDefinitions | SnapshotDataset::RetainedPlans
+            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
+                | SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
+                | SnapshotDataset::RetainedPlans
         )
         || !description.target.is_valid()
         || !description.partition_is_consistent()

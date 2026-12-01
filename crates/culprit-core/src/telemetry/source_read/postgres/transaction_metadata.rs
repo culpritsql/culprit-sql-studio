@@ -1,5 +1,6 @@
 //! A finite source answer carries exact receipts, not a copied native roster or a causal assertion.
 use super::*;
+use crate::telemetry::PostgresQuestion;
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -32,18 +33,19 @@ impl TransactionMetadataAnswer {
         let (key, _, mechanism) = focus.transaction_metadata_participant().ok_or_else(invalid)?;
         let SourceObservation::Snapshot {
             snapshot,
-            header:
-                Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, focus_key, execution: result_context })),
-            scope: None,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution: result_context })),
+            scope: Some(_),
         } = &source.observation
         else {
             return Err(invalid());
         };
-        if *question != SourceReadQuestion::TransactionMetadata {
+        if source.observation.source_read_question()
+            != Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        {
             return Err(invalid());
         }
         let execution = SourceReadExecutionScope::from_context(focus.question, result_context)?;
-        if focus.question != SourceReadQuestion::TransactionMetadata
+        if focus.question != SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
             || !focus.matches_basis(original_source, original, &execution)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
@@ -169,7 +171,7 @@ impl DiagnosticEpisode {
         self.transition_source_read(
             focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
             },
         )
     }

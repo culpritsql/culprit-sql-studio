@@ -16,6 +16,7 @@ use culprit_collector::{
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
 use culprit_core::limits::OperationGuard;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_mssql::native_test_support::{
     self, PARALLEL_APPLICATION, PARALLEL_MATCHING_ROWS, ParallelOperatorFixture, SourceEndpoint,
 };
@@ -139,7 +140,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Collect
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::CurrentExecutionProfile(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)))),
             },
         )?;
     let active_hist = history(answered_ep.clone(), 994_100).await;
@@ -291,7 +292,7 @@ fn build_profile_question(
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: reference.clone() });
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::CurrentExecutionProfile,
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         &episode,
         work.source()?,
         &reference,

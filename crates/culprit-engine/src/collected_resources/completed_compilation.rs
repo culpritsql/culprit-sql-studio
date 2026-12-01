@@ -3,6 +3,7 @@ use super::*;
 use culprit_checks::compilation::CompilationEvidence;
 use culprit_collector::outbox::CompletedSnapshot;
 use culprit_core::CompilationReport;
+use culprit_core::telemetry::MssqlDataset;
 
 /// The canonical local read remains available once, independently of its derived explanation. This value is
 /// deliberately not serializable: it cannot masquerade as an archive EvidenceCapture or a freshly acquired read.
@@ -25,7 +26,7 @@ impl CompletedCompilationAnalysis {
 pub fn completed_compilation(original: CompletedSnapshot) -> Result<CompletedCompilationAnalysis> {
     let source = original.source();
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    if native.dataset != SnapshotDataset::QueryCompilation {
+    if native.dataset != SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     if !source.partition_is_consistent() || !source.observation.covers_request() {

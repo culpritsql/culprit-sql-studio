@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{Engine, MeasurementScope};
 use serde_json::json;
 
@@ -58,7 +59,7 @@ fn source(records: u32) -> CollectionDescription {
         source: crate::source_id::MEMORY_FAILURES.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::MemoryFailures,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
             observed_from: "2026-11-13T08:00:00Z".into(),
             observed_until: "2026-11-13T08:00:01Z".into(),
             records,
@@ -373,5 +374,5 @@ fn native_buffers_are_omitted_from_the_counters_only_projection() {
     crate::facts::mssql::set_memory_failures(&mut snap, Some(snapshot(vec![observation()])));
     assert!(crate::facts::mssql::memory_failures(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("memory_failures").is_none());
-    assert_eq!(SnapshotDataset::MemoryFailures.streams(), &[TelemetryStream::OperationalSamples]);
+    assert_eq!(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures).streams(), &[TelemetryStream::OperationalSamples]);
 }

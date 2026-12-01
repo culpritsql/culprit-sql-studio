@@ -2,6 +2,7 @@
 //! Controller/native tests must rebind both original receipts under their actual outbox before admission.
 use super::page_writers::{reference, retained};
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 830_001;
 const PAGE_SEQUENCE: u64 = 830_002;
@@ -174,7 +175,7 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageTaskHolders,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: 1,

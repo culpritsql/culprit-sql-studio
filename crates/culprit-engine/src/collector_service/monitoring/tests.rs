@@ -4,6 +4,7 @@ use culprit_collector::analytical::test_support::QualificationFixture;
 use culprit_collector::analytical::test_support::QualificationFixtureCase;
 use culprit_collector::fleet::FleetJournal;
 use culprit_collector::outbox::{NativeQualificationSource, Outbox};
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo,
     Snapshot, SnapshotOptions,
@@ -251,7 +252,7 @@ async fn standard_configuration_enrolls_a_trusted_baseline_and_uses_the_actual_f
         .completed_snapshot_for_connection(
             "fixture",
             &attempt,
-            SnapshotDataset::QueryCompilation,
+            SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
             Default::default(),
             &CollectionCancellation::default(),
         )
@@ -477,7 +478,7 @@ async fn enrollment_summary_contains_only_its_curated_logical_fields_and_explici
         id: "manual".into(),
         every_seconds: 300,
         jitter_seconds: 0,
-        collection: ScheduledCollection::Snapshot { dataset: SnapshotDataset::QueryCompilation },
+        collection: ScheduledCollection::Snapshot { dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) },
         budget: fixture.request().budget,
     });
     let explicit = Enrollment::resolve(&workspace, &config).unwrap();

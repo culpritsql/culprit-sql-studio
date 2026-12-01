@@ -1,4 +1,6 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 use crate::{DatabaseIdentity, Engine, MeasurementScope};
 mod log_rates;
 mod temporary;
@@ -92,7 +94,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let result_source = CollectionDescription {
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::CompilerAdmission,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                 records: 2,
                 observed_from: "2020-01-01T12:00:02Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),
@@ -153,8 +155,8 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let focus = SourceReadFocus {
         basis: Box::new(basis),
         target: source.target.clone(),
-        question: SourceReadQuestion::CompilationHistory,
-        prerequisite: SourceReadPrerequisite::CompilationAdmission { report: prerequisite },
+        question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report: prerequisite }),
     };
     episode.analysis = DiagnosticAnalysisStatus::Partial;
     assert!(episode.is_valid());
@@ -229,7 +231,10 @@ fn source_question_has_no_synthetic_activity_and_always_requires_parent_authenti
     request.validate().unwrap();
     assert!(request.focus().is_none());
     assert!(request.selection.requires_authenticated_parent());
-    assert_eq!(request.collection(), TelemetryCollection::Snapshot(SnapshotDataset::QueryCompilation));
+    assert_eq!(
+        request.collection(),
+        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))
+    );
 }
 
 #[test]
@@ -292,7 +297,7 @@ fn a_completed_gateway_answer_and_quiet_symptom_keep_separate_finite_source_debt
     assert!(!captured.retained_in_checkpoint());
     assert_eq!(captured.source_read_captures().collect::<Vec<_>>(), vec![&result]);
     assert_eq!(captured.source_read_capture(original.focus.question), Some(&result));
-    assert!(captured.source_read_capture(SourceReadQuestion::HyperscaleLogComponents).is_none());
+    assert!(captured.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents)).is_none());
     assert!(captured.transition_source_read(&original.focus, SourceReadStageState::Collecting).is_err());
     assert_eq!(captured.report, original.episode.report);
 }
@@ -386,7 +391,7 @@ fn final_native_execution_must_match_the_provisional_owner_and_preserve_ordered_
     let completed = description(&original, "2020-01-01T12:00:03Z");
     let SourceObservation::Snapshot {
         snapshot,
-        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, focus_key, execution })),
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution })),
         ..
     } = &completed.observation
     else {
@@ -399,7 +404,7 @@ fn final_native_execution_must_match_the_provisional_owner_and_preserve_ordered_
             observed_from: snapshot.observed_from.clone(),
             sources: vec!["query-compilation".into()],
         },
-        *question,
+        completed.observation.source_read_question().unwrap(),
         focus_key.clone(),
         Box::new(NativeReadContext { observed_until: execution.observed_from.clone(), ..*execution.clone() }),
     );
@@ -444,7 +449,7 @@ fn recipe(original: &Original) -> (RecipeDescriptor, crate::ComponentVersion) {
         recipe_id: "fixture.compilation-history".into(),
         recipe_version: 1,
         purpose: RecipePurpose::Investigation,
-        selector: SourceReadQuestion::CompilationHistory.selector(),
+        selector: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory).selector(),
         scope: RecipeCostScope::NativeRead(original.execution.clone().into()),
         component: component.clone(),
         tested_budget: CollectionBudget::default(),
@@ -512,7 +517,7 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
     assert!(!intent.matches_admission(&terminal, &recipe, &component, &CollectionBudget::default()));
     for selector in [
         RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CachedRuntime)),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))),
     ] {
         let mut other = recipe.clone();
         other.selector = selector.clone();
@@ -664,7 +669,10 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
         prerequisite_rows(&foreign)
     ));
     let mut changed = original.focus.clone();
-    let SourceReadPrerequisite::CompilationAdmission { report } = &mut changed.prerequisite else { panic!() };
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report }) = &mut changed.prerequisite
+    else {
+        panic!()
+    };
     report.observation.payload_sha256 = digest(b"different-valid-digest");
     assert!(changed.is_valid());
     assert!(!changed.matches_prerequisite_input(
@@ -716,7 +724,7 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::QueryCompilation),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
         budget: receipt.tested_budget.clone(),
     };
     assert!(profile.matches_request(&request));
@@ -797,3 +805,20 @@ fn baseline_profile_refuses_unknown_role_foreign_native_owner_changed_epoch_and_
 }
 
 mod stages;
+
+#[test]
+fn a_source_read_cannot_borrow_a_missing_unrelated_or_foreign_question_scope() {
+    let source = description(&original(), "2020-01-01T12:00:03Z");
+    assert!(source.partition_is_consistent());
+    for scope in [
+        None,
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata).snapshot_scope(crate::Engine::Postgres),
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).snapshot_scope(crate::Engine::Mssql),
+    ] {
+        let mut changed = source.clone();
+        let SourceObservation::Snapshot { scope: captured, .. } = &mut changed.observation else { panic!() };
+        *captured = scope;
+        assert!(!changed.partition_is_consistent());
+        assert!(!changed.observation.covers_request());
+    }
+}

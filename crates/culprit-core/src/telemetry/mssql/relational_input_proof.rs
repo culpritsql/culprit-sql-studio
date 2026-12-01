@@ -3,6 +3,7 @@
 use super::cached_definitions::binding::{PayloadBinding, definition_dataset, definition_scope};
 use super::*;
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use crate::telemetry::MssqlDataset;
 use serde::Deserializer;
 use serde::de::{SeqAccess, Visitor};
 use std::fmt;
@@ -92,7 +93,7 @@ impl MssqlRelationalInputProof {
 
     #[cfg(feature = "telemetry")]
     pub fn matches_cached(&self, source: &CollectionDescription, definition: &MssqlCachedDefinition) -> bool {
-        definition_dataset(source) == Some(SnapshotDataset::CachedDefinitions)
+        definition_dataset(source) == Some(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions))
             && scope(source).is_ok_and(|scope| scope == self.source_scope)
             && self.matches_cached_contents(definition)
     }
@@ -155,7 +156,7 @@ impl MssqlCachedDefinition {
             && current_schema_matches_source(
                 source,
                 self.current_type_schema.as_ref(),
-                SnapshotDataset::CachedDefinitions,
+                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
             )
     }
 }
@@ -180,16 +181,18 @@ fn current_schema_matches_source(
             && definition_dataset(source) == Some(dataset)
             && MssqlRelationalInputProof::supports_source(source)
             && match &source.observation {
-                SourceObservation::Snapshot {
+                SourceObservation::Snapshot { snapshot, header: None, scope: None }
+                | SourceObservation::Snapshot {
                     snapshot,
-                    header: None | Some(SnapshotCaptureHeader::SourceRead(_)),
-                    scope: None,
+                    header: Some(SnapshotCaptureHeader::SourceRead(_)),
+                    scope: Some(_),
                 } => ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
                     .is_some_and(|bounds| bounds.contains(&schema.observed_at)),
-                SourceObservation::PagedSnapshot {
+                SourceObservation::PagedSnapshot { snapshot, header: None, scope: None }
+                | SourceObservation::PagedSnapshot {
                     snapshot,
-                    header: None | Some(PagedCaptureHeader::SourceRead(_)),
-                    scope: None,
+                    header: Some(PagedCaptureHeader::SourceRead(_)),
+                    scope: Some(_),
                 } => {
                     // The stream has no final clock yet. Final capture replay checks the completion bounds again.
                     ObservationBounds::new(&snapshot.observed_from, &schema.observed_at).is_some()

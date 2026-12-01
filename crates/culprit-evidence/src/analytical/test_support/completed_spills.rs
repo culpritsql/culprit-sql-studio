@@ -1,5 +1,6 @@
 //! One completed cache population and an independent original definition; receipts are created by real capture helpers.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, CompletedSpillStatementBinding, Engine};
 
 pub struct CompletedSpillCase {
@@ -276,7 +277,7 @@ fn definition(
     let source = CollectionDescription {
         source: "cached-definitions-state".into(),
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::CachedDefinitions,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
             observed_from: "2020-01-01T12:00:02Z".into(),
             observed_until: "2020-01-01T12:00:03Z".into(),
             records: 1,

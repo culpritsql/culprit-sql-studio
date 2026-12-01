@@ -5,11 +5,15 @@ use crate::activity::{
 };
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::Val;
+use culprit_core::telemetry::MssqlDataset;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CompilerAdmission, Box::new(focus())),
+        selection: CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+            Box::new(focus()),
+        ),
         budget: focused_budget(&CollectionBudget::default()),
     }
 }
@@ -55,7 +59,7 @@ async fn a_final_owner_change_cannot_complete_and_a_generic_snapshot_cannot_repl
     let mut source = source(true);
     let description = source.describe().await.unwrap();
     let mut generic = request();
-    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::CompilerAdmission);
+    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission));
     assert!(!description.matches_request(&generic));
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);

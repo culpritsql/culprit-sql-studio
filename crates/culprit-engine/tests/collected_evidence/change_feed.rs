@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::ChangeFeedCase;
 use culprit_evidence::analytical::test_support::assert_operational_capture;
 use culprit_evidence::analytical::test_support::change_feed_evidence;
@@ -57,7 +58,7 @@ async fn change_feed_cannot_borrow_cdc_dataset_coherent_foreign_engine_or_change
                 else {
                     unreachable!()
                 };
-                h.dataset = SnapshotDataset::Cdc;
+                h.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc);
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { unreachable!() };

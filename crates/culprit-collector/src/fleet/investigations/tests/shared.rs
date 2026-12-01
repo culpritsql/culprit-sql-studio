@@ -56,7 +56,7 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
     assert!(matches!(
         intent.selection().unwrap(),
         CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::PageWaitTargets,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             focus: Some(SnapshotSelectionFocus::Wait(_)),
             partition: Some(_),
             ..

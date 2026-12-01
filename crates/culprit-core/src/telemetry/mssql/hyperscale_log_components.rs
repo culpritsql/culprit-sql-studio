@@ -1,5 +1,6 @@
 //! Native component reports are separate limits, rates and unapplied-log distances, never throughput or cause.
 use super::*;
+use crate::telemetry::MssqlDataset;
 use std::collections::BTreeSet;
 
 pub const HYPERSCALE_LOG_COMPONENTS_SOURCE: &str = "hyperscale-log-components";
@@ -55,7 +56,7 @@ impl HyperscaleLogComponent {
         self.is_valid()
             && source.target.engine() == crate::Engine::Mssql
             && source.observation.collection()
-                == TelemetryCollection::Snapshot(SnapshotDataset::HyperscaleLogComponents)
+                == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
             && source
                 .target
                 .database()
@@ -88,7 +89,7 @@ impl HyperscaleLogComponentRead {
             .description
             .observation
             .snapshot()
-            .filter(|header| header.dataset == SnapshotDataset::HyperscaleLogComponents)
+            .filter(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
             .ok_or_else(invalid)?;
         let [coverage] = header.sources.as_slice() else {
             return Err(invalid());

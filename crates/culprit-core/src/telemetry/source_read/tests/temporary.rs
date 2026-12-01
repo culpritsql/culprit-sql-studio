@@ -1,4 +1,6 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 
 struct Fixture {
     source: CollectionDescription,
@@ -71,7 +73,10 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         Some(DiagnosticReport::OriginalObservation { observation: reference, peers: vec![], verdict: None });
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::Unsupported);
-    let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+        .unwrap()
+        .unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     assert!(episode.is_valid());
     Fixture { source, original, episode, focus, execution }
@@ -148,13 +153,13 @@ fn result(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::TaskSpace,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
                 observed_from: execution.observed_from.clone(),
                 observed_until: execution.observed_until.clone(),
                 records: tasks.len() as u32,
                 sources: vec![coverage],
             },
-            SourceReadQuestion::TemporarySpaceContributors,
+            SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
             fixture.focus.key().unwrap(),
             Box::new(execution),
         ),
@@ -252,7 +257,10 @@ fn historical_unknown_or_changed_role_is_not_repaired_by_new_execution_authority
         observe_diagnostic_original(&historical, &reference.capture_ref(), &[input], None, &[], "2020-01-01T12:00:01Z")
             .unwrap();
     let episode = &update.checkpoint.episodes[0];
-    let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+        .unwrap()
+        .unwrap();
     assert!(matches!(
         episode.plan_source_read_for_execution(&focus, &historical, &row, &current).unwrap(),
         DiagnosticFocusPlan::Ready(_)
@@ -462,12 +470,17 @@ fn cleanup_question_requires_the_existing_attention_age_on_the_exact_authenticat
         let (source, row, update) = observed_boundary(&seed, age, "2020-01-01T12:00:01Z", None);
         assert_eq!(update.checkpoint.episodes.len(), 1, "all original boundary observations remain history");
         let episode = &update.checkpoint.episodes[0];
-        let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();
+        let focus = episode
+            .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+            .unwrap()
+            .unwrap();
         assert_eq!(focus.matches_original(&source, &row), expected, "{age:?}");
         assert_eq!(focus.matches_basis(&source, &row, &seed.execution), expected, "{age:?}");
         if expected {
             let mut foreign = focus.clone();
-            let SourceReadPrerequisite::ObservedCleanupBoundary { transaction, .. } = &mut foreign.prerequisite else {
+            let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { transaction, .. }) =
+                &mut foreign.prerequisite
+            else {
                 panic!()
             };
             transaction.generation = "2020-01-01T11:00:01.003".into();
@@ -485,7 +498,10 @@ fn a_boundary_first_seen_young_can_pin_its_first_adverse_original_without_rebind
     let episode = &adverse.checkpoint.episodes[0];
     assert_eq!(episode.first, young.checkpoint.episodes[0].first);
     assert_ne!(episode.latest, episode.first);
-    let focus = episode.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+        .unwrap()
+        .unwrap();
     assert_eq!(*focus.basis, episode.latest);
     assert!(focus.matches_original(&source, &row));
     let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
@@ -494,7 +510,13 @@ fn a_boundary_first_seen_young_can_pin_its_first_adverse_original_without_rebind
     let (_, _, later) = observed_boundary(&seed, Some("3600"), "2020-01-01T13:00:01Z", Some(&checkpoint));
     let retained = &later.checkpoint.episodes[0];
     assert_ne!(retained.latest, *focus.basis);
-    assert_eq!(retained.source_read_focus(SourceReadQuestion::TemporarySpaceContributors).unwrap().unwrap(), focus);
+    assert_eq!(
+        retained
+            .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
+            .unwrap()
+            .unwrap(),
+        focus
+    );
     assert_eq!(retained.first, young.checkpoint.episodes[0].first);
     let deferred = retained
         .transition_source_read(
@@ -517,7 +539,7 @@ fn local_resource_headers_match_only_their_exact_bounded_snapshot_request() {
         budget: CollectionBudget::default(),
     };
     assert!(original.source.matches_request(&request));
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace));
     assert!(!original.source.matches_request(&request));
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup);
     request.budget.max_snapshot_rows = 0;

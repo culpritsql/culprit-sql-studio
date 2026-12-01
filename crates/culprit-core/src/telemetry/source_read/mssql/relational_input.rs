@@ -1,6 +1,7 @@
 //! One adverse request may ask about its independently observed current cached plan. The retained plan
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
 use super::*;
+use crate::telemetry::MssqlQuestion;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -65,29 +66,31 @@ impl RelationalInputAnswer {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let SourceReadPrerequisite::ObservedCurrentRequestPlan {
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan {
             observation: work,
             context,
             observed_from,
             observed_until,
-        } = &focus.prerequisite
+        }) = &focus.prerequisite
         else {
             return Err(invalid());
         };
         let SourceObservation::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, focus_key, execution })),
-            scope: None,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution })),
+            scope: Some(_),
         } = &source.observation
         else {
             return Err(invalid());
         };
-        if *question != SourceReadQuestion::RelationalInputContext {
+        if source.observation.source_read_question()
+            != Some(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
+        {
             return Err(invalid());
         }
         let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
         let basis_context = focus.original_context(original_source)?;
-        if focus.question != SourceReadQuestion::RelationalInputContext
+        if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)
             || !focus.matches_basis(original_source, original, &authority)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
@@ -169,8 +172,11 @@ impl RelationalInputAnswer {
             && self.current_cache.identity.has_plan_handle()
             && self.current_cache.identity.has_sql_handle()
             && self.current_cache.origin == StatementOrigin::Application
-            && SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, &self.result_context)
-                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
+            && SourceReadExecutionScope::from_context(
+                SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+                &self.result_context,
+            )
+            .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
             && self.result_context.target.engine() == crate::Engine::Mssql
             && ObservationBounds::new(&self.basis_context.observed_until, &self.cache_observed_from).is_some()
             && ObservationBounds::new(&self.cache_observed_from, &self.cache_observed_until).is_some()
@@ -194,9 +200,9 @@ impl RelationalInputAnswer {
         &self,
         prerequisite: &SourceReadPrerequisite,
     ) -> bool {
-        matches!(prerequisite, SourceReadPrerequisite::ObservedCurrentRequestPlan {
+        matches!(prerequisite, SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan {
             observation, context, observed_from, observed_until,
-        } if observation.as_ref() == &self.work && context.as_ref() == &self.current_cache
+        }) if observation.as_ref() == &self.work && context.as_ref() == &self.current_cache
             && observed_from == &self.cache_observed_from && observed_until == &self.cache_observed_until)
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -220,7 +226,7 @@ impl SourceReadFocus {
         if !episode.is_valid() {
             return Err(invalid());
         }
-        if episode.source_reads.get(SourceReadQuestion::RelationalInputContext).is_some()
+        if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).is_some()
             || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
             || !matches!(&episode.report, Some(DiagnosticReport::CurrentRequestWork { observation }) if observation == reference)
         {
@@ -239,13 +245,13 @@ impl SourceReadFocus {
         let focus = Self {
             basis: Box::new(point.focus.parent.clone()),
             target: episode.scope.target.clone(),
-            question: SourceReadQuestion::RelationalInputContext,
-            prerequisite: SourceReadPrerequisite::ObservedCurrentRequestPlan {
+            question: SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan {
                 observation: Box::new(reference.clone()),
                 context: Box::new(point.context.clone()),
                 observed_from: point.from.into(),
                 observed_until: point.until.into(),
-            },
+            }),
         };
         if !focus.is_valid() {
             return Err(invalid());
@@ -259,8 +265,12 @@ impl SourceReadFocus {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        let SourceReadPrerequisite::ObservedCurrentRequestPlan { observation, context, observed_from, observed_until } =
-            &self.prerequisite
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan {
+            observation,
+            context,
+            observed_from,
+            observed_until,
+        }) = &self.prerequisite
         else {
             return false;
         };
@@ -339,7 +349,9 @@ impl DiagnosticEpisode {
         let answer = RelationalInputAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::RelationalInputs(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
+            },
         )
     }
 }

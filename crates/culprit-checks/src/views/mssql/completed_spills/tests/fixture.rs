@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 pub(crate) struct Evidence {
     pub read_id: String,
@@ -33,7 +34,7 @@ impl Evidence {
                 culprit_core::facts::MssqlFact::MssqlCachedRuntime(Box::new(point)),
             )),
         ));
-        Self::new(SnapshotDataset::CachedRuntime, vec![row])
+        Self::new(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime), vec![row])
     }
     pub fn definition() -> Self {
         let raw = "SELECT amount FROM dbo.orders WHERE id=9264";
@@ -55,7 +56,7 @@ impl Evidence {
             relational_input_proof: None,
         };
         Self::new(
-            SnapshotDataset::CachedDefinitions,
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
             vec![TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(
                     "native-cache".into(),
@@ -98,7 +99,7 @@ impl Evidence {
     }
     pub fn refresh(&mut self) {
         let snapshot = self.source.observation.snapshot().unwrap();
-        let sequence = if snapshot.dataset == SnapshotDataset::CachedRuntime { "1" } else { "2" };
+        let sequence = if snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) { "1" } else { "2" };
         let capture = CaptureIdentity {
             observation_id: digest(sequence.as_bytes())[..32].into(),
             revision: Some(CaptureRevision {

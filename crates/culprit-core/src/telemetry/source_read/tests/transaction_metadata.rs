@@ -1,6 +1,7 @@
 //! Canonical model originals exercise two observations; none qualifies native source cost.
 use super::*;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
+use crate::telemetry::{MssqlQuestion, PostgresQuestion};
 mod fixture;
 use fixture::*;
 
@@ -24,7 +25,10 @@ fn a_second_exact_observation_preserves_initial_answer_and_stage_identity_across
     assert_eq!(restored.source_read_capture(focus.question), Some(&trial.answer.result));
     let revision =
         DiagnosticRevision::between(Some(&episode), enrolled.clone(), "2020-01-01T12:01:11Z").unwrap().unwrap();
-    let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } = &focus.prerequisite else {
+    let SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation {
+        continuation,
+    }) = &focus.prerequisite
+    else {
         panic!()
     };
     for reference in [episode.first.clone(), focus.basis.as_ref().clone(), continuation.previous.clone()] {
@@ -48,7 +52,7 @@ fn a_third_observation_or_changed_same_ordinal_focus_cannot_replace_either_stage
         SourceReadFocus::from_followup_input(focus.question, &enrolled, &source, &reference, &row).unwrap().is_none()
     );
     let mut invalid = focus.clone();
-    invalid.question = SourceReadQuestion::CompilationHistory;
+    invalid.question = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
     assert!(!invalid.is_valid());
     let stages = vec![
         enrolled.source_reads.get(focus.question).unwrap().clone(),
@@ -59,8 +63,9 @@ fn a_third_observation_or_changed_same_ordinal_focus_cannot_replace_either_stage
     assert!(serde_json::from_value::<SourceReadStages>(serde_json::to_value(stages).unwrap()).is_err());
     assert!(SourceReadStages::from_stages(vec![enrolled.source_reads.get_focus(&focus).unwrap().clone()]).is_err());
     let mut missing_owner = focus.clone();
-    let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } =
-        &mut missing_owner.prerequisite
+    let SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation {
+        continuation,
+    }) = &mut missing_owner.prerequisite
     else {
         panic!()
     };
@@ -74,7 +79,7 @@ fn fresh_participant_and_native_owner_are_required_and_old_or_ended_answers_do_n
     let (episode, source, row, _) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
     assert!(
         SourceReadFocus::from_followup_input(
-            SourceReadQuestion::TransactionMetadata,
+            SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
             &episode,
             &trial.source,
             &episode.first,
@@ -123,7 +128,7 @@ fn fresh_participant_and_native_owner_are_required_and_old_or_ended_answers_do_n
         assert!(
             !matches!(
                 SourceReadFocus::from_followup_input(
-                    SourceReadQuestion::TransactionMetadata,
+                    SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
                     &observed,
                     &source,
                     &actual,
@@ -139,7 +144,7 @@ fn fresh_participant_and_native_owner_are_required_and_old_or_ended_answers_do_n
         let (episode, source, row, reference) = fresh(&ended, "2020-01-01T12:01:10Z", 3);
         assert!(
             SourceReadFocus::from_followup_input(
-                SourceReadQuestion::TransactionMetadata,
+                SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
                 &episode,
                 &source,
                 &reference,
@@ -155,7 +160,10 @@ fn prior_point_authentication_cannot_be_replaced_by_another_canonical_source_or_
     let trial = trial();
     let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
     let focus = continuation(&episode, &source, &row, &reference);
-    let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } = &focus.prerequisite else {
+    let SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation {
+        continuation,
+    }) = &focus.prerequisite
+    else {
         panic!()
     };
     let TelemetryRecord::Operational(point) = &trial.point.record else { panic!() };
@@ -205,7 +213,9 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer.clone()))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(
+                    answer.clone(),
+                )))),
             },
         )
         .unwrap();
@@ -215,8 +225,9 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
     let mut forged = answer;
     forged.mechanism = TransactionMetadataWait::MultiXact;
     let mut stages = completed.source_reads.iter().cloned().collect::<Vec<_>>();
-    stages[1].state =
-        SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(forged))) };
+    stages[1].state = SourceReadStageState::Answered {
+        answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(forged)))),
+    };
     assert!(SourceReadStages::from_stages(stages).is_err());
     trial.checkpoint.episodes = vec![completed];
     let (later, source, row, reference) = fresh(&trial, "2020-01-01T12:02:20Z", 5);

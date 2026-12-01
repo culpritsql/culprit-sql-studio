@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 /// The native rows and logical database are identical. Only independently observed member/epoch/role facts vary.
 pub fn replica_activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -117,12 +118,14 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             })
             .collect();
         cases.push((activity, rows));
-        for dataset in
-            [SnapshotDataset::CachedRuntime, SnapshotDataset::CachedDefinitions, SnapshotDataset::RetainedPlans]
-        {
+        for dataset in [
+            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            SnapshotDataset::RetainedPlans,
+        ] {
             let (mut source, rows) = match dataset {
-                SnapshotDataset::CachedRuntime => cached_runtime_evidence_cases().remove(1),
-                SnapshotDataset::CachedDefinitions => object_definition_evidence_cases().remove(0),
+                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => cached_runtime_evidence_cases().remove(1),
+                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) => object_definition_evidence_cases().remove(0),
                 SnapshotDataset::RetainedPlans => object_definition_evidence_cases().remove(1),
                 _ => unreachable!(),
             };
@@ -137,8 +140,8 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             )
             .into();
             let source_name = match dataset {
-                SnapshotDataset::CachedRuntime => "statement-runtime-cache",
-                SnapshotDataset::CachedDefinitions => "cached-definitions-state",
+                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => "statement-runtime-cache",
+                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) => "cached-definitions-state",
                 SnapshotDataset::RetainedPlans => "retained-plans-state",
                 _ => unreachable!(),
             };

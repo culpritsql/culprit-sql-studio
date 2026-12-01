@@ -2,6 +2,7 @@
 use super::*;
 use crate::activity::page_targets::rows::HeaderRecord;
 use culprit_core::SourceOutcome;
+use culprit_core::telemetry::MssqlDataset;
 use futures_util::FutureExt;
 use std::collections::BTreeSet;
 
@@ -165,7 +166,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         let target = require_original(&before)?;
         let original_target = serde_json::to_value(&target).unwrap();
         let mut captures = OwnedCaptures::new(fixture)?;
-        let quiet = captures.capture(CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets)).await?;
+        let quiet = captures.capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))).await?;
         let report = quiet_report(&quiet)?;
         let quiet_context = NativeReadContext::from_snapshot(quiet.source()?)?;
         if !quiet_context.has_qualified_local_owner()

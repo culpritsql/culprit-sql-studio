@@ -1,5 +1,6 @@
 //! Synthetic native tuning facts for physical schema and receipt conformance, without an SDK decoder or native work.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, QueryStoreScope, source_id};
 use serde_json::{Map, Value};
 
@@ -73,7 +74,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
         source: "native-tuning-scope-fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Tuning,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::Tuning),
             observed_from: "2020-01-01T06:00:00Z".into(),
             observed_until: "2020-01-01T06:00:01Z".into(),
             records: records.len() as u32,
@@ -185,7 +186,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
             }
         }
         let mut source = super::object_definitions::qualified_source(
-            SnapshotDataset::Tuning,
+            SnapshotDataset::Mssql(MssqlDataset::Tuning),
             records.len(),
             culprit_core::SourceState::Collected,
         );

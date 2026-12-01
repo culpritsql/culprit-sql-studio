@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, ErrorCode, ErrorDetail, ObservedWaitResource, WaitResourceKind, telemetry::*};
 use culprit_evidence::analytical::test_support::activity_evidence_cases;
 use culprit_evidence::analytical::test_support::activity_observation;
@@ -137,7 +138,10 @@ async fn retained_parent_on_member(
 fn request(focus: ActivityWaitFocus) -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, Box::new(focus)),
+        selection: CollectionSelection::focused_wait_snapshot(
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            Box::new(focus),
+        ),
         budget: CollectionBudget::default(),
     };
     request.validate().unwrap();

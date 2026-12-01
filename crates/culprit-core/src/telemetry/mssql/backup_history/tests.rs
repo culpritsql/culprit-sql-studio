@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{Engine, ErrorCode, SourceState};
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
 pub(crate) fn point() -> MssqlBackupHistoryObservation {
@@ -67,7 +68,7 @@ pub(crate) fn source(point: &MssqlBackupHistoryObservation) -> CollectionDescrip
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::BackupHistory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
                 observed_from: point.context.observed_from.clone(),
                 observed_until: point.context.observed_until.clone(),
                 records: 1,
@@ -316,7 +317,7 @@ fn specialized_backup_header_matches_only_its_declared_snapshot_request_and_orig
     let original = source(&point);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::BackupHistory),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)),
         budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() },
     };
     assert!(original.matches_request(&request));

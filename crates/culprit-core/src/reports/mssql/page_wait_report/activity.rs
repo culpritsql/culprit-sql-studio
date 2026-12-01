@@ -1,4 +1,5 @@
 //! Original Activity bodies qualify recorded request context independently from later task rechecks.
+use crate::telemetry::MssqlDataset;
 use crate::{Result, telemetry::*};
 
 #[derive(Clone, Copy)]
@@ -108,7 +109,7 @@ fn validate_tasks(source: &CollectionDescription, frame: &ActivityFrameEvidence<
     };
     let context = NativeReadContext::from_snapshot(source)?;
     if !original.is_valid()
-        || snapshot.dataset != SnapshotDataset::PageWaitTargets
+        || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
         || source.target.engine() != crate::Engine::Mssql
         || source.target.database().is_none()
         || !source.observation.covers_request()
@@ -127,7 +128,7 @@ fn validate_focused(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<()> {
     let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
-    if snapshot.dataset != SnapshotDataset::PageWaitTargets
+    if snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
         || original.original.scope != ActivityScopeBasis::RequestDatabase
         || !source.observation.covers_request()
         || !original.matches_capture_scope(source)

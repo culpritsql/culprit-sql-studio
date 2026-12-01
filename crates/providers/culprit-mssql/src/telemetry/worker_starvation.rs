@@ -5,6 +5,8 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadSession, invalid_data},
 };
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
@@ -40,7 +42,7 @@ impl WorkerStarvationSource {
 fn bounded_request(request: &CollectionRequest) -> Result<CollectionRequest> {
     request.validate()?;
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else { return Err(invalid_data()) };
-    if focus.question != SourceReadQuestion::WorkerStarvation
+    if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)
         || !execution.accepts_question(focus.question)
         || execution.target() != focus.target
     {
@@ -89,7 +91,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::source_read(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::WorkerStarvation,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation),
                     observed_from: context.observed_from.clone(),
                     observed_until: context.observed_until.clone(),
                     records: 1,
@@ -99,7 +101,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
                         complete,
                     )],
                 },
-                SourceReadQuestion::WorkerStarvation,
+                SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
                 self.focus_key.clone(),
                 Box::new(context),
             ),

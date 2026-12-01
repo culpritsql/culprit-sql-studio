@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::shared_investigation_fixture;
 use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
 use culprit_evidence::delivery::mutations::Fence;
@@ -153,7 +154,7 @@ impl SharedInvestigation {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: result.observed_from.clone(),
                     observed_until: result.observed_until.clone(),
                     records: rows.len() as u32,
@@ -449,7 +450,7 @@ fn a_shared_page_snapshot_is_retained_without_becoming_an_operational_owner_bind
     let CollectionTarget::Shared(resource) = &source.target else { unreachable!() };
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: resource.clone() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
         budget: Default::default(),
     };
     let capture = seal(&mut fixture.files, request, source.clone(), rows, None);

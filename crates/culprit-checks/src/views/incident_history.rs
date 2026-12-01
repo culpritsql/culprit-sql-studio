@@ -1,12 +1,13 @@
 //! Immutable revisions are history, not a reconstruction of the live controller's working set.
+
 use culprit_core::{
     IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
     MAX_INCIDENT_HISTORY_REVISIONS, Result, SourceState, format, t, telemetry::*,
 };
 use std::collections::BTreeMap;
-mod compilation;
-mod relational_inputs;
-mod temporary_resources;
+mod mssql;
+mod mysql;
+mod postgres;
 
 /// Authenticated callers supply the receipt for this exact revision body. Imported rows deliberately have none.
 pub struct HistoryRevision<'a> {
@@ -160,12 +161,16 @@ fn entry(
             } else {
                 verdict.and_then(|v| v.investigation).unwrap_or_else(|| incident.next_step(episode.lifecycle))
             }
-        } else if episode
-            .source_reads
-            .get(SourceReadQuestion::TemporarySpaceContributors)
-            .is_some_and(|stage| matches!(stage.state, SourceReadStageState::Answered { .. }))
-        {
-            t!("view.tempdb_question.next")
+        } else if let Some(next) = episode.source_reads.iter().find_map(|stage| match &stage.state {
+            SourceReadStageState::Answered { answer } => match answer.as_ref() {
+                SourceReadAnswer::Mssql(value) => mssql::next_step(value),
+                SourceReadAnswer::Postgres(_)
+                | SourceReadAnswer::Mysql(_)
+                | SourceReadAnswer::ReadableSecondaryRecovery(_) => None,
+            },
+            _ => None,
+        }) {
+            next
         } else if episode.analysis == DiagnosticAnalysisStatus::Analyzed {
             t!("view.incident_history.next.analyzed")
         } else {
@@ -205,8 +210,11 @@ fn evidence_links(
         });
     }
     for stage in episode.source_reads.iter() {
-        if let Some(reference) = episode.source_read_context_reuse(&stage.focus) {
-            evidence.push(link(t!("view.execution_profile.reuse_evidence"), reference, &availability));
+        if let Some(reuse) = episode.source_read_context_reuse(&stage.focus)
+            && let SourceReadQuestion::Mssql(question) = reuse.question
+            && let Some(label) = mssql::reuse_evidence_label(question)
+        {
+            evidence.push(link(label, reuse.reference, &availability));
         }
     }
     for capture in episode.source_read_captures() {
@@ -250,9 +258,10 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
         reasons.push(t!("view.incident_history.limit.predecessor"));
     }
     for stage in episode.source_reads.iter() {
-        if episode.source_read_context_reuse(&stage.focus).is_some() {
-            reasons.push(t!("view.relational_input_question.question"));
-            reasons.push(t!("view.execution_profile.reused_input_context"));
+        if let Some(reuse) = episode.source_read_context_reuse(&stage.focus)
+            && let SourceReadQuestion::Mssql(question) = reuse.question
+            && mssql::append_reuse(question, &mut reasons)
+        {
             continue;
         }
         reasons.push(t!(
@@ -267,54 +276,19 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
                 SourceReadStageState::Stopped { .. } => "stopped",
             }
         ));
-        if stage.focus.question == SourceReadQuestion::WorkerStarvation {
-            reasons.push(t!("view.worker_starvation.question"));
-        }
-        if stage.focus.question == SourceReadQuestion::TemporarySpaceContributors {
-            reasons.push(t!("view.tempdb_question.question"));
-        }
-        if stage.focus.question == SourceReadQuestion::CurrentExecutionProfile {
-            reasons.push(t!("view.execution_profile.question"));
-        }
-        if stage.focus.question == SourceReadQuestion::RelationalInputContext {
-            reasons.push(t!("view.relational_input_question.question"));
-        }
-        if stage.focus.question == SourceReadQuestion::ReadableSecondaryRecovery {
-            reasons.push(t!("view.secondary_recovery.question"));
-        }
-        if stage.focus.question == SourceReadQuestion::TransactionMetadata {
-            reasons.push(t!("view.transaction_metadata.title"));
-            if matches!(
-                stage.focus.prerequisite,
-                SourceReadPrerequisite::ObservedTransactionMetadataContinuation { .. }
-            ) {
-                reasons.push(t!("view.transaction_metadata.continuation.question"));
-                reasons.push(t!("view.transaction_metadata.continuation.limit"));
-            }
-        }
-        if matches!(stage.focus.prerequisite, SourceReadPrerequisite::ObservedQueryHistoryFailure { .. }) {
-            reasons.push(t!("view.incident_history.compilation.question"));
+        reasons.extend(stage.focus.question.recorded_prompt());
+        match stage.focus.question {
+            SourceReadQuestion::Mssql(_) => mssql::append_prerequisite(&stage.focus.prerequisite, &mut reasons),
+            SourceReadQuestion::Postgres(_) => postgres::append_prerequisite(&stage.focus.prerequisite, &mut reasons),
+            SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => {}
         }
         if let SourceReadStageState::Answered { answer } = &stage.state {
             match answer.as_ref() {
-                SourceReadAnswer::TemporaryResources(answer) => reasons.extend(temporary_resources::explain(answer)),
-                SourceReadAnswer::QueryCompilation(answer) => compilation::append(answer, &mut reasons),
-                SourceReadAnswer::OutputGrantRetention(_) => reasons.push(t!("view.output_grant_retention.recorded")),
-                SourceReadAnswer::MetadataLockContext(_) => reasons.push(t!("view.metadata_queue.candidate.recorded")),
-                SourceReadAnswer::ReadableSecondaryRecovery(answer) => {
-                    reasons.extend(super::readable_secondary_recovery::answer_reasons(answer))
-                }
-                SourceReadAnswer::TransactionMetadata(answer) => {
-                    reasons.extend(super::transaction_metadata::answer_reasons(answer))
-                }
-                SourceReadAnswer::WorkerStarvation(answer) => {
-                    reasons.push(super::worker_starvation::summary(answer));
-                    reasons.extend(super::worker_starvation::limitations(&answer.evidence));
-                }
-                SourceReadAnswer::RelationalInputs(answer) => relational_inputs::append(answer, &mut reasons),
-                SourceReadAnswer::CurrentExecutionProfile(answer) => {
-                    reasons.push(super::current_execution_profile::summary(answer));
-                    reasons.extend(super::current_execution_profile::limitations(answer));
+                SourceReadAnswer::Mssql(value) => mssql::append(value, &mut reasons),
+                SourceReadAnswer::Postgres(value) => postgres::append(value, &mut reasons),
+                SourceReadAnswer::Mysql(value) => mysql::append(value, &mut reasons),
+                SourceReadAnswer::ReadableSecondaryRecovery(value) => {
+                    reasons.extend(super::readable_secondary_recovery::answer_reasons(value))
                 }
             }
         }

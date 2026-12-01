@@ -1,5 +1,6 @@
 //! Retained database-native backup metadata is not collector recovery, an event feed or a restore guarantee.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 pub const MSSQL_BACKUP_HISTORY_SOURCE: &str = "database backup history";
 pub const MAX_MSSQL_BACKUP_HISTORY_ROWS: u32 = 64;
@@ -315,7 +316,7 @@ impl MssqlBackupHistoryObservation {
 
 pub fn backup_history_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::BackupHistory
+        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::BackupHistory)
         && snapshot.records <= MAX_MSSQL_BACKUP_HISTORY_ROWS
         && matches!(snapshot.sources.as_slice(),[source] if source.source==MSSQL_BACKUP_HISTORY_SOURCE
             && source.records==snapshot.records && !source.complete_scope

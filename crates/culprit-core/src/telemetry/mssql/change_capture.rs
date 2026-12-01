@@ -1,5 +1,6 @@
 //! Closed native log-capture families share scope and retained-row admission, never their native data.
 use super::*;
+use crate::telemetry::MssqlDataset;
 mod history;
 pub use history::RecordedChangeCaptureHistories;
 
@@ -11,8 +12,8 @@ pub enum MssqlChangeCaptureFamily {
 impl MssqlChangeCaptureFamily {
     pub fn dataset(self) -> SnapshotDataset {
         match self {
-            Self::Cdc => SnapshotDataset::Cdc,
-            Self::ChangeFeed => SnapshotDataset::ChangeFeed,
+            Self::Cdc => SnapshotDataset::Mssql(MssqlDataset::Cdc),
+            Self::ChangeFeed => SnapshotDataset::Mssql(MssqlDataset::ChangeFeed),
         }
     }
     pub fn source(self) -> &'static str {

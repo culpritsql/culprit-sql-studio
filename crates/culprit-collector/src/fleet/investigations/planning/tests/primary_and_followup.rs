@@ -67,5 +67,5 @@ fn completed_primary_remains_settled_while_the_same_finite_roster_keeps_a_child(
     assert_eq!(roster.len(), MAX_PRIMARY_STAGES_PER_EPISODE + 1);
     assert!(matches!(roster.last(), Some(EpisodeQuestion::Followup(stage))
         if stage.focus == fixture.focus));
-    assert!(roster.len() <= MAX_PRIMARY_STAGES_PER_EPISODE + SourceReadQuestion::ALL.len());
+    assert!(roster.len() <= MAX_PRIMARY_STAGES_PER_EPISODE + SourceReadQuestion::COUNT);
 }

@@ -1,5 +1,6 @@
 //! Synthetic, exactly selected native cache objects; no live ownership or cost qualification is claimed.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, ErrorCode, source_id};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +117,7 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
     source.source = source_id::CACHE_ENTRY_MEMORY.into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
-            dataset: SnapshotDataset::CacheEntryMemory,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
             observed_from: "2020-01-01T06:00:02Z".into(),
             observed_until: "2020-01-01T06:00:03Z".into(),
             records: records.len() as u32,
@@ -295,7 +296,7 @@ pub fn assert_cache_entry_memory_capture(
     else {
         panic!()
     };
-    assert_eq!(snapshot.dataset, SnapshotDataset::CacheEntryMemory);
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory));
     assert!(focus.is_valid());
     assert_eq!(source.observation.range().unwrap(), TelemetryRange::Focused { key: focus.key().unwrap() });
     for row in capture.records() {

@@ -1,10 +1,7 @@
 //! A later compiler-admission read explains the retained affected request without asserting recovery or ownership.
 use super::*;
 
-pub struct DiagnosticCompilerRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a crate::Observation,
-}
+pub type DiagnosticCompilerRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
 pub fn analyze_diagnostic_compilation_admission(
     source: &CollectionDescription,

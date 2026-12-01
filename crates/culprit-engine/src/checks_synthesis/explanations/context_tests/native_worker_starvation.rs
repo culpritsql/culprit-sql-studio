@@ -16,6 +16,7 @@ use culprit_collector::{
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
 use culprit_core::limits::OperationGuard;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_mssql::native_test_support::{
     self, SourceEndpoint, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
 };
@@ -121,7 +122,9 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
         .transition_source_read(&focus, SourceReadStageState::Collecting)?
         .transition_source_read(
             &focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::WorkerStarvation(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(Box::new(answer)))),
+            },
         )?;
     let active_hist = history(answered_ep, 993_100).await;
     let active_gold = synthesize(&reopened, &[&active_hist], &[r_basis, r_worker])?;
@@ -281,9 +284,11 @@ fn build_worker_question(
         .map(|ep| ep.finish_original_observation_planning())
         .collect::<Result<Vec<_>>>()?
         .into_iter()
-        .find(|ep| ep.source_read_focus(SourceReadQuestion::WorkerStarvation).ok().flatten().is_some())
+        .find(|ep| {
+            ep.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).ok().flatten().is_some()
+        })
         .expect("positive worker-queue count must start MssqlWorkerQueue episode");
-    let focus = episode.source_read_focus(SourceReadQuestion::WorkerStarvation)?.unwrap();
+    let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))?.unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &focus.original_context(source)?)?;
     Ok((episode, focus, execution, count))
 }

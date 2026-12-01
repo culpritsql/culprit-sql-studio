@@ -1,5 +1,6 @@
 use super::*;
 use clap::Parser;
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Engine, telemetry::*};
 #[test]
 fn group_replication_collection_requires_explicit_native_instance_and_keeps_bounded_point_selection() {
@@ -22,7 +23,10 @@ fn group_replication_collection_requires_explicit_native_instance_and_keeps_boun
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     let request = args.request().unwrap();
     assert_eq!(request.subject, CollectionSubject::Shared { resource });
-    assert_eq!(request.selection, CollectionSelection::plain_snapshot(SnapshotDataset::GroupReplication));
+    assert_eq!(
+        request.selection,
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication))
+    );
     let cli = crate::Cli::try_parse_from(base).unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     assert!(args.request().is_err());

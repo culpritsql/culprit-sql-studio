@@ -153,7 +153,7 @@ fn the_authenticated_profile_remains_required_even_when_the_native_body_is_missi
     let mut input = copy_snapshot();
     let mut wrong = source(&input);
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile, .. })),
         ..
     } = &mut wrong.observation
     else {
@@ -178,7 +178,8 @@ fn the_authenticated_profile_remains_required_even_when_the_native_body_is_missi
         assert!(serde_json::from_value::<CurrentRequestWorkSnapshot>(damaged).is_err());
     }
     let mut header = serde_json::to_value(source(&copy_snapshot())).unwrap();
-    header["observation"]["data"]["header"]["data"]["data"].as_object_mut().unwrap().remove("profile");
+    let fields = header["observation"]["data"]["header"]["data"].as_object_mut().unwrap();
+    assert!(fields.remove("profile").is_some());
     assert!(serde_json::from_value::<CollectionDescription>(header).is_err());
 }
 

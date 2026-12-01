@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -188,7 +189,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: rows.len() as u32,
@@ -203,7 +204,10 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         files,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, focus),
+            selection: CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                focus,
+            ),
             budget: Default::default(),
         },
         source,
@@ -328,7 +332,7 @@ fn unconfirmed_native_work_cannot_publish_a_buffer_and_generic_cached_runtime_ca
         &mut unrelated,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::CachedRuntime),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)),
             budget: Default::default(),
         },
         source,

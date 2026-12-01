@@ -1,5 +1,6 @@
 //! SQL Server's retained statement-cache counters. Entry identity does not establish continuity after eviction.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
@@ -127,7 +128,7 @@ impl StatementGrantSnapshot {
     fn snapshot(&self) -> Option<&StateSnapshotDescription> {
         match &self.description.observation {
             SourceObservation::Snapshot { snapshot, header: None, scope: None }
-                if snapshot.dataset == SnapshotDataset::StatementGrants =>
+                if snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::StatementGrants) =>
             {
                 Some(snapshot)
             }

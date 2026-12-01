@@ -1,5 +1,6 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
 use super::*;
+use crate::telemetry::PostgresQuestion;
 use std::collections::BTreeSet;
 
 pub const POSTGRES_TRANSACTION_METADATA_SOURCE: &str = "postgres-transaction-metadata";
@@ -235,7 +236,7 @@ impl PostgresTransactionMetadata {
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: None,
+            scope: Some(_),
         } = &source.observation
         else {
             return false;
@@ -243,9 +244,10 @@ impl PostgresTransactionMetadata {
         let execution = &header.execution;
         let Some(database) = source.target.database() else { return false };
         self.is_valid()
-            && header.question == SourceReadQuestion::TransactionMetadata
+            && source.observation.source_read_question()
+                == Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
             && source.target.engine() == crate::Engine::Postgres
-            && snapshot.dataset == SnapshotDataset::TransactionMetadata
+            && snapshot.dataset == SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)
             && snapshot
                 .coverage_state()
                 .is_ok_and(|state| state != crate::SourceState::Collected || self.observation_is_complete())

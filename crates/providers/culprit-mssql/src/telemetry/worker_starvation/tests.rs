@@ -3,6 +3,8 @@ use crate::{
     activity::worker_starvation::tests::{context_from_owner, replies},
     resources::test_support::FakeRead,
 };
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::worker_starvation_basis;
 
 /// Controlled original capture with an independently observed FakeRead owner. No native acceptance or cost claim.
@@ -44,8 +46,8 @@ fn request_in_context(context: NativeReadContext) -> CollectionRequest {
     let focus = SourceReadFocus {
         basis: Box::new(basis),
         target: source.target.clone(),
-        question: SourceReadQuestion::WorkerStarvation,
-        prerequisite: SourceReadPrerequisite::ObservedWorkerQueue,
+        question: SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
     };
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     assert!(focus.matches_basis(&source, &original, &execution));
@@ -80,9 +82,12 @@ async fn drain(source: &mut WorkerStarvationSource<FakeRead>) -> Vec<TelemetryRe
 #[tokio::test]
 async fn one_setup_is_inside_fourteen_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
     let request = request(false).await;
-    assert!(RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation).matches(&request));
+    assert!(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector().matches(&request));
     assert!(
-        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::WorkerStarvation)).matches(&request)
+        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::WorkerStarvation
+        )))
+        .matches(&request)
     );
     assert_eq!(request.budget.max_queries, 14);
     assert_eq!(ReadSession::budget_after_setup(request.budget.clone()).unwrap().max_queries, 13);
@@ -161,7 +166,7 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     request.budget = CollectionBudget::default();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::WorkerStarvation);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation));
     assert!(WorkerStarvationSource::new(pool.clone(), &request, "fixture.invalid".into(), 1433).is_err());
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     let caller = CollectionBudget {

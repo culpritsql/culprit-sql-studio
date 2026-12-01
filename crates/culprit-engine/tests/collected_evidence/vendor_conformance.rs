@@ -355,8 +355,8 @@ fn field_context_contracts() -> Vec<Value> {
         json!({"path":"crates/providers/culprit-mssql/src/performance/database.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../providers/culprit-mssql/src/performance/database.rs")))}),
         json!({"path":"crates/culprit-core/src/telemetry/performance_counters/mssql/database.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/performance_counters/mssql/database.rs")))}),
         json!({"path":"crates/culprit-checks/src/views/mssql/performance_counters.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-checks/src/views/mssql/performance_counters.rs")))}),
-        json!({"path":"crates/culprit-collector/src/analytical/database_counter_contexts.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-evidence/src/analytical/database_counter_contexts.rs")))}),
-        json!({"path":"crates/culprit-collector/src/analytical/publication/context.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-evidence/src/analytical/publication/context.rs")))}),
+        json!({"path":"crates/culprit-evidence/src/analytical/mssql/database_counter_contexts.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-evidence/src/analytical/mssql/database_counter_contexts.rs")))}),
+        json!({"path":"crates/culprit-evidence/src/analytical/publication/context/mssql.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-evidence/src/analytical/publication/context/mssql.rs")))}),
     ].into_iter().collect()
 }
 

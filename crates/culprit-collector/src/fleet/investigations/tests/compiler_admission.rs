@@ -57,7 +57,7 @@ pub(super) fn focused_frame(
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::CompilerAdmission,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                     observed_from: at.clone(),
                     observed_until: at.clone(),
                     records: records.len() as u32,

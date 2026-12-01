@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 pub(super) fn work() -> NativeSessionReadWork {
     let mut context = crate::telemetry::native_read_context::tests::read_context();
@@ -45,7 +46,7 @@ fn source(work: &NativeSessionReadWork) -> CollectionDescription {
         source: "native-source-control".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::QueryCompilation,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
             observed_from: interval.context.observed_from.clone(),
             observed_until: interval.context.observed_until.clone(),
             records: 0,

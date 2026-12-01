@@ -10,6 +10,7 @@ use crate::{
     },
     value::Rec,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
@@ -288,9 +289,10 @@ impl Fixture {
             if cancel.is_cancelled() {
                 return Err(CollectionStop::Cancelled.error());
             }
-            let captured = Box::pin(
-                captures.capture_with_cancellation(CollectionSelection::plain_snapshot(SnapshotDataset::Cdc), cancel),
-            )
+            let captured = Box::pin(captures.capture_with_cancellation(
+                CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc)),
+                cancel,
+            ))
             .await?;
             self.stages.push(json!({"stage":stage,"manifest":captured.manifest,"records":captured.records}));
             assert_eq!(captured.manifest.status, CollectionStatus::Complete);

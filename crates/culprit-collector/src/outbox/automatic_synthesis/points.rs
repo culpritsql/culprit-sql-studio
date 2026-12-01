@@ -17,31 +17,40 @@ pub(super) fn is_statement_counter(source: &CollectionDescription) -> bool {
     dataset(source) == Some(SnapshotDataset::StatementCounters)
 }
 
-fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
-    match &source.observation {
-        SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None }
-            if snapshot.dataset == SnapshotDataset::TransactionMetadata =>
-        {
-            return Some(snapshot.dataset);
-        }
-        obs if obs.source_read_header().is_some() => return None,
-        _ => (),
-    }
-    let dataset = source.observation.snapshot()?.dataset;
-    matches!(
-        dataset,
-        SnapshotDataset::Operational
-            | SnapshotDataset::GroupReplication
-            | SnapshotDataset::Galera
-            | SnapshotDataset::DatabasePerformanceCounters
+mod mssql;
+mod mysql;
+mod postgres;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PointFamily {
+    Commit,
+    ReplicationGroup,
+    TransactionMetadata,
+    Statement,
+}
+impl PointFamily {
+    fn for_dataset(dataset: SnapshotDataset) -> Option<Self> {
+        match dataset {
+            SnapshotDataset::Operational
             | SnapshotDataset::Cleanup
             | SnapshotDataset::Replication
-            | SnapshotDataset::HyperscaleLogComponents
-            | SnapshotDataset::MaintenanceProgress
-            | SnapshotDataset::StatementCounters
-            | SnapshotDataset::StatementDefinitions
-    )
-    .then_some(dataset)
+            | SnapshotDataset::MaintenanceProgress => Some(Self::Commit),
+            SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions => Some(Self::Statement),
+            SnapshotDataset::Mssql(dataset) => mssql::point_family(dataset),
+            SnapshotDataset::Mysql(dataset) => mysql::point_family(dataset),
+            SnapshotDataset::Postgres(dataset) => Some(postgres::point_family(dataset)),
+            _ => None,
+        }
+    }
+}
+fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
+    let dataset = source.observation.snapshot()?.dataset;
+    let family = PointFamily::for_dataset(dataset)?;
+    if source.observation.source_read_header().is_some() {
+        let question = source.observation.source_read_question()?;
+        return (family == PointFamily::TransactionMetadata && question.accepts_dataset(dataset)).then_some(dataset);
+    }
+    (family != PointFamily::TransactionMetadata).then_some(dataset)
 }
 fn family(source: &CollectionDescription) -> Result<String> {
     let dataset = dataset(source).ok_or_else(integrity)?;
@@ -127,27 +136,13 @@ struct Anchor {
 }
 impl Anchor {
     fn accepts(&self, dataset: SnapshotDataset) -> bool {
-        match self.purpose {
-            Purpose::TransactionMetadata => dataset == SnapshotDataset::TransactionMetadata,
-            Purpose::StatementWorkload => {
-                matches!(dataset, SnapshotDataset::StatementCounters | SnapshotDataset::StatementDefinitions)
-            }
-            Purpose::CommitPipeline => !matches!(
-                dataset,
-                SnapshotDataset::GroupReplication
-                    | SnapshotDataset::Galera
-                    | SnapshotDataset::TransactionMetadata
-                    | SnapshotDataset::StatementCounters
-                    | SnapshotDataset::StatementDefinitions
-            ),
-            Purpose::CommitAndTransaction => !matches!(
-                dataset,
-                SnapshotDataset::StatementCounters
-                    | SnapshotDataset::StatementDefinitions
-                    | SnapshotDataset::GroupReplication
-                    | SnapshotDataset::Galera
-            ),
-        }
+        matches!(
+            (self.purpose, PointFamily::for_dataset(dataset)),
+            (Purpose::TransactionMetadata, Some(PointFamily::TransactionMetadata))
+                | (Purpose::StatementWorkload, Some(PointFamily::Statement))
+                | (Purpose::CommitPipeline, Some(PointFamily::Commit))
+                | (Purpose::CommitAndTransaction, Some(PointFamily::Commit | PointFamily::TransactionMetadata))
+        )
     }
 }
 enum AnchorSelection {
@@ -175,7 +170,7 @@ fn activity_purpose(source: &CollectionDescription, row: &TelemetryRecord) -> Op
     .then_some(Purpose::CommitPipeline)
 }
 fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
-    if dataset(capture.source()) == Some(SnapshotDataset::TransactionMetadata) {
+    if dataset(capture.source()).and_then(PointFamily::for_dataset) == Some(PointFamily::TransactionMetadata) {
         let Some(context) = native(capture.source()) else {
             return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
         };
@@ -276,13 +271,9 @@ fn owner_matches(point: &NativeReadContext, anchor: &NativeReadContext) -> bool 
 fn role_matches(dataset: SnapshotDataset, point: &NativeReadContext, anchor: &NativeReadContext) -> bool {
     // The bounded transaction statistic can support producer subtraction only with known unchanged role.
     // Statement definitions and counter deltas also stay within the same observed primary/standby role.
-    !matches!(
-        dataset,
-        SnapshotDataset::Cleanup
-            | SnapshotDataset::TransactionMetadata
-            | SnapshotDataset::StatementCounters
-            | SnapshotDataset::StatementDefinitions
-    ) || point.database_writable.is_some() && point.database_writable == anchor.database_writable
+    !(dataset == SnapshotDataset::Cleanup
+        || matches!(PointFamily::for_dataset(dataset), Some(PointFamily::Statement | PointFamily::TransactionMetadata)))
+        || point.database_writable.is_some() && point.database_writable == anchor.database_writable
 }
 fn near(point: &NativeReadContext, anchor: &Anchor) -> bool {
     let (Some(from), Some(until)) = (instant(&point.observed_from), instant(&point.observed_until)) else {

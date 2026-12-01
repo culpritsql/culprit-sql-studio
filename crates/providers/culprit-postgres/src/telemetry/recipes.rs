@@ -1,5 +1,6 @@
 //! One native registration catalog owns declarations, dispatch and shared-resource routes, without source I/O.
 use super::*;
+use culprit_core::telemetry::PostgresDataset;
 
 #[derive(Clone, Copy)]
 enum Route {
@@ -20,7 +21,9 @@ impl Route {
             Self::Blocking => TelemetryCollection::Activity,
             Self::MaintenanceProgress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
             Self::CurrentRequestWork => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
-            Self::TransactionMetadata => TelemetryCollection::Snapshot(SnapshotDataset::TransactionMetadata),
+            Self::TransactionMetadata => {
+                TelemetryCollection::Snapshot(SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata))
+            }
             Self::ReadableSecondaryRecovery => {
                 TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)
             }

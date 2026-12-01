@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{Engine, SourceState};
 
 pub(in crate::telemetry) fn read_context() -> NativeReadContext {
@@ -120,7 +121,7 @@ fn snapshot_source(context: &NativeReadContext) -> CollectionDescription {
         source: "owned-native-statement-cache".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::StatementGrants,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
             records: 1,
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),

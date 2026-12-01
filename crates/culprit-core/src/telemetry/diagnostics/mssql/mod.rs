@@ -1,5 +1,7 @@
 //! SQL Server diagnostic state, recovery proof, and report input checks.
 use super::*;
+mod participants;
+pub use participants::ReportActivityEvidence;
 
 pub(super) fn is_mssql_engine(engine: crate::Engine) -> bool {
     engine == crate::Engine::Mssql
@@ -177,8 +179,9 @@ pub(super) fn report_matches_mssql_observation(
         (
             DiagnosticReport::RequestMemory { .. },
             SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-                scope: None,
+                header: None,
+                scope:
+                    Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedRequestMemoryScope { result })),
                 ..
             },
             TelemetryRecord::Operational(crate::Observation {

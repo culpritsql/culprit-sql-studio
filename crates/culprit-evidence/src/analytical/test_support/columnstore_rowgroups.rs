@@ -1,5 +1,6 @@
 //! One original selected-current-rowgroup corpus, reused by SDK and both offline destinations.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColumnstoreRowgroupCase {
@@ -93,7 +94,7 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::ColumnstoreRowgroups,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: records.len() as u32,

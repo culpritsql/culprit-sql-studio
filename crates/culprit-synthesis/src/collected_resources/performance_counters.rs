@@ -1,10 +1,14 @@
 //! The authenticated original Operational capture owns coverage and clocks; no live read or hydration occurs.
 use super::*;
 use culprit_core::collected_resource_analysis::CollectedPerformanceCounterAnalysis;
+use culprit_core::telemetry::MssqlDataset;
 
 pub fn performance_counters(capture: &EvidenceCapture) -> Result<CollectedPerformanceCounterAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(invalid)?.dataset;
-    if !matches!(dataset, SnapshotDataset::Operational | SnapshotDataset::DatabasePerformanceCounters) {
+    if !matches!(
+        dataset,
+        SnapshotDataset::Operational | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+    ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let input = CapturedState::sources(capture, dataset)?

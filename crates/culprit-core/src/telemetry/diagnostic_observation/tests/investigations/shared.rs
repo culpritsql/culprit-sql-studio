@@ -1,5 +1,6 @@
 //! Synthetic sealed-row consistency tests do not establish native cost qualification or storage authenticity.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 struct SharedScenario {
     scenario: Scenario,
@@ -197,7 +198,7 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
                     panic!()
                 };
                 match mutation {
-                    "dataset" => snapshot.dataset = SnapshotDataset::MemoryFailures,
+                    "dataset" => snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
                     "empty" => {
                         snapshot.records = 0;
                         snapshot.sources[0] = StateSourceCoverage::collected(snapshot.sources[0].source.clone(), 0);
@@ -304,7 +305,7 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
         match mutation {
             "database-selection" => {
                 changed.selection = CollectionSelection::focused_wait_snapshot(
-                    SnapshotDataset::PageWaitTargets,
+                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     Box::new(intent.focus.page_wait().unwrap().clone()),
                 )
             }

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine};
 fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
     let native = NativeIdentity::new("logical-guid")
@@ -50,7 +51,7 @@ fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::BackupHistory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: 1,
@@ -187,7 +188,7 @@ fn foreign_header_duplicate_native_keys_or_missing_complete_body_cannot_lend_adv
             "scope" => scope.native_database.id = "other-guid".into(),
             "bounds" => snapshot.observed_until = "2020-01-01T00:00:02Z".into(),
             "source" => foreign.source = "other-source".into(),
-            "dataset" => snapshot.dataset = SnapshotDataset::Cdc,
+            "dataset" => snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc),
             _ => *database_writable = false,
         }
         assert!(report(&foreign, &rows, true).is_err(), "{change}");

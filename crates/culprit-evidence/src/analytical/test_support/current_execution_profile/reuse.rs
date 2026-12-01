@@ -1,5 +1,6 @@
 //! Canonical row constructors over controlled native-shaped originals; no verified handles are made here.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 
 pub fn current_execution_profile_context_reuse_fixture(case: ExecutionProfileCase) -> ExecutionProfileFixture {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
@@ -17,7 +18,7 @@ fn finish(
     mut rows: Vec<TelemetryRecord>,
 ) -> ExecutionProfileFixture {
     let retained = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::RelationalInputContext,
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &fixture.episode,
         &fixture.work_source,
         &fixture.work_ref,
@@ -54,7 +55,9 @@ fn finish(
         .transition_source_read(
             &fixture.focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::CurrentExecutionProfile(Box::new(answer.clone()))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(
+                    answer.clone(),
+                )))),
             },
         )
         .unwrap();

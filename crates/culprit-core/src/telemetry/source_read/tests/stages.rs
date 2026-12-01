@@ -1,6 +1,7 @@
 //! The collection tests use genuine independent question fixtures as structural model data. An episode still
 //! refuses a foreign question's original basis; these tests mint no joint incident or native admission.
 use super::*;
+use crate::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {
     SourceReadStage { focus: focus.clone(), state: SourceReadStageState::Pending }
@@ -21,7 +22,7 @@ fn recorded_question_collection_is_bounded_unique_and_canonical_without_becoming
     let stored: SourceReadStages = serde_json::from_slice(&serde_json::to_vec(&stages).unwrap()).unwrap();
     assert_eq!(stored, stages);
     assert!(SourceReadStages::from_stages(vec![pending(&compiler.focus), pending(&compiler.focus)]).is_err());
-    let duplicate = serde_json::to_vec(&vec![pending(&compiler.focus); SourceReadQuestion::ALL.len() + 1]).unwrap();
+    let duplicate = serde_json::to_vec(&vec![pending(&compiler.focus); SourceReadQuestion::COUNT + 1]).unwrap();
     assert!(serde_json::from_slice::<SourceReadStages>(&duplicate).is_err());
     let enrolled = compiler.episode.enroll_source_read(compiler.focus.clone()).unwrap();
     assert!(enrolled.enroll_source_read(log.focus).is_err(), "structural data is not another incident's authority");
@@ -82,7 +83,12 @@ fn exact_question_key_matches_actual_intent_and_keeps_changed_focus_from_replaci
     let stage = enrolled.source_reads.get(compiler.focus.question).unwrap();
     assert_eq!(stage.key(&enrolled.id).unwrap(), intent.episode_stage_key().unwrap());
     assert_eq!(enrolled.source_read_foci().unwrap(), vec![compiler.focus.clone()]);
-    assert!(enrolled.source_read_focus(SourceReadQuestion::HyperscaleLogComponents).unwrap().is_none());
+    assert!(
+        enrolled
+            .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents))
+            .unwrap()
+            .is_none()
+    );
     let collecting = enrolled.transition_source_read(&compiler.focus, SourceReadStageState::Collecting).unwrap();
     assert!(collecting.has_owed_question());
     assert!(matches!(
@@ -141,14 +147,14 @@ fn one_exhaustive_reference_owner_retains_prerequisites_and_still_obeys_revision
 }
 #[test]
 fn live_episode_requirement_is_distinct_from_historical_work_and_never_manufactures_recovery() {
-    assert!(SourceReadQuestion::TemporarySpaceContributors.requires_live_episode());
-    assert!(SourceReadQuestion::WorkerStarvation.requires_live_episode());
-    assert!(SourceReadQuestion::TransactionMetadata.requires_live_episode());
-    assert!(SourceReadQuestion::MetadataLockContext.requires_live_episode());
+    assert!(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors).requires_live_episode());
+    assert!(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).requires_live_episode());
+    assert!(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata).requires_live_episode());
+    assert!(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).requires_live_episode());
     for question in [
-        SourceReadQuestion::CompilationHistory,
-        SourceReadQuestion::HyperscaleLogComponents,
-        SourceReadQuestion::RelationalInputContext,
+        SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+        SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents),
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
     ] {
         assert!(!question.requires_live_episode());
     }

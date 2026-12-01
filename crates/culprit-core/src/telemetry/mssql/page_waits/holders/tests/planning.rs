@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 mod incidents;
 
 struct Scenario {
@@ -48,7 +49,7 @@ impl Scenario {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: page.observed_from.clone(),
                     observed_until: page.observed_until.clone(),
                     records: 1,

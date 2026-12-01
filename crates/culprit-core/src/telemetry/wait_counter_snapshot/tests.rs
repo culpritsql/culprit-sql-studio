@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{Engine, MeasurementScope, ResetMarker, SourceState};
 use std::time::{Duration, SystemTime};
 
@@ -34,7 +35,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::WaitCounters,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
             observed_from: "2020-01-01T00:00:00.000000001Z".into(),
             observed_until: "2020-01-01T00:00:00.000000002Z".into(),
             records: 1,

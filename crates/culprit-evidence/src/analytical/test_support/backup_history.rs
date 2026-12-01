@@ -1,5 +1,6 @@
 //! One synthetic original native-backup corpus for SDK and both offline destinations. No native cost proof.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,7 +212,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::BackupHistory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: records.len() as u32,

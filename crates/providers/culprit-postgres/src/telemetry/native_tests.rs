@@ -3,6 +3,7 @@ use super::*;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::capture::collect_once;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ConnectionSpec, Engine, Provider};
 use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
@@ -34,7 +35,7 @@ fn task_space_is_explicitly_unsupported_without_connecting_or_starting_a_runtime
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
         budget: CollectionBudget::default(),
     };
     assert_eq!(provider.telemetry_source(&request).err().unwrap().code, culprit_core::ErrorCode::Unsupported);

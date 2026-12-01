@@ -1,6 +1,39 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
 use super::*;
+use crate::telemetry::MssqlQuestion;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct CurrentExecutionPrerequisite {
+    pub observation: Box<DiagnosticEvidenceRef>,
+    pub request: Box<ActivityRequestFocus>,
+    pub observed_until: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub exchange_wait: Option<MssqlParallelExchangeWait>,
+}
+
+impl CurrentExecutionPrerequisite {
+    pub(in crate::telemetry::source_read) fn is_valid(&self) -> bool {
+        let Self { observation, request, observed_until, exchange_wait } = self;
+        observation.is_valid()
+            && observation.stream == TelemetryStream::OperationalSamples
+            && matches!(&observation.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::source_id::MSSQL_CURRENT_REQUEST_WORK)
+            && request.is_valid()
+            && CurrentRequestWorkProfile::MssqlRequest.accepts_focus(request)
+            && request.database_writable.is_some()
+            && request.partition.native_epoch().is_some()
+            && request
+                .original
+                .wait
+                .as_ref()
+                .and_then(|wait| wait.native_type.as_deref())
+                .and_then(MssqlParallelExchangeWait::from_native)
+                == *exchange_wait
+            && ObservationBounds::new(&request.original_observed_at, observed_until).is_some()
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -30,21 +63,23 @@ impl CurrentExecutionProfileAnswer {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let SourceReadPrerequisite::ObservedCurrentExecutionRequest {
-            observation: work, request, observed_until, ..
-        } = &focus.prerequisite
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+            CurrentExecutionPrerequisite { observation: work, request, observed_until, .. },
+        )) = &focus.prerequisite
         else {
             return Err(invalid());
         };
         let SourceObservation::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, focus_key, execution })),
-            scope: None,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution })),
+            scope: Some(_),
         } = &source.observation
         else {
             return Err(invalid());
         };
-        if *question != SourceReadQuestion::CurrentExecutionProfile {
+        if source.observation.source_read_question()
+            != Some(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
+        {
             return Err(invalid());
         }
         let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
@@ -59,7 +94,7 @@ impl CurrentExecutionProfileAnswer {
         else {
             return Err(invalid());
         };
-        if focus.question != SourceReadQuestion::CurrentExecutionProfile
+        if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
             || !focus.matches_basis(original_source, original, &authority)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
@@ -112,8 +147,11 @@ impl CurrentExecutionProfileAnswer {
             && self.observation.is_valid()
             && self.observation.capture_ref() == self.result
             && matches!(&self.observation.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::source_id::CURRENT_EXECUTION_PROFILE)
-            && SourceReadExecutionScope::from_context(SourceReadQuestion::CurrentExecutionProfile, &self.result_context)
-                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
+            && SourceReadExecutionScope::from_context(
+                SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+                &self.result_context,
+            )
+            .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
             && self.result_context.target.engine() == crate::Engine::Mssql
             && ObservationBounds::new(&self.basis_context.observed_until, &self.prerequisite_observed_until).is_some()
             && ObservationBounds::new(&self.prerequisite_observed_until, &self.result_context.observed_from).is_some()
@@ -142,7 +180,7 @@ impl CurrentExecutionProfileAnswer {
         &self,
         prerequisite: &SourceReadPrerequisite,
     ) -> bool {
-        matches!(prerequisite,SourceReadPrerequisite::ObservedCurrentExecutionRequest{observation,request,observed_until,..}
+        matches!(prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite {observation,request,observed_until,..}))
             if observation.as_ref()==&self.current_work && request.parent==self.basis && observed_until==&self.prerequisite_observed_until)
     }
 }
@@ -150,8 +188,10 @@ impl SourceReadFocus {
     pub fn execution_profile_observed_until(&self) -> Option<&str> {
         match (&self.prerequisite, self.question) {
             (
-                SourceReadPrerequisite::ObservedCurrentExecutionRequest { observed_until, .. },
-                SourceReadQuestion::CurrentExecutionProfile,
+                SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+                    CurrentExecutionPrerequisite { observed_until, .. },
+                )),
+                SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
             ) => Some(observed_until),
             _ => None,
         }
@@ -159,8 +199,10 @@ impl SourceReadFocus {
     pub fn execution_profile_request(&self) -> Option<&ActivityRequestFocus> {
         match (&self.prerequisite, self.question) {
             (
-                SourceReadPrerequisite::ObservedCurrentExecutionRequest { request, .. },
-                SourceReadQuestion::CurrentExecutionProfile,
+                SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+                    CurrentExecutionPrerequisite { request, .. },
+                )),
+                SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
             ) => Some(request),
             _ => None,
         }
@@ -175,7 +217,7 @@ impl SourceReadFocus {
             return Err(invalid());
         }
         if episode.lifecycle == DiagnosticLifecycle::Resolved
-            || episode.source_reads.get(SourceReadQuestion::CurrentExecutionProfile).is_some()
+            || episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).is_some()
             || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
             || !matches!(&episode.report,Some(DiagnosticReport::CurrentRequestWork{observation}) if observation==reference)
         {
@@ -204,13 +246,15 @@ impl SourceReadFocus {
         let focus = Self {
             basis: Box::new(point.focus.parent.clone()),
             target: episode.scope.target.clone(),
-            question: SourceReadQuestion::CurrentExecutionProfile,
-            prerequisite: SourceReadPrerequisite::ObservedCurrentExecutionRequest {
-                observation: Box::new(reference.clone()),
-                request: Box::new(point.focus.clone()),
-                observed_until,
-                exchange_wait,
-            },
+            question: SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+                CurrentExecutionPrerequisite {
+                    observation: Box::new(reference.clone()),
+                    request: Box::new(point.focus.clone()),
+                    observed_until,
+                    exchange_wait,
+                },
+            )),
         };
         if !focus.is_valid() {
             return Err(invalid());
@@ -224,8 +268,9 @@ impl SourceReadFocus {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        let SourceReadPrerequisite::ObservedCurrentExecutionRequest { observation, request, observed_until, .. } =
-            &self.prerequisite
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+            CurrentExecutionPrerequisite { observation, request, observed_until, .. },
+        )) = &self.prerequisite
         else {
             return false;
         };
@@ -263,7 +308,7 @@ impl DiagnosticEpisode {
         self.transition_source_read(
             focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::CurrentExecutionProfile(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)))),
             },
         )
     }

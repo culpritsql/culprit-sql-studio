@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
     let context = super::super::change_capture::test_context();
     let data:Vec<MssqlChangeFeedData>=serde_json::from_value(serde_json::json!([
@@ -32,7 +33,7 @@ fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
         source: "mssql-change-feed".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::ChangeFeed,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::ChangeFeed),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 3,
@@ -125,7 +126,7 @@ fn changed_family_vendor_owner_point_or_duplicate_position_refuses_the_whole_ori
                 else {
                     unreachable!()
                 };
-                h.dataset = SnapshotDataset::Cdc;
+                h.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc);
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { unreachable!() };

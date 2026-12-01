@@ -6,6 +6,8 @@ use crate::{
     read::{NativeRead, ReadSession, invalid_data},
     sources,
 };
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
@@ -33,14 +35,14 @@ pub(super) fn bounded_request(request: &CollectionRequest) -> Result<CollectionR
     request.subject.require_database()?;
     match &request.selection {
         CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::TaskSpace,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
             source: None,
             focus: None,
             target: None,
             partition: None,
         } => (),
         CollectionSelection::SourceRead { focus, execution }
-            if focus.question == SourceReadQuestion::TemporarySpaceContributors
+            if focus.question == SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)
                 && matches!(execution.as_ref(), SourceReadExecutionScope::Local(_)) => {}
         _ => return Err(invalid_data()),
     }
@@ -97,7 +99,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for TaskSpaceReader<R> {
             StateSourceCoverage::observed(sources::TASK_SPACE.name.into(), records.len() as u32, complete);
         coverage.error_code = captured.context_error_code;
         let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::TaskSpace,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
             observed_from: snapshot.observed_from,
             observed_until: snapshot.observed_until,
             records: records.len() as u32,
@@ -119,7 +121,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for TaskSpaceReader<R> {
                     SourcePartition::Target,
                     SourceObservation::source_read(
                         snapshot,
-                        SourceReadQuestion::TemporarySpaceContributors,
+                        SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
                         focus_key.clone(),
                         Box::new(execution),
                     ),

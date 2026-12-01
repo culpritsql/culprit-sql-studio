@@ -51,26 +51,10 @@ impl EvidencePlanner<'_> {
         else {
             return Ok(None);
         };
-        let SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result,
-                    ..
-                })),
-            ..
-        } = &source.observation
-        else {
+        let Some(result) = source.observation.focused_page_wait() else {
             return Err(DeliveryProblem::Integrity.error());
         };
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(page),
-                )),
-            ..
-        }) = &row.record
-        else {
+        let Some(page) = row.record.operational().and_then(|row| row.body.page_wait()) else {
             return Err(DeliveryProblem::Integrity.error());
         };
         let original = &result.focus.participant;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, Engine, MeasurementScope, ObservedWaitResource};
 
 mod canonical_positions;
@@ -361,7 +362,7 @@ fn focus_frame(
     source.source = "page-wait-targets".into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
-            dataset: SnapshotDataset::PageWaitTargets,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             observed_from: "2020-01-01T00:02:00Z".into(),
             observed_until: "2020-01-01T00:02:02Z".into(),
             records: pages.len() as u32,

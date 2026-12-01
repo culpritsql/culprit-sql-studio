@@ -1,11 +1,16 @@
 //! Shared immutable native-definition content bindings; row receipts remain the authority.
 use super::super::*;
+use crate::telemetry::MssqlQuestion;
 
 pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, domain: &str) -> Result<String> {
     let partition = if let Some(execution) = source.observation.execution_context() {
         if source.observation.collection() != TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)
             || !source.partition_is_consistent()
-            || SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, execution).is_err()
+            || SourceReadExecutionScope::from_context(
+                SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+                execution,
+            )
+            .is_err()
         {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -25,15 +30,17 @@ pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, dom
 
 pub(in crate::telemetry) fn definition_dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     match &source.observation {
-        SourceObservation::Snapshot {
+        SourceObservation::Snapshot { snapshot, header: None, scope: None }
+        | SourceObservation::Snapshot {
             snapshot,
-            header: None | Some(SnapshotCaptureHeader::SourceRead(_)),
-            scope: None,
+            header: Some(SnapshotCaptureHeader::SourceRead(_)),
+            scope: Some(_),
         } => Some(snapshot.dataset),
-        SourceObservation::PagedSnapshot {
+        SourceObservation::PagedSnapshot { snapshot, header: None, scope: None }
+        | SourceObservation::PagedSnapshot {
             snapshot,
-            header: None | Some(PagedCaptureHeader::SourceRead(_)),
-            scope: None,
+            header: Some(PagedCaptureHeader::SourceRead(_)),
+            scope: Some(_),
         } => Some(snapshot.dataset),
         _ => None,
     }

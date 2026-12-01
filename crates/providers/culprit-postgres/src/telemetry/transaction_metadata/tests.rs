@@ -1,6 +1,8 @@
 use super::*;
 use crate::native::activity::transaction_metadata::tests::cache_row_at;
 use crate::progress::test_support::{self as fixture, AT, BACKEND};
+use culprit_core::telemetry::PostgresDataset;
+use culprit_core::telemetry::PostgresQuestion;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -106,12 +108,12 @@ async fn request() -> CollectionRequest {
     let focus = SourceReadFocus {
         basis: Box::new(parent.parent),
         target: source.target.clone(),
-        question: SourceReadQuestion::TransactionMetadata,
-        prerequisite: SourceReadPrerequisite::ObservedTransactionMetadataWait {
+        question: SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+        prerequisite: SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataWait {
             key: original.key,
             statement_identity: original.statement_identity.unwrap(),
             mechanism: TransactionMetadataWait::Subtransaction,
-        },
+        }),
     };
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     let request = CollectionRequest {
@@ -297,7 +299,7 @@ fn source_budget_intersects_every_existing_caller_ceiling_without_baseline_or_co
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.version, 2);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.selector, SourceReadQuestion::TransactionMetadata.selector());
+    assert_eq!(recipe.selector, SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata).selector());
 }
 #[test]
 fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_database() {
@@ -323,7 +325,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
     assert!(output <= 128, "actual native point output: {output}");
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TransactionMetadata),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)),
         budget: CollectionBudget::default(),
     };
     let mut io = scripted();
@@ -359,14 +361,14 @@ async fn continuation_request() -> CollectionRequest {
     let focus = SourceReadFocus {
         basis: Box::new(request.parent.clone()),
         target: source.target.clone(),
-        question: SourceReadQuestion::TransactionMetadata,
-        prerequisite: SourceReadPrerequisite::ObservedTransactionMetadataContinuation {
+        question: SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+        prerequisite: SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation {
             continuation: Box::new(TransactionMetadataContinuation {
                 previous,
                 request: Box::new(request),
                 mechanism: TransactionMetadataWait::Subtransaction,
             }),
-        },
+        }),
     };
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &NativeReadContext::from_activity(&source).unwrap())

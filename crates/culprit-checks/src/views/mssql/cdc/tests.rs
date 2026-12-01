@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::Engine;
 use culprit_core::ResetMarker;
+use culprit_core::telemetry::MssqlDataset;
 
 fn context() -> NativeReadContext {
     super::super::change_capture::test_context()
@@ -74,7 +75,7 @@ fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
         source: "mssql-cdc".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Cdc,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::Cdc),
             observed_from: owner.observed_from,
             observed_until: owner.observed_until,
             records: rows.len() as u32,

@@ -3,6 +3,7 @@ use super::*;
 use crate::test_support::{owned_captures::OwnedCaptures, receipt_directory, save_cost_receipt};
 use culprit_collector::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 struct Factory<'a>(&'a MssqlProvider);
 #[async_trait::async_trait]
@@ -30,7 +31,7 @@ async fn capture_original_profile() {
     let mut originals = Box::new(OwnedCaptures::from_pool(member.pool.clone(), fixture.port).unwrap());
     let cancellation = CollectionCancellation::default();
     let capture = Box::pin(originals.capture_with_subject(
-        CollectionSelection::plain_snapshot(SnapshotDataset::ProcessCpu),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
         CollectionSubject::Shared { resource: owner.identity.clone() },
         &cancellation,
         &Factory(&member),

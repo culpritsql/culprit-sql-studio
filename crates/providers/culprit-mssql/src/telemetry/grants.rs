@@ -4,12 +4,13 @@ use crate::{
     read::NativeRead,
     value::Rec,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct Grants;
 #[async_trait::async_trait]
 impl SnapshotRecipe for Grants {
     type Layout = Layout;
-    const DATASET: SnapshotDataset = SnapshotDataset::StatementGrants;
+    const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::StatementGrants);
     const NAME: &'static str = crate::sources::GRANTS.name;
     const SOURCE: &'static Source = &crate::sources::GRANTS;
     const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::AzureDatabaseCache;

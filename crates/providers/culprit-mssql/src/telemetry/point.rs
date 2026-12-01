@@ -3,6 +3,7 @@ use crate::{
     operations::native,
     read::{NativeRead, ReadError},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, Source, telemetry::*};
 
 #[derive(Clone, Copy)]
@@ -63,78 +64,77 @@ pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
             .chain(crate::queues::KINDS.into_iter().map(Family::Queue))
             .chain([Family::VersionStore, Family::CleanupHorizon, Family::PersistentVersions])
             .collect(),
-        SnapshotDataset::DatabasePerformanceCounters => vec![Family::DatabasePerformanceCounters],
-        SnapshotDataset::SuspectPages => vec![Family::SuspectPages],
-        SnapshotDataset::PlanCacheSummary => vec![Family::PlanCacheSummary],
-        SnapshotDataset::MissingIndexes => vec![Family::MissingIndexes],
-        SnapshotDataset::Tuning => crate::query_store::tuning::Kind::ALL.into_iter().map(Family::Tuning).collect(),
-        SnapshotDataset::WaitCounters => vec![Family::WaitCounters],
+        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => vec![Family::DatabasePerformanceCounters],
+        SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => vec![Family::SuspectPages],
+        SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary) => vec![Family::PlanCacheSummary],
+        SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) => vec![Family::MissingIndexes],
+        SnapshotDataset::Mssql(MssqlDataset::Tuning) => {
+            crate::query_store::tuning::Kind::ALL.into_iter().map(Family::Tuning).collect()
+        }
+        SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => vec![Family::WaitCounters],
         SnapshotDataset::Settings => crate::settings::Kind::ALL.into_iter().map(Family::Settings).collect(),
-        SnapshotDataset::ProcessCpu
-        | SnapshotDataset::NumaNodes
-        | SnapshotDataset::HyperscaleLogComponents
+        SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
+        | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
+        | SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)
         | SnapshotDataset::StatementCounters
-        | SnapshotDataset::RuntimeDistributions
+        | SnapshotDataset::Mysql(_)
         | SnapshotDataset::StatementDefinitions
         | SnapshotDataset::Sequences
         | SnapshotDataset::Cleanup
-        | SnapshotDataset::StatementGrants
-        | SnapshotDataset::CacheEntryMemory
-        | SnapshotDataset::IndexOperations
+        | SnapshotDataset::Mssql(MssqlDataset::StatementGrants)
+        | SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
+        | SnapshotDataset::Mssql(MssqlDataset::IndexOperations)
         | SnapshotDataset::Tables
         | SnapshotDataset::ForeignKeys
         | SnapshotDataset::Columns
         | SnapshotDataset::Statistics
         | SnapshotDataset::Indexes
         | SnapshotDataset::CheckConstraints
-        | SnapshotDataset::QueryCompilation
-        | SnapshotDataset::WorkerStarvation
-        | SnapshotDataset::TransactionMetadata
-        | SnapshotDataset::CurrentExecutionProfile
+        | SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
+        | SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation)
+        | SnapshotDataset::Postgres(_)
+        | SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile)
         | SnapshotDataset::ReadableSecondaryRecovery
-        | SnapshotDataset::CompilerAdmission
+        | SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission)
         | SnapshotDataset::MaintenanceProgress
         | SnapshotDataset::CurrentRequestWork
-        | SnapshotDataset::CachedRuntime
+        | SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
         | SnapshotDataset::Objects
         | SnapshotDataset::Triggers
         | SnapshotDataset::Partitions
-        | SnapshotDataset::CachedDefinitions
+        | SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
         | SnapshotDataset::RetainedPlans
-        | SnapshotDataset::CurrentRequestMemory => {
+        | SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory) => {
             return Err(crate::read::invalid_data());
         }
         SnapshotDataset::Replication
-        | SnapshotDataset::MemoryFailures
+        | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
         | SnapshotDataset::NativeFailures
         | SnapshotDataset::Jobs
-        | SnapshotDataset::ColumnstoreRowgroups
-        | SnapshotDataset::TableMemory
-        | SnapshotDataset::GroupReplication
-        | SnapshotDataset::Galera
-        | SnapshotDataset::FullTextPopulations
-        | SnapshotDataset::Cdc
-        | SnapshotDataset::ChangeFeed
-        | SnapshotDataset::BackupHistory
-        | SnapshotDataset::SessionMemory
-        | SnapshotDataset::PageWaitTargets
-        | SnapshotDataset::TaskSpace
-        | SnapshotDataset::PageWaitWriters
-        | SnapshotDataset::PageTaskHolders => return Err(crate::read::invalid_data()),
+        | SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)
+        | SnapshotDataset::Mssql(MssqlDataset::TableMemory)
+        | SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations)
+        | SnapshotDataset::Mssql(MssqlDataset::Cdc)
+        | SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)
+        | SnapshotDataset::Mssql(MssqlDataset::BackupHistory)
+        | SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
+        | SnapshotDataset::Mssql(MssqlDataset::TaskSpace)
+        | SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters)
+        | SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders) => return Err(crate::read::invalid_data()),
     })
 }
 
 pub(super) fn shared_families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
-    if dataset == SnapshotDataset::WaitCounters {
+    if dataset == SnapshotDataset::Mssql(MssqlDataset::WaitCounters) {
         return Ok(vec![Family::WaitCounters]);
     }
-    if dataset == SnapshotDataset::ProcessCpu {
+    if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
         return Ok(vec![Family::ProcessorTopology, Family::CpuPools, Family::CpuHistory]);
     }
-    if dataset == SnapshotDataset::NumaNodes {
+    if dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes) {
         return Ok(MssqlNumaNodeKind::ALL.into_iter().map(Family::NumaNodes).collect());
     }
-    if dataset == SnapshotDataset::MemoryFailures {
+    if dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) {
         return Ok(vec![Family::MemoryFailures]);
     }
     if dataset != SnapshotDataset::Operational {

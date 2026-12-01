@@ -1,4 +1,10 @@
 //! Target representation only: native recovery records remain unchanged and own every full payload.
+mod clickhouse;
+mod mssql;
+mod mysql;
+mod postgres;
+mod sqlite;
+mod yugabyte;
 use culprit_core::{Result, telemetry::*};
 use serde_json::{Value, json};
 
@@ -104,37 +110,21 @@ fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
     }
 }
 fn operational(input: &mut Value, row: &culprit_core::Observation) -> Result<()> {
-    use culprit_core::{
-        ObservationBody,
-        facts::{EngineFact, MssqlFact, PostgresFact},
-    };
-    if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ReadableSecondaryRecovery(point))) = &row.body {
-        super::worker_contexts::project_mssql_recovery(input, point)?;
-    }
-    if let ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecovery(point))) = &row.body {
-        super::worker_contexts::project_postgres_recovery(input, point)?;
-    }
-    if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCurrentExecutionProfile(point))) = &row.body {
-        super::worker_contexts::project_execution_profile(input, point)?;
-    }
-    if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlWorkerStarvation(point))) = &row.body {
-        super::worker_contexts::project(
-            input.pointer_mut("/record/data/body/data/fact/data").ok_or_else(invalid)?,
-            point,
-        )?;
+    use culprit_core::{ObservationBody, facts::EngineFact};
+    match row.body.engine_fact() {
+        Some(EngineFact::Mssql(fact)) => mssql::prepare(input, fact)?,
+        Some(EngineFact::Postgres(fact)) => postgres::prepare(input, fact)?,
+        Some(EngineFact::Mysql(fact)) => mysql::prepare(input, fact)?,
+        Some(EngineFact::Yugabyte(fact)) => yugabyte::prepare(input, fact)?,
+        Some(EngineFact::Sqlite(fact)) => sqlite::prepare(input, fact)?,
+        Some(EngineFact::Clickhouse(fact)) => clickhouse::prepare(input, fact)?,
+        None => {}
     }
     if let ObservationBody::CounterSet(sample) = &row.body
         && database_performance_candidate(sample)
     {
         *input.pointer_mut("/record/data/body/data/identity").ok_or_else(invalid)? =
             super::database_counter_contexts::project(&sample.identity)?;
-    }
-    if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWait(page))) = &row.body
-        && let Some(target) = &page.target
-        && let PageTargetScope::SharedResource { context } = &target.scope
-    {
-        *input.pointer_mut("/record/data/body/data/fact/data/target/scope/context").ok_or_else(invalid)? =
-            super::page_target_contexts::project(context)?;
     }
     if let ObservationBody::DiagnosticRevision(revision) = &row.body {
         // The authenticated recovery description owns every original native scope. This opaque reference also

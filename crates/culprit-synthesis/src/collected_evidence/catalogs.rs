@@ -3,13 +3,14 @@ use super::*;
 use culprit_core::{
     ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat, telemetry::*,
 };
+mod mssql;
 mod non_mssql;
-mod partition_scope;
+use mssql::partition_scope;
 mod projection;
-mod relational;
+use mssql::relational;
 pub mod selection;
 pub mod settings;
-mod subjects;
+use mssql::subjects;
 
 #[derive(Default)]
 pub struct CatalogContext {

@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use culprit_core::SourceState;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -117,7 +118,10 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
 }
 async fn capture(captures: &mut OwnedCaptures, cancellation: &CollectionCancellation) -> Result<Captured> {
     captures
-        .capture_with_cancellation(CollectionSelection::plain_snapshot(SnapshotDataset::BackupHistory), cancellation)
+        .capture_with_cancellation(
+            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)),
+            cancellation,
+        )
         .await
 }
 fn native_header(capture: &Captured) -> Result<(&MssqlBackupHistoryScope, &StateSnapshotDescription)> {

@@ -1,5 +1,7 @@
 //! Controlled Query Store originals exercise the real question/answer contracts, not native cost qualification.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueryCompilationFollowupCase {
@@ -92,7 +94,7 @@ pub fn query_compilation_followup_result(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::QueryCompilation,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
                 records: rows.len() as u32,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
@@ -139,7 +141,8 @@ pub fn query_compilation_followup_original() -> QueryCompilationOriginal {
     )
     .unwrap();
     let episode = update.checkpoint.episodes[0].finish_original_observation_planning().unwrap();
-    let focus = episode.source_read_focus(SourceReadQuestion::CompilationHistory).unwrap().unwrap();
+    let focus =
+        episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().unwrap();
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
 
@@ -263,11 +266,11 @@ pub fn assert_query_compilation_followup_capture(
     let TelemetryRecord::Operational(native) = &capture.records()[0].row().record else { unreachable!() };
     let culprit_core::ObservationBody::DiagnosticRevision(revision) = &native.body else { unreachable!() };
     let SourceReadStageState::Answered { answer } =
-        &revision.episode.source_reads.get(SourceReadQuestion::CompilationHistory).unwrap().state
+        &revision.episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state
     else {
         unreachable!()
     };
-    let SourceReadAnswer::QueryCompilation(answer) = answer.as_ref() else { unreachable!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) = answer.as_ref() else { unreachable!() };
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
     assert_eq!(answer.basis, revision.episode.first);
     assert!(
@@ -294,4 +297,42 @@ pub fn assert_query_compilation_followup_capture(
     if case == QueryCompilationFollowupCase::Unavailable {
         assert_eq!(answer.source_state, culprit_core::SourceState::Unavailable)
     }
+}
+
+#[test]
+fn a_focused_compilation_page_stages_its_native_row_and_revalidates_it_at_completion() {
+    let original = query_compilation_followup_original();
+    let (closed, rows) = query_compilation_followup_result(
+        &original.source,
+        &original.records,
+        &original.focus,
+        &original.execution,
+        QueryCompilationFollowupCase::Exact,
+    );
+    let snapshot = closed.observation.snapshot().unwrap();
+    let header = closed.observation.source_read_header().unwrap();
+    let mut execution = header.execution.as_ref().clone();
+    execution.observed_until.clone_from(&execution.observed_from);
+    let mut open = closed.clone();
+    open.observation = SourceObservation::paged_source_read(
+        PagedSnapshotDescription {
+            dataset: snapshot.dataset,
+            observed_from: snapshot.observed_from.clone(),
+            sources: snapshot.sources.iter().map(|coverage| coverage.source.clone()).collect(),
+        },
+        original.focus.question,
+        header.focus_key.clone(),
+        execution,
+    );
+    let capture = CaptureIdentity { observation_id: "focused-compilation-page".into(), revision: None };
+    let [row] = rows.as_slice() else { panic!("one native compilation") };
+    let staged = ExportedRecord::new(&open, &capture, row.clone()).unwrap();
+    assert!(!open.observation.covers_request());
+    let completed =
+        open.completed(SourceCompletion::source_read(snapshot.clone(), header.execution.clone())).unwrap().unwrap();
+    assert_eq!(completed, closed);
+    assert_eq!(ExportedRecord::new(&completed, &capture, row.clone()).unwrap(), staged);
+    let SourceObservation::PagedSnapshot { scope, .. } = &mut open.observation else { unreachable!() };
+    *scope = None;
+    assert!(ExportedRecord::new(&open, &capture, row.clone()).is_err());
 }

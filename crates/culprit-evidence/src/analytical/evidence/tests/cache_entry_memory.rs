@@ -3,6 +3,7 @@ use crate::{
     analytical::{catalog::PhysicalCatalog, publication},
     delivery::recovery::CommittedRange,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine};
 use serde_json::{Map, Value, json};
 
@@ -189,7 +190,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         assert!(ExportedRecord::new(&changed, &capture, records[0].clone()).is_err());
     }
     let bare_request = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CacheEntryMemory),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)),
         ..request
     };
     assert!(bare_request.validate().is_err());

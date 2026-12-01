@@ -1,5 +1,6 @@
 //! Synthetic native identities, admission points and structural receipts. No fixture qualifies production work.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
     let mut fixture = request_memory_investigation_fixture();
@@ -127,7 +128,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::CompilerAdmission,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                 observed_from: at.into(),
                 observed_until: at.into(),
                 records: records.len() as u32,

@@ -1,5 +1,6 @@
 //! SQL Server original diagnostic conditions, classifiers, and input qualification.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 pub(super) fn condition_from_record(
     source_kind: DiagnosticSourceKind,
@@ -173,9 +174,9 @@ pub(super) fn snapshot_dataset_kind(engine: crate::Engine, dataset: SnapshotData
     }
     match dataset {
         SnapshotDataset::Operational => Some(DiagnosticSourceKind::WorkerQueues),
-        SnapshotDataset::MemoryFailures => Some(DiagnosticSourceKind::MemoryFailures),
+        SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) => Some(DiagnosticSourceKind::MemoryFailures),
         SnapshotDataset::Cleanup => Some(DiagnosticSourceKind::Cleanup),
-        SnapshotDataset::TaskSpace => Some(DiagnosticSourceKind::TaskSpace),
+        SnapshotDataset::Mssql(MssqlDataset::TaskSpace) => Some(DiagnosticSourceKind::TaskSpace),
         _ => None,
     }
 }

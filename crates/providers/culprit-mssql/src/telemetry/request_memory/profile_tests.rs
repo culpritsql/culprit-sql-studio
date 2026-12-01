@@ -8,11 +8,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 64, ..Default::default() },
     }
 }

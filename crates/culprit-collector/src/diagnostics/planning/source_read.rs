@@ -1,13 +1,13 @@
 //! Original incident evidence can owe independent finite questions, even after its wait is quiet.
 use super::*;
 
-pub(super) fn qualify(
+pub(in crate::diagnostics) fn qualify(
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
     for episode in &mut update.checkpoint.episodes {
-        for &question in SourceReadQuestion::ALL {
+        for question in SourceReadQuestion::all() {
             qualify_question(input, assignment, episode, question)?;
         }
     }
@@ -81,21 +81,12 @@ fn nominated_focus(
 }
 
 fn input_justifies_enrollment(input: &DiagnosticInput, episode: &DiagnosticEpisode, focus: &SourceReadFocus) -> bool {
-    let original_input = match &focus.prerequisite {
-        SourceReadPrerequisite::ObservedCleanupBoundary { .. }
-        | SourceReadPrerequisite::ObservedTransactionMetadataContinuation { .. } => focus.basis.capture_ref(),
-        prerequisite => prerequisite
-            .observation()
-            .map(DiagnosticEvidenceRef::capture_ref)
-            .unwrap_or_else(|| episode.first.capture_ref()),
-    };
-    if original_input != input.parent {
-        return false;
+    if !focus.requires_original_for_enrollment() {
+        let parent = focus.prerequisite.observation().unwrap_or(&episode.first);
+        return parent.capture_ref() == input.parent;
     }
-    if focus.question != SourceReadQuestion::TemporarySpaceContributors
-        && !matches!(focus.prerequisite, SourceReadPrerequisite::ObservedTransactionMetadataContinuation { .. })
-    {
-        return true;
+    if focus.basis.capture_ref() != input.parent {
+        return false;
     }
     // The native body, not boundary presence or cost qualification, satisfies the shared attention policy.
     input.rows.iter().any(|row| row.reference == *focus.basis && focus.matches_original(&input.source, &row.row))
@@ -104,25 +95,5 @@ fn input_justifies_enrollment(input: &DiagnosticInput, episode: &DiagnosticEpiso
 /// Native observation clocks must witness continued adversity after the SAME scheduler cooldown.
 /// This does not reserve work; durable admission independently enforces resource/family cooldown and debt.
 pub(crate) fn continuation_due(episode: &DiagnosticEpisode, focus: &SourceReadFocus) -> bool {
-    let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } = &focus.prerequisite else {
-        return true;
-    };
-    let Some(stage) = episode.source_reads.get(SourceReadQuestion::TransactionMetadata) else {
-        return false;
-    };
-    let SourceReadStageState::Answered { answer } = &stage.state else {
-        return false;
-    };
-    let SourceReadAnswer::TransactionMetadata(first) = answer.as_ref() else {
-        return false;
-    };
-    let (Ok(first_until), Ok(fresh_at)) = (
-        chrono::DateTime::parse_from_rfc3339(&first.result_context.observed_until),
-        chrono::DateTime::parse_from_rfc3339(&continuation.request.original_observed_at),
-    ) else {
-        return false;
-    };
-    first_until
-        .checked_add_signed(chrono::Duration::seconds(i64::from(crate::fleet::FOCUSED_COOLDOWN_SECONDS)))
-        .is_some_and(|after_cooldown| fresh_at >= after_cooldown)
+    focus.continuation_due(episode, crate::fleet::FOCUSED_COOLDOWN_SECONDS)
 }

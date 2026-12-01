@@ -74,19 +74,13 @@ impl FocusedRequestResult {
     pub fn is_valid_source(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
         let expected = match &source.observation {
             SourceObservation::Snapshot {
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: None, ..
-                    })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, .. })),
                 scope: None,
                 ..
             } => SnapshotDataset::MaintenanceProgress,
             SourceObservation::Snapshot {
                 header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: Some(profile),
-                        ..
-                    })),
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(profile), .. })),
                 scope: None,
                 ..
             } => {

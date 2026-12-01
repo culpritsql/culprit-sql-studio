@@ -22,29 +22,25 @@ import type { SuspectPageHistoryRead } from "../../gen/SuspectPageHistoryRead";
 import type { TaskSpaceSnapshot } from "../../gen/TaskSpaceSnapshot";
 
 type HasObservations = Pick<Snapshot, "observations">;
-type MssqlFactOf<K extends MssqlFact["kind"]> = {
-  [V in MssqlFact as V["kind"]]: V["data"];
-}[K];
+type MssqlPayloadFact = Extract<MssqlFact, { data: unknown }>;
+type MssqlPayloadByKind = { [F in MssqlPayloadFact as F["kind"]]: F["data"] };
 
-function allMssqlOf<K extends MssqlFact["kind"]>(snapshot: HasObservations, kind: K): MssqlFactOf<K>[] {
-  const out: MssqlFactOf<K>[] = [];
-  for (const obs of snapshot.observations ?? []) {
-    if (obs.body.kind === "engine" && obs.body.data.engine === "mssql" && obs.body.data.fact.kind === kind) {
-      out.push(obs.body.data.fact.data as unknown as MssqlFactOf<K>);
-    }
+function* matchingMssqlData<K extends keyof MssqlPayloadByKind>(snapshot: HasObservations, kind: K): Generator<MssqlPayloadByKind[K]> {
+  for (const { body } of snapshot.observations ?? []) {
+    if (body.kind !== "engine" || body.data.engine !== "mssql") continue;
+    const fact = body.data.fact;
+    if ("data" in fact && fact.kind === kind) yield fact.data as MssqlPayloadByKind[K];
   }
-  return out;
 }
 
-function firstMssqlOf<K extends MssqlFact["kind"]>(snapshot: HasObservations, kind: K): MssqlFactOf<K> | null {
-  for (const obs of snapshot.observations ?? []) {
-    if (obs.body.kind === "engine" && obs.body.data.engine === "mssql" && obs.body.data.fact.kind === kind) {
-      return obs.body.data.fact.data as unknown as MssqlFactOf<K>;
-    }
-  }
+function allMssqlOf<K extends keyof MssqlPayloadByKind>(snapshot: HasObservations, kind: K): MssqlPayloadByKind[K][] {
+  return Array.from(matchingMssqlData(snapshot, kind));
+}
+
+function firstMssqlOf<K extends keyof MssqlPayloadByKind>(snapshot: HasObservations, kind: K): MssqlPayloadByKind[K] | null {
+  for (const data of matchingMssqlData(snapshot, kind)) return data;
   return null;
 }
-
 export const queryCompilation = (snapshot: HasObservations): CompilationSnapshot | null => firstMssqlOf(snapshot, "query-compilation");
 export const cachedRuntime = (snapshot: HasObservations): CachedRuntimeRead | null => firstMssqlOf(snapshot, "cached-runtime");
 export const hyperscaleLogComponents = (snapshot: HasObservations): CapturedOperationalRead | null => firstMssqlOf(snapshot, "hyperscale-log-components");

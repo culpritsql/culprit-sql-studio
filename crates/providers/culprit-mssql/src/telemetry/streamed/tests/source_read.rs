@@ -1,6 +1,8 @@
 //! Protocol conformance only: these fixtures neither authenticate a durable parent nor qualify production cost.
 use super::*;
 use crate::telemetry::compilation::QueryCompilation;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 mod measurement;
 mod selected;
 
@@ -24,8 +26,10 @@ fn request() -> CollectionRequest {
             focus: Box::new(SourceReadFocus {
                 basis: Box::new(original.parent),
                 target: original.target,
-                question: SourceReadQuestion::CompilationHistory,
-                prerequisite: SourceReadPrerequisite::CompilationAdmission { report: Box::new(prerequisite) },
+                question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+                prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission {
+                    report: Box::new(prerequisite),
+                }),
             }),
             execution: Box::new(NativeSourceReadScope::from_context(&context).unwrap().into()),
         },
@@ -48,7 +52,7 @@ fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::CompilerAdmission,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                 records: 1,
                 observed_from: FIRST.into(),
                 observed_until: FIRST.into(),
@@ -142,7 +146,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
     let final_source = initial.completed(completion).unwrap().unwrap();
     assert!(matches!(
         final_source.observation,
-        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
     ));
     assert!(final_source.matches_request(&request));
     let data = NativeReadContext::from_snapshot(&final_source).unwrap();

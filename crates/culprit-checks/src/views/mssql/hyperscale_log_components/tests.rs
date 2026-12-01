@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 mod captured;
 fn read() -> HyperscaleLogComponentRead {
     let point: HyperscaleLogComponent = serde_json::from_str(include_str!(
@@ -21,7 +22,7 @@ fn read() -> HyperscaleLogComponentRead {
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::HyperscaleLogComponents,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
             observed_from: "2026-11-18T12:00:00.000000001Z".into(),
             observed_until: "2026-11-18T12:00:00.000000009Z".into(),
             records: 1,

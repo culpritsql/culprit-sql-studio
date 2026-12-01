@@ -1,5 +1,6 @@
 //! Synthetic sealed native evidence exercises the actual local CAS writer, never a native cost qualification.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::focused_request_memory_evidence_with_peers;
 use culprit_evidence::analytical::test_support::request_memory_investigation_fixture;
 
@@ -53,15 +54,21 @@ impl MemoryInvestigation {
             .unwrap();
         let (mut source, records) = focused_request_memory_evidence_with_peers(peers);
         let SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+                    result,
+                })),
             ..
         } = &mut source.observation
         else {
             panic!()
         };
         result.focus.parent = input.rows[0].reference.clone();
-        let selection =
-            CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestMemory, result.focus.clone());
+        let selection = CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            result.focus.clone(),
+        );
         let captured = seal(&mut files, source, selection, records);
         let input = files.diagnostic_input(&captured.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         Self { _root: root, files, input }

@@ -85,7 +85,7 @@ impl ReadableSecondaryRecoveryAnswer {
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: None,
+            scope: Some(_),
         } = &source.observation
         else {
             return Err(invalid());
@@ -94,7 +94,7 @@ impl ReadableSecondaryRecoveryAnswer {
         if !focus.matches_basis(original_source, original, &authority)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || header.question != focus.question
+            || source.observation.source_read_question() != Some(focus.question)
             || header.focus_key != focus.key()?
             || !capture.is_valid()
             || capture.capture == focus.basis.capture
@@ -158,7 +158,7 @@ impl ReadableSecondaryRecoveryAnswer {
                 _ => self.observation.is_none(),
             }
     }
-    fn matches_point_fields(
+    pub(in crate::telemetry) fn matches_point_fields(
         &self,
         valid: bool,
         context: &NativeReadContext,
@@ -178,14 +178,6 @@ impl ReadableSecondaryRecoveryAnswer {
                         }
                 })
             })
-    }
-
-    pub fn matches_mssql_point(&self, point: &MssqlReadableSecondaryRecoveryPoint) -> bool {
-        self.matches_point_fields(point.is_valid(), &point.context, &point.focus, point.key())
-    }
-
-    pub fn matches_postgres_point(&self, point: &PostgresReadableSecondaryRecoveryPoint) -> bool {
-        self.matches_point_fields(point.is_valid(), &point.context, &point.focus, point.key())
     }
 
     pub fn matches_observation(&self, row: &crate::Observation) -> bool {

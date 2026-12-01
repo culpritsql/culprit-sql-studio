@@ -131,7 +131,7 @@ impl ObjectDefinitionFact {
             Self::Statement(statement) => serde_json::to_vec(&statement.identity)
                 .map(|bytes| digest(&bytes))
                 .map_err(|_| CollectionStop::InvalidPage.error()),
-            Self::Engine(fact) => mssql::engine_definition_key(fact),
+            Self::Engine(fact) => fact.definition_key(),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -139,10 +139,10 @@ impl ObjectDefinitionFact {
             Self::NativeCatalog(catalog) => catalog.is_valid(),
             Self::RetainedPlan(plan) => plan.is_valid(),
             Self::Statement(statement) => statement.is_valid(),
-            Self::Engine(fact) => mssql::engine_definition_is_valid(fact),
+            Self::Engine(fact) => fact.is_valid_definition(),
         }
     }
-    fn redact(&mut self, engine: crate::Engine) {
+    fn redact(&mut self, engine: crate::Engine) -> Result<()> {
         match self {
             Self::NativeCatalog(catalog) => catalog.redact(engine),
             Self::RetainedPlan(plan) => plan.redact(engine),
@@ -151,8 +151,9 @@ impl ObjectDefinitionFact {
                     statement.sql = DefinitionPayload::sql(text, engine);
                 }
             }
-            Self::Engine(fact) => mssql::redact_engine_definition(fact, engine),
+            Self::Engine(fact) => fact.redact_definition(engine)?,
         }
+        Ok(())
     }
 }
 
@@ -171,7 +172,7 @@ impl ObjectDefinitionRecord {
             return Err(CollectionStop::InvalidPage.error());
         }
         let mut fact = self.fact.clone();
-        fact.redact(engine);
+        fact.redact(engine)?;
         Self::new(self.source.clone(), fact)
     }
     pub fn new(source: String, fact: ObjectDefinitionFact) -> Result<Self> {

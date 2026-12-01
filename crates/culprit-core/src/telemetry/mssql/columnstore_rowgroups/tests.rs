@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 pub(super) fn target() -> MssqlColumnstoreTarget {
     MssqlColumnstoreTarget {
@@ -53,7 +54,7 @@ fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::ColumnstoreRowgroups,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
                 observed_from: point.context.observed_from.clone(),
                 observed_until: point.context.observed_until.clone(),
                 records: 1,
@@ -166,7 +167,7 @@ fn explicit_target_is_required_and_does_not_enable_an_unselected_collection() {
     assert!(RecipeSelector::Focused(FocusedRecipeKind::ColumnstoreRowgroups).matches(&request));
     assert!(!RecipeSelector::Collection(request.collection()).matches(&request));
     let mut broad = request.clone();
-    broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::ColumnstoreRowgroups);
+    broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups));
     assert!(broad.validate().is_err());
     let mut invalid = target();
     invalid.partition_number = Some(0);

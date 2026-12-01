@@ -7,6 +7,7 @@ use crate::{
     relational_inputs::Bindings,
     sources,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use std::sync::Arc;
 
@@ -37,7 +38,7 @@ impl CacheEntryMemorySource {
 
 fn selection_focus(selection: &CollectionSelection) -> Result<&CacheEntryMemoryFocus> {
     let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::CacheEntryMemory,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
         source: None,
         focus: None,
         target: Some(target),
@@ -132,7 +133,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for EntryReader<R> {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::CacheEntryMemory,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
                     observed_from: point.at.clone(),
                     observed_until: point.at.clone(),
                     records: records.len() as u32,

@@ -6,6 +6,7 @@ use crate::{
     read::invalid_data,
     test_support::{owned_case::until_cancelled, save_cost_receipt},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{MemoryParticipantsReport, Result, SourceOutcome, source_id, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
@@ -227,7 +228,7 @@ fn description(context: &NativeReadContext, at: String, records: u32, complete_s
         source: source_id::CURRENT_REQUEST_MEMORY.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::CurrentRequestMemory,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             observed_from: at.clone(),
             observed_until: at,
             records,

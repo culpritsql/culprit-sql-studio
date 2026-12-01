@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, PlanVariant, ResetMarker, source_id, telemetry::*};
 
 fn private_context(snapshot: &Snapshot) -> NativeReadContext {
@@ -87,7 +88,7 @@ fn grant_read(context: &NativeReadContext) -> StatementGrantSnapshot {
             source: source_id::GRANTS.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::StatementGrants,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 2,

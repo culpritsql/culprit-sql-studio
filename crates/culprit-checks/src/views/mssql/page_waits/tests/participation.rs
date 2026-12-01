@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 struct OriginalFrame {
     source: CollectionDescription,
@@ -98,7 +99,7 @@ impl OriginalFrame {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: page.observed_from.clone(),
                     observed_until: page.observed_until.clone(),
                     records: 1,

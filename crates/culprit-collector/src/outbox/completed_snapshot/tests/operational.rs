@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 mod hyperscale_log_components;
 use crate::analytical::test_support::LocalCaptureFixture;
@@ -103,7 +104,7 @@ async fn connection_and_dataset_authority_are_checked_inside_the_same_original_r
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
-            SnapshotDataset::CachedRuntime,
+            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
             CompletedCaptureBudget::default(),
             operation.handle(),
             (),
@@ -264,7 +265,7 @@ async fn snapshot_lookup_accepts_only_explicit_unique_same_layout_datasets_and_a
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
-            &[SnapshotDataset::Operational, SnapshotDataset::DatabasePerformanceCounters],
+            &[SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)],
             CompletedCaptureBudget::default(),
             guard.handle(),
             (),

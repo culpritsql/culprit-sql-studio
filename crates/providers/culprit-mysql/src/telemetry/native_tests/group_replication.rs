@@ -6,6 +6,7 @@ use crate::{
     native::{self, group_replication as group},
     read::ReadSession,
 };
+use culprit_core::telemetry::MysqlDataset;
 use std::collections::BTreeSet;
 
 async fn owned() -> (crate::MysqlProvider, group::Context) {
@@ -43,7 +44,7 @@ fn capture(
 ) -> impl std::future::Future<Output = Box<super::capture::Capture>> {
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: context.instance.resource.clone() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::GroupReplication),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
         budget: CollectionBudget { page_rows: 1, ..crate::group_replication::budget() },
     };
     super::capture::original(provider, request, "owned-group-replication")

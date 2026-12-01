@@ -34,7 +34,7 @@ fn runtime_distributions_are_unsupported_at_the_provider_boundary_without_native
     ] {
         let request = CollectionRequest {
             subject,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::RuntimeDistributions),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
             budget: CollectionBudget::default(),
         };
         let error = provider.telemetry_source(&request).err().expect("no distribution source is implemented");

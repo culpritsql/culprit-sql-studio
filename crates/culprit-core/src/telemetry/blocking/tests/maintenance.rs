@@ -57,11 +57,7 @@ fn matching_request_fields_do_not_replace_an_exact_original_receipt_or_current_n
             }
             _ => {
                 let SourceObservation::Snapshot {
-                    header:
-                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                            profile: None,
-                            result,
-                        })),
+                    header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
                     ..
                 } = &mut changed.observation
                 else {

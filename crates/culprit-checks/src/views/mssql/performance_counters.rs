@@ -1,4 +1,5 @@
 //! Native scalar inputs describe one shared population; they establish neither a recent rate nor a query cause.
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     Engine, Error, Metric, PerformanceCounterPopulation, PerformanceCounterReport, Result, Snapshot, SourceOutcome,
     SourceState, format, t, telemetry::*,
@@ -59,7 +60,7 @@ pub fn explain_source(
 ) -> Result<PerformanceCounterReport> {
     let context = NativeReadContext::from_snapshot(source).map_err(|_| invalid())?;
     let evidence = match source.observation.snapshot().ok_or_else(invalid)?.dataset {
-        SnapshotDataset::DatabasePerformanceCounters => {
+        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => {
             PerformanceCounterEvidence::Database { source, coverage, observations, read_complete }
         }
         SnapshotDataset::Operational

@@ -4,6 +4,7 @@ use crate::{
     read::ReadError,
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 
 async fn request() -> CollectionRequest {
     CollectionRequest {
@@ -53,7 +54,7 @@ async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects
     assert_eq!(recipe.budget.max_queries, 29, "twenty-eight reader queries and one possible session SET batch");
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 5000);
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::PageTaskHolders);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
     assert!(request.validate().is_err());
     assert!(
         PageWaitSource::new(
@@ -84,7 +85,7 @@ async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verifie
     else {
         panic!("holder source")
     };
-    assert_eq!(snapshot.dataset, SnapshotDataset::PageTaskHolders);
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
     assert_eq!(snapshot.records, 1);
     assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);

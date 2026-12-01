@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 fn context() -> NativeReadContext {
     let member = SharedResourceIdentity {
         engine: Engine::Mssql,
@@ -75,7 +76,7 @@ fn description() -> CollectionDescription {
         source: MSSQL_CPU_PROFILE_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::ProcessCpu,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 2,

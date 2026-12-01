@@ -1,6 +1,7 @@
 //! Drive the actual shared native reader: no duplicate SQL builder, source or decoder.
 use super::*;
 use crate::telemetry::retained_definitions::{RetainedPlans, bounded_budget};
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::{TvpLoopCase, relational_input_question_fixture_for_owner};
 
 fn authority(at: &str, writable: bool) -> Rec {
@@ -31,7 +32,9 @@ async fn fixture(
     let owner = crate::local_source::Context::read(&mut probe, "fixture.invalid", 1433).await.unwrap();
     let owner = owner.completed(&owner).unwrap();
     let original = relational_input_question_fixture_for_owner(TvpLoopCase::RepeatedAccess, &owner);
-    let SourceReadPrerequisite::ObservedCurrentRequestPlan { context, .. } = &original.focus.prerequisite else {
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context, .. }) =
+        &original.focus.prerequisite
+    else {
         panic!()
     };
     let selected = context.as_ref().clone();
@@ -40,7 +43,11 @@ async fn fixture(
         selection: CollectionSelection::SourceRead {
             focus: Box::new(original.focus),
             execution: Box::new(
-                SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, &owner).unwrap(),
+                SourceReadExecutionScope::from_context(
+                    SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+                    &owner,
+                )
+                .unwrap(),
             ),
         },
         budget: bounded_budget(&CollectionBudget { max_queries: total, ..CollectionBudget::default() }),
@@ -108,7 +115,7 @@ async fn selected_original_uses_one_native_payload_and_binding_reader_with_exact
     let completed = initial.completed(completion).expect("selected retained completed description").unwrap();
     assert!(matches!(
         completed.observation,
-        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
     ));
     assert_eq!(source.query_count(), 12);
     assert_eq!(source.inner.reader().io.starts, 1);

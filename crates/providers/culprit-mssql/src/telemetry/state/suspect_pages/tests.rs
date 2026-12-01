@@ -7,10 +7,11 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_core::SourceState;
+use culprit_core::telemetry::MssqlDataset;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::SuspectPages),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),
         budget: CollectionBudget::default(),
     }
 }

@@ -1,5 +1,6 @@
 //! Exact wait inputs retain acquisition authority and native source coverage independently of body visibility.
 use super::*;
+use crate::telemetry::MssqlDataset;
 use std::collections::BTreeMap;
 
 const MAX_WAIT_COUNTER_SOURCES: usize = 128;
@@ -25,7 +26,7 @@ impl WaitCounterSnapshot {
         read_complete: bool,
     ) -> Result<Self> {
         let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
-        if snapshot.dataset != SnapshotDataset::WaitCounters || !source.partition_is_consistent() {
+        if snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::WaitCounters) || !source.partition_is_consistent() {
             return Err(invalid());
         }
         let read = Self {

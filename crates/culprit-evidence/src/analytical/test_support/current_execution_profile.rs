@@ -1,6 +1,8 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
 use super::*;
 use crate::original_projection::OriginalProjection;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Engine, MeasurementScope, NodeKind};
 #[derive(Clone, Copy, Debug)]
 pub enum ExecutionProfileCase {
@@ -58,8 +60,7 @@ pub fn current_execution_profile_work(request: &ActivityRequestFocus) -> (Collec
     source.target = request.target.clone();
     source.partition = request.partition.clone();
     let SourceObservation::Snapshot {
-        header:
-            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile: Some(_), result })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
         scope: None,
         ..
     } = &mut source.observation
@@ -286,7 +287,7 @@ pub fn current_execution_profile_result(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::CurrentExecutionProfile,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
@@ -385,7 +386,7 @@ fn fixture_from_basis(
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: work_ref.clone() });
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::CurrentExecutionProfile,
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         &episode,
         &work_source,
         &work_ref,

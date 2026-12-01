@@ -1,0 +1,30 @@
+//! Request-memory investigation consumes only one authenticated database observation and its native generations.
+use super::super::*;
+use culprit_core::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
+use culprit_core::telemetry::MssqlDataset;
+
+pub fn request_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryParticipantsAnalysis> {
+    let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))?;
+    input.database()?;
+    let context = RequestMemorySnapshot::acquisition_context(capture.source()).map_err(|_| invalid())?;
+    let observations = input
+        .rows()?
+        .into_iter()
+        .map(|row| {
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )) = &row.body
+            else {
+                return Err(invalid());
+            };
+            Ok(grant.as_ref())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let source = input.outcome(observations.len())?;
+    let report = culprit_checks::request_memory::explain(
+        culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations },
+        Some(&source),
+    )
+    .map_err(|_| invalid())?;
+    Ok(CollectedMemoryParticipantsAnalysis { context: crate::collected_context::from_capture(capture), report })
+}

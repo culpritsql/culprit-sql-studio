@@ -8,6 +8,7 @@ use crate::{
     value::Rec,
 };
 use culprit_collector::capture::SourceFactory;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
@@ -47,7 +48,7 @@ impl SourceFactory for GateFactory {
             .take()
             .ok_or_else(|| invalid("owned task source was opened more than once"))?;
         let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::PageWaitTargets,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             source: None,
             focus: None,
             target: Some(target),

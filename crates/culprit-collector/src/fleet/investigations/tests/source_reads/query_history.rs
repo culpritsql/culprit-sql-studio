@@ -1,6 +1,7 @@
 //! Automatic question planning/capture/CAS over controlled originals; no cost/native qualification.
 use super::*;
 use crate::fleet::investigations::tests::support::capture_frame;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::DiagnosticOriginalCase;
 use culprit_evidence::analytical::test_support::QueryCompilationFollowupCase;
 use culprit_evidence::analytical::test_support::diagnostic_original_evidence;
@@ -35,9 +36,9 @@ async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations
         None => Harness::with_query_history(frame).await,
     };
     fixture.backend.recipe.id = "fixture.automatic-query-compilation".into();
-    fixture.backend.recipe.selector = SourceReadQuestion::CompilationHistory.selector();
+    fixture.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory).selector();
     let execution = SourceReadExecutionScope::from_context(
-        SourceReadQuestion::CompilationHistory,
+        SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
         &SourceReadExecutionScope::context_from_source(&fixture.backend.activity.source).unwrap(),
     )
     .unwrap();
@@ -99,7 +100,7 @@ async fn failed_query_history_automatically_captures_one_existing_compilation_re
     let mut runtime = Runtime::from_captured_fixture(fixture().await).await;
     let original = working_episode(&runtime).await;
     assert!(matches!(
-        original.source_reads.get(SourceReadQuestion::CompilationHistory).unwrap().state,
+        original.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state,
         SourceReadStageState::Deferred { .. }
     ));
     assert!(runtime.enroll().await);
@@ -125,11 +126,11 @@ async fn failed_query_history_automatically_captures_one_existing_compilation_re
     );
     let (_, answered) = retired_episode(&runtime.fixture.outbox, &original).await;
     let SourceReadStageState::Answered { answer } =
-        &answered.source_reads.get(SourceReadQuestion::CompilationHistory).unwrap().state
+        &answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state
     else {
         panic!()
     };
-    let SourceReadAnswer::QueryCompilation(answer) = answer.as_ref() else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) = answer.as_ref() else { panic!() };
     assert!(matches!(answer.selection, QueryCompilationSelection::Observed { .. }));
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
     assert_eq!(answered.first, original.first);
@@ -356,11 +357,11 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
     assert_eq!(answered.first, original.first);
     assert_eq!(answered.report, original.report);
     let SourceReadStageState::Answered { answer } =
-        answered.source_reads.get(SourceReadQuestion::CompilationHistory).unwrap().clone().state
+        answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().clone().state
     else {
         panic!()
     };
-    let SourceReadAnswer::QueryCompilation(answer) = *answer else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) = *answer else { panic!() };
     let QueryCompilationSelection::Observed { observation, .. } = answer.selection else { panic!() };
     assert_eq!(*observation, expected);
     assert_eq!(runtime.native_calls(), [1; 5]);

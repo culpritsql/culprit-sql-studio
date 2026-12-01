@@ -1,6 +1,6 @@
 //! Definition closure belongs to an observation; native IDs and optional plans have no engine-specific meaning here.
-mod compiler_admission;
 mod memory;
+mod mssql;
 use culprit_core::telemetry::{
     CollectionDescription, DIAGNOSTICS_SOURCE, DefinitionCoverage, DiagnosticCheckpoint, DiagnosticCheckpointPart,
     DiagnosticRevision, NativeDefinitionReference, NativeIdentity, ReferenceCoverage, SourceObservation,
@@ -46,7 +46,7 @@ pub struct ObservationReferences {
     pub diagnostic_parts: Vec<DiagnosticCheckpointPart>,
     pub activity: crate::collection_activity::ActivityRecords,
     memory: memory::GrantReferences,
-    compiler_admission: compiler_admission::CompilerAdmissionReferences,
+    compiler_admission: mssql::CompilerAdmissionReferences,
 }
 impl ObservationReferences {
     pub fn accepts_page(&self, records: &[TelemetryRecord]) -> bool {
@@ -97,10 +97,7 @@ impl ObservationReferences {
             }
             TelemetryRecord::Operational(row) => {
                 self.compiler_admission.record(row);
-                if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
-                )) = &row.body
-                {
+                if let Some(grant) = row.body.execution_grant() {
                     self.memory.record(grant);
                 }
                 if let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body {

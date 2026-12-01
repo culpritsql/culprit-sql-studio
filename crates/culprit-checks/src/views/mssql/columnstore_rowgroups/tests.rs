@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 fn original() -> (CollectionDescription, culprit_core::Observation) {
     let context = NativeReadContext {
         target: culprit_core::DatabaseIdentity::server(
@@ -59,7 +60,7 @@ fn original() -> (CollectionDescription, culprit_core::Observation) {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::ColumnstoreRowgroups,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: 1,

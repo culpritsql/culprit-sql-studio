@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillStatementBinding, telemetry::*};
 use culprit_engine::collected_resources;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -33,7 +34,8 @@ async fn readable_member_workload_replays_exact_local_populations_through_existi
             assert!(analysis.report.entries.is_empty(), "a held read-only transaction is not maintenance");
             assert_eq!(source.observation.activity().unwrap().database_writable, Some(index < 4));
             analysis.context
-        } else if source.observation.snapshot().unwrap().dataset == SnapshotDataset::CachedRuntime {
+        } else if source.observation.snapshot().unwrap().dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
+        {
             let analysis = collected_resources::completed_spills(&capture, None).unwrap();
             assert_eq!(analysis.report.entries.len(), records.len());
             assert!(

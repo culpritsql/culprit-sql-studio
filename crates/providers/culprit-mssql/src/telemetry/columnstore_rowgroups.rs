@@ -6,6 +6,7 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     Error, ErrorCode, Result,
     serialization::{JsonSizeError, json_size},
@@ -48,7 +49,7 @@ impl<R: NativeRead> RowgroupSource<R> {
         request.validate()?;
         request.subject.require_database()?;
         let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::ColumnstoreRowgroups,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
             source: None,
             focus: None,
             target: Some(target),
@@ -140,7 +141,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for RowgroupReader<R> {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::ColumnstoreRowgroups,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
                     observed_from: context.observed_from,
                     observed_until: context.observed_until,
                     records: records.len() as u32,

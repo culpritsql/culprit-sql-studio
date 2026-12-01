@@ -13,6 +13,8 @@ use crate::fleet::FleetCaptureOutcome;
 use crate::fleet::FleetJournal;
 use crate::fleet::FleetSourceAdmission;
 use crate::outbox::Outbox;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
 use culprit_core::{ComponentVersion, Engine, MeasurementScope, Result, telemetry::*};
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_evidence::delivery::mutations::Fence;
@@ -237,7 +239,7 @@ impl FleetBackend for Backend {
                     self.activity.clone()
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Wait(focus)),
                     target: None,
@@ -254,7 +256,7 @@ impl FleetBackend for Backend {
                     }
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     source: None,
                     focus: None,
                     target: Some(target),
@@ -275,7 +277,7 @@ impl FleetBackend for Backend {
                     })
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageTaskHolders,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
                     source: None,
                     focus: None,
                     target: Some(target),
@@ -296,7 +298,7 @@ impl FleetBackend for Backend {
                     super::page_task_holders::focused_frame(focus)
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitWriters,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
                     source: None,
                     focus: None,
                     target: Some(target),
@@ -337,10 +339,12 @@ impl FleetBackend for Backend {
                         frame.clone()
                     } else {
                         match focus.question {
-                            SourceReadQuestion::CompilationHistory => {
+                            SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory) => {
                                 if matches!(
                                     focus.prerequisite,
-                                    SourceReadPrerequisite::ObservedQueryHistoryFailure { .. }
+                                    SourceReadPrerequisite::Mssql(
+                                        MssqlPrerequisite::ObservedQueryHistoryFailure { .. }
+                                    )
                                 ) {
                                     super::source_reads::query_history::frame(&self.activity, focus, execution)
                                 } else {
@@ -350,29 +354,31 @@ impl FleetBackend for Backend {
                                     )
                                 }
                             }
-                            SourceReadQuestion::HyperscaleLogComponents => super::source_reads::log_rates::frame(
-                                focus,
-                                execution.logical().expect("logical log owner"),
-                            ),
-                            SourceReadQuestion::RelationalInputContext
-                            | SourceReadQuestion::CurrentExecutionProfile
-                            | SourceReadQuestion::TransactionMetadata
+                            SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents) => {
+                                super::source_reads::log_rates::frame(
+                                    focus,
+                                    execution.logical().expect("logical log owner"),
+                                )
+                            }
+                            SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)
+                            | SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
+                            | SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
                             | SourceReadQuestion::ReadableSecondaryRecovery
-                            | SourceReadQuestion::OutputGrantRetention
-                            | SourceReadQuestion::MetadataLockContext => {
+                            | SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)
+                            | SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) => {
                                 return Err(DeliveryProblem::Integrity.error());
                             }
-                            SourceReadQuestion::TemporarySpaceContributors => {
+                            SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) => {
                                 super::source_reads::temporary::frame(focus, execution)
                             }
-                            SourceReadQuestion::WorkerStarvation => {
+                            SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation) => {
                                 super::source_reads::workers::frame(focus, execution)
                             }
                         }
                     }
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::CompilerAdmission,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Request(focus)),
                     target: None,
@@ -385,7 +391,7 @@ impl FleetBackend for Backend {
                     super::compiler_admission::focused_frame(focus, self.compiler_gateways.as_deref())
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::CurrentRequestMemory,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Request(focus)),
                     target: None,
@@ -423,7 +429,7 @@ impl FleetBackend for Backend {
                     self.shared.clone().expect("the shared route must have an independently observed frame")
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Wait(focus)),
                     target: None,
@@ -815,7 +821,7 @@ fn focused_frame(
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: from,
                     observed_until: until,
                     records: records.len() as u32,
@@ -886,7 +892,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                         ..
                     })),
                 ..
-            } => CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
+            } => CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
             SourceObservation::Snapshot {
                 snapshot,
                 header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),

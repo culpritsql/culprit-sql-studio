@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::SourceState;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::BackupHistoryCase;
 use culprit_evidence::analytical::test_support::assert_backup_history_capture;
 use culprit_evidence::analytical::test_support::backup_history_evidence;
@@ -90,7 +91,7 @@ async fn backups_refuse_coherent_foreign_vendor_or_altered_original_scope_before
                     unreachable!()
                 };
                 match change {
-                    "dataset" => snapshot.dataset = SnapshotDataset::Cdc,
+                    "dataset" => snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc),
                     "scope" => scope.database_id = 8,
                     _ => snapshot.observed_until = "2020-01-01T00:00:02Z".into(),
                 }

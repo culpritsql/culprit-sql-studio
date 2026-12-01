@@ -1,6 +1,8 @@
 //! One selected, still-current request's operator/thread point. Native bigint counters stay exact.
 //! Task/worker associations are checked at their own endpoints; a partial profile is never a whole query.
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 use std::collections::BTreeSet;
 mod operators;
 pub use operators::*;
@@ -353,16 +355,17 @@ impl MssqlCurrentExecutionProfilePoint {
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: None,
+            scope: Some(_),
         } = &source.observation
         else {
             return false;
         };
         self.is_valid()
-            && header.question == SourceReadQuestion::CurrentExecutionProfile
+            && source.observation.source_read_question()
+                == Some(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
             && header.execution.as_ref() == &self.context
             && source.target == self.context.target
-            && snapshot.dataset == SnapshotDataset::CurrentExecutionProfile
+            && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile)
             && snapshot.records == 1
             && source.source == crate::source_id::CURRENT_EXECUTION_PROFILE
     }

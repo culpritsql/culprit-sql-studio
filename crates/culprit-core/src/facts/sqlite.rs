@@ -15,6 +15,39 @@ pub enum SqliteFact {
 }
 
 impl SqliteFact {
+    pub(super) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis> {
+        None
+    }
+
+    pub(super) fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
+        None
+    }
+
+    pub(crate) fn definition_key(&self) -> crate::Result<String> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn is_valid_definition(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_definition(&mut self, _engine: crate::Engine) -> crate::Result<()> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+        None
+    }
+
+    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+        None
+    }
+
+    pub(crate) fn as_file_health(&self) -> Option<&SqliteFileHealth> {
+        let Self::FileHealth(h) = self;
+        Some(h)
+    }
+
     pub(crate) fn is_valid_sample(&self) -> bool {
         false
     }
@@ -86,19 +119,6 @@ impl SqliteFact {
 
     pub(crate) fn clear_recorded_text(&mut self) {}
 
-    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
-        None
-    }
-
-    pub(crate) fn as_file_health(&self) -> Option<&SqliteFileHealth> {
-        let Self::FileHealth(h) = self;
-        Some(h)
-    }
-
-    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
-        None
-    }
-
     pub(crate) fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
         let Self::FileHealth(_) = self;
         Some((source_id::WAL_FILE, crate::MeasurementScope::Database))
@@ -140,10 +160,6 @@ impl SqliteFact {
         false
     }
 
-    pub(crate) fn metadata_lock_context(&self) -> Option<&crate::telemetry::MetadataLockContextDescription> {
-        None
-    }
-
     pub(crate) fn is_valid_focused_blocking_scope(
         &self,
         _snapshot: &crate::telemetry::ActivitySnapshotDescription,
@@ -178,6 +194,10 @@ impl SqliteFact {
         snapshot: &crate::telemetry::StateSnapshotDescription,
     ) -> crate::telemetry::TelemetryCollection {
         crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset)
+    }
+
+    pub(crate) fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
+        None
     }
 
     pub(crate) fn scope_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
@@ -417,4 +437,8 @@ pub fn set_file_health(snapshot: &mut Snapshot, value: Option<SqliteFileHealth>)
             ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(value))),
         ));
     }
+}
+
+pub(super) fn snapshot_question_scope(_question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
+    None
 }

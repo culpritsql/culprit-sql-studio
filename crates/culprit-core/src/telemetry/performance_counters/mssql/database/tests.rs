@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, Engine, MeasurementScope, ResetMarker};
 
 fn native() -> NativeIdentity {
@@ -27,7 +28,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::DatabasePerformanceCounters,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters),
                 observed_from: "2020-01-01T12:00:00.000000000Z".into(),
                 observed_until: "2020-01-01T12:00:01.000000000Z".into(),
                 records: 1,
@@ -235,11 +236,16 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
     assert!(database_performance_name_is_admissible("数据库"));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::DatabasePerformanceCounters),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::DatabasePerformanceCounters,
+        )),
         budget: CollectionBudget::default(),
     };
     assert!(source.matches_request(&request));
-    assert_eq!(SnapshotDataset::DatabasePerformanceCounters.streams(), &[TelemetryStream::OperationalSamples]);
+    assert_eq!(
+        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters).streams(),
+        &[TelemetryStream::OperationalSamples]
+    );
     let mut wrong = request;
     wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     assert!(!source.matches_request(&wrong));

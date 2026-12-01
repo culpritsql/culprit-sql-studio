@@ -1,6 +1,8 @@
 //! Controlled native-shaped corpus shared by controller and canonical EOF consumer controls. No cost proof.
 use super::*;
 use crate::original_projection::OriginalProjection;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Engine, MeasurementScope};
 use std::collections::BTreeMap;
 
@@ -237,7 +239,7 @@ pub fn worker_starvation_result(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::WorkerStarvation,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
@@ -268,8 +270,8 @@ pub fn worker_starvation_evidence(shared: bool) -> (CollectionDescription, Vec<T
     let focus = SourceReadFocus {
         basis: Box::new(reference),
         target: source.target.clone(),
-        question: SourceReadQuestion::WorkerStarvation,
-        prerequisite: SourceReadPrerequisite::ObservedWorkerQueue,
+        question: SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
     };
     let context = focus.original_context(&source).unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
@@ -311,8 +313,11 @@ mod tests {
         for shared in [false, true] {
             let (source, rows) = worker_starvation_basis(shared);
             let context = SourceReadExecutionScope::context_from_source(&source).unwrap();
-            let execution =
-                SourceReadExecutionScope::from_context(SourceReadQuestion::WorkerStarvation, &context).unwrap();
+            let execution = SourceReadExecutionScope::from_context(
+                SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+                &context,
+            )
+            .unwrap();
             assert_eq!(context.database_writable, if shared { None } else { Some(true) });
             assert!(context.partition.is_qualified());
             assert_eq!(matches!(context.target, CollectionTarget::Shared(_)), shared);
@@ -331,8 +336,8 @@ mod tests {
             let focus = SourceReadFocus {
                 basis: Box::new(reference),
                 target: source.target.clone(),
-                question: SourceReadQuestion::WorkerStarvation,
-                prerequisite: SourceReadPrerequisite::ObservedWorkerQueue,
+                question: SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+                prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
             };
             assert!(focus.matches_basis(&source, &original, &execution));
             let mut unknown = context.clone();

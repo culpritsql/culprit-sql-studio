@@ -1,6 +1,7 @@
 //! Controlled source facts exercise real capture, sealed Outbox restore and committed archive preparation.
 //! No SQL is executed and no native support/cost qualification is claimed.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 pub fn resource_io_evidence(accounting: DataIoAccounting) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (manifest, row) = fixture();
     let mut native = row.record;
@@ -86,7 +87,7 @@ pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let source = CollectionDescription {
         source: "wait-counters".into(),
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::WaitCounters,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: rows.len() as u32,

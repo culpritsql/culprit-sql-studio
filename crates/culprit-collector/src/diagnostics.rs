@@ -2,10 +2,14 @@
 mod original_history;
 mod planning;
 pub(crate) use planning::{continuation_due, long_running_question};
+mod clickhouse;
+mod mssql;
+mod mysql;
+mod postgres;
 mod source_reads;
-mod tasks;
+mod sqlite;
 mod transition;
-mod writers;
+mod yugabyte;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
 pub(crate) use transition::{record_investigation, set_question_analysis, set_source_read_issue};
@@ -157,28 +161,6 @@ async fn analyze_input(
     {
         return Ok(false);
     }
-    if !writers::verify_parents(outbox, &input.connection, &input.source.observation, recovery, cancellation).await? {
-        return Ok(false);
-    }
-    let original = if let SourceObservation::Snapshot {
-        header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                original_activity: Some(activity),
-                ..
-            })),
-        ..
-    } = &input.source.observation
-    {
-        let Some(original) =
-            tasks::resolve_original_activity(outbox, &input.connection, activity, recovery, cancellation).await?
-        else {
-            return Ok(false);
-        };
-        Some(original)
-    } else {
-        None
-    };
     if let Some(intent) = input.investigation_intent()?
         && let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
     {
@@ -190,78 +172,51 @@ async fn analyze_input(
             return Err(DeliveryProblem::Integrity.error());
         }
     }
-    let analyzed_at = chrono::Utc::now().to_rfc3339();
-    let mut update = match &original {
-        Some(original) => tasks::analyze(&input, original, &analyzed_at)?,
-        None => analyze(&input, &policies.for_input(&input)?, &analyzed_at)?,
+    let mut update = match native_follow_up(outbox, &input, policies, recovery, cancellation).await? {
+        FollowUp::WaitingForParent => return Ok(false),
+        FollowUp::Analyzed(update) => *update,
+        FollowUp::Standard => analyze(&input, &policies.for_input(&input)?, &chrono::Utc::now().to_rfc3339())?,
     };
-    attach_page_contexts(outbox, &input, &mut update).await?;
     planning::qualify_questions(&input, policies.assignment(&input)?, &mut update)?;
     planning::settle_original_observations(&input, &mut update)?;
     outbox.commit_diagnostics(*input, update).await?;
     Ok(true)
 }
 
-async fn attach_page_contexts(
+enum FollowUp {
+    Standard,
+    WaitingForParent,
+    Analyzed(Box<DiagnosticUpdate>),
+}
+
+struct FollowUpContext<'a> {
+    outbox: &'a mut Outbox,
+    input: &'a DiagnosticInput,
+    policies: &'a DiagnosticPolicies,
+    recovery: Option<&'a dyn RecoveryStore>,
+    cancellation: &'a CollectionCancellation,
+}
+
+async fn native_follow_up(
     outbox: &mut Outbox,
     input: &DiagnosticInput,
-    update: &mut DiagnosticUpdate,
-) -> Result<()> {
-    let SourceObservation::Snapshot {
-        header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result,
-                ..
-            })),
-        ..
-    } = &input.source.observation
-    else {
-        return Ok(());
+    policies: &DiagnosticPolicies,
+    recovery: Option<&dyn RecoveryStore>,
+    cancellation: &CollectionCancellation,
+) -> Result<FollowUp> {
+    use culprit_core::facts::EngineFact;
+    let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &input.source.observation else {
+        return Ok(FollowUp::Standard);
     };
-    let original = outbox
-        .diagnostic_input(&result.focus.participant.parent.capture.observation_id, input.controller_version)
-        .await?;
-    let frame = original.activity_frame()?;
-    for revision in &mut update.revisions {
-        let Some(DiagnosticReport::PageWait { observation, blocking_contexts }) = &mut revision.episode.report else {
-            continue;
-        };
-        if observation.capture_ref() != input.parent {
-            continue;
-        }
-        let native = input
-            .rows
-            .iter()
-            .find(|row| row.reference == *observation)
-            .ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(page),
-                )),
-            ..
-        }) = &native.row.record
-        else {
-            return Err(DeliveryProblem::Integrity.error());
-        };
-        let participation =
-            culprit_core::page_wait_blocking_participation(&input.source, page, &result.focus.participant, &frame)?;
-        *blocking_contexts = participation.references().cloned().collect();
-        for reference in blocking_contexts {
-            if !revision.inputs.contains(reference) {
-                revision.inputs.push(reference.clone());
-            }
-        }
-        revision.id = revision.expected_id()?;
-        if !revision.is_valid() {
-            return Err(DeliveryProblem::Integrity.error());
-        }
-        if let Some(episode) = update.checkpoint.episodes.iter_mut().find(|episode| episode.id == revision.episode.id) {
-            *episode = revision.episode.clone();
-        }
+    let context = FollowUpContext { outbox, input, policies, recovery, cancellation };
+    match scope {
+        EngineFact::Mssql(fact) => mssql::follow_up(fact, context).await,
+        EngineFact::Postgres(fact) => postgres::follow_up(fact, context).await,
+        EngineFact::Mysql(fact) => mysql::follow_up(fact, context).await,
+        EngineFact::Yugabyte(fact) => yugabyte::follow_up(fact, context).await,
+        EngineFact::Sqlite(fact) => sqlite::follow_up(fact, context).await,
+        EngineFact::Clickhouse(fact) => clickhouse::follow_up(fact, context).await,
     }
-    Ok(())
 }
 
 /// Drain sealed inputs inside an existing host turn. Each batch is bounded and yields; no source is opened.
@@ -406,212 +361,17 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. } => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| match &row.row.record {
-                    TelemetryRecord::Activity(observation) => {
-                        Ok(DiagnosticActivityRow { reference: &row.reference, observation })
-                    }
-                    _ => Err(CollectionStop::InvalidPage.error()),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            // An explicit raw lookup can have an authenticated evidence-only parent but no scheduled incident.
-            // Consuming that point must neither stall the queue nor invent a retrospective baseline/episode.
-            let empty = DiagnosticCheckpoint {
-                controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-                target: input.source.target.clone(),
-                input: input.parent.clone(),
-                episodes: vec![],
-            };
-            let previous = input.checkpoint.as_ref().unwrap_or(&empty);
-            let update = analyze_diagnostic_blocking(
-                &input.source,
-                &input.parent,
-                &rows,
-                previous,
-                analyzed_at,
-                intent.as_ref(),
-            )?;
-            (update.revisions, update.checkpoint)
-        }
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    ..
-                })),
-            ..
-        } => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| match &row.row.record {
-                    TelemetryRecord::Operational(culprit_core::Observation {
-                        body:
-                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::PageWait(observation),
-                            )),
-                        ..
-                    }) => Ok(DiagnosticFocusRow { reference: &row.reference, observation }),
-                    _ => Err(CollectionStop::InvalidPage.error()),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let update = match intent.as_ref() {
-                Some(intent) => analyze_diagnostic_focus_with_intent(
-                    &input.source,
-                    &input.parent,
-                    &rows,
-                    previous,
+        observation if let Some(analysis) = observation.focused_analysis() => {
+            let rows = input.original_rows();
+            let update = analysis.interpret(
+                &FocusedAnalysisInput {
+                    source: &input.source,
+                    capture: &input.parent,
+                    rows: &rows,
                     analyzed_at,
-                    intent,
-                )?,
-                None => analyze_diagnostic_focus(&input.source, &input.parent, &rows, previous, analyzed_at)?,
-            };
-            (update.revisions, update.checkpoint)
-        }
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. },
-                )),
-            ..
-        } => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| match &row.row.record {
-                    TelemetryRecord::Operational(observation) => {
-                        Ok(DiagnosticCompilerRow { reference: &row.reference, observation })
-                    }
-                    _ => Err(CollectionStop::InvalidPage.error()),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let update = analyze_diagnostic_compilation_admission(
-                &input.source,
-                &input.parent,
-                &rows,
-                previous,
-                analyzed_at,
-                intent.as_ref(),
-            )?;
-            (update.revisions, update.checkpoint)
-        }
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                    ..
-                })),
-            ..
-        } => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| match &row.row.record {
-                    TelemetryRecord::Operational(observation) => {
-                        Ok(DiagnosticPageWriterRow { reference: &row.reference, observation })
-                    }
-                    _ => Err(CollectionStop::InvalidPage.error()),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let update = analyze_diagnostic_page_writers(
-                &input.source,
-                &input.parent,
-                &rows,
-                previous,
-                analyzed_at,
-                intent.as_ref(),
-            )?;
-            (update.revisions, update.checkpoint)
-        }
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                    ..
-                })),
-            ..
-        } => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| match &row.row.record {
-                    TelemetryRecord::Operational(observation) => {
-                        Ok(DiagnosticPageTaskHolderRow { reference: &row.reference, observation })
-                    }
-                    _ => Err(CollectionStop::InvalidPage.error()),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let empty = DiagnosticCheckpoint {
-                controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-                target: input.source.target.clone(),
-                input: input.parent.clone(),
-                episodes: vec![],
-            };
-            let update = analyze_diagnostic_page_task_holders(
-                &input.source,
-                &input.parent,
-                &rows,
-                input.checkpoint.as_ref().unwrap_or(&empty),
-                analyzed_at,
-                intent.as_ref(),
-            )?;
-            (update.revisions, update.checkpoint)
-        }
-        SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { .. })),
-            scope: None,
-            ..
-        } => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| match &row.row.record {
-                    TelemetryRecord::Operational(culprit_core::Observation {
-                        body:
-                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::ExecutionGrant(observation),
-                            )),
-                        ..
-                    }) => Ok(DiagnosticMemoryRow { reference: &row.reference, observation }),
-                    _ => Err(CollectionStop::InvalidPage.error()),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let update =
-                analyze_diagnostic_memory(&input.source, &input.parent, &rows, previous, analyzed_at, intent.as_ref())?;
-            (update.revisions, update.checkpoint)
-        }
-        SourceObservation::Snapshot {
-            header:
-                Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile: Some(_), .. })),
-            scope: None,
-            ..
-        } => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| match &row.row.record {
-                    TelemetryRecord::Operational(observation) => {
-                        Ok(DiagnosticCurrentRequestWorkRow { reference: &row.reference, observation })
-                    }
-                    _ => Err(CollectionStop::InvalidPage.error()),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let previous = input.checkpoint.as_ref().ok_or_else(|| DeliveryProblem::Conflict.error())?;
-            let update = analyze_diagnostic_current_request_work(
-                &input.source,
-                &input.parent,
-                &rows,
-                previous,
-                analyzed_at,
-                intent.as_ref(),
+                    intent: intent.as_ref(),
+                },
+                input.checkpoint.as_ref(),
             )?;
             (update.revisions, update.checkpoint)
         }
@@ -624,11 +384,7 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             (Vec::new(), checkpoint)
         }
         _ if diagnostic_original_source_kind(&input.source).is_some() => {
-            let rows = input
-                .rows
-                .iter()
-                .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-                .collect::<Vec<_>>();
+            let rows = input.original_rows();
             let update = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows)?
                 .with_replication_history(input.checkpoint.as_ref(), &input.replication_predecessors)?
                 .with_counter_predecessors(&input.counter_predecessors)?

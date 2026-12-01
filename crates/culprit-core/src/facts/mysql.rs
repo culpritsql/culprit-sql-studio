@@ -31,6 +31,48 @@ pub enum MysqlFact {
 }
 
 impl MysqlFact {
+    pub(super) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis> {
+        None
+    }
+
+    pub(super) fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
+        match self {
+            Self::MetadataLockContextScope(_) => Some(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_jobs_scope(&self) -> bool {
+        matches!(self, Self::MysqlEventsScope { .. })
+    }
+
+    pub(crate) fn definition_key(&self) -> crate::Result<String> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn is_valid_definition(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_definition(&mut self, _engine: crate::Engine) -> crate::Result<()> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn as_cluster_health(&self) -> Option<&ClusterHealth> {
+        match self {
+            Self::ClusterHealth(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+        None
+    }
+
+    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+        None
+    }
+
     pub(crate) fn is_valid_sample(&self) -> bool {
         match self {
             Self::MysqlErrorLog(obs) => obs.is_valid(),
@@ -167,21 +209,6 @@ impl MysqlFact {
 
     pub(crate) fn clear_recorded_text(&mut self) {}
 
-    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
-        None
-    }
-
-    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
-        None
-    }
-
-    pub(crate) fn as_cluster_health(&self) -> Option<&ClusterHealth> {
-        match self {
-            Self::ClusterHealth(c) => Some(c),
-            _ => None,
-        }
-    }
-
     pub(crate) fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
         match self {
             Self::ClusterHealth(_) => Some((source_id::CLUSTER_HEALTH, MeasurementScope::Server)),
@@ -221,13 +248,6 @@ impl MysqlFact {
         false
     }
 
-    pub(crate) fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription> {
-        match self {
-            Self::MetadataLockContextScope(desc) => Some(desc),
-            _ => None,
-        }
-    }
-
     pub(crate) fn is_valid_focused_blocking_scope(
         &self,
         _snapshot: &ActivitySnapshotDescription,
@@ -239,12 +259,10 @@ impl MysqlFact {
     pub(crate) fn is_valid_activity_source_read_header(
         &self,
         snapshot: &ActivitySnapshotDescription,
-        header: &SourceReadHeader,
+        _header: &SourceReadHeader,
     ) -> bool {
         match self {
-            Self::MetadataLockContextScope(desc) => {
-                header.question == SourceReadQuestion::MetadataLockContext && desc.is_valid_header(snapshot)
-            }
+            Self::MetadataLockContextScope(desc) => desc.is_valid_header(snapshot),
             _ => false,
         }
     }
@@ -253,12 +271,10 @@ impl MysqlFact {
         &self,
         source: &CollectionDescription,
         snapshot: &ActivitySnapshotDescription,
-        header: &SourceReadHeader,
+        _header: &SourceReadHeader,
     ) -> bool {
         match self {
-            Self::MetadataLockContextScope(desc) => {
-                header.question == SourceReadQuestion::MetadataLockContext && desc.is_valid_source(source, snapshot)
-            }
+            Self::MetadataLockContextScope(desc) => desc.is_valid_source(source, snapshot),
             _ => false,
         }
     }
@@ -273,18 +289,19 @@ impl MysqlFact {
     pub(crate) fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         let dataset = match self {
             Self::MysqlEventsScope { .. } => SnapshotDataset::Jobs,
-            Self::GroupReplicationScope { .. } => SnapshotDataset::GroupReplication,
-            Self::GaleraScope { .. } => SnapshotDataset::Galera,
+            Self::GroupReplicationScope { .. } => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+            Self::GaleraScope { .. } => SnapshotDataset::Mysql(MysqlDataset::Galera),
             _ => snapshot.dataset,
         };
         TelemetryCollection::Snapshot(dataset)
     }
 
+    pub(crate) fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
+        self.metadata_lock_context().map(|context| &context.request)
+    }
+
     pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
-        match self {
-            Self::MetadataLockContextScope(desc) => Some(&desc.request.focus),
-            _ => None,
-        }
+        self.activity_blocking_result().map(|result| &result.focus)
     }
 
     pub(crate) fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
@@ -542,7 +559,6 @@ impl MysqlFact {
     ) -> SourceObservation {
         SourceObservation::activity_source_read(
             snapshot,
-            SourceReadQuestion::MetadataLockContext,
             focus_key,
             execution,
             Self::MetadataLockContextScope(result.into()),
@@ -758,4 +774,24 @@ pub fn metadata_lock_context_observation(
     result: impl Into<Box<MetadataLockContextDescription>>,
 ) -> SourceObservation {
     MysqlFact::metadata_lock_context_observation(snapshot, focus_key, execution, result)
+}
+
+impl crate::facts::EngineFact {
+    pub fn metadata_lock_context(&self) -> Option<&crate::telemetry::MetadataLockContextDescription> {
+        let Self::Mysql(fact) = self else { return None };
+        fact.metadata_lock_context()
+    }
+}
+
+impl MysqlFact {
+    fn metadata_lock_context(&self) -> Option<&crate::telemetry::MetadataLockContextDescription> {
+        match self {
+            Self::MetadataLockContextScope(description) => Some(description),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn snapshot_question_scope(_question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
+    None
 }

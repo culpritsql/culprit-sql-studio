@@ -1,5 +1,6 @@
 //! Real shared-state capture uses the owned loopback fixture, never a production endpoint.
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 mod files;
 mod numa_nodes;
 mod process_cpu;
@@ -36,12 +37,12 @@ async fn instance(provider: &MssqlProvider) -> SharedResourceIdentity {
             TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
-            TelemetryCollection::Snapshot(SnapshotDataset::PageWaitTargets),
-            TelemetryCollection::Snapshot(SnapshotDataset::ProcessCpu),
-            TelemetryCollection::Snapshot(SnapshotDataset::NumaNodes),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
-            TelemetryCollection::Snapshot(SnapshotDataset::WaitCounters),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
         ]
     );
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
@@ -374,7 +375,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
         async {
             let captured = originals
                 .capture_with_factory(
-                    CollectionSelection::plain_snapshot(SnapshotDataset::DatabasePerformanceCounters),
+                    CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)),
                     &cancellation,
                     &factory,
                 )

@@ -1,5 +1,6 @@
 //! Closed native CPU populations keep reset witnesses, capacity and retained-sample clocks distinct.
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{Engine, MeasurementScope, ResetMarker, source_id};
 
 pub const MSSQL_CPU_PROFILE_SOURCE: &str = "mssql-process-cpu";
@@ -242,7 +243,7 @@ pub fn cpu_profile_header_is_valid(source: &CollectionDescription) -> bool {
         (MSSQL_CPU_POOLS_SOURCE, MAX_MSSQL_CPU_POOLS),
         (MSSQL_CPU_HISTORY_SOURCE, 1),
     ];
-    snapshot.dataset == SnapshotDataset::ProcessCpu
+    snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
         && source.source == MSSQL_CPU_PROFILE_SOURCE
         && snapshot.is_valid()
         && snapshot.records <= MAX_MSSQL_CPU_OBSERVATIONS

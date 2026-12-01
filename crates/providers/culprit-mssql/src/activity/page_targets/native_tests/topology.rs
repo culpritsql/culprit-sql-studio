@@ -9,6 +9,7 @@ use crate::{
     read::{Parameter, ReadError, integer, text},
     value::Rec,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, SourceState, telemetry::*};
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
@@ -298,7 +299,9 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
     }
     require_shapes(&targets)?;
     let mut outbox = OwnedCaptures::new(fixture)?;
-    let quiet = outbox.capture(CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets)).await?;
+    let quiet = outbox
+        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)))
+        .await?;
     require_readable_capture(&quiet)?;
     let original = quiet.source()?.observation.snapshot().ok_or_else(|| invalid("original page snapshot missing"))?;
     if !quiet.records.is_empty() || original.records != 0 {

@@ -11,10 +11,7 @@ pub type ReplicationPressureFrame = ReplicationHistoryFrame;
 pub use mssql::observe_diagnostic_page_task;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
 
-pub struct DiagnosticActivityRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a ActivityObservation,
-}
+pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;
 
 impl DiagnosticActivityRow<'_> {
     pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {

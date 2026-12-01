@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 fn focus() -> ActivityWaitFocus {
     let mut original = super::super::activity::tests::request("42");
@@ -96,21 +97,27 @@ fn retained_request_selections_require_parent_authentication_independently_of_di
     let original = &wait.participant;
     for selection in [
         CollectionSelection::focused_blocking(Box::new(original.clone())),
-        CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, Box::new(wait.clone())),
+        CollectionSelection::focused_wait_snapshot(
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            Box::new(wait.clone()),
+        ),
         CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::CurrentRequestMemory,
+            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             Box::new(original.clone()),
         ),
         CollectionSelection::focused_request_snapshot(SnapshotDataset::MaintenanceProgress, Box::new(original.clone())),
         CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, Box::new(original.clone())),
-        CollectionSelection::focused_request_snapshot(SnapshotDataset::CompilerAdmission, Box::new(original.clone())),
+        CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+            Box::new(original.clone()),
+        ),
         CollectionSelection::shared_request_snapshot(
-            SnapshotDataset::CompilerAdmission,
+            SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
             Box::new(original.clone()),
             original.partition.clone(),
         ),
         CollectionSelection::shared_wait_snapshot(
-            SnapshotDataset::PageWaitTargets,
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             Box::new(wait.clone()),
             original.partition.clone(),
         ),
@@ -150,7 +157,7 @@ fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_a
 fn ordinary_raw_page_targets_do_not_require_a_retained_parent() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
         budget: CollectionBudget::default(),
     };
     request.validate().unwrap();
@@ -201,7 +208,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::CompilerAdmission,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                 observed_from: "2020-01-01T00:00:01Z".into(),
                 observed_until: "2020-01-01T00:00:02Z".into(),
                 records: 0,
@@ -267,7 +274,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: resource.clone() },
         selection: CollectionSelection::shared_wait_snapshot(
-            SnapshotDataset::PageWaitTargets,
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             Box::new(original.clone()),
             SourcePartition::InstanceLocal {
                 member: Some(resource.clone()),
@@ -278,7 +285,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
     };
     request.validate().unwrap();
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::PageWaitTargets,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
         observed_from: "2020-01-01T00:00:01Z".into(),
         observed_until: "2020-01-01T00:00:02Z".into(),
         records: 0,

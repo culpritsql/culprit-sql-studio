@@ -1,4 +1,6 @@
 //! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, telemetry::*};
 
 #[cfg(test)]
@@ -54,23 +56,28 @@ pub(crate) fn policy(
         )
         | (
             "mssql.memory-failures",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::MemoryFailures)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+                MssqlDataset::MemoryFailures,
+            ))),
         )
         | (
             "mssql.wait-counters" | "mssql.instance-wait-counters",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::WaitCounters)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+                MssqlDataset::WaitCounters,
+            ))),
         ) => RecipePurpose::Baseline,
         ("mssql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking))
         | ("mssql.cache-entry-memory", RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory))
         | (
             "mssql.current-execution-profile",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentExecutionProfile)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+                MssqlDataset::CurrentExecutionProfile,
+            ))),
         )
         | (
             "mssql.readable-secondary-recovery",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)),
         )
-        | ("mssql.worker-starvation", RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation))
         | ("mssql.focused-compiler-admission", RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission))
         | (
             "mssql.focused-shared-compiler-admission",
@@ -79,7 +86,9 @@ pub(crate) fn policy(
         | ("mssql.focused-request-memory", RecipeSelector::Focused(FocusedRecipeKind::RequestMemory))
         | (
             "mssql.current-request-memory",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+                MssqlDataset::CurrentRequestMemory,
+            ))),
         )
         | ("mssql.focused-page-wait", RecipeSelector::Focused(FocusedRecipeKind::PageWait))
         | ("mssql.focused-shared-tempdb-page-wait", RecipeSelector::Focused(FocusedRecipeKind::PageWait))
@@ -88,18 +97,30 @@ pub(crate) fn policy(
         | ("mssql.page-wait-tasks", RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks))
         | (
             "mssql.hyperscale-log-components",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::HyperscaleLogComponents)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+                MssqlDataset::HyperscaleLogComponents,
+            ))),
         )
         | ("mssql.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork))
         | (
             "mssql.retained-plans",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)),
         )
-        | ("mssql.task-space", RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::TaskSpace)))
+        | (
+            "mssql.task-space",
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))),
+        )
         | (
             "mssql.query-compilation",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::QueryCompilation)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+                MssqlDataset::QueryCompilation,
+            ))),
         ) => RecipePurpose::Investigation,
+        ("mssql.worker-starvation", selector)
+            if selector == &SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() =>
+        {
+            RecipePurpose::Investigation
+        }
         _ => return None,
     };
     Some(BuiltinRecipeSafety {
@@ -290,7 +311,7 @@ mod tests {
                     "component" => changed.component.version.as_mut().unwrap().push_str("-foreign"),
                     "budget" => changed.budget.max_queries += 1,
                     "selector" => {
-                        changed.selector = RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext)
+                        changed.selector = SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector()
                     }
                     "version" => changed.version += 1,
                     "recipe" => changed.recipe_id = "mssql.page-wait-targets".into(),

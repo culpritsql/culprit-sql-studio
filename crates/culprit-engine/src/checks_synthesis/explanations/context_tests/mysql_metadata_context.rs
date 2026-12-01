@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MysqlQuestion;
 use culprit_evidence::analytical::test_support::{
     MetadataLockContextCase as Case, metadata_lock_context_result, metadata_lock_original,
 };
@@ -27,7 +28,7 @@ async fn scenario(
         .find(|episode| matches!(episode.signal, DiagnosticSignal::LockWait { .. }))
         .unwrap();
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::MetadataLockContext,
+        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
         &episode,
         basis.source(),
         &reference,
@@ -60,7 +61,7 @@ async fn scenario(
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::MetadataLockContext(Box::new(answer.clone()))),
+                answer: Box::new(SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(Box::new(answer.clone())))),
             },
         )
         .unwrap();
@@ -121,7 +122,7 @@ async fn canonical_partial_changed_ended_unknown_or_other_object_context_cannot_
 #[tokio::test]
 async fn a_replayed_row_receipt_changed_capture_or_foreign_native_owner_cannot_replace_the_authenticated_answer() {
     let (basis, result, episode, answer) = scenario(Case::Mysql, 983_000).await;
-    let stage = episode.source_reads.get(SourceReadQuestion::MetadataLockContext).unwrap();
+    let stage = episode.source_reads.get(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)).unwrap();
     assert!(episode.transition_source_read(&stage.focus, SourceReadStageState::Collecting).is_err());
     let original = result.verified_original().unwrap();
     let mut refs = (0..result.records().len()).map(|i| original.reference(i).unwrap()).collect::<Vec<_>>();
@@ -135,6 +136,22 @@ async fn a_replayed_row_receipt_changed_capture_or_foreign_native_owner_cannot_r
             result.source(),
             original.original(),
             &pairs
+        )
+        .is_err()
+    );
+    let (_, other, _, _) = scenario(Case::Mysql, 983_010).await;
+    let other_original = other.verified_original().unwrap();
+    let other_refs = (0..other.records().len()).map(|i| other_original.reference(i).unwrap()).collect::<Vec<_>>();
+    let foreign_rows =
+        other_refs.iter().zip(other.records()).map(|(receipt, row)| (receipt, row.row())).collect::<Vec<_>>();
+    assert!(
+        MetadataLockContextAnswer::from_originals(
+            &stage.focus,
+            basis.source(),
+            basis.records()[0].row(),
+            result.source(),
+            original.original(),
+            &foreign_rows,
         )
         .is_err()
     );
@@ -209,7 +226,7 @@ async fn mysql_and_mariadb_permission_unavailable_and_three_ticket_cohorts_never
         .find(|ep| matches!(ep.signal, DiagnosticSignal::LockWait { .. }))
         .unwrap();
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::MetadataLockContext,
+        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
         &episode,
         basis.source(),
         &reference,

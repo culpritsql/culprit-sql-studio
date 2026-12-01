@@ -1,4 +1,5 @@
 use super::*;
+
 use culprit_core::{
     Plan,
     telemetry::{MssqlModuleParameters, NativeReadContext},
@@ -209,7 +210,7 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
             let source = culprit_plans::mssql::test_support::test_source(if retained {
                 SnapshotDataset::RetainedPlans
             } else {
-                SnapshotDataset::CachedDefinitions
+                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
             });
             let (plan, proof, without) = if retained {
                 let layout = crate::retained_definitions::Layout {
@@ -259,7 +260,8 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
 fn present_binding_for_a_different_source_or_native_node_is_an_integrity_failure() {
     use culprit_core::telemetry::*;
     for sql in [SQL, derived::SQL, cte::SQL, projection::DERIVED_SQL, projection::CTE_SQL] {
-        let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::CachedDefinitions);
+        let source =
+            culprit_plans::mssql::test_support::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
         let row = crate::cached_definitions::tests::module_row(sql, &join(sql, &scan(1, ROWS), &scan(2, ITEMS), ""));
         let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
         let original = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
@@ -298,7 +300,9 @@ fn unsupported_namespace_scope_keeps_payloads_and_does_not_mint_a_retained_bindi
     let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
     for sql in [SQL, derived::SQL, cte::SQL, projection::DERIVED_SQL, projection::CTE_SQL] {
         for scenario in ["foreign-object", "missing-member", "missing-epoch", "nested-function", "missing-module"] {
-            let mut source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::CachedDefinitions);
+            let mut source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::Mssql(
+                MssqlDataset::CachedDefinitions,
+            ));
             let mut xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
             if scenario == "foreign-object" {
                 xml = xml.replace("Database=\"[app]\"", "Database=\"[other]\"");

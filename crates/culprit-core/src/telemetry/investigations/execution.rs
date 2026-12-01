@@ -1,5 +1,6 @@
 //! A shared owner is independently authenticated; it never replaces the database participant's original scope.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -62,14 +63,14 @@ impl DiagnosticInvestigationIntent {
         Ok(match (&self.focus, &self.execution) {
             (DiagnosticFocus::PageWait { focus }, DiagnosticExecutionBinding::Shared { .. }) => {
                 CollectionSelection::shared_wait_snapshot(
-                    SnapshotDataset::PageWaitTargets,
+                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     focus.clone(),
                     self.qualification.scope().partition().clone(),
                 )
             }
             (DiagnosticFocus::CompilationAdmission { focus }, DiagnosticExecutionBinding::Shared { .. }) => {
                 CollectionSelection::shared_request_snapshot(
-                    SnapshotDataset::CompilerAdmission,
+                    SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                     focus.clone(),
                     self.qualification.scope().partition().clone(),
                 )
@@ -174,7 +175,7 @@ impl DiagnosticInvestigationIntent {
                             matches!(
                                 &self.focus,
                                 DiagnosticFocus::SourceRead { focus }
-                                    if focus.question == SourceReadQuestion::MetadataLockContext
+                                    if focus.question.collection() == TelemetryCollection::Activity && source.observation.source_read_question() == Some(focus.question)
                             ) && &source.partition == execution.partition()
                         } else {
                             source.partition == SourcePartition::Target

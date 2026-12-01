@@ -1,6 +1,11 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::PostgresDataset;
 
+#[macro_use]
+mod question;
+#[macro_use]
 mod answer;
 pub use answer::*;
 mod stage;
@@ -10,10 +15,13 @@ mod stages;
 pub use stages::{MAX_SOURCE_READ_STAGES, MAX_TRANSACTION_METADATA_OBSERVATIONS, SourceReadStages};
 mod followup;
 mod lifecycle;
+mod scope;
+pub use scope::{LocalResourceReadScope, SourceReadExecutionScope};
 mod mssql;
 mod mysql;
 mod postgres;
 mod preference;
+pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
 pub use mssql::*;
 pub use mysql::*;
@@ -65,133 +73,25 @@ impl NativeSourceReadScope {
     }
 }
 
-/// Only implemented questions can acquire automatic source work. Native providers declare supported routes;
-/// engine identity and a generic Snapshot selector confer no additional admission or counter semantics.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum SourceReadQuestion {
-    CompilationHistory,
-    HyperscaleLogComponents,
-    TemporarySpaceContributors,
-    TransactionMetadata,
-    ReadableSecondaryRecovery,
-    WorkerStarvation,
-    RelationalInputContext,
-    CurrentExecutionProfile,
-    OutputGrantRetention,
-    MetadataLockContext,
-}
-impl SourceReadQuestion {
-    pub const ALL: &'static [Self] = &[
-        Self::CompilationHistory,
-        Self::HyperscaleLogComponents,
-        Self::TemporarySpaceContributors,
-        Self::TransactionMetadata,
-        Self::ReadableSecondaryRecovery,
-        Self::WorkerStarvation,
-        Self::RelationalInputContext,
-        Self::CurrentExecutionProfile,
-        Self::OutputGrantRetention,
-        Self::MetadataLockContext,
-    ];
-
-    pub const fn dataset(self) -> Option<SnapshotDataset> {
-        Some(match self {
-            Self::CompilationHistory => SnapshotDataset::QueryCompilation,
-            Self::HyperscaleLogComponents => SnapshotDataset::HyperscaleLogComponents,
-            Self::TemporarySpaceContributors => SnapshotDataset::TaskSpace,
-            Self::TransactionMetadata => SnapshotDataset::TransactionMetadata,
-            Self::ReadableSecondaryRecovery => SnapshotDataset::ReadableSecondaryRecovery,
-            Self::WorkerStarvation => SnapshotDataset::WorkerStarvation,
-            Self::RelationalInputContext => SnapshotDataset::RetainedPlans,
-            Self::CurrentExecutionProfile => SnapshotDataset::CurrentExecutionProfile,
-            Self::OutputGrantRetention => SnapshotDataset::CurrentRequestMemory,
-            Self::MetadataLockContext => return None,
-        })
-    }
-    pub const fn collection(self) -> TelemetryCollection {
-        match self.dataset() {
-            Some(dataset) => TelemetryCollection::Snapshot(dataset),
-            None => TelemetryCollection::Activity,
-        }
-    }
-    pub const fn selector(self) -> RecipeSelector {
-        match self {
-            Self::WorkerStarvation | Self::MetadataLockContext => RecipeSelector::SourceRead(self),
-            _ => RecipeSelector::Collection(self.collection()),
-        }
-    }
-    pub fn accepts_dataset(self, dataset: SnapshotDataset) -> bool {
-        self.dataset() == Some(dataset)
-    }
-    pub fn for_dataset(dataset: SnapshotDataset) -> Option<Self> {
-        Self::ALL.iter().copied().find(|question| question.accepts_dataset(dataset))
-    }
-}
-
+pub use question::*;
 /// Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
 /// original incident evidence; it cannot borrow or manufacture a compilation prerequisite.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(tag = "kind", content = "proof", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum SourceReadPrerequisite {
-    CompilationAdmission {
-        report: Box<CompilationAdmissionReport>,
-    },
-    ObservedReadableSecondaryReader {
-        request: Box<ActivityRequestFocus>,
-    },
-    ObservedLogRateWait,
-    ObservedTransactionMetadataWait {
-        key: ActivityKey,
-        statement_identity: NativeIdentity,
-        mechanism: TransactionMetadataWait,
-    },
-    ObservedTransactionMetadataContinuation {
-        continuation: Box<TransactionMetadataContinuation>,
-    },
-    ObservedCleanupBoundary {
-        session: NativeActivityIdentity,
-        transaction: NativeActivityIdentity,
-    },
-    ObservedQueryHistoryFailure {
-        query: NativeQueryIdentity,
-    },
-    ObservedWorkerQueue,
-    /// Existing adverse original +exact matched CurrentWork row; never a plan/type-only trigger.
-    ObservedCurrentExecutionRequest {
-        observation: Box<DiagnosticEvidenceRef>,
-        request: Box<ActivityRequestFocus>,
-        observed_until: String,
-        #[serde(deserialize_with = "Option::deserialize")]
-        exchange_wait: Option<MssqlParallelExchangeWait>,
-    },
-    ObservedClientOutputWait {
-        request: Box<ActivityRequestFocus>,
-    },
-    ObservedMetadataLockWait {
-        request: Box<ActivityRequestFocus>,
-    },
-    /// A later current-cache point, not an execution-plan or runtime-input attestation for the adverse parent.
-    ObservedCurrentRequestPlan {
-        observation: Box<DiagnosticEvidenceRef>,
-        context: Box<CachedStatementContext>,
-        observed_from: String,
-        observed_until: String,
-    },
+    ObservedReadableSecondaryReader { request: Box<ActivityRequestFocus> },
+    Mssql(MssqlPrerequisite),
+    Postgres(PostgresPrerequisite),
+    Mysql(MysqlPrerequisite),
 }
 impl SourceReadPrerequisite {
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        let references: Vec<_> = match self {
-            Self::CompilationAdmission { report } => report.references().collect(),
+        let references = match self {
             Self::ObservedReadableSecondaryReader { request } => vec![&request.parent],
-            Self::ObservedTransactionMetadataContinuation { continuation } => {
-                vec![&continuation.previous, &continuation.request.parent]
-            }
-            Self::ObservedCurrentRequestPlan { observation, .. }
-            | Self::ObservedCurrentExecutionRequest { observation, .. } => vec![observation.as_ref()],
-            _ => Vec::new(),
+            Self::Mssql(proof) => proof.references(),
+            Self::Postgres(proof) => proof.references(),
+            Self::Mysql(_) => Vec::new(),
         };
         references.into_iter()
     }
@@ -199,11 +99,9 @@ impl SourceReadPrerequisite {
     /// The same canonical parent owner authenticates either implemented detail prerequisite.
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
         match self {
-            Self::CompilationAdmission { report } => Some(&report.observation),
-            Self::ObservedTransactionMetadataContinuation { continuation } => Some(&continuation.previous),
-            Self::ObservedCurrentRequestPlan { observation, .. }
-            | Self::ObservedCurrentExecutionRequest { observation, .. } => Some(observation),
-            _ => None,
+            Self::Mssql(proof) => proof.observation(),
+            Self::Postgres(proof) => proof.continuation().map(|continuation| &continuation.previous),
+            Self::ObservedReadableSecondaryReader { .. } | Self::Mysql(_) => None,
         }
     }
 
@@ -214,119 +112,25 @@ impl SourceReadPrerequisite {
         source: &'a CollectionDescription,
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         match self {
-            Self::ObservedTransactionMetadataContinuation { .. } => {
-                if !matches!(
-                    &source.observation,
-                    SourceObservation::Snapshot {
-                        snapshot,
-                        header: Some(SnapshotCaptureHeader::SourceRead(header)),
-                        scope: None,
-                    } if snapshot.dataset == SnapshotDataset::TransactionMetadata
-                        && header.question == SourceReadQuestion::TransactionMetadata
-                ) {
-                    return Err(invalid());
-                }
-                Ok(None)
-            }
+            Self::Postgres(proof) => proof.activity_participant(source),
             _ => source.observation.focus().map(Some).ok_or_else(invalid),
         }
     }
 
     pub fn compilation_admission(&self) -> Option<&CompilationAdmissionReport> {
         match self {
-            Self::CompilationAdmission { report } => Some(report),
-            Self::ObservedReadableSecondaryReader { .. }
-            | Self::ObservedTransactionMetadataWait { .. }
-            | Self::ObservedTransactionMetadataContinuation { .. }
-            | Self::ObservedLogRateWait
-            | Self::ObservedClientOutputWait { .. }
-            | Self::ObservedMetadataLockWait { .. }
-            | Self::ObservedWorkerQueue
-            | Self::ObservedCleanupBoundary { .. }
-            | Self::ObservedQueryHistoryFailure { .. }
-            | Self::ObservedCurrentRequestPlan { .. }
-            | Self::ObservedCurrentExecutionRequest { .. } => None,
-        }
-    }
-    fn matches_cleanup_condition(&self, condition: &DiagnosticOriginalCondition) -> bool {
-        match (self, condition) {
-            (
-                Self::ObservedCleanupBoundary { session, transaction },
-                DiagnosticOriginalCondition::MssqlCleanupBoundary {
-                    session: actual_session,
-                    transaction: actual_transaction,
-                },
-            ) => session == actual_session && transaction == actual_transaction,
-            _ => false,
+            Self::Mssql(proof) => proof.compilation_admission(),
+            _ => None,
         }
     }
     fn is_valid_for(&self, question: SourceReadQuestion) -> bool {
         match (self, question) {
-            (Self::ObservedMetadataLockWait { request }, SourceReadQuestion::MetadataLockContext) => {
-                request.is_metadata_lock_focus()
-            }
-            (Self::CompilationAdmission { report }, SourceReadQuestion::CompilationHistory) => report.is_valid(),
-            (Self::ObservedQueryHistoryFailure { query }, SourceReadQuestion::CompilationHistory) => {
-                query_store_query_identity_is_complete(query)
-            }
             (Self::ObservedReadableSecondaryReader { request }, SourceReadQuestion::ReadableSecondaryRecovery) => {
                 request.is_readable_secondary_recovery_focus()
             }
-            (
-                Self::ObservedTransactionMetadataContinuation { continuation },
-                SourceReadQuestion::TransactionMetadata,
-            ) => continuation.is_valid(),
-            (Self::ObservedLogRateWait, SourceReadQuestion::HyperscaleLogComponents) => true,
-            (Self::ObservedWorkerQueue, SourceReadQuestion::WorkerStarvation) => true,
-            (Self::ObservedClientOutputWait { request }, SourceReadQuestion::OutputGrantRetention) => {
-                request.is_output_memory_focus()
-            }
-            (
-                Self::ObservedCurrentExecutionRequest { observation, request, observed_until, exchange_wait },
-                SourceReadQuestion::CurrentExecutionProfile,
-            ) => {
-                observation.is_valid()
-                    && observation.stream == TelemetryStream::OperationalSamples
-                    && matches!(&observation.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::source_id::MSSQL_CURRENT_REQUEST_WORK)
-                    && request.is_valid()
-                    && CurrentRequestWorkProfile::MssqlRequest.accepts_focus(request)
-                    && request.database_writable.is_some()
-                    && request.partition.native_epoch().is_some()
-                    && request
-                        .original
-                        .wait
-                        .as_ref()
-                        .and_then(|wait| wait.native_type.as_deref())
-                        .and_then(MssqlParallelExchangeWait::from_native)
-                        == *exchange_wait
-                    && ObservationBounds::new(&request.original_observed_at, observed_until).is_some()
-            }
-            (
-                Self::ObservedCurrentRequestPlan { observation, context, observed_from, observed_until },
-                SourceReadQuestion::RelationalInputContext,
-            ) => {
-                observation.is_valid()
-                    && matches!(&observation.native_key, NativeRecordIdentity::Operational { source, .. } if source == crate::source_id::MSSQL_CURRENT_REQUEST_WORK)
-                    && observation.stream == TelemetryStream::OperationalSamples
-                    && context.is_valid()
-                    && context.identity.has_plan_handle()
-                    && context.identity.has_sql_handle()
-                    && context.origin == StatementOrigin::Application
-                    && ObservationBounds::new(observed_from, observed_until).is_some()
-            }
-            (
-                Self::ObservedTransactionMetadataWait { key, statement_identity, .. },
-                SourceReadQuestion::TransactionMetadata,
-            ) => key.is_valid() && key.request.is_some() && statement_identity.is_valid(),
-            (
-                Self::ObservedCleanupBoundary { session, transaction },
-                SourceReadQuestion::TemporarySpaceContributors,
-            ) => {
-                session.is_valid()
-                    && transaction.is_valid()
-                    && !session.generation.trim().is_empty()
-                    && !transaction.generation.trim().is_empty()
-            }
+            (Self::Mssql(proof), SourceReadQuestion::Mssql(question)) => proof.is_valid_for(question),
+            (Self::Postgres(proof), SourceReadQuestion::Postgres(question)) => proof.is_valid_for(question),
+            (Self::Mysql(proof), SourceReadQuestion::Mysql(question)) => proof.is_valid_for(question),
             _ => false,
         }
     }
@@ -344,6 +148,14 @@ pub struct SourceReadFocus {
     pub question: SourceReadQuestion,
     pub prerequisite: SourceReadPrerequisite,
 }
+fn basis_is_activity(basis: &DiagnosticEvidenceRef) -> bool {
+    basis.stream == TelemetryStream::ActivityObservations
+        && matches!(basis.native_key, NativeRecordIdentity::Activity(_))
+}
+fn basis_is_operational(basis: &DiagnosticEvidenceRef) -> bool {
+    basis.stream == TelemetryStream::OperationalSamples
+        && matches!(basis.native_key, NativeRecordIdentity::Operational { .. })
+}
 impl SourceReadFocus {
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(self.basis.as_ref()).chain(self.prerequisite.references())
@@ -351,54 +163,23 @@ impl SourceReadFocus {
 
     pub fn is_valid(&self) -> bool {
         self.basis.is_valid()
-            && self.prerequisite.is_valid_for(self.question)
-            && match (&self.prerequisite, self.question) {
-                (
-                    SourceReadPrerequisite::ObservedCurrentExecutionRequest { request, observation, .. },
-                    SourceReadQuestion::CurrentExecutionProfile,
-                ) => {
-                    request.parent == *self.basis
-                        && request.target == self.target
-                        && observation.capture != self.basis.capture
-                }
-                (
-                    SourceReadPrerequisite::ObservedQueryHistoryFailure { .. },
-                    SourceReadQuestion::CompilationHistory,
-                ) => {
-                    self.basis.stream == TelemetryStream::QueryRuntime
-                        && matches!(self.basis.native_key, NativeRecordIdentity::Runtime(_))
-                }
-                (SourceReadPrerequisite::ObservedWorkerQueue, SourceReadQuestion::WorkerStarvation) => {
-                    matches!(
-                        (&self.basis.stream, &self.basis.native_key),
-                        (TelemetryStream::OperationalSamples, NativeRecordIdentity::Operational { .. })
-                            | (TelemetryStream::ActivityObservations, NativeRecordIdentity::Activity(_))
-                    )
-                }
-                (_, SourceReadQuestion::TemporarySpaceContributors) => {
-                    self.basis.stream == TelemetryStream::OperationalSamples
-                        && matches!(self.basis.native_key, NativeRecordIdentity::Operational { .. })
-                }
-                _ => {
-                    self.basis.stream == TelemetryStream::ActivityObservations
-                        && matches!(self.basis.native_key, NativeRecordIdentity::Activity(_))
-                }
-            }
-            && match &self.prerequisite {
-                SourceReadPrerequisite::ObservedReadableSecondaryReader { request }
-                | SourceReadPrerequisite::ObservedMetadataLockWait { request } => {
-                    request.parent == *self.basis && request.target == self.target
-                }
-                SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } => {
-                    continuation.request.parent == *self.basis && continuation.request.target == self.target
-                }
-                _ => true,
-            }
             && self.target.is_valid()
+            && self.prerequisite.is_valid_for(self.question)
             && (self.target.database().is_some()
-                || self.question == SourceReadQuestion::WorkerStarvation
+                || self.question.authority() == question::ReadAuthority::LocalOrShared
                     && matches!(&self.target, CollectionTarget::Shared(resource)
-                        if matches!(resource.kind, SharedResourceKind::Instance|SharedResourceKind::Node)))
+                        if matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Node)))
+            && match &self.prerequisite {
+                SourceReadPrerequisite::Mssql(proof) => proof.accepts_basis(&self.basis, &self.target),
+                SourceReadPrerequisite::Postgres(proof) => proof.accepts_basis(&self.basis, &self.target),
+                SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
+                    self.matches_request_basis(request)
+                }
+                SourceReadPrerequisite::Mysql(proof) => self.matches_request_basis(proof.request()),
+            }
+    }
+    fn matches_request_basis(&self, request: &ActivityRequestFocus) -> bool {
+        basis_is_activity(&self.basis) && request.parent == *self.basis && request.target == self.target
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -415,147 +196,52 @@ impl SourceReadFocus {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        if let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } = &self.prerequisite {
-            return continuation.matches_input(self, original_source, original_row, source, rows);
+        match &self.prerequisite {
+            SourceReadPrerequisite::Mssql(proof) => {
+                proof.matches_input(self, original_source, original_row, source, rows)
+            }
+            SourceReadPrerequisite::Postgres(proof) => proof.continuation().is_some_and(|continuation| {
+                continuation.matches_input(self, original_source, original_row, source, rows)
+            }),
+            SourceReadPrerequisite::Mysql(_) | SourceReadPrerequisite::ObservedReadableSecondaryReader { .. } => false,
         }
-        if matches!(self.prerequisite, SourceReadPrerequisite::ObservedCurrentExecutionRequest { .. }) {
-            return self.matches_execution_profile_input(original_source, original_row, source, rows);
-        }
-        if matches!(self.prerequisite, SourceReadPrerequisite::ObservedCurrentRequestPlan { .. }) {
-            return self.matches_current_plan_input(original_source, original_row, source, rows);
-        }
-        let Some(prerequisite) = self.prerequisite.compilation_admission() else { return false };
-        let (Ok(original), Some(result), TelemetryRecord::Activity(actor)) = (
-            NativeReadContext::from_activity(original_source),
-            mssql::focused_compilation_admission_result(source),
-            &original_row.record,
-        ) else {
-            return false;
-        };
-        let Ok(execution) = SourceReadExecutionScope::from_context(self.question, &original) else { return false };
-        let Some(statement) = &actor.statement_identity else { return false };
-        let participant = &result.focus;
-        let context = NativeReadContext {
-            target: participant.target.clone(),
-            partition: participant.partition.clone(),
-            observed_from: participant.original_observed_at.clone(),
-            observed_until: participant.original_observed_at.clone(),
-            database_writable: participant.database_writable,
-        };
-        self.matches_basis(original_source, original_row, &execution)
-            && participant.source == original_source.source
-            && original.partition.native_epoch() == Some(participant.epoch.as_str())
-            && original
-                .request_key(&actor.key, statement)
-                .zip(context.request_key(&participant.original.key, &participant.statement_identity))
-                .is_some_and(|(left, right)| left == right)
-            && prerequisite.matches_input(source, rows)
     }
     /// Only closed, bounded answer families materialize their original rows for offline diagnosis.
     pub fn retains_result_rows(&self) -> bool {
-        matches!(
-            self.prerequisite,
+        match &self.prerequisite {
+            SourceReadPrerequisite::Mssql(proof) => proof.retains_result_rows(),
             SourceReadPrerequisite::ObservedReadableSecondaryReader { .. }
-                | SourceReadPrerequisite::ObservedCleanupBoundary { .. }
-                | SourceReadPrerequisite::ObservedQueryHistoryFailure { .. }
-                | SourceReadPrerequisite::ObservedTransactionMetadataWait { .. }
-                | SourceReadPrerequisite::ObservedTransactionMetadataContinuation { .. }
-                | SourceReadPrerequisite::ObservedClientOutputWait { .. }
-                | SourceReadPrerequisite::ObservedMetadataLockWait { .. }
-                | SourceReadPrerequisite::ObservedWorkerQueue
-                | SourceReadPrerequisite::ObservedCurrentRequestPlan { .. }
-                | SourceReadPrerequisite::ObservedCurrentExecutionRequest { .. }
-        )
+            | SourceReadPrerequisite::Postgres(_)
+            | SourceReadPrerequisite::Mysql(_) => true,
+        }
     }
     /// The existing canonical reader verifies every original row and byte before retaining this selection.
     /// Query-number candidates include changed incarnations, which the answer must explicitly refuse.
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::ObservedQueryHistoryFailure { query } => {
-                mssql::retains_query_compilation_record(record, query)
-            }
+            SourceReadPrerequisite::Mssql(proof) => proof.retains_result_record(record),
             _ => self.retains_result_rows(),
         }
     }
     pub fn selects_result_rows(&self) -> bool {
-        matches!(self.prerequisite, SourceReadPrerequisite::ObservedQueryHistoryFailure { .. })
+        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.selects_result_rows())
     }
     pub fn original_context(&self, source: &CollectionDescription) -> Result<NativeReadContext> {
-        if matches!(
-            self.prerequisite,
-            SourceReadPrerequisite::ObservedQueryHistoryFailure { .. } | SourceReadPrerequisite::ObservedWorkerQueue
-        ) {
-            return SourceReadExecutionScope::context_from_source(source);
-        }
-        match self.question {
-            SourceReadQuestion::TemporarySpaceContributors => NativeReadContext::from_snapshot(source),
+        match &self.prerequisite {
+            SourceReadPrerequisite::Mssql(proof) => proof.original_context(source),
             _ => NativeReadContext::from_activity(source),
         }
     }
     fn original_condition_matches(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
-        if let SourceReadPrerequisite::ObservedQueryHistoryFailure { query } = &self.prerequisite {
-            let Some(DiagnosticOriginalCondition::MssqlQueryHistory { query: original, .. }) =
-                DiagnosticOriginalCondition::from_record(source, row)
-            else {
-                return false;
-            };
-            return query_store_query_incarnation_key(query).ok()
-                == query_store_query_incarnation_key(&NativeQueryIdentity {
-                    query_id: original.id,
-                    qualifiers: original.qualifiers,
-                })
-                .ok();
-        }
-        if self.question == SourceReadQuestion::WorkerStarvation {
-            return worker_starvation::original_worker_queue_matches(source, row);
-        }
-        match self.question {
-            SourceReadQuestion::CurrentExecutionProfile => {
-                let SourceReadPrerequisite::ObservedCurrentExecutionRequest { request, .. } = &self.prerequisite else {
-                    return false;
-                };
-                matches!(row,TelemetryRecord::Activity(original)
-                    if original.as_ref()==&request.original && request.parent==*self.basis)
+        match &self.prerequisite {
+            SourceReadPrerequisite::Mssql(proof) => proof.original_matches(self, source, row),
+            SourceReadPrerequisite::Postgres(proof) => proof.original_matches(self, source, row),
+            SourceReadPrerequisite::Mysql(proof) => {
+                matches!(row, TelemetryRecord::Activity(original) if proof.request().matches_parent(source,original,&self.basis))
             }
-            SourceReadQuestion::MetadataLockContext => self.metadata_lock_request().is_some_and(|request|matches!(row,TelemetryRecord::Activity(original) if request.matches_parent(source,original,&self.basis))),
-            SourceReadQuestion::OutputGrantRetention => self.output_request().is_some_and(|request|matches!(row,TelemetryRecord::Activity(original) if request.matches_parent(source,original,&self.basis))),
-            SourceReadQuestion::RelationalInputContext => matches!(row, TelemetryRecord::Activity(original)
-                if original.has_session_generation_authority()
-                    && original.scope == ActivityScopeBasis::RequestDatabase
-                    && original.key.request.is_some()
-                    && original.statement_identity.as_ref().is_some_and(mssql_request_statement_identity_is_valid)),
-            SourceReadQuestion::ReadableSecondaryRecovery => {
-                let SourceReadPrerequisite::ObservedReadableSecondaryReader { request } = &self.prerequisite else {return false};
-                matches!(row, TelemetryRecord::Activity(original) if original.as_ref() == &request.original && request.matches_parent(source, original, &self.basis))
+            SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
+                matches!(row, TelemetryRecord::Activity(original) if original.as_ref() == &request.original && request.matches_parent(source,original,&self.basis))
             }
-            SourceReadQuestion::TransactionMetadata => {
-                if let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } = &self.prerequisite {
-                    return matches!(row, TelemetryRecord::Activity(original)
-                        if continuation.request.matches_parent(source, original, &self.basis));
-                }
-                let Some((key, statement_identity, mechanism)) = self.transaction_metadata_participant() else {
-                    return false;
-                };
-                matches!(row, TelemetryRecord::Activity(original)
-                    if original.has_session_generation_authority()
-                        && matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
-                        && original.key == *key && original.statement_identity.as_ref() == Some(statement_identity)
-                        && original.wait.as_ref().is_some_and(|wait| wait.class == Some(mechanism.class())))
-            }
-            SourceReadQuestion::TemporarySpaceContributors => {
-                let Some(condition) = DiagnosticOriginalCondition::from_record(source, row) else {
-                    return false;
-                };
-                self.prerequisite.matches_cleanup_condition(&condition) && mssql::cleanup_attention(row)
-            }
-            question => matches!(row, TelemetryRecord::Activity(original)
-            if original.has_session_generation_authority()
-                && original.scope == ActivityScopeBasis::RequestDatabase
-                && original.wait.as_ref().is_some_and(|wait| wait.class == Some(match question {
-                    SourceReadQuestion::CompilationHistory => ActivityWaitClass::CompilationAdmission,
-                    SourceReadQuestion::HyperscaleLogComponents => ActivityWaitClass::LogRateGovernance,
-                    SourceReadQuestion::TemporarySpaceContributors | SourceReadQuestion::WorkerStarvation | SourceReadQuestion::RelationalInputContext | SourceReadQuestion::CurrentExecutionProfile | SourceReadQuestion::TransactionMetadata | SourceReadQuestion::OutputGrantRetention | SourceReadQuestion::ReadableSecondaryRecovery | SourceReadQuestion::MetadataLockContext => return false,
-                }))),
         }
     }
     /// Authenticate the exact retained prerequisite independently of the new read's native admission.
@@ -587,7 +273,7 @@ impl SourceObservation {
     pub fn is_source_read_result(&self) -> bool {
         matches!(
             self,
-            Self::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+            Self::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
                 | Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
         )
     }
@@ -603,6 +289,24 @@ fn hash(value: &impl Serialize) -> Result<String> {
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+impl SourceReadFocus {
+    pub(in crate::telemetry) fn matches_activity_capture_scope(&self, scope: &crate::facts::EngineFact) -> bool {
+        match &self.prerequisite {
+            SourceReadPrerequisite::Mysql(proof) => proof.matches_capture_scope(self, scope),
+            SourceReadPrerequisite::Mssql(_)
+            | SourceReadPrerequisite::Postgres(_)
+            | SourceReadPrerequisite::ObservedReadableSecondaryReader { .. } => false,
+        }
+    }
+    pub fn requires_original_for_enrollment(&self) -> bool {
+        match &self.prerequisite {
+            SourceReadPrerequisite::Mssql(proof) => proof.requires_latest_original(),
+            SourceReadPrerequisite::Postgres(proof) => proof.continuation().is_some(),
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]

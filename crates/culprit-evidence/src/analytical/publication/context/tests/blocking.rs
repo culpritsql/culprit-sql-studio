@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MysqlQuestion;
 
 #[tokio::test]
 async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_without_copying_original_context() {
@@ -55,10 +56,13 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
     assert_eq!(public["data"]["cohort_rows"], 3);
     assert_eq!(
         public["data"]["execution_key"],
-        SourceReadExecutionScope::from_context(SourceReadQuestion::MetadataLockContext, &header.execution)
-            .unwrap()
-            .key()
-            .unwrap()
+        SourceReadExecutionScope::from_context(
+            SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+            &header.execution
+        )
+        .unwrap()
+        .key()
+        .unwrap()
     );
     assert_eq!(result.cohort.len(), 3);
     assert!(serde_json::from_value::<SourceObservation>(public.clone()).is_err());

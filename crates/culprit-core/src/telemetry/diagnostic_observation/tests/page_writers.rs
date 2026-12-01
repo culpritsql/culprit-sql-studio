@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 type Baseline = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -224,7 +225,7 @@ fn writer_read(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitWriters,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
                 observed_from: point.observed_from.clone(),
                 observed_until: point.observed_until.clone(),
                 records: 1,

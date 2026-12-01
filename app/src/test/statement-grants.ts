@@ -32,7 +32,7 @@ export function statementGrantRead(observations = [statementGrant()]): Statement
       partition: { kind: "instance-local", member: { engine: "mssql", kind: "instance", namespace: { id: "native-instance-namespace", qualifiers: {} }, native: { id: "member-a", qualifiers: {} } }, epoch: "process-generation-1" },
       source: GRANT_SOURCE, continuity: "unverified",
       observation: { kind: "snapshot", data: { snapshot: {
-        dataset: "statement-grants", observed_from: "2026-11-01T06:00:00Z", observed_until: "2026-11-01T06:00:01Z", records: observations.length,
+        dataset: { mssql: "statement-grants" }, observed_from: "2026-11-01T06:00:00Z", observed_until: "2026-11-01T06:00:01Z", records: observations.length,
         sources: [{ source: GRANT_SOURCE, state: "partial", records: observations.length, complete_scope: false, error_code: null, stopped: null }],
       } } },
     },

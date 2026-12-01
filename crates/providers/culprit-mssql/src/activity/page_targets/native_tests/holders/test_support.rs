@@ -1,6 +1,7 @@
 //! Canonical retained parents around the existing provider projection/decoder corpus.
 use super::*;
 use crate::activity::page_targets::{task_waits, tests::reader};
+use culprit_core::telemetry::MssqlDataset;
 
 pub(super) struct RetainedScenario {
     pub(super) activity_source: CollectionDescription,
@@ -47,7 +48,7 @@ impl RetainedScenario {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: page.observed_from.clone(),
                     observed_until: page.observed_until.clone(),
                     records: 1,

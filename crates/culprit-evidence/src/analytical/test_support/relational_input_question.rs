@@ -1,5 +1,6 @@
 //! Controlled originals reuse the existing TVP native corpus; only ordinary canonical writers create proof handles.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 
 pub struct RelationalInputQuestionFixture {
     pub activity_source: CollectionDescription,
@@ -49,8 +50,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     let (mut work_source, mut work_records) = mssql_current_work_evidence(MssqlWorkCase::Observed);
     let SourceObservation::Snapshot {
         snapshot,
-        header:
-            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile: Some(_), result })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
         scope: None,
     } = &mut work_source.observation
     else {
@@ -150,7 +150,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: work_ref.clone() });
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::RelationalInputContext,
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &episode,
         &work_source,
         &work_ref,

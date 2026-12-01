@@ -1,10 +1,7 @@
 //! Writer-plan evidence continues the original wait incident; it never establishes a latch owner or recovery.
 use super::*;
 
-pub struct DiagnosticPageWriterRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a crate::Observation,
-}
+pub type DiagnosticPageWriterRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
 /// The caller authenticates the admitted intent and its exact original Activity/page prerequisites. This pure
 /// transition checks native result consistency and receipt derivation without replacing those sealed originals.

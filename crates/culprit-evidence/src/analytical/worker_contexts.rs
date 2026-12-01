@@ -2,55 +2,7 @@
 //! recovery reader restores and authenticates whole original rows; public keys never reconstruct a context.
 use culprit_core::{Result, telemetry::*};
 use serde_json::{Value, json};
-pub(super) fn project(details: &mut Value, point: &MssqlWorkerStarvationPoint) -> Result<()> {
-    if !point.is_valid() {
-        return Err(invalid());
-    }
-    let execution = SourceReadExecutionScope::from_context(SourceReadQuestion::WorkerStarvation, &point.context)?;
-    *details.get_mut("context").ok_or_else(invalid)? = json!({"key":execution.key()?,"observed_from":point.context.observed_from,"observed_until":point.context.observed_until});
-    *details.get_mut("worker_scope").ok_or_else(invalid)? = json!({"key":point.worker_scope.telemetry_id()?});
-    Ok(())
-}
-pub(super) fn project_execution_profile(input: &mut Value, point: &MssqlCurrentExecutionProfilePoint) -> Result<()> {
-    if !point.is_valid() {
-        return Err(invalid());
-    }
-    project_request(
-        input,
-        "/record/data/body/data/fact/data",
-        SourceReadQuestion::CurrentExecutionProfile,
-        &point.context,
-        &point.focus,
-    )
-}
-pub(super) fn project_mssql_recovery(input: &mut Value, point: &MssqlReadableSecondaryRecoveryPoint) -> Result<()> {
-    if !point.is_valid() {
-        return Err(invalid());
-    }
-    project_request(
-        input,
-        "/record/data/body/data/fact/data",
-        SourceReadQuestion::ReadableSecondaryRecovery,
-        &point.context,
-        &point.focus,
-    )
-}
-pub(super) fn project_postgres_recovery(
-    input: &mut Value,
-    point: &PostgresReadableSecondaryRecoveryPoint,
-) -> Result<()> {
-    if !point.is_valid() {
-        return Err(invalid());
-    }
-    project_request(
-        input,
-        "/record/data/body/data/fact/data",
-        SourceReadQuestion::ReadableSecondaryRecovery,
-        &point.context,
-        &point.focus,
-    )
-}
-fn project_request(
+pub(super) fn project_request(
     input: &mut Value,
     details_pointer: &str,
     question: SourceReadQuestion,

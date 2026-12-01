@@ -1,6 +1,7 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
 use super::*;
 
+pub(super) mod analysis;
 mod compiler_admission;
 mod page_writers;
 mod request_memory;
@@ -10,10 +11,7 @@ pub use page_writers::{DiagnosticPageWriterRow, analyze_diagnostic_page_writers}
 pub use request_memory::{DiagnosticMemoryRow, analyze_diagnostic_memory};
 pub use task_holders::{DiagnosticPageTaskHolderRow, analyze_diagnostic_page_task_holders};
 
-pub struct DiagnosticFocusRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a PageWaitObservation,
-}
+pub type DiagnosticFocusRow<'a> = ReferencedObservation<'a, PageWaitObservation>;
 
 pub fn analyze_diagnostic_focus(
     source: &CollectionDescription,

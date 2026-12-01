@@ -1,6 +1,7 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{
     Actionability, FindingRuntimeVariation, Severity,
     collected_analysis::EvidenceGapReason,
@@ -283,7 +284,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
     .await;
     let basis = reference(&activity, 0);
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &mut fixture.work_source.observation
     else {
@@ -309,7 +310,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: reference(&work, 0) });
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::RelationalInputContext,
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &episode,
         work.source(),
         &reference(&work, 0),
@@ -332,7 +333,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { .. })),
-            scope: None,
+            scope: Some(_),
         } = &mut source.observation
         else {
             panic!()
@@ -402,7 +403,9 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         .unwrap()
         .transition_source_read(
             &focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::RelationalInputs(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
+            },
         )
         .unwrap();
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:05Z").unwrap().unwrap();
@@ -606,7 +609,8 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         )
         .unwrap();
         let episode = update.checkpoint.episodes[0].finish_original_observation_planning().unwrap();
-        let focus = episode.source_read_focus(SourceReadQuestion::CompilationHistory).unwrap().unwrap();
+        let focus =
+            episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().unwrap();
         let execution = SourceReadExecutionScope::from_context(
             focus.question,
             &focus.original_context(full_history.source()).unwrap(),
@@ -647,7 +651,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             .transition_source_read(
                 &focus,
                 SourceReadStageState::Answered {
-                    answer: Box::new(SourceReadAnswer::QueryCompilation(Box::new(answer))),
+                    answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)))),
                 },
             )
             .unwrap();

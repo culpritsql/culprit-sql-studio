@@ -6,6 +6,7 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     Error, ErrorCode, Result,
     serialization::{JsonSizeError, json_size},
@@ -55,7 +56,7 @@ impl<R: NativeRead> FullTextPopulationSource<R> {
         request.validate()?;
         request.subject.require_database()?;
         let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::FullTextPopulations,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
             source: None,
             focus: None,
             target: Some(target),
@@ -138,7 +139,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PopulationReader<R> {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::FullTextPopulations,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
                     observed_from: context.observed_from,
                     observed_until: context.observed_until,
                     records: records.len() as u32,

@@ -5,6 +5,7 @@ use crate::{
     native::{self, group_replication as group},
     read::{OwnedRead, ReadSession},
 };
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
@@ -62,7 +63,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::GroupReplication,
+                    dataset: SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
                     observed_from: from.clone(),
                     observed_until: until,
                     records: observed.rows.len() as u32,

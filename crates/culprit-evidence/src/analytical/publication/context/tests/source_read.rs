@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 
 #[test]
 fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_keys() {
@@ -9,9 +11,13 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
     member.namespace.id = "private-source-read-namespace".into();
     member.native.id = "private-source-read-native-member".into();
     let execution = NativeReadContext::from_activity(&source).unwrap();
-    let scope = SourceReadExecutionScope::from_context(SourceReadQuestion::CompilationHistory, &execution).unwrap();
+    let scope = SourceReadExecutionScope::from_context(
+        SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+        &execution,
+    )
+    .unwrap();
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::QueryCompilation,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
         records: 0,
         observed_from: execution.observed_from.clone(),
         observed_until: execution.observed_until.clone(),
@@ -20,7 +26,7 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
     let focus_key = digest(b"private-original-and-gateway-proof");
     let observation = SourceObservation::source_read(
         snapshot.clone(),
-        SourceReadQuestion::CompilationHistory,
+        SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
         focus_key.clone(),
         Box::new(execution),
     );

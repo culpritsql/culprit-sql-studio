@@ -1,6 +1,7 @@
 //! Controlled original native facts for replay conformance. This declares evidence; it implements no classifier.
 use super::*;
 use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_core::telemetry::MssqlDataset;
 
 pub fn object_definition_bound_join_evidence() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let [_, (sql, raw_xml)] = hydration_native_inputs();
@@ -27,7 +28,8 @@ pub fn object_definition_bound_join_evidence() -> Vec<(CollectionDescription, Ve
 }
 
 fn bound_join(sql: &str, raw_xml: &str, retained: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let dataset = if retained { SnapshotDataset::RetainedPlans } else { SnapshotDataset::CachedDefinitions };
+    let dataset =
+        if retained { SnapshotDataset::RetainedPlans } else { SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) };
     let source = qualified_source(dataset, 1, SourceState::Collected);
     let mut definition = cached_definition();
     definition.context.query_hash = Some("0x1023456789ABCDEF".into());

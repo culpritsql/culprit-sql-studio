@@ -1,7 +1,8 @@
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 
 fn retained(episode: &DiagnosticEpisode) -> &SourceReadStage {
-    episode.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap()
+    episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap()
 }
 #[test]
 fn complete_current_context_with_unknown_type_reuses_exact_evidence_without_fabricating_a_retained_result() {
@@ -11,12 +12,17 @@ fn complete_current_context_with_unknown_type_reuses_exact_evidence_without_fabr
     let inputs = fixture.answer.evidence.relational_inputs.as_deref().unwrap();
     assert!(inputs.module_parameters.is_none() && inputs.proof.is_none());
     assert!(fixture.answer.evidence.has_relational_input_context());
-    assert_eq!(fixture.episode.source_read_context_reuse(&stage.focus), Some(&fixture.reference));
+    assert_eq!(
+        fixture.episode.source_read_context_reuse(&stage.focus).map(|reuse| reuse.reference),
+        Some(&fixture.reference)
+    );
     assert!(!fixture.episode.has_owed_question());
     assert!(fixture.episode.source_read_admission_order().is_empty());
-    assert!(fixture.episode.source_read_capture(SourceReadQuestion::RelationalInputContext).is_none());
+    assert!(
+        fixture.episode.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).is_none()
+    );
     assert_eq!(
-        fixture.episode.source_read_capture(SourceReadQuestion::CurrentExecutionProfile),
+        fixture.episode.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)),
         Some(&fixture.capture)
     );
     assert!(!fixture.episode.needs_question(&DiagnosticFocus::SourceRead { focus: Box::new(stage.focus.clone()) }));
@@ -26,7 +32,10 @@ fn complete_current_context_with_unknown_type_reuses_exact_evidence_without_fabr
     ));
     let restored: DiagnosticEpisode = serde_json::from_slice(&serde_json::to_vec(&fixture.episode).unwrap()).unwrap();
     assert_eq!(restored, fixture.episode);
-    assert_eq!(restored.source_read_context_reuse(&retained(&restored).focus), Some(&fixture.reference));
+    assert_eq!(
+        restored.source_read_context_reuse(&retained(&restored).focus).map(|reuse| reuse.reference),
+        Some(&fixture.reference)
+    );
 }
 #[test]
 fn unavailable_profiling_does_not_discard_independently_acquired_input_context_or_invent_full_thread_coverage() {
@@ -34,7 +43,10 @@ fn unavailable_profiling_does_not_discard_independently_acquired_input_context_o
     assert!(fixture.answer.is_valid());
     assert!(matches!(fixture.answer.profiles, ExecutionProfileAvailability::Unavailable { .. }));
     assert_eq!(fixture.answer.evidence.profile_rows, 0);
-    assert_eq!(fixture.episode.source_read_context_reuse(&retained(&fixture.episode).focus), Some(&fixture.reference));
+    assert_eq!(
+        fixture.episode.source_read_context_reuse(&retained(&fixture.episode).focus).map(|reuse| reuse.reference),
+        Some(&fixture.reference)
+    );
     assert_eq!(fixture.answer.source_state, culprit_core::SourceState::Partial);
 }
 #[test]
@@ -121,8 +133,8 @@ fn admitted_or_terminal_retained_siblings_are_never_hidden_rewound_or_cleared_by
         assert!(changed.source_read_context_reuse(&focus).is_none());
         assert_eq!(retained(&changed).state, state);
         assert_eq!(
-            changed.source_reads.get(SourceReadQuestion::CurrentExecutionProfile),
-            fixture.episode.source_reads.get(SourceReadQuestion::CurrentExecutionProfile)
+            changed.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)),
+            fixture.episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
         );
         assert_eq!(changed.first, fixture.episode.first);
         assert!(changed.source_read_admission_order().is_empty());
@@ -140,7 +152,7 @@ fn safe_public_stage_retains_recorded_state_and_exact_reuse_reference_without_na
     let public = crate::analytical::investigations::source_stage(&fixture.episode, stage).unwrap();
     assert_eq!(public["state"], "deferred");
     assert!(public["result"].is_null(), "no retained source was executed");
-    assert_eq!(public["context_reuse"]["question"], "current-execution-profile");
+    assert_eq!(public["context_reuse"]["question"], serde_json::json!({"mssql": "current-execution-profile"}));
     assert_eq!(public["context_reuse"]["reference"], serde_json::to_value(&fixture.reference).unwrap());
     for field in ["basis", "prerequisite", "target", "partition", "original", "role", "proof"] {
         assert!(public.get(field).is_none(), "{field}");

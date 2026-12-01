@@ -5,6 +5,7 @@ use crate::{
     conn::Pool,
     read::{NativeRead, ReadError, ReadSession, invalid_data, stops_remaining_reads},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
@@ -45,7 +46,8 @@ impl<R: NativeRead> BackupHistorySource<R> {
     fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         request.validate()?;
         request.subject.require_database()?;
-        if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::BackupHistory) {
+        if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory))
+        {
             return Err(invalid_data());
         }
         let mut request = request.clone();
@@ -129,7 +131,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for BackupHistoryReader<R> {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::BackupHistory,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
                     observed_from: context.observed_from,
                     observed_until: context.observed_until,
                     records: records.len() as u32,

@@ -1,4 +1,6 @@
 use super::*;
+use crate::telemetry::PostgresDataset;
+use crate::telemetry::PostgresQuestion;
 pub(super) struct Trial {
     pub source: CollectionDescription,
     pub original: ExportedRecord,
@@ -90,13 +92,13 @@ pub(super) fn point(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::TransactionMetadata,
+                dataset: SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
                 records: 1,
                 observed_from: from.into(),
                 observed_until: until.into(),
                 sources: vec![StateSourceCoverage::observed(POSTGRES_TRANSACTION_METADATA_SOURCE.into(), 1, false)],
             },
-            SourceReadQuestion::TransactionMetadata,
+            SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
             focus.key().unwrap(),
             Box::new(context),
         ),
@@ -171,7 +173,10 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         .position(|episode| matches!(episode.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
         .unwrap();
     let episode = &update.checkpoint.episodes[index];
-    let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        .unwrap()
+        .unwrap();
     let (point_source, mut point, _) =
         point(&focus, &source, &actor, "2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z", "2020-01-01T12:00:04Z", 2);
     let TelemetryRecord::Operational(crate::Observation {
@@ -203,7 +208,9 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer.clone()))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(
+                    answer.clone(),
+                )))),
             },
         )
         .unwrap();
@@ -265,9 +272,15 @@ pub(super) fn continuation(
     row: &ExportedRecord,
     reference: &DiagnosticEvidenceRef,
 ) -> SourceReadFocus {
-    SourceReadFocus::from_followup_input(SourceReadQuestion::TransactionMetadata, episode, source, reference, row)
-        .unwrap()
-        .unwrap()
+    SourceReadFocus::from_followup_input(
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+        episode,
+        source,
+        reference,
+        row,
+    )
+    .unwrap()
+    .unwrap()
 }
 pub(super) fn recover(episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode {
     let (mut source, _) = parent(at);

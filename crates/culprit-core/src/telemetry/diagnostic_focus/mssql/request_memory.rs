@@ -1,10 +1,7 @@
 //! Generation-bound grant follow-ups retain a later native point without rewriting the original symptom.
 use super::*;
 
-pub struct DiagnosticMemoryRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a ExecutionGrantObservation,
-}
+pub type DiagnosticMemoryRow<'a> = ReferencedObservation<'a, ExecutionGrantObservation>;
 
 pub fn analyze_diagnostic_memory(
     source: &CollectionDescription,

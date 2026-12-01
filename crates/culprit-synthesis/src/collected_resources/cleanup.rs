@@ -1,4 +1,6 @@
 //! Cleanup explanations use one authenticated capture and the same pure view as native scans.
+mod mssql;
+mod postgres;
 use super::*;
 use culprit_core::{CleanupReport, collected_resource_analysis::CollectedCleanupAnalysis, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
@@ -71,34 +73,7 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
                 if rows.len() > 1 {
                     return Err(invalid());
                 }
-                let expected = match coverage.source.as_str() {
-                    source_id::OPEN_TRANSACTIONS => rows.iter().all(|row| {
-                        matches!(
-                            row.body,
-                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
-                            ))
-                        )
-                    }),
-                    source_id::PERSISTENT_VERSION_STORE => rows.iter().all(|row| {
-                        matches!(
-                            row.body,
-                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_)
-                            ))
-                        )
-                    }),
-                    source_id::VERSION_STORE => rows.iter().all(|row| {
-                        matches!(&row.body, culprit_core::ObservationBody::CounterSample(counter)
-                        if counter.scope == culprit_core::MeasurementScope::Database
-                            && counter.key == "tempdb-version-store"
-                            && counter.unit == CounterUnit::Kibibytes
-                            && counter.nature == CounterNature::Gauge
-                            && counter.native_object == "sys.dm_tran_version_store_space_usage"
-                            && counter.native_name == "reserved_space_kb")
-                    }),
-                    _ => false,
-                };
+                let expected = mssql::accepts(&coverage.source, &rows);
                 if !expected {
                     return Err(invalid());
                 }
@@ -108,23 +83,13 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
                 }
             }
             SnapshotDataset::Cleanup => {
-                for row in &rows {
-                    match &row.body {
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::Retention(holder),
-                        )) if bounds.contains(&holder.observed_at)
-                            && holder.fits_database_capture(&database.database) => {}
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::RetentionCoverage(_),
-                        )) => (),
-                        _ => return Err(invalid()),
-                    }
-                }
+                postgres::verify(&rows, &bounds, &database.database)?;
                 sources.push(outcome);
                 observations.extend(rows);
             }
             SnapshotDataset::Operational => {
-                let selected = rows.iter().copied().filter(|row| is_native_cleanup(&row.body)).collect::<Vec<_>>();
+                let selected =
+                    rows.iter().copied().filter(|row| mssql::is_native_cleanup(&row.body)).collect::<Vec<_>>();
                 let declared_cleanup = matches!(
                     coverage.source.as_str(),
                     source_id::PERSISTENT_VERSION_STORE | source_id::OPEN_TRANSACTIONS
@@ -148,15 +113,4 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
         &sources,
     )
     .map_err(|_| invalid())
-}
-
-fn is_native_cleanup(fact: &culprit_core::ObservationBody) -> bool {
-    matches!(
-        fact,
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_)
-        )) | culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
-        ))
-    )
 }

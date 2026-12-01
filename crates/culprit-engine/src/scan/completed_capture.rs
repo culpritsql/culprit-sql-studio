@@ -2,6 +2,7 @@
 use crate::{PopulationReports, Workspace};
 use culprit_collector::outbox::CompletedCaptureBudget;
 use culprit_collector::outbox::OutboxDelivery;
+use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
 
@@ -33,10 +34,10 @@ impl CompletedCaptureAnalysis {
             Self::ManagedInstanceResources => {
                 return Err(culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error());
             }
-            Self::ProcessCpu => SnapshotDataset::ProcessCpu,
-            Self::CachedRuntime => SnapshotDataset::CachedRuntime,
+            Self::ProcessCpu => SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
+            Self::CachedRuntime => SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
             Self::MemoryClerks => SnapshotDataset::Operational,
-            Self::DatabasePerformanceCounters => SnapshotDataset::DatabasePerformanceCounters,
+            Self::DatabasePerformanceCounters => SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters),
             Self::IndexConfiguration { dataset }
                 if matches!(dataset, SnapshotDataset::Indexes | SnapshotDataset::Tables) =>
             {
@@ -46,12 +47,12 @@ impl CompletedCaptureAnalysis {
                 return Err(culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error());
             }
             Self::IndexedViews => SnapshotDataset::Indexes,
-            Self::TableMemory => SnapshotDataset::TableMemory,
-            Self::GroupReplication => SnapshotDataset::GroupReplication,
-            Self::Galera => SnapshotDataset::Galera,
+            Self::TableMemory => SnapshotDataset::Mssql(MssqlDataset::TableMemory),
+            Self::GroupReplication => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+            Self::Galera => SnapshotDataset::Mysql(MysqlDataset::Galera),
             Self::PoolSettings => SnapshotDataset::Settings,
-            Self::FullTextPopulations => SnapshotDataset::FullTextPopulations,
-            Self::HyperscaleLogComponents => SnapshotDataset::HyperscaleLogComponents,
+            Self::FullTextPopulations => SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
+            Self::HyperscaleLogComponents => SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
         })
     }
 }

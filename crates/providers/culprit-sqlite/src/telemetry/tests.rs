@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 use rusqlite::Connection;
 
 #[test]
@@ -12,7 +13,7 @@ fn unsupported_task_space_is_refused_before_opening_the_native_file() {
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
         budget: CollectionBudget::default(),
     };
     assert_eq!(provider.telemetry_source(&request).err().unwrap().code, ErrorCode::Unsupported);

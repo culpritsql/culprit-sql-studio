@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 fn descriptor() -> RecipeDescriptor {
     RecipeDescriptor {
@@ -22,7 +23,7 @@ fn registration_describes_actual_selection_scope_and_unqualified_cost_independen
     };
     assert!(descriptor.is_valid());
     assert!(descriptor.accepts(&request));
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets));
     assert!(!descriptor.accepts(&request));
     assert_eq!(descriptor.admission, RecipeAdmission::Unqualified);
     request.selection = CollectionSelection::plain_activity();

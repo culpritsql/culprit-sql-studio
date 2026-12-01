@@ -1,5 +1,6 @@
 //! Completed native statement work retains the exact cache identity and optional spill-page distribution.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     [None, Some("0"), Some("9007199254740993")]
@@ -52,7 +53,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                 source: "statement-runtime-cache".into(),
                 continuity: SourceContinuity::Unverified,
                 observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                    dataset: SnapshotDataset::CachedRuntime,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),
                     records: 1,

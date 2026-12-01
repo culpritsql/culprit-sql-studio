@@ -9,8 +9,10 @@ pub(in crate::telemetry) enum ObservationOrdinal {
 }
 impl SourceReadFocus {
     pub(in crate::telemetry) fn observation_ordinal(&self) -> ObservationOrdinal {
-        match self.prerequisite {
-            SourceReadPrerequisite::ObservedTransactionMetadataContinuation { .. } => ObservationOrdinal::Continuation,
+        match &self.prerequisite {
+            SourceReadPrerequisite::Postgres(proof) if proof.continuation().is_some() => {
+                ObservationOrdinal::Continuation
+            }
             _ => ObservationOrdinal::Initial,
         }
     }
@@ -94,116 +96,31 @@ impl SourceReadStage {
             && self.focus.target.telemetry_id().ok() == episode.scope.target.telemetry_id().ok()
             && (!matches!(self.state, SourceReadStageState::Recovered)
                 || self.focus.question.requires_live_episode() && episode.lifecycle == DiagnosticLifecycle::Resolved)
-            && match (&episode.signal, &self.focus.prerequisite, &episode.report) {
-                (
-                    DiagnosticSignal::LockWait { key },
-                    SourceReadPrerequisite::ObservedMetadataLockWait { request },
-                    _,
-                ) => {
-                    request.original.key == *key
-                        && request.is_metadata_lock_focus()
-                        && episode.matches_recorded_request_origin(request)
-                }
-                (
-                    DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                    SourceReadPrerequisite::ObservedReadableSecondaryReader { request },
-                    _,
-                ) => {
-                    request.parent == episode.first
+            && match &self.focus.prerequisite {
+                SourceReadPrerequisite::Mssql(proof) => proof.matches_episode(episode),
+                SourceReadPrerequisite::Postgres(proof) => proof.matches_episode(episode),
+                SourceReadPrerequisite::Mysql(proof) => proof.matches_episode(episode),
+                SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
+                    matches!(
+                        episode.signal,
+                        DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }
+                    ) && request.parent == episode.first
                         && request.is_readable_secondary_recovery_focus()
                         && episode.matches_recorded_request_origin(request)
                 }
-                (
-                    DiagnosticSignal::CompilationAdmission { .. },
-                    SourceReadPrerequisite::CompilationAdmission { report },
-                    Some(DiagnosticReport::CompilationAdmission { report: original }),
-                ) => report == original,
-                (
-                    DiagnosticSignal::OriginalObservation {
-                        condition: DiagnosticOriginalCondition::MssqlQueryHistory { query: original, .. },
-                        ..
-                    },
-                    SourceReadPrerequisite::ObservedQueryHistoryFailure { query },
-                    Some(DiagnosticReport::OriginalObservation { .. }),
-                ) => query.native() == *original,
-                (DiagnosticSignal::LogRateGovernance { .. }, SourceReadPrerequisite::ObservedLogRateWait, None) => true,
-                (DiagnosticSignal::WorkerStarvation { .. }, SourceReadPrerequisite::ObservedWorkerQueue, None) => true,
-                (
-                    DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) },
-                    SourceReadPrerequisite::ObservedClientOutputWait { request },
-                    None,
-                ) => {
-                    request.original.key == *key
-                        && request.statement_identity == *statement
-                        && request.is_output_memory_focus()
-                }
-                (
-                    DiagnosticSignal::OriginalObservation {
-                        condition: DiagnosticOriginalCondition::MssqlWorkerQueue,
-                        ..
-                    },
-                    SourceReadPrerequisite::ObservedWorkerQueue,
-                    Some(DiagnosticReport::OriginalObservation { .. }),
-                ) => true,
-                (
-                    DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                    SourceReadPrerequisite::ObservedCurrentRequestPlan { observation, .. },
-                    Some(DiagnosticReport::CurrentRequestWork { observation: actual }),
-                ) => observation.as_ref() == actual,
-                (
-                    DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                    SourceReadPrerequisite::ObservedCurrentExecutionRequest { observation, .. },
-                    Some(DiagnosticReport::CurrentRequestWork { observation: actual }),
-                ) => observation.as_ref() == actual,
-                (
-                    DiagnosticSignal::TransactionMetadataWait { .. },
-                    SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation },
-                    None,
-                ) => continuation.matches_episode(episode),
-                (
-                    DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism },
-                    SourceReadPrerequisite::ObservedTransactionMetadataWait {
-                        key: expected,
-                        statement_identity,
-                        mechanism: expected_kind,
-                    },
-                    None,
-                ) => key == expected && statement == statement_identity && mechanism == expected_kind,
-                (
-                    DiagnosticSignal::OriginalObservation {
-                        condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { session, transaction },
-                        ..
-                    },
-                    SourceReadPrerequisite::ObservedCleanupBoundary {
-                        session: expected_session,
-                        transaction: expected_transaction,
-                    },
-                    Some(DiagnosticReport::OriginalObservation { .. }),
-                ) => session == expected_session && transaction == expected_transaction,
-                _ => false,
             }
     }
     fn basis_matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        // These questions may retain a later authenticated observation of the same native original.
-        if let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } =
-            &self.focus.prerequisite
-        {
-            return self.focus.basis.as_ref() == &continuation.request.parent
-                && episode.matches_recorded_request_origin(&continuation.request);
-        }
-        match self.focus.question {
-            SourceReadQuestion::TemporarySpaceContributors | SourceReadQuestion::RelationalInputContext => {
-                self.focus.basis.source_scope_id == episode.first.source_scope_id
-                    && self.focus.basis.native_key == episode.first.native_key
-            }
-            SourceReadQuestion::CurrentExecutionProfile => {
-                let SourceReadPrerequisite::ObservedCurrentExecutionRequest { request, .. } = &self.focus.prerequisite
-                else {
-                    return false;
-                };
-                self.focus.basis.as_ref() == &request.parent && episode.matches_recorded_request_origin(request)
-            }
-            _ => self.focus.basis.as_ref() == &episode.first,
+        match &self.focus.prerequisite {
+            SourceReadPrerequisite::Postgres(proof) => proof.continuation().map_or_else(
+                || *self.focus.basis == episode.first,
+                |continuation| {
+                    *self.focus.basis == continuation.request.parent
+                        && episode.matches_recorded_request_origin(&continuation.request)
+                },
+            ),
+            SourceReadPrerequisite::Mssql(proof) => proof.basis_matches_episode(&self.focus.basis, episode),
+            _ => *self.focus.basis == episode.first,
         }
     }
     pub fn transition(&self, state: SourceReadStageState) -> Result<Self> {

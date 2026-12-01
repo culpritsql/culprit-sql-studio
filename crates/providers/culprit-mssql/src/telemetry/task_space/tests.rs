@@ -6,6 +6,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use std::sync::{
     Mutex,
     atomic::{AtomicU32, Ordering},
@@ -14,7 +16,7 @@ use std::sync::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -303,9 +305,9 @@ async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owne
 #[tokio::test]
 async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task_factory() {
     for selection in [
-        CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::CurrentRequestMemory,
+            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             Box::new(crate::activity::memory::focus::tests::original_focus()),
         ),
     ] {
@@ -366,10 +368,10 @@ async fn question_request() -> CollectionRequest {
     let focus = SourceReadFocus {
         basis: Box::new(basis),
         target: source.target.clone(),
-        question: SourceReadQuestion::TemporarySpaceContributors,
+        question: SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
         prerequisite: match DiagnosticOriginalCondition::from_record(&source, &row.record).unwrap() {
             DiagnosticOriginalCondition::MssqlCleanupBoundary { session, transaction } => {
-                SourceReadPrerequisite::ObservedCleanupBoundary { session, transaction }
+                SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { session, transaction })
             }
             _ => panic!(),
         },
@@ -379,8 +381,11 @@ async fn question_request() -> CollectionRequest {
         selection: CollectionSelection::SourceRead {
             focus: Box::new(focus),
             execution: Box::new(
-                SourceReadExecutionScope::from_context(SourceReadQuestion::TemporarySpaceContributors, &execution)
-                    .unwrap(),
+                SourceReadExecutionScope::from_context(
+                    SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
+                    &execution,
+                )
+                .unwrap(),
             ),
         },
         budget: request().budget,

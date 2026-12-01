@@ -4,6 +4,7 @@ use crate::{
     conn::Pool,
     read::{NativeRead, ReadSession, invalid_data},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
@@ -41,7 +42,7 @@ impl<R: NativeRead> CompilerAdmissionSource<R> {
         if !matches!(
             request.selection,
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::CompilerAdmission,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                 source: None,
                 focus: Some(SnapshotSelectionFocus::Request(_)),
                 target: None,
@@ -83,7 +84,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for CompilerObservationReade
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::CompilerAdmission,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
                     observed_from: captured.context.observed_from,
                     observed_until: captured.context.observed_until,
                     records: count,

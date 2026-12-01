@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 fn read() -> CachedRuntimeRead {
     let mut context = crate::telemetry::native_read_context::tests::read_context();
@@ -45,7 +46,7 @@ fn read() -> CachedRuntimeRead {
         source: "logical-cache-reader".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::CachedRuntime,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 1,

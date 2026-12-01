@@ -51,7 +51,7 @@
       "reason": null
     }
   ],
-  "format": 61,
+  "format": 62,
   "id": "20261011T121347.162Z",
   "connection": "mssql-demo",
   "environment": "local",

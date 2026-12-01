@@ -78,8 +78,7 @@ impl NativeReadContext {
                     ..
                 } => Some(*database_writable),
                 SourceObservation::Snapshot {
-                    header:
-                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+                    header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
                     scope: None,
                     ..
                 } => result.database_writable,
@@ -98,12 +97,12 @@ impl NativeReadContext {
         match &source.observation {
             SourceObservation::Snapshot {
                 header: Some(SnapshotCaptureHeader::SourceRead(header)),
-                scope: None,
+                scope: Some(_),
                 ..
             }
             | SourceObservation::PagedSnapshot {
                 header: Some(PagedCaptureHeader::SourceRead(header)),
-                scope: None,
+                scope: Some(_),
                 ..
             } => {
                 if !source.partition_is_consistent() || !header.execution.is_valid() {
@@ -112,15 +111,6 @@ impl NativeReadContext {
                 Ok(header.execution.as_ref().clone())
             }
             SourceObservation::Activity { .. } => Self::from_activity(source),
-            SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-                scope: None,
-                ..
-            } => {
-                let mut context = Self::from_snapshot(source)?;
-                context.database_writable = result.focus.database_writable;
-                Ok(context)
-            }
             SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => {
                 let mut context = Self::from_snapshot(source)?;
                 if let Some(writable) =

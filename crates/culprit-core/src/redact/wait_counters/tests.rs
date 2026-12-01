@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{Snapshot, SourceOutcome, SourceState};
 
 fn read() -> Box<WaitCounterSnapshot> {
@@ -107,7 +108,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
         source: "logical-source".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::WaitCounters,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:01Z".into(),
             records: 1,

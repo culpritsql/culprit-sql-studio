@@ -17,6 +17,38 @@ pub enum ClickhouseFact {
 }
 
 impl ClickhouseFact {
+    pub(super) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis> {
+        None
+    }
+
+    pub(super) fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
+        None
+    }
+
+    pub(crate) fn definition_key(&self) -> crate::Result<String> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn is_valid_definition(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_definition(&mut self, _engine: crate::Engine) -> crate::Result<()> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+        None
+    }
+
+    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+        None
+    }
+
+    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+        None
+    }
+
     pub(crate) fn is_valid_sample(&self) -> bool {
         match self {
             Self::Observation(point) => point.is_valid(),
@@ -130,18 +162,6 @@ impl ClickhouseFact {
 
     pub(crate) fn clear_recorded_text(&mut self) {}
 
-    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
-        None
-    }
-
-    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
-        None
-    }
-
-    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
-        None
-    }
-
     pub(crate) fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
         None
     }
@@ -173,10 +193,6 @@ impl ClickhouseFact {
         _row: &ResourceMeasurement,
     ) -> bool {
         false
-    }
-
-    pub(crate) fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription> {
-        None
     }
 
     pub(crate) fn is_valid_focused_blocking_scope(
@@ -213,6 +229,10 @@ impl ClickhouseFact {
             Self::ClickHouseInvestigationScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             _ => TelemetryCollection::Snapshot(snapshot.dataset),
         }
+    }
+
+    pub(crate) fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
+        None
     }
 
     pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
@@ -511,4 +531,8 @@ pub fn investigation_selection(focus: impl Into<Box<ClickHouseInvestigation>>) -
         SnapshotDataset::Operational,
         ClickhouseFact::ClickHouseInvestigationScope { focus: focus.into() },
     )
+}
+
+pub(super) fn snapshot_question_scope(_question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
+    None
 }

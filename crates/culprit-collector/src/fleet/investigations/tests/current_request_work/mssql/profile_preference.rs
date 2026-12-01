@@ -1,6 +1,7 @@
 //! The real Fleet/Outbox/CAS owners over controlled canonical originals; never production qualification.
 use super::*;
 use crate::fleet::scheduler::FocusedJob;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::{
     ExecutionProfileCase, current_execution_profile_basis, current_execution_profile_result,
     current_execution_profile_result_with_input_context, current_execution_profile_work,
@@ -46,11 +47,18 @@ async fn prepared(route: ProfileRoute, fence: Option<&Fence>) -> Runtime {
         None => fixture_for(Frame { source, records }).await,
     };
     // Adverse original/current-work is unchanged. Both questions share its exact authenticated native basis.
-    let retained = followup_recipe(&harness, SourceReadQuestion::RelationalInputContext, "controlled.retained-inputs");
+    let retained = followup_recipe(
+        &harness,
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+        "controlled.retained-inputs",
+    );
     harness.backend.additional_recipes.push(retained);
     if !matches!(route, ProfileRoute::Absent) {
-        let mut profile =
-            followup_recipe(&harness, SourceReadQuestion::CurrentExecutionProfile, "controlled.live-profile");
+        let mut profile = followup_recipe(
+            &harness,
+            SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+            "controlled.live-profile",
+        );
         match route {
             ProfileRoute::Unqualified => profile.admission = RecipeAdmission::Unqualified,
             ProfileRoute::WrongComponent => {
@@ -111,7 +119,7 @@ async fn capture_profile(
     let job = runtime.take_focus().await;
     let intent = next_intent(runtime, &job).await;
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
-    assert_eq!(focus.question, SourceReadQuestion::CurrentExecutionProfile);
+    assert_eq!(focus.question, SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile));
     let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
     let (source, records) = if include_context {
         current_execution_profile_result_with_input_context(focus, execution, case)
@@ -162,7 +170,7 @@ async fn finish_retained(runtime: &mut Runtime) -> DiagnosticEpisode {
     let job = runtime.take_focus().await;
     let intent = next_intent(runtime, &job).await;
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
-    assert_eq!(focus.question, SourceReadQuestion::RelationalInputContext);
+    assert_eq!(focus.question, SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext));
     let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
     runtime.fixture.backend.source_read_result = Some(retained_empty(focus, execution));
     let result = runtime.execute(&job).await;
@@ -171,11 +179,11 @@ async fn finish_retained(runtime: &mut Runtime) -> DiagnosticEpisode {
     runtime.reconcile().await;
     let episode = episode(runtime).await;
     let SourceReadStageState::Answered { answer } =
-        &episode.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap().state
+        &episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap().state
     else {
         panic!()
     };
-    let SourceReadAnswer::RelationalInputs(answer) = answer.as_ref() else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(answer)) = answer.as_ref() else { panic!() };
     assert_eq!(answer.selection, RelationalInputSelection::NotObserved);
     assert_eq!(answer.source_state, culprit_core::SourceState::Partial);
     episode
@@ -188,7 +196,11 @@ async fn admitted_live_profile_runs_first_and_unknown_type_reuses_input_context_
     for case in [ExecutionProfileCase::Observed, ExecutionProfileCase::Unavailable] {
         let mut runtime = prepared(ProfileRoute::Admitted, None).await;
         let original = episode(&runtime).await;
-        let retained = original.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap().clone();
+        let retained = original
+            .source_reads
+            .get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
+            .unwrap()
+            .clone();
         let before = runtime.native_calls();
         let (_, outcome, capture) = capture_profile(&mut runtime, case, true).await;
         runtime.finish(outcome).await;
@@ -197,8 +209,11 @@ async fn admitted_live_profile_runs_first_and_unknown_type_reuses_input_context_
         let answered = episode(&runtime).await;
         assert_eq!(answered.first, original.first);
         assert_eq!(answered.report, original.report);
-        assert_eq!(answered.source_reads.get(SourceReadQuestion::RelationalInputContext), Some(&retained));
-        let reused = answered.source_read_context_reuse(&retained.focus).unwrap();
+        assert_eq!(
+            answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)),
+            Some(&retained)
+        );
+        let reused = answered.source_read_context_reuse(&retained.focus).unwrap().reference;
         assert_eq!(reused.capture_ref(), capture);
         let (source, row) = runtime.fixture.outbox.diagnostic_evidence(reused).await.unwrap();
         assert!(reused.validate_canonical_record(&source, &row.record).is_ok());
@@ -235,7 +250,7 @@ async fn retained_only_unqualified_or_foreign_component_profile_catalogs_preserv
         assert_eq!(answer.first, original.first);
         assert_one_capture(before, runtime.native_calls());
         assert!(!runtime.enroll().await);
-        let stage = answer.source_reads.get(SourceReadQuestion::CurrentExecutionProfile).unwrap();
+        let stage = answer.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).unwrap();
         assert!(!matches!(stage.state, SourceReadStageState::Collecting | SourceReadStageState::Answered { .. }));
     }
 }
@@ -250,14 +265,22 @@ async fn gone_or_missing_selected_input_payload_leaves_independent_retained_hist
         runtime.reconcile().await;
         assert_one_capture(before, runtime.native_calls());
         let profiled = episode(&runtime).await;
-        let retained = profiled.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap();
+        let retained =
+            profiled.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap();
         assert!(profiled.source_read_context_reuse(&retained.focus).is_none());
         assert!(profiled.has_owed_question());
-        let terminal_profile = profiled.source_reads.get(SourceReadQuestion::CurrentExecutionProfile).unwrap().clone();
+        let terminal_profile = profiled
+            .source_reads
+            .get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
+            .unwrap()
+            .clone();
         let before = runtime.native_calls();
         let answered = finish_retained(&mut runtime).await;
         assert_one_capture(before, runtime.native_calls());
-        assert_eq!(answered.source_reads.get(SourceReadQuestion::CurrentExecutionProfile), Some(&terminal_profile));
+        assert_eq!(
+            answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)),
+            Some(&terminal_profile)
+        );
         assert!(!runtime.enroll().await);
     }
 }
@@ -285,8 +308,12 @@ async fn cancelled_profile_keeps_owner_until_settlement_and_unknown_source_debt_
             runtime.finish(result.outcome).await;
         }
         let calls = runtime.native_calls();
-        let retained_before =
-            episode(&runtime).await.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap().clone();
+        let retained_before = episode(&runtime)
+            .await
+            .source_reads
+            .get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
+            .unwrap()
+            .clone();
         if stop == CollectionStop::CancellationUnconfirmed {
             assert!(runtime.scheduler.focused_state(&job.key).is_some());
             // An unconfirmed native shutdown aborts the running owner. Resume through the real durable
@@ -297,7 +324,10 @@ async fn cancelled_profile_keeps_owner_until_settlement_and_unknown_source_debt_
             assert!(!runtime.enroll().await);
             assert!(runtime.scheduler.focused_state(&job.key).is_some());
             assert_eq!(
-                episode(&runtime).await.source_reads.get(SourceReadQuestion::RelationalInputContext),
+                episode(&runtime)
+                    .await
+                    .source_reads
+                    .get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)),
                 Some(&retained_before)
             );
             assert_eq!(runtime.native_calls(), calls);
@@ -325,8 +355,8 @@ async fn restart_of_a_ready_unacknowledged_profile_keeps_exact_owner_and_reuses_
     analyze(&mut runtime).await;
     let answered = episode(&runtime).await;
     assert_eq!(answered.first, first);
-    let retained = answered.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap();
-    assert_eq!(answered.source_read_context_reuse(&retained.focus).unwrap().capture_ref(), capture);
+    let retained = answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap();
+    assert_eq!(answered.source_read_context_reuse(&retained.focus).unwrap().reference.capture_ref(), capture);
     runtime.reconcile().await;
     runtime.reconcile().await;
     assert!(runtime.scheduler.focused_state(&job.key).is_none());
@@ -386,8 +416,8 @@ async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retain
     let input = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     let answered = input.checkpoint.unwrap().episodes.into_iter().find(|episode| episode.id == original.id).unwrap();
     assert_eq!(answered.first, original.first);
-    let retained = answered.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap();
-    let reused = answered.source_read_context_reuse(&retained.focus).unwrap();
+    let retained = answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap();
+    let reused = answered.source_read_context_reuse(&retained.focus).unwrap().reference;
     assert_eq!(reused.capture_ref(), capture);
     assert!(!answered.has_owed_question());
     assert_eq!(runtime.native_calls(), calls);

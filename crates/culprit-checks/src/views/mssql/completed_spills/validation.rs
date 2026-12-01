@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDataset) -> Result<NativeReadContext> {
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &input.source.observation else {
@@ -14,7 +15,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
     {
         return Err(invalid());
     }
-    if dataset == SnapshotDataset::CachedRuntime
+    if dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
         && !CachedRuntimeRead::accepts_rows(
             input.source,
             input.rows.iter().filter_map(CompletedSpillRecord::operational),
@@ -59,8 +60,8 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
             }
         }
         match dataset {
-            SnapshotDataset::CachedRuntime if row.runtime().is_none() => return Err(invalid()),
-            SnapshotDataset::CachedDefinitions | SnapshotDataset::RetainedPlans => {
+            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) if row.runtime().is_none() => return Err(invalid()),
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans => {
                 let definition = row.definition().ok_or_else(invalid)?;
                 if !matches!(
                     (&definition.fact, dataset),
@@ -68,7 +69,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
                         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                             culprit_core::facts::MssqlFact::MssqlCachedDefinition(_)
                         )),
-                        SnapshotDataset::CachedDefinitions
+                        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
                     ) | (
                         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                             culprit_core::facts::MssqlFact::MssqlRetainedPlan(_)

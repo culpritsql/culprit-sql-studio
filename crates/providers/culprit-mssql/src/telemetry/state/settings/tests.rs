@@ -1,3 +1,4 @@
+use culprit_core::telemetry::MssqlDataset;
 mod managed_instance;
 use super::super::*;
 use crate::{
@@ -337,7 +338,7 @@ async fn final_database_process_socket_role_and_clock_change_withdraw_completion
 }
 #[tokio::test]
 async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_remains_azure_only() {
-    for dataset in [SnapshotDataset::Operational, SnapshotDataset::PlanCacheSummary] {
+    for dataset in [SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)] {
         let mut request = request();
         request.selection = CollectionSelection::plain_snapshot(dataset);
         let authority = subject::DatabaseAuthority::for_source(dataset, &request.subject).unwrap();
@@ -539,7 +540,7 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
     let RecipeAdmission::BuiltinSafety(waits_policy) = waits_recipe.admission else { panic!() };
     let waits_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
         budget: waits_recipe.budget.clone(),
     };
     let waits_admission = SourceProfileAdmission::for_builtin(

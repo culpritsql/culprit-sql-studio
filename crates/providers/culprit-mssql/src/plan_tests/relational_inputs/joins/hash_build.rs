@@ -142,7 +142,7 @@ fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_cu
         let source = culprit_plans::mssql::test_support::test_source(if retained {
             SnapshotDataset::RetainedPlans
         } else {
-            SnapshotDataset::CachedDefinitions
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
         });
         let row = crate::cached_definitions::tests::module_row(SQL, &xml);
         let plan = if retained {

@@ -1,5 +1,6 @@
 //! Source-owned safety for bounded native metadata readers, distinct from measured target cost.
 use crate::connect::Flavor;
+use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{Result, telemetry::*};
 #[cfg(test)]
 pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
@@ -26,8 +27,12 @@ pub(crate) fn policy(
             RecipePurpose::Baseline
         }
         ("mysql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking))
-        | ("mysql.metadata-lock-context", RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext))
         | ("mysql.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)) => {
+            RecipePurpose::Investigation
+        }
+        ("mysql.metadata-lock-context", selector)
+            if selector == &SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector() =>
+        {
             RecipePurpose::Investigation
         }
         _ => return None,

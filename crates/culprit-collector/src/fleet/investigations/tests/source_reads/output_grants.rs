@@ -1,5 +1,6 @@
 //! Controlled native facts exercise the real queue and admission owner, never source-cost qualification.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::{OutputGrantCase, output_grant_original, output_grant_result};
 
 async fn fixture(qualified: bool) -> Harness {
@@ -7,7 +8,7 @@ async fn fixture(qualified: bool) -> Harness {
     let mut fixture =
         Harness::with_activity(Frame { source: original.source, records: vec![original.original.record] }).await;
     fixture.backend.recipe.id = "fixture.output-grant-retention".into();
-    fixture.backend.recipe.selector = SourceReadQuestion::OutputGrantRetention.selector();
+    fixture.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention).selector();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.selector = fixture.backend.recipe.selector.clone();
@@ -15,7 +16,7 @@ async fn fixture(qualified: bool) -> Harness {
     receipt.tested_budget.page_rows = 64;
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
-            SourceReadQuestion::OutputGrantRetention,
+            SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
             &NativeReadContext::from_activity(&fixture.backend.activity.source).unwrap(),
         )
         .unwrap(),
@@ -43,7 +44,7 @@ async fn an_unqualified_output_question_keeps_the_original_without_opening_anoth
     let mut runtime = Runtime::from_fixture(fixture(false).await).await;
     let before = episode(&mut runtime).await;
     assert!(matches!(
-        before.source_reads.get(SourceReadQuestion::OutputGrantRetention).unwrap().state,
+        before.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().state,
         SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }
     ));
     let calls = runtime.native_calls();
@@ -56,7 +57,8 @@ async fn an_unqualified_output_question_keeps_the_original_without_opening_anoth
 async fn one_output_question_uses_the_original_request_and_keeps_its_terminal_answer_without_reopening() {
     let mut runtime = Runtime::from_fixture(fixture(true).await).await;
     let before = episode(&mut runtime).await;
-    let focus = before.source_reads.get(SourceReadQuestion::OutputGrantRetention).unwrap().focus.clone();
+    let focus =
+        before.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().focus.clone();
     let execution = SourceReadExecutionScope::from_context(
         focus.question,
         &focus.original_context(&runtime.fixture.backend.activity.source).unwrap(),
@@ -86,7 +88,7 @@ async fn one_output_question_uses_the_original_request_and_keeps_its_terminal_an
     let SourceReadStageState::Answered { answer } = &answered.source_reads.get(focus.question).unwrap().state else {
         panic!()
     };
-    let SourceReadAnswer::OutputGrantRetention(answer) = answer.as_ref() else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(answer)) = answer.as_ref() else { panic!() };
     assert_eq!(answer.result, capture);
     assert!(answer.subject.is_some());
     runtime.reconcile().await;

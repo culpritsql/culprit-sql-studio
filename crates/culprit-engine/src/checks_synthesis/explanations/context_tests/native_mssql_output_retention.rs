@@ -12,6 +12,7 @@ use culprit_collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_mssql::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
 use culprit_read::cancellation::CollectionCancellation;
@@ -100,7 +101,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
         .transition_source_read(
             &output_focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::OutputGrantRetention(Box::new(grant_answer))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(Box::new(grant_answer)))),
             },
         )?;
     let grant_hist = history(answered_output_ep.clone(), 996_100).await;
@@ -288,7 +289,7 @@ fn select_episodes(
         .cloned()
         .unwrap();
     let output_focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::OutputGrantRetention,
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
         &output_ep,
         source,
         &refs[output_pos],

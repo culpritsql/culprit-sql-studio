@@ -1,5 +1,6 @@
 //! Real canonical capture/Ready/queue paths; controlled native bodies are not source-cost qualification.
 use super::*;
+use culprit_core::telemetry::PostgresQuestion;
 use culprit_evidence::analytical::test_support::{CommitPipelineCase as Case, commit_pipeline_fixture};
 
 async fn originals(outbox: &mut Outbox, case: Case) -> Vec<CollectionManifest> {
@@ -316,7 +317,10 @@ async fn metadata_point(
         reference,
     )
     .unwrap();
-    let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        .unwrap()
+        .unwrap();
     let SourceObservation::Snapshot {
         header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution, .. })),
         ..

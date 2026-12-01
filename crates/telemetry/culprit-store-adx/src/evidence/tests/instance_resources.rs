@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use std::sync::atomic::Ordering;
 use test_support::InstanceResourceCase;
 
@@ -278,7 +279,10 @@ async fn boxed_cpu_profiles_preserve_all_three_original_families_exact_pool_coun
             test_support::assert_operational_capture(&capture, &source, &rows);
             test_support::assert_process_cpu_history_capture(&capture, case);
             assert!(capture.is_read_complete());
-            assert_eq!(capture.source().observation.snapshot().unwrap().dataset, SnapshotDataset::ProcessCpu);
+            assert_eq!(
+                capture.source().observation.snapshot().unwrap().dataset,
+                SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
+            );
             assert_eq!(capture.source().observation.snapshot().unwrap().sources.len(), 3);
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
         }

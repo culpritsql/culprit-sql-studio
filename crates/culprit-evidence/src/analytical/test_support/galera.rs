@@ -1,5 +1,6 @@
 //! One original MariaDB node corpus for all offline consumers, without a provider/native qualification claim.
 use super::*;
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Engine, ErrorCode, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GaleraCase {
@@ -134,7 +135,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Galera,
+                dataset: SnapshotDataset::Mysql(MysqlDataset::Galera),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: records.len() as u32,

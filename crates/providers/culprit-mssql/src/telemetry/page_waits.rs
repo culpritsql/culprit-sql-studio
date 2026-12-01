@@ -5,6 +5,7 @@ use crate::{
     read::{NativeRead, ReadSession, invalid_data},
     sources,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
@@ -107,14 +108,14 @@ impl<R: NativeRead> PageWaitSource<R> {
         }
         let valid_selection = match &request.selection {
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 source: None,
                 focus: None,
                 target: None,
                 partition: None,
             }
             | CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 source: None,
                 focus: Some(SnapshotSelectionFocus::Wait(_)),
                 target: None,
@@ -129,9 +130,16 @@ impl<R: NativeRead> PageWaitSource<R> {
             } => {
                 matches!(
                     (dataset, target.as_ref()),
-                    (SnapshotDataset::PageWaitTargets, EngineFact::Mssql(MssqlFact::PageWaitTasksSelection { .. }))
-                        | (SnapshotDataset::PageWaitWriters, EngineFact::Mssql(MssqlFact::PageWaitWritersSelection(_)))
-                        | (SnapshotDataset::PageTaskHolders, EngineFact::Mssql(MssqlFact::PageTaskHoldersSelection(_)))
+                    (
+                        SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                        EngineFact::Mssql(MssqlFact::PageWaitTasksSelection { .. })
+                    ) | (
+                        SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
+                        EngineFact::Mssql(MssqlFact::PageWaitWritersSelection(_))
+                    ) | (
+                        SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
+                        EngineFact::Mssql(MssqlFact::PageTaskHoldersSelection(_))
+                    )
                 )
             }
             _ => false,
@@ -147,7 +155,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
         use culprit_core::facts::{EngineFact, MssqlFact};
         if let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::PageTaskHolders,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
             source: None,
             focus: None,
             target: Some(target),
@@ -158,7 +166,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             return self.observe_task_holders(focus).await;
         }
         if let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::PageWaitWriters,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
             source: None,
             focus: None,
             target: Some(target),
@@ -171,7 +179,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
         let (captured, result) = match (&request.selection, &request.subject) {
             (
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Wait(focus)),
                     target: None,
@@ -184,7 +192,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             }
             (
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Wait(focus)),
                     target: None,
@@ -197,7 +205,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             }
             (
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     source: None,
                     focus: None,
                     target: Some(target),
@@ -215,7 +223,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             }
             (
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     source: None,
                     focus: None,
                     target: None,
@@ -225,7 +233,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             ) => (self.reader.capture_page_wait_targets().await?, None),
             (
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     source: None,
                     focus: None,
                     target: None,
@@ -261,7 +269,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             task_visibility_unavailable.then_some(CollectionStop::SourceUnavailable)
         };
         let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::PageWaitTargets,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             observed_from: captured.snapshot.observed_from,
             observed_until: captured.snapshot.observed_until,
             records: records.len() as u32,
@@ -341,7 +349,7 @@ impl<R: NativeRead> PageWaitReader<R> {
             None
         };
         let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::PageTaskHolders,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
             observed_from: captured.context.observed_from.clone(),
             observed_until: captured.context.observed_until.clone(),
             records: 1,
@@ -379,7 +387,7 @@ impl<R: NativeRead> PageWaitReader<R> {
             coverage.stopped = Some(CollectionStop::ByteLimit);
         }
         let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::PageWaitWriters,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
             observed_from: captured.context.observed_from.clone(),
             observed_until: captured.context.observed_until.clone(),
             records: 1,

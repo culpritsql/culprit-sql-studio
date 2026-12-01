@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine, ErrorCode, SourceState};
 
 const SOURCE: &str = "private-completed-spill-source-canary";
@@ -84,7 +85,7 @@ fn data(count: usize) -> Box<Report> {
                 epoch: Some("private-spill-process".into()),
             },
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::CachedRuntime,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: count as u32,

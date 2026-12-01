@@ -4,6 +4,8 @@ use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_text, text},
     value::Rec,
 };
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Error, ErrorCode, Result, Source, telemetry::*};
 
 pub(super) struct HyperscaleLogComponents;
@@ -91,9 +93,10 @@ impl Layout {
 impl SnapshotRecipe for HyperscaleLogComponents {
     type Layout = Layout;
     const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::AzureDatabaseCache;
-    const DATASET: SnapshotDataset = SnapshotDataset::HyperscaleLogComponents;
+    const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents);
     const NAME: &'static str = HYPERSCALE_LOG_COMPONENTS_SOURCE;
-    const SOURCE_READ: Option<SourceReadQuestion> = Some(SourceReadQuestion::HyperscaleLogComponents);
+    const SOURCE_READ: Option<SourceReadQuestion> =
+        Some(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents));
     const SOURCE: &'static Source = &crate::sources::HYPERSCALE_LOG_COMPONENTS;
     async fn layout<R: NativeRead>(&self, reader: &mut R, _: &CollectionBudget) -> Result<Option<Layout>> {
         Layout::read(reader).await.map(Some)

@@ -1,0 +1,21 @@
+use super::*;
+
+pub(super) fn failure_context(
+    fact: &culprit_core::facts::MysqlFact,
+) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
+    Some(match fact {
+        culprit_core::facts::MysqlFact::MysqlErrorLog(row) => {
+            (row.position, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, None)
+        }
+        _ => return None,
+    })
+}
+
+pub(super) fn focused_report(
+    _fact: &culprit_core::facts::MysqlFact,
+    _report: &DiagnosticReport,
+    _original: &dyn OriginalProjection,
+    _position: usize,
+) -> Result<Explanation> {
+    Err(invalid())
+}

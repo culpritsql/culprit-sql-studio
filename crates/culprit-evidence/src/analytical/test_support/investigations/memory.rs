@@ -1,5 +1,6 @@
 //! Synthetic native points and structural receipts test transport; no fixture grants production work authority.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 pub fn request_memory_investigation_fixture() -> InvestigationFixture {
     request_memory_investigation_fixture_with_peers(0)
@@ -139,7 +140,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::focused_request_memory(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::CurrentRequestMemory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
                 observed_from: at.clone(),
                 observed_until: at.clone(),
                 records: 1,
@@ -162,7 +163,11 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
     }
     let SourceObservation::Snapshot {
         snapshot,
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+                result,
+            })),
         ..
     } = &mut source.observation
     else {

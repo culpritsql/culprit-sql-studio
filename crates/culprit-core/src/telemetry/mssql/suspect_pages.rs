@@ -1,5 +1,6 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{Engine, SourceState};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -113,7 +114,7 @@ impl SuspectPageHistoryRead {
     ) -> Result<Self> {
         let header = source.observation.snapshot().ok_or_else(invalid)?;
         let context = suspect_page_context(source)?;
-        if header.dataset != SnapshotDataset::SuspectPages
+        if header.dataset != SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
             || !context.has_qualified_local_owner()
             || header.sources.len() != 1
             || header.sources[0].source != crate::source_id::SUSPECT_PAGES
@@ -149,7 +150,7 @@ impl SuspectPageHistoryRead {
 /// The current selected native ID and process are acquisition provenance, not the history row's incarnation.
 pub fn suspect_pages_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::SuspectPages
+        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
         && snapshot.records <= 1
         && matches!(snapshot.sources.as_slice(), [source] if source.source == crate::source_id::SUSPECT_PAGES && source.records == snapshot.records && source.state != SourceState::Empty)
 }

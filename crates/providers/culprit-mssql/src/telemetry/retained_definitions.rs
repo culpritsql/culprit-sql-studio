@@ -4,6 +4,7 @@ use crate::{
     retained_definitions,
     value::Rec,
 };
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct RetainedPlans;
 const MAX_RETAINED_STATEMENTS: u32 = 64;
@@ -44,7 +45,8 @@ impl SnapshotRecipe for RetainedPlans {
     const DATASET: SnapshotDataset = SnapshotDataset::RetainedPlans;
     const NAME: &'static str = "retained-plans-state";
     const SOURCE: &'static Source = &crate::sources::RETAINED_PLANS;
-    const SOURCE_READ: Option<SourceReadQuestion> = Some(SourceReadQuestion::RelationalInputContext);
+    const SOURCE_READ: Option<SourceReadQuestion> =
+        Some(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext));
     async fn layout<R: NativeRead>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Option<Self::Layout>> {
         Ok(retained_definitions::layout(reader, budget).await?.map(|native| Layout {
             native,
@@ -55,7 +57,9 @@ impl SnapshotRecipe for RetainedPlans {
     fn select(&self, layout: &mut Self::Layout, request: &CollectionRequest) -> Result<()> {
         layout.selection = None;
         if let CollectionSelection::SourceRead { focus, .. } = &request.selection {
-            let SourceReadPrerequisite::ObservedCurrentRequestPlan { context, .. } = &focus.prerequisite else {
+            let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context, .. }) =
+                &focus.prerequisite
+            else {
                 return Err(invalid_data());
             };
             layout.selection = Some(context.as_ref().clone());

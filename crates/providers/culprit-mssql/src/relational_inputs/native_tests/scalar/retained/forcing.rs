@@ -3,6 +3,7 @@ use super::*;
 use crate::MssqlProvider;
 use culprit_collector::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Environment, Provider, QueryStoreScope, SourceOutcome, SourceState};
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_read::cancellation::CollectionCancellation;
@@ -38,7 +39,7 @@ struct Episode {
 async fn capture_tuning(owner: &mut OwnedCaptures, factory: &Factory) -> Captured {
     let capture = owner
         .capture_with_factory(
-            CollectionSelection::plain_snapshot(SnapshotDataset::Tuning),
+            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
             &CollectionCancellation::default(),
             factory,
         )

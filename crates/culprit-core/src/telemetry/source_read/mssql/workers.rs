@@ -1,5 +1,6 @@
 //! An authenticated point answers one worker-resource question without declaring exclusive cause or recovery.
 use super::*;
+use crate::telemetry::MssqlQuestion;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -26,17 +27,21 @@ impl WorkerStarvationAnswer {
     ) -> Result<Self> {
         let SourceObservation::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, focus_key, execution })),
-            scope: None,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution })),
+            scope: Some(_),
         } = &source.observation
         else {
             return Err(invalid());
         };
-        if *question != SourceReadQuestion::WorkerStarvation {
+        if source.observation.source_read_question() != Some(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
+        {
             return Err(invalid());
         }
-        let scope = SourceReadExecutionScope::from_context(SourceReadQuestion::WorkerStarvation, execution)?;
-        if focus.question != SourceReadQuestion::WorkerStarvation
+        let scope = SourceReadExecutionScope::from_context(
+            SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+            execution,
+        )?;
+        if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)
             || !focus.matches_basis(original_source, original, &scope)
             || focus.key()? != *focus_key
             || !source.partition_is_consistent()
@@ -79,9 +84,10 @@ impl WorkerStarvationAnswer {
         answer.is_valid().then_some(answer).ok_or_else(invalid)
     }
     pub fn is_valid(&self) -> bool {
-        let Ok(execution) =
-            SourceReadExecutionScope::from_context(SourceReadQuestion::WorkerStarvation, &self.result_context)
-        else {
+        let Ok(execution) = SourceReadExecutionScope::from_context(
+            SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+            &self.result_context,
+        ) else {
             return false;
         };
         self.basis.is_valid()
@@ -122,7 +128,9 @@ impl DiagnosticEpisode {
         let answer = WorkerStarvationAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::WorkerStarvation(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(Box::new(answer)))),
+            },
         )
     }
 }

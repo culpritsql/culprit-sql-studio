@@ -1,5 +1,6 @@
 //! Controlled typed originals for conformance; never native acquisition, CPU load or cost evidence.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessCpuIntervalCase {
     Exact,
@@ -201,7 +202,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
         ));
     }
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
-    header.dataset = SnapshotDataset::ProcessCpu;
+    header.dataset = SnapshotDataset::Mssql(MssqlDataset::ProcessCpu);
     header.observed_from = from.into();
     header.observed_until = until.into();
     header.records = rows.len() as u32;

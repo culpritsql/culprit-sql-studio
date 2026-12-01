@@ -4,6 +4,7 @@ use crate::{
     read::ReadError,
     resources::test_support::FakeRead,
 };
+use culprit_core::telemetry::MssqlQuestion;
 use std::sync::atomic::Ordering;
 
 async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> Result<Option<SourceReadFocus>> {
@@ -126,7 +127,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     if defect == Some("partial") {
         let SourceObservation::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { .. })),
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { .. })),
             ..
         } = &mut description.observation
         else {
@@ -190,13 +191,15 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     let candidate = SourceReadFocus {
         basis: Box::new(request.parent.clone()),
         target: request.target.clone(),
-        question: SourceReadQuestion::CurrentExecutionProfile,
-        prerequisite: SourceReadPrerequisite::ObservedCurrentExecutionRequest {
-            observation: Box::new(observation.clone()),
-            request: Box::new(request),
-            observed_until: description.observation.snapshot().unwrap().observed_until.clone(),
-            exchange_wait: Some(MssqlParallelExchangeWait::Consumer),
-        },
+        question: SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+            CurrentExecutionPrerequisite {
+                observation: Box::new(observation.clone()),
+                request: Box::new(request),
+                observed_until: description.observation.snapshot().unwrap().observed_until.clone(),
+                exchange_wait: Some(MssqlParallelExchangeWait::Consumer),
+            },
+        )),
     };
     assert!(candidate.is_valid());
     let TelemetryRecord::Operational(operational) = &work.record else { panic!() };
@@ -210,7 +213,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     // The nominal consistency predicate consumes authenticated receipts; the nomination owner below
     // separately validates the deliberately tampered body digest before admitting this prerequisite.
     SourceReadFocus::from_followup_input(
-        SourceReadQuestion::CurrentExecutionProfile,
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         &episode,
         &description,
         &observation,
@@ -224,9 +227,12 @@ async fn source_focus() -> SourceReadFocus {
 async fn real_current_work_decoder_nominates_ad_hoc_requests_without_classifying_cache_or_tvp_origin() {
     for origin in [StatementOrigin::Application, StatementOrigin::Unknown] {
         let focus = source_focus_result(origin, None).await.unwrap().unwrap();
-        assert_eq!(focus.question, SourceReadQuestion::CurrentExecutionProfile);
+        assert_eq!(focus.question, SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile));
         assert!(focus.is_valid());
-        assert!(matches!(focus.prerequisite, SourceReadPrerequisite::ObservedCurrentExecutionRequest { .. }));
+        assert!(matches!(
+            focus.prerequisite,
+            SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(_))
+        ));
     }
     for origin in [StatementOrigin::EngineInternal, StatementOrigin::Culprit, StatementOrigin::CulpritMonitoring] {
         let result = source_focus_result(origin, None).await;
@@ -339,15 +345,16 @@ async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_nati
     for defect in ["role", "scope", "question"] {
         let mut request = request().await;
         let CollectionSelection::SourceRead { focus, .. } = &mut request.selection else { panic!() };
-        let SourceReadPrerequisite::ObservedCurrentExecutionRequest { request: participant, .. } =
-            &mut focus.prerequisite
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+            CurrentExecutionPrerequisite { request: participant, .. },
+        )) = &mut focus.prerequisite
         else {
             panic!()
         };
         match defect {
             "role" => participant.database_writable = None,
             "scope" => participant.partition = SourcePartition::Target,
-            _ => focus.question = SourceReadQuestion::RelationalInputContext,
+            _ => focus.question = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         };
         assert!(
             CurrentExecutionProfileSource::with_io(current::io(vec![]), &request, "fixture.invalid".into(), 1433)

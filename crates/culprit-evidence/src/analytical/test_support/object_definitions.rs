@@ -1,5 +1,6 @@
 //! One source-owned definition population shared by warehouse and SDK tests, without native work.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, MeasurementScope, SourceState};
 
 mod bound_joins;
@@ -36,7 +37,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     oversized.statement.source_utf16_bytes = Some("1000000".into());
     let mut cases = vec![case(
         Engine::Mssql,
-        SnapshotDataset::CachedDefinitions,
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(cached.clone())),
@@ -77,7 +78,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     changed.module_parameters = None;
     cases.push(case(
         Engine::Mssql,
-        SnapshotDataset::CachedDefinitions,
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(changed)),
         ))],
@@ -85,14 +86,14 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     ));
     cases.push(case(
         Engine::Mssql,
-        SnapshotDataset::CachedDefinitions,
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(cached)),
         ))],
         SourceState::Partial,
     ));
     for state in [SourceState::Empty, SourceState::Unavailable] {
-        cases.push(case(Engine::Mssql, SnapshotDataset::CachedDefinitions, vec![], state));
+        cases.push(case(Engine::Mssql, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions), vec![], state));
     }
     for engine in [Engine::Postgres, Engine::Mysql] {
         for (state, reason) in [
@@ -117,7 +118,7 @@ pub fn object_definition_recovery_only_evidence() -> (CollectionDescription, Vec
     definition.estimated_plan = missing_payload(PayloadUnavailable::NotCollected);
     case(
         Engine::Mssql,
-        SnapshotDataset::CachedDefinitions,
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
         ))],
@@ -187,7 +188,7 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
     }
     case(
         Engine::Mssql,
-        SnapshotDataset::CachedDefinitions,
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(first)),
@@ -405,7 +406,7 @@ fn statement_definition_case(
 }
 
 fn generic_case(engine: Engine) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let source = source(engine, SnapshotDataset::CachedDefinitions, 3, SourceState::Collected);
+    let source = source(engine, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions), 3, SourceState::Collected);
     let query = NativeQueryIdentity {
         query_id: "42".into(),
         qualifiers: [("generation".into(), "native-entry-1".into())].into(),
@@ -476,7 +477,7 @@ fn generic_case(engine: Engine) -> (CollectionDescription, Vec<TelemetryRecord>)
     };
     case(
         engine,
-        SnapshotDataset::CachedDefinitions,
+        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![
             ObjectDefinitionFact::Statement(Box::new(statement)),
             ObjectDefinitionFact::RetainedPlan(Box::new(retained)),

@@ -13,7 +13,7 @@ pub(crate) fn try_apply(
     let ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecovery(point))) = body else {
         return None;
     };
-    if !answer.matches_postgres_point(point) {
+    if !point.matches_answer(answer) {
         return Some(Err(CollectionStop::InvalidPage.error()));
     }
     report.readers = point.native_blocking_readers();

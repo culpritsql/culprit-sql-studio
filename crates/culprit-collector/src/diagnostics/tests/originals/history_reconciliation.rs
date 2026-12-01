@@ -3,6 +3,7 @@ use crate::delivery::diagnostic_recovery::authenticate_original_history;
 use crate::delivery::file_store::FileOwnership;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::RecoveryStore;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::originals::original_revision;
 use culprit_evidence::delivery::recovery::CommittedRange;
@@ -270,7 +271,7 @@ fn canonical_answered_question_is_unchanged_after_reobserving_its_original_witho
     let (_, rows) = query_compilation_followup_evidence(QueryCompilationFollowupCase::Exact);
     let terminal = rows.iter().find_map(original_revision).unwrap().episode.clone();
     assert!(matches!(
-        &terminal.source_reads.get(SourceReadQuestion::CompilationHistory).unwrap().state,
+        &terminal.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state,
         SourceReadStageState::Answered { .. }
     ));
     assert!(!terminal.retained_in_checkpoint());

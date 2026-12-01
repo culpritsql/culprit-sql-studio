@@ -1,5 +1,6 @@
 //! The selected population binds one original native database identity, never a database-looking counter label.
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{MeasurementScope, ResetMarker, SourceState};
 use std::collections::BTreeSet;
 
@@ -86,7 +87,7 @@ pub(in crate::telemetry) fn validate_database_performance_sample(
 
 pub fn database_performance_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::DatabasePerformanceCounters
+        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
         && snapshot.records <= 1
         && matches!(snapshot.sources.as_slice(),[source] if source.source==crate::source_id::PERFORMANCE_COUNTERS && source.records==snapshot.records && source.state!=SourceState::Empty)
 }

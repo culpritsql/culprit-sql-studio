@@ -1,4 +1,5 @@
 //! Provider-owned recipes over the common capture contract and bounded native reader.
+use culprit_core::telemetry::PostgresQuestion;
 mod activity;
 mod blocking;
 #[cfg(test)]
@@ -642,7 +643,9 @@ pub(crate) fn safety_source(
         {
             readable_secondary_recovery::profile_source(connector, request, profile)
         }
-        CollectionSelection::SourceRead { focus, .. } if focus.question == SourceReadQuestion::TransactionMetadata => {
+        CollectionSelection::SourceRead { focus, .. }
+            if focus.question == SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata) =>
+        {
             transaction_metadata::profile_source(connector, request, profile)
         }
         CollectionSelection::Snapshot {

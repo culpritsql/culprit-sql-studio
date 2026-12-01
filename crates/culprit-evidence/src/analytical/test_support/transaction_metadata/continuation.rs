@@ -1,5 +1,6 @@
 //! One shared controlled corpus exercises repeated originals and canonical readback, never native wait/cost acceptance.
 use super::*;
+use culprit_core::telemetry::PostgresQuestion;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionMetadataContinuationCase {
@@ -175,7 +176,7 @@ pub fn transaction_metadata_continuation_history(
         .transition_source_read(
             &first.focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
             },
         )
         .unwrap();
@@ -205,7 +206,7 @@ pub fn transaction_metadata_continuation_history(
         .find(|episode| matches!(episode.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
         .unwrap();
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::TransactionMetadata,
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
         &episode,
         &fresh.source,
         &refs[0],
@@ -232,7 +233,7 @@ pub fn transaction_metadata_continuation_history(
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
             },
         )
         .unwrap();

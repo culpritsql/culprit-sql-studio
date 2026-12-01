@@ -1,6 +1,8 @@
 //! Compilation context for an exact retained Query Store query is not a plan-regression or TVP verdict.
 //! The current acquisition owner is independent of the failed historical execution population.
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,14 +73,15 @@ impl QueryCompilationAnswer {
         let basis_context = focus.original_context(original_source)?;
         let SourceObservation::Snapshot {
             snapshot,
-            header:
-                Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, focus_key, execution: result_context })),
-            scope: None,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution: result_context })),
+            scope: Some(_),
         } = &source.observation
         else {
             return Err(invalid());
         };
-        if *question != SourceReadQuestion::CompilationHistory {
+        if source.observation.source_read_question()
+            != Some(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory))
+        {
             return Err(invalid());
         }
         let execution = SourceReadExecutionScope::from_context(focus.question, result_context)?;
@@ -91,8 +94,11 @@ impl QueryCompilationAnswer {
         let query = NativeQueryIdentity { query_id: query.id, qualifiers: query.qualifiers };
         let plan = NativePlanIdentity { plan_id: plan.id, query: query.clone(), qualifiers: plan.qualifiers };
         let history = original_source.query_history().ok_or_else(invalid)?;
-        if focus.question != SourceReadQuestion::CompilationHistory
-            || !matches!(focus.prerequisite, SourceReadPrerequisite::ObservedQueryHistoryFailure { .. })
+        if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)
+            || !matches!(
+                focus.prerequisite,
+                SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { .. })
+            )
             || !focus.matches_basis(original_source, original, &execution)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
@@ -101,7 +107,7 @@ impl QueryCompilationAnswer {
             || !capture.is_valid()
             || capture.capture == focus.basis.capture
             || source.captured_range()?.scope_id != capture.source_scope_id
-            || snapshot.dataset != SnapshotDataset::QueryCompilation
+            || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
             || (snapshot.records as usize) > MAX_QUERY_COMPILATION_OBSERVATIONS
             || (snapshot.records as usize) < rows.len()
             || rows.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
@@ -245,7 +251,9 @@ impl DiagnosticEpisode {
         let answer = QueryCompilationAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,
-            SourceReadStageState::Answered { answer: Box::new(SourceReadAnswer::QueryCompilation(Box::new(answer))) },
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)))),
+            },
         )
     }
 }

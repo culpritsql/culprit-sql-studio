@@ -424,6 +424,18 @@ episode counts only for a checkpoint matching the exact sealed native input, sep
 Outbox admission still precedes native work. This loop does not implement fleet fairness, shared-pool budgets,
 pressure suppression or remote delivery. The source has no knowledge of polling cadence or incident persistence.
 
+A captured observation records its structural family, such as a snapshot or activity frame. Its optional
+`EngineFact` scope carries the native evidence needed to interpret it. The publisher dispatches on that scope,
+and the engine projector selects the fields safe to publish. A source-read header keeps the focus key and
+execution context. The scope identifies the question and binds the result to the original evidence.
+
+A shared dataset needs two providers that collect measurements with the same meaning. Native datasets and
+questions carry their engine in the saved representation. The warehouse keeps a scalar dataset name, such
+as `settings` or `mssql.suspect-pages`. PostgreSQL and SQL Server share the readable-secondary recovery
+question. Both bind a later observation to the original reader. Each retains its own evidence for a
+relation-lock holder or a redo blocker. MySQL's metadata-lock answer binds the original request to the
+exact observed cohort, including a verified empty cohort when the request ended.
+
 The selected `ProviderRegistration` binds one native factory to its source-owned telemetry recipe catalog.
 `Workspace::with_provider(engine, registration)` replaces both together; an empty runtime catalog is undeclared
 support and never inherits built-in recipes. `Workspace::telemetry_recipes(connection)` reads saved engine metadata

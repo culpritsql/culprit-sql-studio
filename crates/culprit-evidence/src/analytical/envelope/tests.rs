@@ -97,10 +97,7 @@ fn suspect_page_envelope_uses_original_current_clock_scope_without_private_histo
         );
         let context = capture_context(&recovery.manifest, &"a".repeat(64)).unwrap();
         let snapshot = source.observation.snapshot().unwrap();
-        assert_eq!(
-            context["dataset"],
-            serde_json::to_value(culprit_core::telemetry::SnapshotDataset::SuspectPages).unwrap()
-        );
+        assert_eq!(context["dataset"], "mssql.suspect-pages");
         assert_eq!(context["range_kind"], "current");
         assert_eq!(context["observed_from"], snapshot.observed_from);
         assert_eq!(context["observed_until"], snapshot.observed_until);
@@ -162,5 +159,18 @@ fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_cur
             Err(_) => {}
             Ok(envelope) => assert!(envelope.input(1, &original).is_err(), "{cause}"),
         }
+    }
+}
+
+#[test]
+fn warehouse_dataset_dimension_keeps_portable_names_and_qualifies_each_native_owner() {
+    use culprit_core::telemetry::{MssqlDataset, MysqlDataset, PostgresDataset};
+    for (dataset, expected) in [
+        (SnapshotDataset::Settings, "settings"),
+        (SnapshotDataset::Mssql(MssqlDataset::SuspectPages), "mssql.suspect-pages"),
+        (SnapshotDataset::Mysql(MysqlDataset::Galera), "mysql.galera"),
+        (SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata), "postgres.transaction-metadata"),
+    ] {
+        assert_eq!(dataset_column(dataset).unwrap(), expected);
     }
 }

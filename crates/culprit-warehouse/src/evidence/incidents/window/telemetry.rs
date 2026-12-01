@@ -1,15 +1,12 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
 use super::*;
+
 use culprit_core::{
     Deadlock, MeasurementScope, ResetMarker, ResourceSample, WindowActivityPoint, WindowJobsPoint,
-    WindowMemoryClerkPoint, WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowReplicationPoint,
-    WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint, WindowStoragePoint, WindowTelemetry, WindowWaitDelta,
-    WindowWaitInterval,
-    telemetry::{
-        ActivityWaitOwner, CatalogExpression, DefinitionPayload, MssqlIndexParentKind, MssqlIndexPresentation,
-        ObjectDefinitionFact, SnapshotDataset, TelemetryCollection, WaitCounterObservation,
-    },
+    WindowMemoryClerkPoint, WindowReplicationPoint, WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint,
+    WindowTelemetry, WindowWaitDelta, WindowWaitInterval,
+    telemetry::{ActivityWaitOwner, SnapshotDataset, TelemetryCollection, WaitCounterObservation},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -194,49 +191,11 @@ pub(super) fn project(
                         });
                     }
                 }
-                SnapshotDataset::CurrentRequestMemory => {
-                    if let Ok(analysis) = culprit_synthesis::collected_resources::request_memory(capture) {
-                        telemetry.memory_grants.push(WindowMemoryGrantPoint {
-                            original: super::reference(capture)?,
-                            native_clock: native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            kind: WindowMemoryGrantKind::RequestGrants,
-                            report: analysis.report,
-                        });
-                    }
+                SnapshotDataset::Mssql(dataset) => {
+                    super::mssql::append_operational(dataset, capture, captures, &native_clock, &mut telemetry)?
                 }
-                SnapshotDataset::SessionMemory => {
-                    if let Ok(analysis) = culprit_synthesis::collected_resources::session_memory(capture) {
-                        telemetry.memory_grants.push(WindowMemoryGrantPoint {
-                            original: super::reference(capture)?,
-                            native_clock: native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            kind: WindowMemoryGrantKind::SessionMemory,
-                            report: analysis.report,
-                        });
-                    }
-                }
-                SnapshotDataset::CachedRuntime => {
-                    let def_capture = captures.iter().copied().find(|candidate| {
-                        candidate.range_id() != capture.range_id()
-                            && candidate.families().contains(&EvidenceFamily::ObjectDefinitions)
-                            && candidate.source().observation.snapshot().is_some_and(|s| {
-                                matches!(s.dataset, SnapshotDataset::CachedDefinitions | SnapshotDataset::RetainedPlans)
-                            })
-                    });
-                    let spill_analysis = def_capture
-                        .and_then(|defs| {
-                            culprit_synthesis::collected_resources::completed_spills(capture, Some(defs)).ok()
-                        })
-                        .or_else(|| culprit_synthesis::collected_resources::completed_spills(capture, None).ok());
-                    if let Some(analysis) = spill_analysis {
-                        telemetry.spills.push(WindowSpillPoint {
-                            original: super::reference(capture)?,
-                            native_clock: native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            report: analysis.report,
-                        });
-                    }
+                SnapshotDataset::Mysql(dataset) => {
+                    super::mysql::append_operational(dataset, capture, &native_clock, &mut telemetry)?
                 }
                 SnapshotDataset::Jobs => {
                     if let Ok(analysis) = culprit_synthesis::collected_resources::jobs(capture) {
@@ -253,7 +212,9 @@ pub(super) fn project(
         }
 
         if capture.families().contains(&EvidenceFamily::WaitCounterSamples)
-            && source.observation.snapshot().is_some_and(|snap| snap.dataset == SnapshotDataset::WaitCounters)
+            && source.observation.snapshot().is_some_and(|snap| {
+                snap.dataset.stream() == culprit_core::telemetry::TelemetryStream::WaitCounterSamples
+            })
             && let WindowNativeClock::Observation { from, until } | WindowNativeClock::Interval { from, until } =
                 &native_clock
         {
@@ -366,58 +327,7 @@ pub(super) fn project(
                 catalog.observed_at = Some(until);
             }
             for record in cap.records() {
-                match (dataset, &record.row().record) {
-                    (SnapshotDataset::Tables, TelemetryRecord::Operational(obs)) => {
-                        if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlTable(table),
-                        )) = &obs.body
-                            && let Some(projected) = table.as_ref().clone().into_table_stat()
-                        {
-                            catalog.tables.push(projected);
-                        }
-                    }
-                    (SnapshotDataset::Indexes, TelemetryRecord::Operational(obs)) => {
-                        if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlIndex(index),
-                        )) = &obs.body
-                            && index.parent_kind != MssqlIndexParentKind::IndexedView
-                        {
-                            let filter = match &index.filter {
-                                Some(CatalogExpression {
-                                    payload: DefinitionPayload::Available { text, .. }, ..
-                                }) => Some(text.clone()),
-                                _ => None,
-                            };
-                            let presentation = MssqlIndexPresentation { filter, filter_facts: None, last_read: None };
-                            if let Some(projected) = index.as_ref().clone().into_index_stat(presentation) {
-                                catalog.indexes.push(projected);
-                            }
-                        }
-                    }
-                    (SnapshotDataset::Columns, TelemetryRecord::ObjectDefinition(row)) => {
-                        if let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlColumn(column),
-                        )) = &row.fact
-                        {
-                            let default = match &column.default {
-                                Some(CatalogExpression {
-                                    payload: DefinitionPayload::Available { text, .. }, ..
-                                }) => Some(text.clone()),
-                                _ => None,
-                            };
-                            catalog.columns.push(column.as_ref().clone().into_column_info(default));
-                        }
-                    }
-                    (SnapshotDataset::ForeignKeys, TelemetryRecord::ObjectDefinition(row)) => {
-                        if let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlForeignKey(fk),
-                        )) = &row.fact
-                        {
-                            catalog.foreign_keys.push(fk.as_ref().clone().into_foreign_key());
-                        }
-                    }
-                    _ => {}
-                }
+                project_schema(&mut catalog, dataset, &record.row().record);
             }
         }
         catalog.tables.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
@@ -447,6 +357,27 @@ fn clock_sort_key(clock: &WindowNativeClock) -> (&str, &str) {
     match clock {
         WindowNativeClock::Interval { from, until } | WindowNativeClock::Observation { from, until } => (from, until),
         WindowNativeClock::Unknown => ("", ""),
+    }
+}
+
+fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, record: &TelemetryRecord) {
+    use culprit_core::{facts::EngineFact, telemetry::ObjectDefinitionFact};
+    let fact = match record {
+        TelemetryRecord::Operational(row) => row.body.engine_fact(),
+        TelemetryRecord::ObjectDefinition(row) => match &row.fact {
+            ObjectDefinitionFact::Engine(fact) => Some(fact),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(fact) = fact else { return };
+    match fact {
+        EngineFact::Mssql(fact) => super::mssql::project_schema(catalog, dataset, fact),
+        EngineFact::Postgres(fact) => super::postgres::project_schema(catalog, dataset, fact),
+        EngineFact::Mysql(fact) => super::mysql::project_schema(catalog, dataset, fact),
+        EngineFact::Yugabyte(fact) => super::yugabyte::project_schema(catalog, dataset, fact),
+        EngineFact::Clickhouse(fact) => super::clickhouse::project_schema(catalog, dataset, fact),
+        EngineFact::Sqlite(fact) => super::sqlite::project_schema(catalog, dataset, fact),
     }
 }
 

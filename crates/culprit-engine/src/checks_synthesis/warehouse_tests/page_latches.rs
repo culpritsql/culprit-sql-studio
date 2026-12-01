@@ -8,6 +8,7 @@
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 use super::*;
 use culprit_core::WaitResourceKind;
+use culprit_core::telemetry::MssqlDataset;
 use test_support::{
     PageTaskHolderCase, PageWriterCase, page_task_holder_fixture, page_writer_fixture, shared_page_wait_evidence_cases,
 };
@@ -317,7 +318,7 @@ async fn synthesize_focused_page(
         resource: page.resource.clone(),
     };
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::PageWaitTargets,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
         observed_from: "2020-01-01T12:00:00.200000000Z".into(),
         observed_until: "2020-01-01T12:00:00.900000000Z".into(),
         records: 1,

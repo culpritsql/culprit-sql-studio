@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::PostgresQuestion;
 pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_native_flags_resets_scope_sql_and_partial_or_empty_sources<
     H: StoreEvidenceHarness,
 >() {
@@ -152,8 +153,16 @@ pub async fn bounded_continuation_history_uses_the_same_canonical_native_body_de
             panic!()
         };
         assert_eq!(revision.episode.source_reads.len(), MAX_TRANSACTION_METADATA_OBSERVATIONS);
-        let first = revision.episode.source_reads.get(SourceReadQuestion::TransactionMetadata).unwrap();
-        let second = revision.episode.source_reads.latest(SourceReadQuestion::TransactionMetadata).unwrap();
+        let first = revision
+            .episode
+            .source_reads
+            .get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+            .unwrap();
+        let second = revision
+            .episode
+            .source_reads
+            .latest(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+            .unwrap();
         assert_ne!(first.key(&revision.episode.id).unwrap(), second.key(&revision.episode.id).unwrap());
         assert!(matches!(first.state, SourceReadStageState::Answered { .. }));
         assert!(matches!(second.state, SourceReadStageState::Answered { .. }));

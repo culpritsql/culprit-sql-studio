@@ -1,5 +1,6 @@
 //! Family adapters borrow the one canonical original read; native acquisition and local ownership are elsewhere.
 
+mod mssql;
 use culprit_checks::compilation::CompilationEvidence;
 use culprit_core::{telemetry::*, *};
 
@@ -59,24 +60,7 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
                 definitions: None,
             })?)))
         }
-        LocalCaptureAnalysisKind::ConfiguredLogRates => {
-            let coverage = required_source(read, CONFIGURED_LOG_RATES_SOURCE)?;
-            let point = match rows_for(read, coverage).as_slice() {
-                [] => None,
-                [row] => match &row.body {
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
-                    )) => Some(point.as_ref().clone()),
-                    _ => return Err(invalid()),
-                },
-                _ => return Err(invalid()),
-            };
-            let native = ConfiguredLogRateRead::from_source(source, point)?;
-            Ok(LocalSnapshotReport::ConfiguredLogRates(Box::new(culprit_checks::configured_log_rates::explain(
-                &native,
-                read.read_complete,
-            )?)))
-        }
+        LocalCaptureAnalysisKind::ConfiguredLogRates => mssql::configured_log_rates(read),
         LocalCaptureAnalysisKind::ConnectionOutcomes => {
             let native = ConnectionOutcomeSnapshot::from_source(source, read.observations.clone())?;
             Ok(LocalSnapshotReport::ConnectionOutcomes(Box::new(culprit_checks::connection_outcomes::explain(
@@ -123,8 +107,8 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
                 read.read_complete,
             )?)))
         }
-        LocalCaptureAnalysisKind::RequestMemory => request_memory(read),
-        LocalCaptureAnalysisKind::TaskSpace => task_space(read),
+        LocalCaptureAnalysisKind::RequestMemory => mssql::request_memory(read),
+        LocalCaptureAnalysisKind::TaskSpace => mssql::task_space(read),
         LocalCaptureAnalysisKind::CurrentRequestWork => current_request_work(read),
         LocalCaptureAnalysisKind::MaintenanceProgress => maintenance_progress(read),
         LocalCaptureAnalysisKind::CompletedSpills => {
@@ -169,59 +153,6 @@ fn single_source(read: &CapturedOperationalRead) -> Result<(&StateSourceCoverage
     let header = read.description.observation.snapshot().ok_or_else(invalid)?;
     let [coverage] = header.sources.as_slice() else { return Err(invalid()) };
     Ok((coverage, rows_for(read, coverage)))
-}
-
-fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
-    let context = RequestMemorySnapshot::acquisition_context(&read.description)?;
-    let (coverage, rows) = single_source(read)?;
-    let observations = rows
-        .iter()
-        .map(|row| {
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(point),
-            )) = &row.body
-            else {
-                return Err(invalid());
-            };
-            Ok(point.as_ref())
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let source = crate::collected_resources::read_outcome(coverage, observations.len(), read.read_complete)?;
-    let report = culprit_checks::request_memory::explain(
-        culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations },
-        Some(&source),
-    )?;
-    Ok(LocalSnapshotReport::RequestMemory(Box::new(report)))
-}
-
-fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
-    let (coverage, rows) = single_source(read)?;
-    let context = read.context()?;
-    let database = context.target.database().ok_or_else(invalid)?;
-    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
-    let observations = rows
-        .iter()
-        .map(|row| {
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::TaskSpace(point),
-            )) = &row.body
-            else {
-                return Err(invalid());
-            };
-            if !bounds.contains(&point.observed_at)
-                || [&point.before_check, &point.after_check]
-                    .into_iter()
-                    .flatten()
-                    .any(|check| !bounds.contains(&check.observed_at))
-                || !point.fits_database_capture(&database.database)
-            {
-                return Err(invalid());
-            }
-            Ok(point.as_ref())
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let source = crate::collected_resources::read_outcome(coverage, observations.len(), read.read_complete)?;
-    Ok(LocalSnapshotReport::TaskSpace(Box::new(culprit_checks::task_space::explain(&observations, Some(&source))?)))
 }
 
 fn current_request_work(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {

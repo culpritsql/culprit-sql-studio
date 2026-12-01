@@ -82,8 +82,6 @@ impl MssqlRecoveryEndpoint {
     }
 }
 
-pub(in crate::telemetry) const RECOVERY_ENGINE: crate::Engine = crate::Engine::Mssql;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -102,6 +100,10 @@ pub struct MssqlReadableSecondaryRecoveryPoint {
 }
 
 impl MssqlReadableSecondaryRecoveryPoint {
+    pub fn matches_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
+        answer.matches_point_fields(self.is_valid(), &self.context, &self.focus, self.key())
+    }
+
     pub fn is_valid(&self) -> bool {
         let Some((bounds, observed)) = recovery_envelope_bounds(
             &self.context,

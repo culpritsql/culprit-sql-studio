@@ -353,8 +353,11 @@ pub fn readable_secondary_result(
         .unwrap()
     };
     if case == ReadableSecondaryCase::Unavailable {
-        let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None } =
-            &mut source.observation
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(_)),
+            scope: Some(_),
+        } = &mut source.observation
         else {
             panic!()
         };

@@ -1,5 +1,6 @@
 //! One MariaDB node's original Galera status snapshot. Native state UUIDs are not process/reset epochs.
 use super::*;
+use crate::telemetry::MysqlDataset;
 
 pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
 pub const MARIADB_GALERA_SOURCE: &str = "mariadb-galera";
@@ -182,7 +183,7 @@ impl MariadbGaleraPoint {
 }
 pub fn galera_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Galera
+        && snapshot.dataset == SnapshotDataset::Mysql(MysqlDataset::Galera)
         && snapshot.records <= 1
         && matches!(snapshot.sources.as_slice(), [source] if source.source == MARIADB_GALERA_SOURCE && source.records == snapshot.records)
 }

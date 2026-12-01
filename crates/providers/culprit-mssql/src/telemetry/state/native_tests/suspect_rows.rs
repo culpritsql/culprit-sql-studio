@@ -8,6 +8,7 @@ use crate::{
     },
     value::Rec,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe};
@@ -127,7 +128,7 @@ fn capture<'a>(
 ) -> LocalBoxFuture<'a, Result<Box<Captured>>> {
     Box::pin(async move {
         Box::pin(originals.capture_with_factory(
-            CollectionSelection::plain_snapshot(SnapshotDataset::SuspectPages),
+            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),
             cancellation,
             factory,
         ))

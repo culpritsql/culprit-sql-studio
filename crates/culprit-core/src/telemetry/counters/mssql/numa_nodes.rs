@@ -1,5 +1,6 @@
 //! CPU/SQLOS nodes and physical NUMA memory nodes are independent native populations.
 use super::*;
+use crate::telemetry::MssqlDataset;
 pub const MSSQL_NUMA_NODES_SOURCE: &str = "mssql-numa-node-state";
 pub const MSSQL_CPU_NODES_SOURCE: &str = "cpu-node-state";
 pub const MSSQL_MEMORY_NODES_SOURCE: &str = "memory-node-state";
@@ -134,7 +135,7 @@ pub fn numa_node_header_is_valid(source: &CollectionDescription) -> bool {
         database_writable: None,
     };
     source.source == MSSQL_NUMA_NODES_SOURCE
-        && header.dataset == SnapshotDataset::NumaNodes
+        && header.dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
         && header.is_valid()
         && header.sources.len() == 2
         && MssqlNumaNodeKind::ALL

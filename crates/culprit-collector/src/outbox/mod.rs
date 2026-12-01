@@ -24,6 +24,7 @@ pub use metadata::InspectedCaptureManifest;
 mod eviction;
 mod investigations;
 mod journal;
+mod mssql;
 mod qualifications;
 #[cfg(test)]
 pub(crate) use investigations::eligible_source as diagnostic_source_eligible;
@@ -333,30 +334,9 @@ impl Files {
         }
         if let CollectionSelection::SourceRead { focus, execution } = &request.selection {
             self.verify_source_read_parent(focus, execution)?;
-        } else if let CollectionSelection::Snapshot { target: Some(target), .. } = &request.selection
-            && let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTasksSelection {
-                activity,
-                original_context,
-                original_requests,
-            }) = target.as_ref()
+        } else if !self.authenticate_page_selection(&request.selection)?
+            && let Some(focus) = request.focus()
         {
-            let (_, verified_context, verified_requests) = self.verified_page_task_activity(activity)?;
-            if verified_context != **original_context || verified_requests != *original_requests {
-                return Err(problem(OutboxProblem::Integrity));
-            }
-        } else if let CollectionSelection::Snapshot { target: Some(target), .. } = &request.selection
-            && let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersSelection(
-                focus,
-            )) = target.as_ref()
-        {
-            self.verify_page_writer_focus(focus)?;
-        } else if let CollectionSelection::Snapshot { target: Some(target), .. } = &request.selection
-            && let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersSelection(
-                focus,
-            )) = target.as_ref()
-        {
-            self.verify_page_task_holder_focus(focus)?;
-        } else if let Some(focus) = request.focus() {
             self.verify_focus_parent(focus)?;
         }
         let capture = self.journal.reserve(connection, request, &mut self.epoch, control)?;

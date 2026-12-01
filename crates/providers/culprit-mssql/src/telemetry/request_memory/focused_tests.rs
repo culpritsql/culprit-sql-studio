@@ -7,12 +7,13 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::MssqlDataset;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::CurrentRequestMemory,
+            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             Box::new(original_focus()),
         ),
         budget: crate::request_memory::bounded_budget(&CollectionBudget::default()),
@@ -86,7 +87,7 @@ async fn a_bare_snapshot_or_another_native_question_cannot_substitute_for_the_fo
     let mut source = source(false);
     let mut description = source.describe().await.unwrap();
     let mut manual = request();
-    manual.selection = CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory);
+    manual.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
     assert!(!description.matches_request(&manual));
     let SourceObservation::Snapshot { snapshot, .. } = description.observation else { panic!() };
     description.observation = SourceObservation::plain_snapshot(snapshot);

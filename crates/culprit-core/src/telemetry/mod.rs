@@ -104,16 +104,7 @@ mod snapshot_acquisition;
 mod source_partition;
 mod source_read;
 use source_read::same_time;
-pub use source_read::{
-    CurrentExecutionProfileAnswer, LocalResourceReadScope, MAX_SOURCE_READ_STAGES,
-    MAX_TRANSACTION_METADATA_OBSERVATIONS, MetadataLockContextAnswer, NativeSourceReadScope,
-    OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus, QueryCompilationAnswer,
-    QueryCompilationGap, QueryCompilationSelection, ReadableSecondaryRecoveryAnswer, RelationalInputAnswer,
-    RelationalInputGap, RelationalInputSelection, SharedResourceReadScope, SourceReadAnswer, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
-    SourceReadStages, TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
-    TransactionMetadataAnswer, TransactionMetadataContinuation, WorkerStarvationAnswer, local_resource_header_is_valid,
-};
+pub use source_read::*;
 mod state;
 mod statement_counters;
 mod storage;
@@ -319,34 +310,15 @@ impl CollectionRequest {
             CollectionSelection::Snapshot { dataset, source, focus, target, partition } => {
                 match (dataset, source, focus, target, partition) {
                     (dataset, None, None, None, None) => match dataset {
-                        SnapshotDataset::ProcessCpu => {
-                            if !mssql::supports_process_cpu_subject(&self.subject) {
-                                return Err(CollectionStop::InvalidPage.error());
-                            }
-                        }
-                        SnapshotDataset::GroupReplication | SnapshotDataset::Galera => {
-                            if !matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Instance)
-                            {
-                                return Err(CollectionStop::InvalidPage.error());
-                            }
-                        }
+                        SnapshotDataset::Mssql(dataset) => dataset.validate_plain_subject(&self.subject)?,
+                        SnapshotDataset::Mysql(dataset) => dataset.validate_plain_subject(&self.subject)?,
                         SnapshotDataset::Jobs => {
                             if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
                             {
                                 return Err(CollectionStop::InvalidPage.error());
                             }
                         }
-                        SnapshotDataset::HyperscaleLogComponents => {
-                            self.subject.require_database()?;
-                        }
-                        SnapshotDataset::CacheEntryMemory
-                        | SnapshotDataset::ColumnstoreRowgroups
-                        | SnapshotDataset::TableMemory
-                        | SnapshotDataset::FullTextPopulations
-                        | SnapshotDataset::MaintenanceProgress
-                        | SnapshotDataset::CurrentRequestWork
-                        | SnapshotDataset::PageWaitWriters
-                        | SnapshotDataset::PageTaskHolders => {
+                        SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork => {
                             return Err(CollectionStop::InvalidPage.error());
                         }
                         _ => {}
@@ -382,58 +354,8 @@ impl CollectionRequest {
                             return Err(CollectionStop::InvalidPage.error());
                         }
                     }
-                    (
-                        SnapshotDataset::CurrentRequestMemory,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(focus)),
-                        None,
-                        None,
-                    ) => {
-                        self.subject.require_database()?;
-                        if !(DiagnosticFocus::RequestMemory { focus: focus.clone() }).is_valid() {
-                            return Err(CollectionStop::InvalidPage.error());
-                        }
-                    }
-                    (
-                        SnapshotDataset::CompilerAdmission,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(focus)),
-                        None,
-                        None,
-                    ) => {
-                        self.subject.require_database()?;
-                        if !focus.is_compilation_admission_focus() {
-                            return Err(CollectionStop::InvalidPage.error());
-                        }
-                    }
-                    (
-                        SnapshotDataset::CompilerAdmission,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(focus)),
-                        None,
-                        Some(partition),
-                    ) => {
-                        if !focus.is_compilation_admission_focus() {
-                            return Err(CollectionStop::InvalidPage.error());
-                        }
-                        self.validate_shared_participant(focus, partition)?;
-                    }
-                    (SnapshotDataset::PageWaitTargets, None, Some(SnapshotSelectionFocus::Wait(focus)), None, None) => {
-                        if self.subject != CollectionSubject::Database || !focus.is_valid_for(&self.subject) {
-                            return Err(CollectionStop::InvalidPage.error());
-                        }
-                    }
-                    (
-                        SnapshotDataset::PageWaitTargets,
-                        None,
-                        Some(SnapshotSelectionFocus::Wait(focus)),
-                        None,
-                        Some(partition),
-                    ) => {
-                        if !focus.is_valid_for(&self.subject) {
-                            return Err(CollectionStop::InvalidPage.error());
-                        }
-                        self.validate_shared_participant(focus.participant(), partition)?;
+                    (SnapshotDataset::Mssql(dataset), None, Some(focus), None, partition) => {
+                        dataset.validate_focused_request(self, focus, partition.as_ref())?;
                     }
                     (dataset, None, None, Some(target), None) => {
                         if !target.is_valid_snapshot_selection(&self.subject, *dataset) {
@@ -705,6 +627,20 @@ impl From<ActivityObservation> for TelemetryRecord {
 }
 
 impl TelemetryRecord {
+    pub fn operational(&self) -> Option<&crate::Observation> {
+        match self {
+            Self::Operational(row) => Some(row),
+            _ => None,
+        }
+    }
+
+    pub fn activity_observation(&self) -> Option<&ActivityObservation> {
+        match self {
+            Self::Activity(row) => Some(row),
+            _ => None,
+        }
+    }
+
     fn for_export(&self, source: &CollectionDescription) -> Result<Self> {
         if !source.observation.collection().streams().contains(&self.stream())
             || !self.definition_payloads().all(|field| field.payload.is_valid())
@@ -794,7 +730,7 @@ impl TelemetryRecord {
                         (
                             SourceObservation::Snapshot {
                                 header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
                                         profile: Some(_),
                                         ..
                                     })),
@@ -806,7 +742,7 @@ impl TelemetryRecord {
                         (
                             SourceObservation::Snapshot {
                                 header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
                                         profile: Some(_),
                                         ..
                                     })),
@@ -817,9 +753,8 @@ impl TelemetryRecord {
                         (
                             SourceObservation::Snapshot {
                                 header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                                        profile: None,
-                                        ..
+                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
+                                        profile: None, ..
                                     })),
                                 scope: None,
                                 ..
@@ -829,9 +764,8 @@ impl TelemetryRecord {
                         (
                             SourceObservation::Snapshot {
                                 header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                                        profile: None,
-                                        ..
+                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
+                                        profile: None, ..
                                     })),
                                 ..
                             },
@@ -839,48 +773,22 @@ impl TelemetryRecord {
                         ) => false,
                         (
                             SourceObservation::Snapshot {
-                                header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory {
-                                        result,
-                                    })),
-                                scope: None,
-                                ..
-                            },
-                            ObservationBody::Engine(fact),
-                        ) => fact.fits_focused_request_memory_source(source, result),
-                        (
-                            SourceObservation::Snapshot {
-                                header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory {
-                                        ..
-                                    })),
-                                ..
-                            },
-                            _,
-                        ) => false,
-                        (
-                            SourceObservation::Snapshot {
-                                snapshot,
+                                snapshot: StateSnapshotDescription { dataset, .. },
                                 header: Some(SnapshotCaptureHeader::SourceRead(header)),
-                                scope: None,
-                            },
-                            body,
-                        ) if matches!(
-                            snapshot.dataset,
-                            SnapshotDataset::CurrentRequestMemory
-                                | SnapshotDataset::ReadableSecondaryRecovery
-                                | SnapshotDataset::TransactionMetadata
-                                | SnapshotDataset::WorkerStarvation
-                                | SnapshotDataset::CurrentExecutionProfile
-                        ) =>
-                        {
-                            match body {
-                                ObservationBody::Engine(fact) => {
-                                    fact.fits_restricted_source_read(source, snapshot.dataset, &header.execution)
-                                }
-                                _ => false,
+                                ..
                             }
-                        }
+                            | SourceObservation::PagedSnapshot {
+                                snapshot: PagedSnapshotDescription { dataset, .. },
+                                header: Some(PagedCaptureHeader::SourceRead(header)),
+                                ..
+                            },
+                            _,
+                        ) => match source.observation.source_read_question() {
+                            Some(question) if question.accepts_dataset(*dataset) => {
+                                question.accepts_operational(source, row, &header.execution)?
+                            }
+                            _ => false,
+                        },
                         (SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) }, _) => {
                             match scope.accepts_scoped_operational_row(source, snapshot, row)? {
                                 Some(valid) => valid,
@@ -892,25 +800,14 @@ impl TelemetryRecord {
                         }
                         (SourceObservation::Snapshot { header: Some(_), scope: Some(_), .. }, _)
                         | (SourceObservation::PagedSnapshot { scope: Some(_), .. }, _) => false,
-                        (SourceObservation::Snapshot { snapshot, header: None, scope: None }, _)
-                            if snapshot.dataset == SnapshotDataset::ProcessCpu =>
-                        {
-                            !mssql_pool_operational_candidate(source) && cpu_profile_observation_fits(row, source)
-                        }
-                        (SourceObservation::Snapshot { snapshot, header: None, scope: None }, body)
-                            if snapshot.dataset == SnapshotDataset::NumaNodes =>
-                        {
-                            !mssql_pool_operational_candidate(source)
-                                && matches!(body, ObservationBody::CounterSet(sample) if numa_node_candidate(sample))
-                                && unscoped_operational_row_fits(row, source)?
-                        }
-                        (SourceObservation::Snapshot { snapshot, header: None, scope: None }, body)
-                            if matches!(snapshot.dataset, SnapshotDataset::Cdc | SnapshotDataset::ChangeFeed) =>
-                        {
-                            !mssql_pool_operational_candidate(source)
-                                && matches!(body, ObservationBody::Engine(fact) if fact.is_change_capture_sample())
-                                && unscoped_operational_row_fits(row, source)?
-                        }
+                        (
+                            SourceObservation::Snapshot {
+                                snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Mssql(dataset), .. },
+                                header: None,
+                                scope: None,
+                            },
+                            _,
+                        ) => !mssql_pool_operational_candidate(source) && dataset.accepts_unscoped_row(row, source)?,
                         _ => !mssql_pool_operational_candidate(source) && unscoped_operational_row_fits(row, source)?,
                     }
                 }

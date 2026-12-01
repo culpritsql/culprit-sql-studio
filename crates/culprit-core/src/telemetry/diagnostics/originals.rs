@@ -1,5 +1,6 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
 use super::*;
+use crate::telemetry::{MssqlDataset, MysqlDataset};
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 mod clickhouse;
@@ -38,11 +39,11 @@ impl DiagnosticSourceKind {
                         | SnapshotDataset::Sequences
                         | SnapshotDataset::Replication
                         | SnapshotDataset::Jobs
-                        | SnapshotDataset::Galera
-                        | SnapshotDataset::GroupReplication
+                        | SnapshotDataset::Mysql(MysqlDataset::Galera)
+                        | SnapshotDataset::Mysql(MysqlDataset::GroupReplication)
                         | SnapshotDataset::Cleanup
-                        | SnapshotDataset::TaskSpace
-                        | SnapshotDataset::MemoryFailures
+                        | SnapshotDataset::Mssql(MssqlDataset::TaskSpace)
+                        | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
                         | SnapshotDataset::NativeFailures
                 )
         )

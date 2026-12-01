@@ -2,6 +2,7 @@
 use crate::test_support::{
     OwnedSourceFixture, owned_captures::OwnedCaptures, owned_case, receipt_directory, save_cost_receipt,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
@@ -27,14 +28,14 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
         SnapshotDataset::Tables,
         SnapshotDataset::Columns,
         SnapshotDataset::Indexes,
-        SnapshotDataset::IndexOperations,
+        SnapshotDataset::Mssql(MssqlDataset::IndexOperations),
         SnapshotDataset::Statistics,
         SnapshotDataset::ForeignKeys,
         SnapshotDataset::CheckConstraints,
         SnapshotDataset::Objects,
         SnapshotDataset::Triggers,
         SnapshotDataset::Partitions,
-        SnapshotDataset::MissingIndexes,
+        SnapshotDataset::Mssql(MssqlDataset::MissingIndexes),
     ];
     let mut observations = Vec::new();
     for dataset in datasets {
@@ -57,7 +58,7 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
         assert!(!metrics.has_unconfirmed_work(), "{dataset:?}");
         assert_eq!(metrics.active_tasks, 0);
         assert_eq!(metrics.untracked_tasks, 0);
-        if dataset != SnapshotDataset::MissingIndexes {
+        if dataset != SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) {
             assert!(!captured.records.is_empty(), "seeded native {dataset:?} was unexpectedly empty");
         }
         captures.verify_retained(&captured).await?;

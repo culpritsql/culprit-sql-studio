@@ -1,4 +1,6 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 
 pub(super) fn original_log_wait() -> Original {
     let mut value = original();
@@ -20,7 +22,11 @@ pub(super) fn original_log_wait() -> Original {
         reference,
     )
     .unwrap();
-    value.focus = value.episode.source_read_focus(SourceReadQuestion::HyperscaleLogComponents).unwrap().unwrap();
+    value.focus = value
+        .episode
+        .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents))
+        .unwrap()
+        .unwrap();
     value
 }
 
@@ -28,8 +34,8 @@ pub(super) fn original_log_wait() -> Original {
 fn log_wait_justifies_its_own_finite_question_without_a_compiler_answer() {
     let value = original_log_wait();
     assert!(value.episode.report.is_none());
-    assert_eq!(value.focus.question, SourceReadQuestion::HyperscaleLogComponents);
-    assert_eq!(value.focus.prerequisite, SourceReadPrerequisite::ObservedLogRateWait);
+    assert_eq!(value.focus.question, SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents));
+    assert_eq!(value.focus.prerequisite, SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedLogRateWait));
     assert!(value.focus.matches_basis(&value.source, &value.row, &value.execution.clone().into()));
     let DiagnosticFocusPlan::Ready(focus) =
         value.episode.plan_source_read_focus(&value.focus, &value.source, &value.row).unwrap()
@@ -56,15 +62,18 @@ fn question_and_prerequisite_are_closed_pairs_and_reject_cross_family_admission(
     }
     assert!(!log.focus.matches_basis(&compiler.source, &compiler.row, &compiler.execution.clone().into()));
     assert!(!compiler.focus.matches_basis(&log.source, &log.row, &log.execution.clone().into()));
-    for question in SourceReadQuestion::ALL {
+    for question in SourceReadQuestion::all() {
+        let wire = serde_json::to_value(question).unwrap();
+        assert_eq!(serde_json::from_value::<SourceReadQuestion>(wire).unwrap(), question);
         if let Some(dataset) = question.dataset() {
-            assert_eq!(SourceReadQuestion::for_dataset(dataset), Some(*question));
-        } else {
-            assert_eq!(question.collection(), TelemetryCollection::Activity);
-            assert_eq!(*question, SourceReadQuestion::MetadataLockContext);
+            assert!(question.accepts_dataset(dataset));
         }
     }
-    assert_eq!(SourceReadQuestion::for_dataset(SnapshotDataset::Operational), None);
+    assert_eq!(
+        serde_json::to_value(compiler.focus.question).unwrap(),
+        serde_json::json!({"mssql": "compilation-history"})
+    );
+    assert!(serde_json::from_value::<SourceReadQuestion>(serde_json::json!({"mysql": "compilation-history"})).is_err());
 }
 
 #[test]
@@ -129,16 +138,13 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
     assert!(enrolled.has_owed_question(), "recovery does not erase the original incident");
     let collecting = enrolled.transition_source_read(&value.focus, SourceReadStageState::Collecting).unwrap();
     let mut source = description(&value, "2020-01-01T12:00:03Z");
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, .. })),
-        ..
-    } = &mut source.observation
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(_)), scope, .. } =
+        &mut source.observation
     else {
         panic!()
     };
-    *question = value.focus.question;
-    snapshot.dataset = SnapshotDataset::HyperscaleLogComponents;
+    *scope = (value.focus.question).snapshot_scope(crate::Engine::Mssql);
+    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents);
     let mut capture = result_capture(&value);
     capture.source_scope_id = source.captured_range().unwrap().scope_id;
     let (mut qualified, component) = recipe(&original());

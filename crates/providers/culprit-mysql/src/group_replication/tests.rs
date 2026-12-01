@@ -4,11 +4,12 @@ use crate::{
     read::test_support::Read,
 };
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{ConnectionSpec, Engine, SourceState};
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: instances::resource() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::GroupReplication),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
         budget: CollectionBudget { page_rows: 1, ..budget() },
     }
 }

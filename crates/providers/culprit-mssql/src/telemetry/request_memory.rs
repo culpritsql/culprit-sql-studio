@@ -5,6 +5,8 @@ use crate::{
     read::{NativeRead, ReadSession},
     sources,
 };
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
@@ -32,7 +34,7 @@ impl<R: NativeRead> MemorySource<R> {
         if !matches!(
             request.selection,
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::CurrentRequestMemory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
                 source: None,
                 focus: None | Some(SnapshotSelectionFocus::Request(_)),
                 target: None,
@@ -43,7 +45,7 @@ impl<R: NativeRead> MemorySource<R> {
         }
         if let CollectionSelection::SourceRead { focus, execution } = &request.selection
             && (focus.output_request().is_none()
-                || !execution.accepts_question(SourceReadQuestion::OutputGrantRetention)
+                || !execution.accepts_question(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
                 || !execution.matches_target(&focus.target))
         {
             return Err(crate::read::invalid_data());
@@ -61,7 +63,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
                 (observed.capture, Some(observed.result))
             }
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::CurrentRequestMemory,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
                 source: None,
                 focus: Some(SnapshotSelectionFocus::Request(focus)),
                 target: None,
@@ -85,7 +87,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
             })
             .collect::<Result<Vec<_>>>()?;
         let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::CurrentRequestMemory,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             observed_from: focused.as_ref().map_or_else(|| at.clone(), |result| result.observed_from.clone()),
             observed_until: at,
             records: records.len() as u32,
@@ -130,7 +132,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
                     header: Some(SnapshotCaptureHeader::SourceRead(header)),
                     ..
                 } => Ok(SourceReadExecutionScope::from_context(
-                    SourceReadQuestion::OutputGrantRetention,
+                    SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
                     &header.execution,
                 )?
                 .matches_context(&current)

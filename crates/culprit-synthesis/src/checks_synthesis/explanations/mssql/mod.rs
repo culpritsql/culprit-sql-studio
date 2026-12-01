@@ -1,0 +1,451 @@
+use super::*;
+use culprit_core::telemetry::MssqlDataset;
+pub(super) mod agent_steps;
+
+pub fn request_memory(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let read = native_rows(original)?;
+    let TelemetryRecord::Operational(point) = &original.records()[position].row().record else { return Err(invalid()) };
+    let LocalSnapshotReport::RequestMemory(report) = crate::operational_reports::explain(Kind::RequestMemory, &read)?
+    else {
+        return Err(invalid());
+    };
+    let mut explanation = report
+        .entries
+        .iter()
+        .find(|entry| entry.observation_key == point.key)
+        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .unwrap_or_default();
+    explanation.limitations = report.limitations.clone();
+    let peers = report
+        .admission_resources
+        .iter()
+        .filter(|resource| resource.participants.iter().any(|entry| entry.observation_key == point.key))
+        .flat_map(|resource| &resource.participants)
+        .filter(|entry| entry.observation_key != point.key)
+        .collect::<Vec<_>>();
+    for (candidate_position, row) in original.records().iter().enumerate() {
+        let TelemetryRecord::Operational(candidate) = &row.row().record else { continue };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+        )) = &candidate.body
+        else {
+            continue;
+        };
+        if grant.state != ExecutionGrantState::Granted
+            || !peers.iter().any(|peer| peer.observation_key == candidate.key)
+        {
+            continue;
+        }
+        let Some(entry) = report.entries.iter().find(|entry| entry.observation_key == candidate.key) else { continue };
+        let Some(request) =
+            grant.request.as_ref().filter(|request| entry.qualified_request.as_ref() == Some(&request.key))
+        else {
+            continue;
+        };
+        let evidence = original.reference(candidate_position)?;
+        if let Some(contributor) =
+            super::super::causal_actors::reservation(original, candidate_position, entry, request)?
+        {
+            explanation.culprits.push(contributor);
+        }
+        explanation.candidates.push(queries::from_qualified_request(request, evidence));
+    }
+    explanation.candidates = super::super::incidents::distinct(explanation.candidates)?;
+    explanation.culprits = super::super::incidents::distinct(explanation.culprits)?;
+    Ok(explanation)
+}
+
+pub fn compilation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let read = native_rows(original)?;
+    let point = match &original.records()[position].row().record {
+        TelemetryRecord::Operational(point) => point,
+        _ => return Err(invalid()),
+    };
+    let context = read.context()?;
+    let outcome = source(&read, &point.source)?;
+    let report = culprit_checks::compiler_admission::explain(
+        &CompilerAdmissionSnapshot {
+            source: point.source.to_string(),
+            context: Some(context),
+            observations: read.observations.clone(),
+        },
+        Some(&outcome),
+    )?;
+    let mut explanation = report
+        .waiters
+        .iter()
+        .find(|entry| entry.observation_key == point.key)
+        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .unwrap_or_default();
+    explanation.limitations = report.limitations;
+    Ok(explanation)
+}
+
+pub(super) fn page(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let read = native_rows(original)?;
+    let point = match &original.records()[position].row().record {
+        TelemetryRecord::Operational(point) => point,
+        _ => return Err(invalid()),
+    };
+    let rows = read
+        .observations
+        .iter()
+        .map(|row| match &row.body {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(page),
+            )) => Ok(page.as_ref()),
+            _ => Err(invalid()),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let outcome = source(&read, &point.source)?;
+    let report = culprit_checks::page_waits::explain(&rows, Some(&outcome), None)?;
+    let mut explanation = report
+        .entries
+        .iter()
+        .find(|entry| entry.observation_key == point.key)
+        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .unwrap_or_default();
+    explanation.limitations = report.limitations;
+    Ok(explanation)
+}
+
+pub fn writers(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let SourceObservation::Snapshot {
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus, ..
+            })),
+        ..
+    } = &original.source().observation
+    else {
+        return Err(invalid());
+    };
+    let read = native_rows(original)?;
+    let context = read.context()?;
+    let point = match &original.records()[position].row().record {
+        TelemetryRecord::Operational(point) => point,
+        _ => return Err(invalid()),
+    };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageWaitWriters(observation),
+    )) = &point.body
+    else {
+        return Err(invalid());
+    };
+    let outcome = source(&read, &point.source)?;
+    let report = culprit_checks::page_waits::explain_writers(focus, &context, Some(observation), Some(&outcome))?;
+    let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&report.original_target)];
+    for entry in report.entries.iter().take(8) {
+        push_unique(&mut mechanisms, entry.explanation.clone());
+    }
+    let has_target_writer = report.entries.iter().any(|entry| entry.relation == PageWriterRelation::TargetObjectWrite);
+    let mut actions = Vec::new();
+    let mut verifies = Vec::new();
+    for entry in report
+        .entries
+        .iter()
+        .filter(|entry| !has_target_writer || entry.relation == PageWriterRelation::TargetObjectWrite)
+        .take(8)
+    {
+        push_unique(&mut actions, entry.investigation.clone());
+        push_unique(&mut verifies, entry.verify.clone());
+    }
+    let mut explanation = Explanation {
+        mechanism: Some(mechanisms.join("\n\n")),
+        action: (!actions.is_empty()).then(|| actions.join("\n\n")),
+        verify: (!verifies.is_empty()).then(|| verifies.join("\n\n")),
+        limitations: report.limitations.clone(),
+        ..Default::default()
+    };
+    for entry in &report.entries {
+        if let Some(sql) = &entry.sql {
+            let request = observation
+                .candidates
+                .iter()
+                .find(|candidate| candidate.parent == entry.parent)
+                .and_then(|candidate| candidate.request.as_ref())
+                .filter(|request| {
+                    request.key == entry.request && request.statement_identity.as_ref() == Some(&entry.statement)
+                })
+                .ok_or_else(invalid)?;
+            let mut candidate = queries::from_qualified_request(request, original.reference(position)?);
+            candidate.sql = sql.clone();
+            explanation.candidates.push(candidate);
+        }
+    }
+    explanation.candidates = super::super::incidents::distinct(explanation.candidates)?;
+    Ok(explanation)
+}
+
+pub fn holders(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let SourceObservation::Snapshot {
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                focus, ..
+            })),
+        ..
+    } = &original.source().observation
+    else {
+        return Err(invalid());
+    };
+    let read = native_rows(original)?;
+    let context = read.context()?;
+    let point = match &original.records()[position].row().record {
+        TelemetryRecord::Operational(point) => point,
+        _ => return Err(invalid()),
+    };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::PageTaskHolders(observation),
+    )) = &point.body
+    else {
+        return Err(invalid());
+    };
+    let outcome = source(&read, &point.source)?;
+    let report = culprit_checks::page_waits::explain_task_holders(focus, &context, Some(observation), Some(&outcome))?;
+    let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&focus.target)];
+    for entry in &report.entries {
+        push_unique(&mut mechanisms, entry.explanation.clone());
+    }
+    let is_qualified = |entry: &culprit_core::page_wait_report::PageTaskHolderExplanation| {
+        entry.request_state == PageWaitRequestState::SameStatement
+            && entry.wait_state == PageWaitRelation::OriginalObserved
+            && entry.relation == PageTaskHolderRelation::QualifiedRequest
+    };
+    let has_qualified = report.entries.iter().any(&is_qualified);
+    let mut actions = Vec::new();
+    let mut verifies = Vec::new();
+    for entry in report.entries.iter().filter(|entry| !has_qualified || is_qualified(entry)) {
+        push_unique(&mut actions, entry.investigation.clone());
+        push_unique(&mut verifies, entry.verify.clone());
+    }
+    let mut explanation = Explanation {
+        mechanism: Some(mechanisms.join("\n\n")),
+        action: (!actions.is_empty()).then(|| actions.join("\n\n")),
+        verify: (!verifies.is_empty()).then(|| verifies.join("\n\n")),
+        limitations: report.limitations.clone(),
+        ..Default::default()
+    };
+    for entry in &report.entries {
+        if let Some(holder) = super::super::causal_actors::holder(original, position, &report, entry)? {
+            explanation.culprits.push(holder);
+        }
+        if let (Some(actor), Some(statement), Some(sql)) = (&entry.request, &entry.statement_identity, &entry.statement)
+        {
+            let point = match entry.bound {
+                culprit_core::page_wait_report::PageTaskHolderBound::Before => &observation.before,
+                culprit_core::page_wait_report::PageTaskHolderBound::After => &observation.after,
+            };
+            let request = point
+                .holder
+                .request
+                .as_ref()
+                .filter(|request| &request.key == actor && request.statement_identity.as_ref() == Some(statement))
+                .ok_or_else(invalid)?;
+            let mut candidate = queries::from_qualified_request(request, original.reference(position)?);
+            candidate.sql = sql.clone();
+            explanation.candidates.push(candidate);
+        }
+    }
+    explanation.candidates = super::super::incidents::distinct(explanation.candidates)?;
+    explanation.culprits = super::super::incidents::distinct(explanation.culprits)?;
+    Ok(explanation)
+}
+
+fn mapped_target_detail(target: &MappedPageTarget) -> String {
+    let kind = match target.kind {
+        PageWaitTargetKind::IndexLeaf => key!("view.page_waits.kind.leaf"),
+        PageWaitTargetKind::IndexBranch => key!("view.page_waits.kind.branch"),
+        PageWaitTargetKind::HeapData => key!("view.page_waits.kind.heap"),
+        PageWaitTargetKind::Pfs => key!("view.page_waits.kind.pfs"),
+        PageWaitTargetKind::Gam => key!("view.page_waits.kind.gam"),
+        PageWaitTargetKind::Sgam => key!("view.page_waits.kind.sgam"),
+        PageWaitTargetKind::Iam => key!("view.page_waits.kind.iam"),
+        PageWaitTargetKind::Unclassified => key!("view.page_waits.kind.unclassified"),
+    };
+    let kind_text = culprit_core::i18n::t(kind, &[]);
+    match &target.object {
+        Some(object) => {
+            let object_text = match &object.index_name {
+                Some(index) => t!(
+                    "view.page_waits.target.index",
+                    schema = object.schema.as_str(),
+                    object = object.name.as_str(),
+                    index = index.as_str()
+                ),
+                None => {
+                    t!("view.page_waits.target.object", schema = object.schema.as_str(), object = object.name.as_str())
+                }
+            };
+            format!("{kind_text} {object_text}")
+        }
+        None => kind_text,
+    }
+}
+
+pub(super) fn memory_failure_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
+    )) = &match &original.records().get(position).ok_or_else(invalid)?.row().record {
+        TelemetryRecord::Operational(point) => point,
+        _ => return Err(invalid()),
+    }
+    .body
+    else {
+        return Err(invalid());
+    };
+    let report = crate::collected_resources::memory_failures_from_original(original)?;
+    let Some(entry) = report.entries.iter().find(|entry| entry.position == failure.position) else {
+        return Ok(Explanation::default());
+    };
+    let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+    explanation.victim_summary = Some(entry.title.clone());
+    explanation.limitations = report.limitations;
+    Ok(explanation)
+}
+
+pub(super) fn task_space_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let report = task_space_report(original)?;
+    let point = match &original.records().get(position).ok_or_else(invalid)?.row().record {
+        TelemetryRecord::Operational(point) => point,
+        _ => return Err(invalid()),
+    };
+    let Some(entry) = report.entries.iter().find(|entry| entry.observation_key == point.key) else {
+        return Ok(Explanation::default());
+    };
+    let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+    explanation.limitations = report.limitations.clone();
+    if let Some(request) = task_space_request(original, position, entry)? {
+        explanation.candidates.push(request);
+    }
+    Ok(explanation)
+}
+
+pub(super) fn cleanup_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let point = match &original.records().get(position).ok_or_else(invalid)?.row().record {
+        TelemetryRecord::Operational(point)
+            if matches!(
+                point.body,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
+                ))
+            ) =>
+        {
+            point
+        }
+        _ => return Err(invalid()),
+    };
+    let report = crate::collected_resources::cleanup::from_original(original)?;
+    let Some(entry) = report
+        .entries
+        .iter()
+        .find(|entry| entry.reference.source == point.source && entry.reference.observation_key == point.key)
+    else {
+        return Ok(Explanation::default());
+    };
+    let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+    for sibling in report.entries.iter().filter(|sibling| sibling.reference != entry.reference) {
+        let sibling_position = original
+            .records()
+            .iter()
+            .position(|row| {
+                matches!(
+                    &row.row().record,
+                    TelemetryRecord::Operational(candidate)
+                        if candidate.source == sibling.reference.source
+                            && candidate.key == sibling.reference.observation_key
+                )
+            })
+            .ok_or_else(invalid)?;
+        let reference = original.reference(sibling_position)?;
+        explanation.merge_followup(Explanation::words(&sibling.explanation, &sibling.investigation, &sibling.verify));
+        if !explanation.context_evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&reference)) {
+            explanation.context_evidence.push(IncidentHistoryEvidence {
+                label: sibling.title.clone(),
+                capture: reference.capture_ref(),
+                reference: Some(reference),
+                availability: t!("view.incident_history.evidence.referenced"),
+            });
+        }
+    }
+    explanation.limitations = report.limitations;
+    Ok(explanation)
+}
+
+pub(super) fn task_space_report(original: &dyn OriginalProjection) -> Result<Box<TaskSpaceReport>> {
+    let read = native_rows(original)?;
+    let LocalSnapshotReport::TaskSpace(report) = crate::operational_reports::explain(Kind::TaskSpace, &read)? else {
+        return Err(invalid());
+    };
+    Ok(report)
+}
+
+pub(super) fn task_space_request(
+    original: &dyn OriginalProjection,
+    position: usize,
+    entry: &TaskSpaceExplanation,
+) -> Result<Option<DerivedIncidentQuery>> {
+    let Some(qualified) = &entry.current_request else { return Ok(None) };
+    let Some(TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::TaskSpace(task),
+            )),
+        ..
+    })) = original.records().get(position).map(|row| &row.row().record)
+    else {
+        return Err(invalid());
+    };
+    let request = task.request.as_ref().filter(|request| request.key == qualified.request).ok_or_else(invalid)?;
+    let mut candidate = queries::from_qualified_request(request, original.reference(position)?);
+    candidate.sql = qualified.statement.clone();
+    Ok(Some(candidate))
+}
+
+pub(super) fn failure_context(
+    fact: &culprit_core::facts::MssqlFact,
+) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
+    Some(match fact {
+        culprit_core::facts::MssqlFact::MssqlExtendedEvent(row) => {
+            (row.position, row.statement.clone(), row.client.clone())
+        }
+        _ => return None,
+    })
+}
+
+pub(super) fn focused_report(
+    fact: &culprit_core::facts::MssqlFact,
+    report: &DiagnosticReport,
+    original: &dyn OriginalProjection,
+    position: usize,
+) -> Result<Explanation> {
+    use culprit_core::facts::MssqlFact;
+    match (fact, report) {
+        (MssqlFact::FocusedRequestMemoryScope { .. }, DiagnosticReport::RequestMemory { .. }) => {
+            request_memory(original, position)
+        }
+        (MssqlFact::FocusedCompilationAdmissionScope { .. }, DiagnosticReport::CompilationAdmission { .. }) => {
+            compilation(original, position)
+        }
+        (MssqlFact::FocusedPageWaitScope { .. }, DiagnosticReport::PageWait { .. }) => page(original, position),
+        (MssqlFact::PageWaitWritersScope { .. }, DiagnosticReport::PageWaitWriters { .. }) => {
+            writers(original, position)
+        }
+        (MssqlFact::PageTaskHoldersScope { .. }, DiagnosticReport::PageTaskHolders { .. }) => {
+            holders(original, position)
+        }
+        _ => Err(invalid()),
+    }
+}
+pub(super) fn dataset_observation(
+    dataset: MssqlDataset,
+    original: &dyn OriginalProjection,
+    position: usize,
+) -> Result<Explanation> {
+    match dataset {
+        MssqlDataset::TaskSpace => task_space_observation(original, position),
+        MssqlDataset::MemoryFailures => memory_failure_observation(original, position),
+        _ => Ok(Explanation::default()),
+    }
+}

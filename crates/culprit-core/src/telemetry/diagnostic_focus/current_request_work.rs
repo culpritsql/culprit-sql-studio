@@ -1,10 +1,7 @@
 //! Current native work explains the original request without resolving its symptom or assigning its cause.
 use super::*;
 
-pub struct DiagnosticCurrentRequestWorkRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a crate::Observation,
-}
+pub type DiagnosticCurrentRequestWorkRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
 pub fn analyze_diagnostic_current_request_work(
     source: &CollectionDescription,

@@ -1,5 +1,6 @@
 //! Selected current populations, not a full-text history, freshness verdict or continuous index incarnation.
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 pub const MSSQL_FULL_TEXT_POPULATIONS_SOURCE: &str = "full-text populations";
 pub const MAX_FULL_TEXT_POPULATIONS: u32 = 64;
@@ -138,7 +139,7 @@ pub fn full_text_population_header_is_valid(
 ) -> bool {
     snapshot.is_valid()
         && metadata.is_valid()
-        && snapshot.dataset == SnapshotDataset::FullTextPopulations
+        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations)
         && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
             .is_some_and(|bounds| bounds.contains(&metadata.observed_at))
         && snapshot.records <= MAX_FULL_TEXT_POPULATIONS

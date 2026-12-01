@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MysqlDataset;
 
 /// Instrumented session bytes are scoped to an instance. A separately observed event is context only; its database
 /// label does not identify where allocations belong. Known zero, NULL and disabled tracking remain distinct.
@@ -68,7 +69,7 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     .map(|(rows, state)| {
         let mut source = manifest.source.clone();
         source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::SessionMemory,
+            dataset: SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: rows.len() as u32,

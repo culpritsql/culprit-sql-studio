@@ -1,5 +1,6 @@
 //! Original native focus evidence is retained verbatim; its journal bytes also remain part of the quota.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::InvestigationFixture;
 use culprit_evidence::analytical::test_support::compiler_admission_evidence;
 use culprit_evidence::analytical::test_support::compiler_admission_investigation_fixture;
@@ -99,7 +100,11 @@ fn focused_source(
             ..
         } => result.focus = focus.clone(),
         SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+                    result,
+                })),
             ..
         } => result.focus = focus.clone(),
         _ => panic!(),
@@ -288,7 +293,7 @@ fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters
     let capture = journal.reserve("fixture", &request(), &mut None, None).unwrap();
     let mut request = request_with_size(MAX_REQUEST_BYTES);
     let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::CompilerAdmission,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
         focus: Some(SnapshotSelectionFocus::Request(focus)),
         ..
     } = &mut request.selection

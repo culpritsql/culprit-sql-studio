@@ -1,4 +1,6 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 fn point() -> MssqlWorkerStarvationPoint {
     let context = crate::telemetry::native_read_context::tests::read_context();
     let worker_scope = match &context.partition {
@@ -139,16 +141,23 @@ fn native_member_epoch_role_clocks_and_contradictory_task_worker_rows_refuse_wit
 fn local_readonly_and_shared_resource_scopes_are_distinct_and_shared_role_is_not_fabricated() {
     let mut context = point().context;
     context.database_writable = Some(false);
-    let local = SourceReadExecutionScope::from_context(SourceReadQuestion::WorkerStarvation, &context).unwrap();
+    let local =
+        SourceReadExecutionScope::from_context(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation), &context)
+            .unwrap();
     assert_eq!(local.database_writable(), Some(false));
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &context.partition else { panic!() };
     context.target = CollectionTarget::Shared(member.clone());
     context.database_writable = None;
-    let shared = SourceReadExecutionScope::from_context(SourceReadQuestion::WorkerStarvation, &context).unwrap();
+    let shared =
+        SourceReadExecutionScope::from_context(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation), &context)
+            .unwrap();
     assert_eq!(shared.database_writable(), None);
     assert!(matches!(shared.subject(), CollectionSubject::Shared { .. }));
-    assert!(!shared.accepts_question(SourceReadQuestion::TemporarySpaceContributors));
-    assert!(SourceReadExecutionScope::from_context(SourceReadQuestion::CompilationHistory, &context).is_err());
+    assert!(!shared.accepts_question(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)));
+    assert!(
+        SourceReadExecutionScope::from_context(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory), &context)
+            .is_err()
+    );
     context.database_writable = Some(false);
     assert!(SharedResourceReadScope::from_context(&context).is_err());
 }
@@ -212,13 +221,13 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::WorkerStarvation,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation),
                 observed_from: point.context.observed_from.clone(),
                 observed_until: point.context.observed_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(crate::source_id::WORKER_QUEUE.into(), 1)],
             },
-            SourceReadQuestion::WorkerStarvation,
+            SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
             digest(b"controlled-worker-focus"),
             Box::new(point.context.clone()),
         ),
@@ -234,7 +243,7 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
     assert!(ExportedRecord::new(&source, &capture, record.clone()).is_ok());
     let mut wrong = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut wrong.observation else { panic!() };
-    snapshot.dataset = SnapshotDataset::QueryCompilation;
+    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
     assert!(ExportedRecord::new(&wrong, &capture, record.clone()).is_err());
     let mut wrong = source.clone();
     let SourceObservation::Snapshot {

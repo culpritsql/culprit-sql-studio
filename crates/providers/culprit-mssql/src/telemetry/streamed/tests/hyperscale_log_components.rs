@@ -3,6 +3,7 @@ use crate::telemetry::hyperscale_log_components::{
     HyperscaleLogComponents,
     tests::{layout_row, native_row},
 };
+use culprit_core::telemetry::MssqlQuestion;
 fn source(final_layout: Rec) -> StreamedSnapshot<HyperscaleLogComponents, StreamingRead> {
     catalog_source_with_native(
         HyperscaleLogComponents,
@@ -131,7 +132,8 @@ fn log_rate_request() -> CollectionRequest {
         basis,
     )
     .unwrap();
-    let focus = episode.source_read_focus(SourceReadQuestion::HyperscaleLogComponents).unwrap().unwrap();
+    let focus =
+        episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents)).unwrap().unwrap();
     let execution = NativeSourceReadScope::from_context(&NativeReadContext::from_activity(&source).unwrap()).unwrap();
     assert!(focus.matches_basis(&source, &row, &execution.clone().into()));
     CollectionRequest {

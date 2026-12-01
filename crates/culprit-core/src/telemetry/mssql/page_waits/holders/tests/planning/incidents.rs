@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {
     observe_diagnostic_page_task(
@@ -300,7 +301,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageTaskHolders,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
                     observed_from: context.observed_from.clone(),
                     observed_until: context.observed_until.clone(),
                     records: 1,

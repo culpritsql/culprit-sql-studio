@@ -1,5 +1,6 @@
 //! The original selected population is independent of a later scan's namespace, member and clocks.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 pub fn explain_database_captured(read: &CapturedOperationalRead) -> Result<PerformanceCounterReport> {
     if !read.is_valid()
@@ -7,7 +8,7 @@ pub fn explain_database_captured(read: &CapturedOperationalRead) -> Result<Perfo
             .description
             .observation
             .snapshot()
-            .is_none_or(|header| header.dataset != SnapshotDataset::DatabasePerformanceCounters)
+            .is_none_or(|header| header.dataset != SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
     {
         return Err(invalid());
     }

@@ -11,6 +11,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlQuestion;
 fn output_request() -> CollectionRequest {
     let mut native = original_focus();
     native.original.wait.as_mut().unwrap().class = None;
@@ -39,15 +40,17 @@ fn output_request() -> CollectionRequest {
             .unwrap();
     assert!(native.matches_parent(&original, &native.original, &native.parent));
     let execution = SourceReadExecutionScope::from_context(
-        SourceReadQuestion::OutputGrantRetention,
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
         &NativeReadContext::from_activity(&original).unwrap(),
     )
     .unwrap();
     let focus = SourceReadFocus {
         basis: Box::new(native.parent.clone()),
         target: native.target.clone(),
-        question: SourceReadQuestion::OutputGrantRetention,
-        prerequisite: SourceReadPrerequisite::ObservedClientOutputWait { request: Box::new(native) },
+        question: SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {
+            request: Box::new(native),
+        }),
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -198,7 +201,11 @@ async fn changed_request_or_a_missing_subject_has_no_detail_read_and_scalar_long
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut scalar = request;
     let CollectionSelection::SourceRead { focus, .. } = &mut scalar.selection else { panic!() };
-    let SourceReadPrerequisite::ObservedClientOutputWait { request } = &mut focus.prerequisite else { panic!() };
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) =
+        &mut focus.prerequisite
+    else {
+        panic!()
+    };
     request.original.wait = None;
     request.original.elapsed_ms = Some("999999999".into());
     assert!(MemorySource::from_reader(reader_with_identity(vec![], IdentityDetail::AzureDatabase), &scalar).is_err());
@@ -245,5 +252,5 @@ async fn native_partial_coverage_caller_caps_and_unqualified_recipe_survive_the_
         .unwrap();
     assert_eq!(recipe.version, 7);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.selector, SourceReadQuestion::OutputGrantRetention.selector());
+    assert_eq!(recipe.selector, SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention).selector());
 }

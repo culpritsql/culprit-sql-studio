@@ -15,82 +15,15 @@ impl DiagnosticEpisode {
     }
     /// Order is canonical model representation, never scheduling priority or proof of native eligibility.
     pub fn source_read_foci(&self) -> Result<Vec<SourceReadFocus>> {
-        SourceReadQuestion::ALL
-            .iter()
-            .copied()
-            .filter_map(|question| self.source_read_focus(question).transpose())
-            .collect()
+        SourceReadQuestion::all().filter_map(|question| self.source_read_focus(question).transpose()).collect()
     }
     fn nominate_source_read_focus(&self, selected_question: SourceReadQuestion) -> Result<Option<SourceReadFocus>> {
-        let (question, prerequisite) = match (&self.signal, &self.report) {
-            (
-                DiagnosticSignal::CompilationAdmission { .. },
-                Some(DiagnosticReport::CompilationAdmission { report }),
-            ) => (
-                SourceReadQuestion::CompilationHistory,
-                SourceReadPrerequisite::CompilationAdmission { report: report.clone() },
-            ),
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlQueryHistory { query, .. },
-                    ..
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => (
-                SourceReadQuestion::CompilationHistory,
-                SourceReadPrerequisite::ObservedQueryHistoryFailure {
-                    query: NativeQueryIdentity { query_id: query.id.clone(), qualifiers: query.qualifiers.clone() },
-                },
-            ),
-            (DiagnosticSignal::WorkerStarvation { .. }, None)
-            | (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlWorkerQueue, ..
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => (SourceReadQuestion::WorkerStarvation, SourceReadPrerequisite::ObservedWorkerQueue),
-            (DiagnosticSignal::LogRateGovernance { .. }, None) => {
-                (SourceReadQuestion::HyperscaleLogComponents, SourceReadPrerequisite::ObservedLogRateWait)
-            }
-            (
-                DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism },
-                None,
-            ) => (
-                SourceReadQuestion::TransactionMetadata,
-                SourceReadPrerequisite::ObservedTransactionMetadataWait {
-                    key: key.clone(),
-                    statement_identity: statement.clone(),
-                    mechanism: *mechanism,
-                },
-            ),
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { session, transaction },
-                    ..
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => (
-                SourceReadQuestion::TemporarySpaceContributors,
-                SourceReadPrerequisite::ObservedCleanupBoundary {
-                    session: session.clone(),
-                    transaction: transaction.clone(),
-                },
-            ),
-            _ => return Ok(None),
+        let nomination = match selected_question {
+            SourceReadQuestion::Mssql(question) => question.nomination(self),
+            SourceReadQuestion::Postgres(question) => question.nomination(self),
+            SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => None,
         };
-        if question != selected_question {
-            return Ok(None);
-        }
-        Ok(Some(SourceReadFocus {
-            basis: Box::new(if question == SourceReadQuestion::TemporarySpaceContributors {
-                self.latest.clone()
-            } else {
-                self.first.clone()
-            }),
-            target: self.scope.target.clone(),
-            question,
-            prerequisite,
-        }))
+        Ok(nomination)
     }
     /// Primary interpretation and each child question own independent debt.
     pub(in crate::telemetry) fn owes_primary_analysis(&self) -> bool {
@@ -105,11 +38,7 @@ impl DiagnosticEpisode {
             return true;
         }
         if self.source_reads.is_empty() && !self.signal.has_primary_question() {
-            let question = match self.signal {
-                DiagnosticSignal::WorkerStarvation { .. } => Some(SourceReadQuestion::WorkerStarvation),
-                DiagnosticSignal::ClientResultOutput { .. } => Some(SourceReadQuestion::OutputGrantRetention),
-                _ => None,
-            };
+            let question = mssql::primary_source_question(&self.signal).map(SourceReadQuestion::Mssql);
             return self.analysis.needs_work()
                 && !(self.lifecycle == DiagnosticLifecycle::Resolved
                     && question.is_some_and(SourceReadQuestion::requires_live_episode));
@@ -188,7 +117,7 @@ impl DiagnosticEpisode {
         if !stage.matches_episode(self)
             || self.source_reads.get_focus(&stage.focus).is_none()
                 && (self.lifecycle == DiagnosticLifecycle::Resolved && stage.focus.question.requires_live_episode()
-                    || stage.focus.question == SourceReadQuestion::TemporarySpaceContributors
+                    || matches!(&stage.focus.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original())
                         && stage.focus.basis.as_ref() != &self.latest)
         {
             return Err(invalid());
@@ -227,7 +156,7 @@ impl DiagnosticEpisode {
             || !intent.matches_result_source(source)
             || !matches!(
                 source.observation,
-                SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+                SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
             )
             || !source.observation.covers_request()
             || !capture.is_valid()
@@ -290,20 +219,6 @@ impl DiagnosticEpisode {
                 ) => self.issue == next.issue,
                 _ => self.report == next.report,
             }
-    }
-}
-impl SourceReadQuestion {
-    pub fn requires_live_episode(self) -> bool {
-        matches!(
-            self,
-            Self::TemporarySpaceContributors
-                | Self::WorkerStarvation
-                | Self::CurrentExecutionProfile
-                | Self::OutputGrantRetention
-                | Self::MetadataLockContext
-                | Self::ReadableSecondaryRecovery
-                | Self::TransactionMetadata
-        )
     }
 }
 

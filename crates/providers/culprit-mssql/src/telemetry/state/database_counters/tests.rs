@@ -7,10 +7,13 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_core::SourceState;
+use culprit_core::telemetry::MssqlDataset;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::DatabasePerformanceCounters),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::DatabasePerformanceCounters,
+        )),
         budget: CollectionBudget::default(),
     }
 }
@@ -215,7 +218,7 @@ fn independent_caller_limits_are_intersected_without_automatic_cost_or_default_a
         ..upper
     };
     assert_eq!(super::super::local_point::bounded_budget(&lower), lower);
-    assert!(point::shared_families(SnapshotDataset::DatabasePerformanceCounters).is_err());
+    assert!(point::shared_families(SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)).is_err());
 }
 #[tokio::test]
 async fn a_small_query_cap_cannot_skip_final_native_database_verification() {

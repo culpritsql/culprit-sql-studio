@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, MeasurementScope, ResetMarker, SourceState};
 
 const FROM: &str = "2020-01-01T06:00:01Z";
@@ -13,7 +14,7 @@ const FINAL: &str = "2020-01-01T06:00:03Z";
 
 fn request(total: u32) -> CollectionRequest {
     let mut request = super::super::shared_tests::request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters));
     request.budget.max_queries = total;
     request
 }

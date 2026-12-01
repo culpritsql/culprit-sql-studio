@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 
 /// Native retained rows deliberately carry no occurrence, database, session or query identity.
 pub fn memory_failure_observation(position: u32) -> MssqlOutOfMemoryObservation {
@@ -44,7 +45,7 @@ pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>
     });
     manifest.source.source = source.into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-        dataset: SnapshotDataset::MemoryFailures,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         records: 2,
@@ -157,7 +158,7 @@ pub fn request_memory_evidence(
         epoch: Some("fixture-native-process-epoch".into()),
     };
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-        dataset: SnapshotDataset::CurrentRequestMemory,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         records: 1,

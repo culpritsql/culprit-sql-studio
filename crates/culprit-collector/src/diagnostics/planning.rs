@@ -1,7 +1,7 @@
 //! Recipe declarations explain withheld native questions; they never open a source or grant admission.
 use super::*;
 use std::collections::BTreeMap;
-mod source_read;
+pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;
 
 /// Catalog and subject order have no policy meaning. Keep every descriptor field in its replay fingerprint.
@@ -51,23 +51,21 @@ pub(super) fn qualify_questions(
         }
         return source_read::qualify(input, assignment, update);
     }
-    if matches!(
-        input.source.observation,
-        SourceObservation::Snapshot {
-            header: None,
-            scope: Some(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. }
-            )),
-            ..
-        } | SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                profile: Some(_),
-                ..
-            })),
-            scope: None,
-            ..
+    use culprit_core::facts::EngineFact;
+    if let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &input.source.observation {
+        let native = match scope {
+            EngineFact::Mssql(fact) => super::mssql::qualify(fact, input, assignment, update),
+            EngineFact::Postgres(fact) => super::postgres::qualify(fact, input, assignment, update),
+            EngineFact::Mysql(fact) => super::mysql::qualify(fact, input, assignment, update),
+            EngineFact::Yugabyte(fact) => super::yugabyte::qualify(fact, input, assignment, update),
+            EngineFact::Sqlite(fact) => super::sqlite::qualify(fact, input, assignment, update),
+            EngineFact::Clickhouse(fact) => super::clickhouse::qualify(fact, input, assignment, update),
+        };
+        if let Some(result) = native {
+            return result;
         }
-    ) {
+    }
+    if input.source.observation.current_request_work_result().is_some() {
         return source_read::qualify(input, assignment, update);
     }
     let Some(recipes) = &assignment.recipes else {
@@ -77,31 +75,6 @@ pub(super) fn qualify_questions(
             Ok(())
         };
     };
-    if matches!(
-        input.source.observation,
-        SourceObservation::Snapshot {
-            header: None,
-            scope: Some(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }
-            )),
-            ..
-        }
-    ) {
-        return qualify_writer_question(input, assignment, recipes, update);
-    }
-    if matches!(
-        input.source.observation,
-        SourceObservation::Snapshot {
-            header: None,
-            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                original_activity: Some(_),
-                ..
-            })),
-            ..
-        }
-    ) {
-        return qualify_task_questions(input, assignment, recipes, update);
-    }
     if !matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
         return Ok(());
     }
@@ -198,7 +171,7 @@ pub(crate) fn long_running_question(
     })
 }
 
-fn qualification_issue(
+pub(super) fn qualification_issue(
     recipes: &[RecipeDescriptor],
     subject: &CollectionSubject,
     focus: &DiagnosticFocus,
@@ -216,7 +189,7 @@ fn qualification_issue(
     declared_issue(recipe)
 }
 
-fn declared_issue(recipe: Option<&RecipeDescriptor>) -> DiagnosticAnalysisIssue {
+pub(super) fn declared_issue(recipe: Option<&RecipeDescriptor>) -> DiagnosticAnalysisIssue {
     match recipe.map(|recipe| &recipe.admission) {
         Some(RecipeAdmission::Unqualified) => DiagnosticAnalysisIssue::CostUnqualified,
         // A source-issued receipt still needs independent artifact authentication and the selected authority.
@@ -227,50 +200,7 @@ fn declared_issue(recipe: Option<&RecipeDescriptor>) -> DiagnosticAnalysisIssue 
     }
 }
 
-fn qualify_writer_question(
-    input: &DiagnosticInput,
-    assignment: &DiagnosticAssignment,
-    recipes: &[RecipeDescriptor],
-    update: &mut DiagnosticUpdate,
-) -> Result<()> {
-    let SourceObservation::Snapshot {
-        header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result,
-                ..
-            })),
-        ..
-    } = &input.source.observation
-    else {
-        return Ok(());
-    };
-    if !input.rows.iter().any(|row| {
-        matches!(&row.row.record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWait(page))), .. }) if supports_page_wait_writers(&input.source, page, &result.focus))
-    }) {
-        return Ok(());
-    }
-    let recipe = recipes.iter().find(|recipe| {
-        recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters)
-            && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
-    });
-    for episode in &mut update.checkpoint.episodes {
-        if episode.analysis.needs_work()
-            && matches!(&episode.report, Some(DiagnosticReport::PageWait { observation, .. }) if observation.capture_ref() == input.parent)
-        {
-            episode.analysis = DiagnosticAnalysisStatus::Deferred;
-            episode.issue = Some(declared_issue(recipe));
-        }
-    }
-    update.step_id = digest(
-        &serde_json::to_vec(&("diagnostic-writer-recipe-policy-v1", &update.step_id, recipes))
-            .map_err(|_| CollectionStop::InvalidPage.error())?,
-    );
-    rebuild_revisions(input, update)
-}
-
-fn rebuild_revisions(input: &DiagnosticInput, update: &mut DiagnosticUpdate) -> Result<()> {
+pub(super) fn rebuild_revisions(input: &DiagnosticInput, update: &mut DiagnosticUpdate) -> Result<()> {
     let mut revisions = std::mem::take(&mut update.revisions)
         .into_iter()
         .map(|revision| (revision.episode.id.clone(), revision))
@@ -304,33 +234,6 @@ fn rebuild_revisions(input: &DiagnosticInput, update: &mut DiagnosticUpdate) -> 
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(())
-}
-
-fn qualify_task_questions(
-    input: &DiagnosticInput,
-    assignment: &DiagnosticAssignment,
-    recipes: &[RecipeDescriptor],
-    update: &mut DiagnosticUpdate,
-) -> Result<()> {
-    let recipe = recipes.iter().find(|recipe| {
-        recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders)
-            && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
-    });
-    for episode in &mut update.checkpoint.episodes {
-        if episode.analysis.needs_work()
-            && episode.latest.capture_ref() == input.parent
-            && matches!(episode.signal, DiagnosticSignal::PageTaskWait { .. })
-        {
-            episode.analysis = DiagnosticAnalysisStatus::Deferred;
-            episode.issue = Some(declared_issue(recipe));
-        }
-    }
-    update.step_id = digest(
-        &serde_json::to_vec(&("diagnostic-task-recipe-policy-v1", &update.step_id, recipes))
-            .map_err(|_| CollectionStop::InvalidPage.error())?,
-    );
-    rebuild_revisions(input, update)
 }
 
 /// Local classification gets one planning pass before completed observation points leave working state.

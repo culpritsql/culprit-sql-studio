@@ -1,10 +1,7 @@
 //! Guarded current task relationships answer only their own original point question, without recovery claims.
 use super::*;
 
-pub struct DiagnosticPageTaskHolderRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub observation: &'a crate::Observation,
-}
+pub type DiagnosticPageTaskHolderRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
 pub fn analyze_diagnostic_page_task_holders(
     source: &CollectionDescription,

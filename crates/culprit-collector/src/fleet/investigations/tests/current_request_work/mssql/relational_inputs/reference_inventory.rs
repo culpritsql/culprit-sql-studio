@@ -2,6 +2,7 @@
 use super::*;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::fleet::investigations::tests::source_reads::recovery::archive_ready;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::contract::Contract;
 
 async fn positive_baseline(runtime: &mut Runtime, at: &str) {
@@ -29,8 +30,14 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
     let owner = store.acquire().await.unwrap();
     let mut runtime = prepared_with_fence(true, Some(owner.fence())).await;
     let before = episode(&runtime).await;
-    let basis =
-        before.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap().focus.basis.as_ref().clone();
+    let basis = before
+        .source_reads
+        .get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
+        .unwrap()
+        .focus
+        .basis
+        .as_ref()
+        .clone();
     assert_ne!(basis.capture, before.first.capture, "actual Parent4 selection is a distinct middle Activity capture B");
     let (result, calls) = capture_retained_answer(&mut runtime).await;
     runtime.reconcile().await;
@@ -38,7 +45,8 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
     assert_eq!(runtime.native_calls(), calls);
     let answered = episode(&runtime).await;
-    let stage = answered.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap().clone();
+    let stage =
+        answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap().clone();
     let SourceReadStageState::Answered { answer } = &stage.state else { panic!() };
     let all = stage.focus.references().chain(answer.references()).cloned().collect::<Vec<_>>();
     assert!(all.iter().any(|reference| reference.capture_ref() == result));
@@ -48,7 +56,10 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
     assert_eq!(continued.first, before.first);
     assert_ne!(continued.latest.capture, basis.capture);
     assert_ne!(continued.latest.capture, before.first.capture);
-    assert_eq!(continued.source_reads.get(SourceReadQuestion::RelationalInputContext), Some(&stage));
+    assert_eq!(
+        continued.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)),
+        Some(&stage)
+    );
     // Inspect only this verified nonce-owned local journal. Exact remote acknowledgement deliberately
     // releases head pins, so head protection must be asserted before archiving that current head.
     let pins = rusqlite::Connection::open_with_flags(
@@ -90,7 +101,7 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
     assert_eq!(runtime.native_calls(), calls.map(|value| value + 1), "only the one scheduled baseline opens a source");
     let after = episode(&runtime).await;
     assert_eq!(after.first, before.first);
-    assert_eq!(after.source_reads.get(SourceReadQuestion::RelationalInputContext), Some(&stage));
+    assert_eq!(after.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)), Some(&stage));
     assert!(!runtime.enroll().await, "terminal retained answer never reopens after archive/continuation");
     for reference in &all {
         require_evicted(&runtime, reference).await;

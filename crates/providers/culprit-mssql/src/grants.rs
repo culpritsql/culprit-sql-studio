@@ -3,6 +3,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_integer, optional_text},
     value::Rec,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
 
 const MAX_APPLICATION_ENTRIES: usize = 10_000;
@@ -204,7 +205,7 @@ async fn capture_application<R: NativeRead>(
             source,
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::StatementGrants,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: observations.len() as u32,

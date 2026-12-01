@@ -1,5 +1,7 @@
 //! One source-free corpus for native cache/SLRU/xmin evidence. These controlled rows are not native qualification.
 use super::*;
+use culprit_core::telemetry::PostgresDataset;
+use culprit_core::telemetry::PostgresQuestion;
 use culprit_core::{Engine, MeasurementScope, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionMetadataCase {
@@ -145,7 +147,10 @@ pub fn transaction_metadata_original_at(
         panic!("only the direct native metadata wait is observed");
     };
     let episode = episode.clone();
-    let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
+    let focus = episode
+        .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
+        .unwrap()
+        .unwrap();
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
     TransactionMetadataOriginal { source, original, episode, focus, execution }
@@ -330,7 +335,7 @@ pub fn transaction_metadata_result_at(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::TransactionMetadata,
+                dataset: SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: records.len() as u32,

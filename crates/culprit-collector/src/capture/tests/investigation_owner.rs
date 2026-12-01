@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
@@ -54,7 +55,7 @@ fn request(question: &DiagnosticInvestigationIntent) -> CollectionRequest {
     let value = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::PageWaitTargets,
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             Box::new(question.focus.page_wait().unwrap().clone()),
         ),
         budget: question.budget.clone(),

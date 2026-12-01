@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 fn point() -> MssqlCdcObservation {
     MssqlCdcObservation {
         context: crate::telemetry::native_read_context::tests::read_context(),
@@ -24,7 +25,7 @@ fn description(point: &MssqlCdcObservation) -> CollectionDescription {
         source: "mssql-cdc".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Cdc,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::Cdc),
             observed_from: point.context.observed_from.clone(),
             observed_until: point.context.observed_until.clone(),
             records: 1,

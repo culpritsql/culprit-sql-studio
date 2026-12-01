@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{
     DistributionPopulation, Engine, MeasurementScope, ResetMarker, RuntimeDistribution, RuntimeDistributionOrigin,
     RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile,
@@ -109,7 +110,7 @@ fn frame(
             source: "runtime-populations".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::RuntimeDistributions,
+                dataset: SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: rows.len() as u32,

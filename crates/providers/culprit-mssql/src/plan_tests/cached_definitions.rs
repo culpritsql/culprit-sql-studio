@@ -78,7 +78,9 @@ fn native_statement_selection_does_not_substitute_the_heaviest_plan() {
     let xml = document(&format!("{}{}", statement(HASH, 1, false), statement("0xFEDCBA9876543210", 99, false)));
     let selected = parse_cached_definition(
         &cached(&xml),
-        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::CachedDefinitions),
+        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+            MssqlDataset::CachedDefinitions,
+        )),
     )
     .unwrap();
     assert_eq!(selected.total_cost, 1.0);
@@ -96,9 +98,9 @@ fn missing_and_duplicate_native_hash_matches_cannot_become_another_statement() {
         assert!(
             parse_cached_definition(
                 &cached(&xml),
-                &culprit_plans::mssql::test_support::test_source(
-                    culprit_core::telemetry::SnapshotDataset::CachedDefinitions
-                )
+                &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                    MssqlDataset::CachedDefinitions
+                ))
             )
             .is_err()
         );
@@ -113,9 +115,9 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
     assert!(
         parse_cached_definition(
             &definition,
-            &culprit_plans::mssql::test_support::test_source(
-                culprit_core::telemetry::SnapshotDataset::CachedDefinitions
-            )
+            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                MssqlDataset::CachedDefinitions
+            ))
         )
         .is_ok()
     );
@@ -126,9 +128,9 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
     assert!(
         parse_cached_definition(
             &definition,
-            &culprit_plans::mssql::test_support::test_source(
-                culprit_core::telemetry::SnapshotDataset::CachedDefinitions
-            )
+            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                MssqlDataset::CachedDefinitions
+            ))
         )
         .is_err()
     );
@@ -143,9 +145,9 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
         assert!(
             parse_cached_definition(
                 &definition,
-                &culprit_plans::mssql::test_support::test_source(
-                    culprit_core::telemetry::SnapshotDataset::CachedDefinitions
-                )
+                &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                    MssqlDataset::CachedDefinitions
+                ))
             )
             .is_err()
         );
@@ -157,7 +159,9 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     let definition = cached(&document(&statement(HASH, 1, false)));
     let plan = parse_cached_definition(
         &definition,
-        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::CachedDefinitions),
+        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+            MssqlDataset::CachedDefinitions,
+        )),
     )
     .unwrap();
     assert_eq!(plan.root.facts().relational_input.unwrap().qualified_kind(), RelationalInputKind::TableValuedParameter);
@@ -170,9 +174,9 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     assert!(
         parse_cached_definition(
             &foreign,
-            &culprit_plans::mssql::test_support::test_source(
-                culprit_core::telemetry::SnapshotDataset::CachedDefinitions
-            )
+            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                MssqlDataset::CachedDefinitions
+            ))
         )
         .is_err()
     );
@@ -218,9 +222,9 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
     assert!(
         parse_cached_definition(
             &definition,
-            &culprit_plans::mssql::test_support::test_source(
-                culprit_core::telemetry::SnapshotDataset::CachedDefinitions
-            )
+            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                MssqlDataset::CachedDefinitions
+            ))
         )
         .is_err()
     );
@@ -228,9 +232,9 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
     assert!(
         parse_cached_definition(
             &definition,
-            &culprit_plans::mssql::test_support::test_source(
-                culprit_core::telemetry::SnapshotDataset::CachedDefinitions
-            )
+            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                MssqlDataset::CachedDefinitions
+            ))
         )
         .is_err()
     );
@@ -345,7 +349,7 @@ fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_
                 *epoch = None;
             }
             "role" => execution.database_writable = None,
-            "dataset" => snapshot.dataset = SnapshotDataset::CachedDefinitions,
+            "dataset" => snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
             _ => unreachable!(),
         }
         assert!(parse_retained_definition(definition, &source).is_err(), "{defect}");

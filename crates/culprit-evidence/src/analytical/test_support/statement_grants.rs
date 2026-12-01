@@ -1,5 +1,6 @@
 //! Synthetic original cache-entry facts exercise transport fidelity; no production cost or ownership is inferred.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine, ErrorCode, ResetMarker, source_id};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +107,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
         source: source_id::GRANTS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::StatementGrants,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
             observed_from: "2020-01-01T06:00:00Z".into(),
             observed_until: "2020-01-01T06:00:01Z".into(),
             records: records.len() as u32,
@@ -170,7 +171,7 @@ pub fn assert_statement_grant_capture(
     records: &[TelemetryRecord],
 ) {
     super::assert_operational_capture(capture, source, records);
-    assert_eq!(source.observation.snapshot().unwrap().dataset, SnapshotDataset::StatementGrants);
+    assert_eq!(source.observation.snapshot().unwrap().dataset, SnapshotDataset::Mssql(MssqlDataset::StatementGrants));
     assert!(matches!(source.partition, SourcePartition::InstanceLocal { .. }));
     for row in capture.records() {
         let fields = row.row().record.definition_payloads().collect::<Vec<_>>();

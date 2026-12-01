@@ -111,8 +111,11 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
         assert!(!serde_json::to_string(&result.report).unwrap().contains("SELECT payload"));
         assert_eq!(fixture.recovery_object_reads(), recovery_before);
         if let SourceObservation::Snapshot {
-            header:
-                Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result: focused })),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+                    result: focused,
+                })),
             ..
         } = &source.observation
         {
@@ -212,9 +215,11 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
         assert_eq!(result.context.read_gaps[0].reason, EvidenceGapReason::MissingRows);
         let SourceObservation::Snapshot {
             snapshot,
-            header:
-                Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result: focused })),
-            scope: None,
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+                    result: focused,
+                })),
         } = &result.context.source.observation
         else {
             panic!()

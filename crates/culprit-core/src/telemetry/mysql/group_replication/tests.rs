@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MysqlDataset;
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
         group_id: "group-native".into(),
@@ -30,7 +31,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::GroupReplication,
+                dataset: SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
@@ -157,7 +158,7 @@ fn known_shared_instance_selection_is_required_without_database_scope_from_names
     let CollectionTarget::Shared(resource) = source.target else { panic!() };
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::GroupReplication),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());

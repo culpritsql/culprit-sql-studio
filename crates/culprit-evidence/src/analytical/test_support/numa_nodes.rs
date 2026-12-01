@@ -1,5 +1,6 @@
 //! Controlled original node populations for source-free conformance, never native/production-cost proof.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NumaNodeCase {
@@ -114,7 +115,7 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
         ));
     }
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
-    header.dataset = SnapshotDataset::NumaNodes;
+    header.dataset = SnapshotDataset::Mssql(MssqlDataset::NumaNodes);
     header.sources = sources;
     header.records = rows.len() as u32;
     assert!(numa_node_header_is_valid(&source));

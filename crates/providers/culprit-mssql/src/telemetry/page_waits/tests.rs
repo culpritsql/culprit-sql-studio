@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 mod holders;
 mod writers;
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -65,7 +66,7 @@ fn focused_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::PageWaitTargets,
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             Box::new(crate::activity::page_targets::test_focus(&page_wait(42, "PAGELATCH_EX", "7:1:4144"))),
         ),
         budget: CollectionBudget::default(),
@@ -181,7 +182,7 @@ async fn a_retired_focused_native_request_cannot_authorize_any_later_sql_or_publ
 #[test]
 fn unsupported_session_allocations_are_rejected_by_public_dispatch_before_native_work() {
     let mut request = request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::SessionMemory);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory));
     let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
     let error = crate::telemetry::source(pool, &request, "fixture.invalid".into(), 1433).err().unwrap();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
@@ -245,7 +246,7 @@ async fn explicit_page_dataset_exports_the_same_waiters_targets_and_redacted_sql
     let mut source = PageWaitSource::from_reader(reader(replies), &request()).unwrap();
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::PageWaitTargets);
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets));
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);

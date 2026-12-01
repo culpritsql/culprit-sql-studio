@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::PageWriterCase;
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_evidence::analytical::test_support::page_writer_fixture;
@@ -94,7 +95,7 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
         source.matches_request(&CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::PageWaitTargets,
+                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 result.focus.clone(),
             ),
             budget: CollectionBudget::default(),

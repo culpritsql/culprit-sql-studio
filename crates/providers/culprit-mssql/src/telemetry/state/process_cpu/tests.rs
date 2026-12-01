@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, SourceState};
 struct Original {
     inner: FakeRead,
@@ -31,7 +32,7 @@ impl NativeRead for Original {
 }
 fn request(total: u32) -> CollectionRequest {
     let mut request = super::super::shared_tests::request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::ProcessCpu);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu));
     request.budget.max_queries = total;
     request
 }

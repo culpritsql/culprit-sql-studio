@@ -9,15 +9,7 @@ pub(super) async fn authenticate_episode(
 ) -> Result<()> {
     let DiagnosticSignal::PageTaskWait { parent, page, .. } = &episode.signal else { return Err(invalid()) };
     let (original, page_source, point) = originals(store, contract, parent, page).await?;
-    if !matches!(
-        &page_source.observation,
-        SourceObservation::Snapshot {
-            header: None,
-            scope: Some(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. }
-            )),
-            ..
-        } if *activity == parent.capture_ref()
+    if !matches!(page_source.observation.page_wait_targets().and_then(|capture| capture.original_activity), Some(activity) if *activity == parent.capture_ref()
     ) {
         return Err(invalid());
     }
@@ -63,30 +55,14 @@ async fn originals(
         return Err(invalid());
     }
     let recovered = load_diagnostic_evidence(store, page).await?;
-    let SourceObservation::Snapshot {
-        header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                original_activity,
-                ..
-            })),
-        ..
-    } = &recovered.source().observation
-    else {
+    let Some(original_activity) = recovered.source().observation.page_wait_targets() else {
         return Err(invalid());
     };
-    if original_activity.as_ref().is_some_and(|activity| *activity != parent.capture_ref()) {
+    if original_activity.original_activity.is_some_and(|activity| *activity != parent.capture_ref()) {
         return Err(invalid());
     }
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(point),
-            )),
-        ..
-    }) = &recovered.record().record
-    else {
+    let Some(point) = recovered.record().record.operational().and_then(|row| row.body.page_wait()) else {
         return Err(invalid());
     };
-    Ok((original, recovered.source().clone(), (**point).clone()))
+    Ok((original, recovered.source().clone(), point.clone()))
 }

@@ -16,14 +16,7 @@ impl EvidencePlanner<'_> {
         else {
             return Ok(None);
         };
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(point),
-                )),
-            ..
-        }) = &row.record
-        else {
+        let Some(point) = row.record.operational().and_then(|row| row.body.page_wait()) else {
             return Err(DeliveryProblem::Integrity.error());
         };
         if resolve_optional_evidence(outbox, &target.connection, parent, self.recovery, self.cancellation)

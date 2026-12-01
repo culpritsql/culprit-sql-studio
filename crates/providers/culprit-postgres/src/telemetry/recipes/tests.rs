@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{ConnectionSpec, Engine};
 
 fn connector() -> Connector {
@@ -107,9 +109,9 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
 fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_source() {
     let connector = connector();
     for (dataset, kind) in [
-        (SnapshotDataset::PageWaitTargets, RecipeSubject::Database),
-        (SnapshotDataset::RuntimeDistributions, RecipeSubject::Database),
-        (SnapshotDataset::TaskSpace, RecipeSubject::Database),
+        (SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets), RecipeSubject::Database),
+        (SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions), RecipeSubject::Database),
+        (SnapshotDataset::Mssql(MssqlDataset::TaskSpace), RecipeSubject::Database),
         (SnapshotDataset::NativeFailures, RecipeSubject::Database),
         (SnapshotDataset::RetainedPlans, RecipeSubject::Database),
         (SnapshotDataset::StatementCounters, RecipeSubject::Shared(SharedResourceKind::Instance)),

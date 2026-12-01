@@ -15020,7 +15020,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "numa-nodes",
+            "dataset": {
+              "mssql": "numa-nodes"
+            },
             "observed_from": "2020-01-01T12:00:00.000000001Z",
             "observed_until": "2020-01-01T12:00:00.000000009Z",
             "records": 0,
@@ -15308,7 +15310,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "numa-nodes",
+            "dataset": {
+              "mssql": "numa-nodes"
+            },
             "observed_from": "2020-01-01T12:00:00.000000001Z",
             "observed_until": "2020-01-01T12:00:00.000000009Z",
             "records": 1,
@@ -15741,7 +15745,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "numa-nodes",
+            "dataset": {
+              "mssql": "numa-nodes"
+            },
             "observed_from": "2020-01-01T12:00:00.000000001Z",
             "observed_until": "2020-01-01T12:00:00.000000009Z",
             "records": 2,
@@ -52894,7 +52900,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "numa-nodes",
+            "dataset": {
+              "mssql": "numa-nodes"
+            },
             "observed_from": "2020-01-01T12:00:00.000000001Z",
             "observed_until": "2020-01-01T12:00:00.000000009Z",
             "records": 258,
@@ -53327,7 +53335,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "numa-nodes",
+            "dataset": {
+              "mssql": "numa-nodes"
+            },
             "observed_from": "2020-01-01T12:00:00.000000001Z",
             "observed_until": "2020-01-01T12:00:00.000000009Z",
             "records": 2,
@@ -53760,7 +53770,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "numa-nodes",
+            "dataset": {
+              "mssql": "numa-nodes"
+            },
             "observed_from": "2020-01-01T12:00:00.000000001Z",
             "observed_until": "2020-01-01T12:00:00.000000009Z",
             "records": 2,
@@ -54193,7 +54205,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "numa-nodes",
+            "dataset": {
+              "mssql": "numa-nodes"
+            },
             "observed_from": "2020-01-01T12:00:00.000000001Z",
             "observed_until": "2020-01-01T12:00:00.000000009Z",
             "records": 2,
@@ -54626,7 +54640,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "numa-nodes",
+            "dataset": {
+              "mssql": "numa-nodes"
+            },
             "observed_from": "2020-01-01T12:00:00.000000001Z",
             "observed_until": "2020-01-01T12:00:00.000000009Z",
             "records": 2,

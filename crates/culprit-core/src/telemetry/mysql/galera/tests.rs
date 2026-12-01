@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MysqlDataset;
 fn point() -> MariadbGaleraPoint {
     MariadbGaleraPoint {
         observed_from: "2020-01-01T00:00:00Z".into(),
@@ -37,7 +38,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Galera,
+                dataset: SnapshotDataset::Mysql(MysqlDataset::Galera),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
@@ -176,7 +177,7 @@ fn galera_requires_explicit_shared_instance_selection_and_stays_an_unverified_sn
     let CollectionTarget::Shared(resource) = description.target else { panic!() };
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Galera),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());

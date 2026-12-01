@@ -1,5 +1,6 @@
 //! Canonical native-shaped ticket cohorts, not actual engine execution or native-work qualification.
 use super::*;
+use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{Engine, LockWait, MeasurementScope, blocking::*};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataLockContextCase {
@@ -76,7 +77,7 @@ pub fn metadata_lock_original() -> MetadataLockOriginal {
         .find(|episode| matches!(episode.signal, DiagnosticSignal::LockWait { .. }))
         .unwrap();
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::MetadataLockContext,
+        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
         &episode,
         &source,
         &reference,
@@ -336,7 +337,11 @@ mod original_statement_controls {
             matches!(&original.episode.signal,DiagnosticSignal::LockWait {key} if key==&original.focus.metadata_lock_request().unwrap().original.key)
         );
         let mut focus = original.focus.clone();
-        let SourceReadPrerequisite::ObservedMetadataLockWait { request } = &mut focus.prerequisite else { panic!() };
+        let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) =
+            &mut focus.prerequisite
+        else {
+            panic!()
+        };
         request.statement_identity = NativeIdentity::new("unrelated-query-hash");
         assert!(
             !focus.is_valid(),
@@ -347,7 +352,7 @@ mod original_statement_controls {
         actor.statement = DefinitionPayload::sql("SELECT id FROM db.other_items WHERE id=99", Engine::Mysql);
         assert!(
             SourceReadFocus::from_followup_input(
-                SourceReadQuestion::MetadataLockContext,
+                SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
                 &original.episode,
                 &original.source,
                 &original.focus.basis,

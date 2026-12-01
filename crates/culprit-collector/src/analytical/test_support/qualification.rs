@@ -4,6 +4,8 @@ use crate::{
     capture::SourceFactory,
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{ComponentVersion, RecipeQualificationGap, Result};
 use std::sync::{
     Arc,
@@ -54,14 +56,14 @@ impl QualificationFixture {
         else {
             panic!()
         };
-        header.dataset = SnapshotDataset::QueryCompilation;
+        header.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
         let receipt = original.intent.qualification.measured().expect("measured fixture").clone();
         Self {
             recipe: RecipeDescriptor {
                 id: "fixture.native-compilation".into(),
                 version: 1,
                 purpose: RecipePurpose::Investigation,
-                selector: SourceReadQuestion::CompilationHistory.selector(),
+                selector: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory).selector(),
                 subjects: vec![RecipeSubject::Database],
                 budget: CollectionBudget::default(),
                 admission: RecipeAdmission::Unqualified,
@@ -96,7 +98,7 @@ impl QualificationFixture {
             subject: CollectionSubject::Database,
             selection: match &self.recipe.selector {
                 RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
-                _ => CollectionSelection::plain_snapshot(SnapshotDataset::QueryCompilation),
+                _ => CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
             },
             budget: CollectionBudget { max_queries: 8, ..Default::default() },
         }

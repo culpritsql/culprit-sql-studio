@@ -7,7 +7,7 @@ use crate::delivery::evidence::{BatchManifest, RangeManifest};
 use crate::delivery::recovery::CommittedRange;
 use culprit_core::{
     Result,
-    telemetry::{DeliveryProblem, ExportedRecord, TelemetryRange},
+    telemetry::{DeliveryProblem, ExportedRecord, SnapshotDataset, TelemetryRange},
 };
 use serde_json::{Value, json};
 
@@ -134,7 +134,7 @@ pub fn capture_context(manifest: &RangeManifest, manifest_digest: &str) -> Resul
             context["observed_until"] = json!(snapshot.observed_until);
         }
         Env::StateSnapshot(snapshot) => {
-            context["dataset"] = json!(snapshot.dataset);
+            context["dataset"] = Value::String(dataset_column(snapshot.dataset)?);
             context["observed_from"] = json!(snapshot.observed_from);
             context["observed_until"] = json!(snapshot.observed_until);
         }
@@ -158,6 +158,18 @@ pub fn capture_context(manifest: &RangeManifest, manifest_digest: &str) -> Resul
     }
     Ok(context)
 }
+/// Dataset is a scalar warehouse dimension. The capture retains its typed, engine-tagged representation.
+fn dataset_column(dataset: SnapshotDataset) -> Result<std::string::String> {
+    match serde_json::to_value(dataset).map_err(|_| invalid())? {
+        Value::String(name) => Ok(name),
+        Value::Object(owner) if owner.len() == 1 => {
+            let (engine, name) = owner.into_iter().next().ok_or_else(invalid)?;
+            Ok(format!("{engine}.{}", name.as_str().ok_or_else(invalid)?))
+        }
+        _ => Err(invalid()),
+    }
+}
+
 fn invalid() -> culprit_core::Error {
     DeliveryProblem::Integrity.error()
 }

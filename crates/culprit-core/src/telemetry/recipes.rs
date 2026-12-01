@@ -78,7 +78,6 @@ impl FocusedRecipeKind {
 #[ts(export)]
 pub enum RecipeSelector {
     Collection(TelemetryCollection),
-    SourceRead(SourceReadQuestion),
     Focused(FocusedRecipeKind),
     Source {
         collection: TelemetryCollection,
@@ -97,13 +96,24 @@ impl RecipeSelector {
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Collection(_) | Self::SourceRead(_) | Self::Focused(_) => true,
+            Self::Collection(_) | Self::Focused(_) => true,
             Self::Source { collection, source } => !collection.is_local_output() && valid_key(source),
         }
     }
 
     pub fn matches(&self, request: &CollectionRequest) -> bool {
         self.is_valid() && request.selection.recipe_selector().as_ref() == Some(self)
+    }
+
+    /// Collections a resource can advertise before an authenticated diagnostic focus exists.
+    pub fn discoverable_collection(&self) -> Option<TelemetryCollection> {
+        match self {
+            Self::Collection(collection) => Some(*collection),
+            Self::Source { collection, source } if !SourceReadQuestion::reserves_source(*collection, source) => {
+                Some(*collection)
+            }
+            Self::Focused(_) | Self::Source { .. } => None,
+        }
     }
 }
 

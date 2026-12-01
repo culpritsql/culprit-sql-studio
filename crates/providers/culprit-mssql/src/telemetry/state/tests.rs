@@ -1,3 +1,4 @@
+use culprit_core::telemetry::MssqlDataset;
 mod native_catalog;
 use super::*;
 use crate::{
@@ -145,7 +146,7 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
         replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
         let request = CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::MissingIndexes),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
             budget: Default::default(),
         };
         let mut source =
@@ -346,7 +347,7 @@ async fn retiring_description_does_not_authorize_a_second_native_read_on_the_sam
 
 #[tokio::test]
 async fn buffered_snapshot_lifecycle_never_reopens_closed_or_failed_work_or_repeats_verification() {
-    let mut source = point_source(SnapshotDataset::WaitCounters, Ok(Vec::new()));
+    let mut source = point_source(SnapshotDataset::Mssql(MssqlDataset::WaitCounters), Ok(Vec::new()));
     source.describe().await.unwrap();
     let calls = source.query_count();
     assert!(source.finish().await.is_err(), "drain the explicit empty page before verification");
@@ -361,7 +362,7 @@ async fn buffered_snapshot_lifecycle_never_reopens_closed_or_failed_work_or_repe
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), calls);
-    let mut source = point_source(SnapshotDataset::WaitCounters, Ok(Vec::new()));
+    let mut source = point_source(SnapshotDataset::Mssql(MssqlDataset::WaitCounters), Ok(Vec::new()));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 0);
@@ -378,10 +379,11 @@ async fn wait_snapshots_export_native_types_and_counter_semantics_with_per_sourc
             ("max_wait_time_ms", Val::Int(10)),
         ])
     };
-    let mut source = point_source(SnapshotDataset::WaitCounters, Ok(vec![row("WRITELOG"), row("SLEEP_TASK")]));
+    let mut source =
+        point_source(SnapshotDataset::Mssql(MssqlDataset::WaitCounters), Ok(vec![row("WRITELOG"), row("SLEEP_TASK")]));
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::WaitCounters);
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::WaitCounters));
     assert_eq!(snapshot.sources[0].records, 2);
     assert!(snapshot.sources[0].complete_scope);
     let CollectionRead::Page { records, next_cursor } =
@@ -407,7 +409,10 @@ async fn wait_snapshots_export_native_types_and_counter_semantics_with_per_sourc
 
 #[tokio::test]
 async fn failed_wait_counter_reads_preserve_unknown_coverage_without_claiming_a_clean_database() {
-    let mut source = point_source(SnapshotDataset::WaitCounters, Err(ReadError::Stopped(CollectionStop::RowLimit)));
+    let mut source = point_source(
+        SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+        Err(ReadError::Stopped(CollectionStop::RowLimit)),
+    );
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 0);
@@ -542,7 +547,10 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
 
 #[tokio::test]
 async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_operational_reads() {
-    let mut source = point_source(SnapshotDataset::PlanCacheSummary, Ok(vec![crate::cache_summary::tests::row()]));
+    let mut source = point_source(
+        SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary),
+        Ok(vec![crate::cache_summary::tests::row()]),
+    );
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.sources.len(), 1);
@@ -586,7 +594,7 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
 async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individual_coverage() {
     use crate::query_store::tuning::native::tests::{forced_row, layout_row, option_row};
     let mut request = request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Tuning);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));
     let replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -633,7 +641,7 @@ async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individu
 #[tokio::test]
 async fn failed_tuning_layout_never_retries_metadata_or_runs_unusable_source_or_pressure_queries() {
     let mut request = request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Tuning);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));
     let replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -723,8 +731,10 @@ async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_
 
 #[tokio::test]
 async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verification_queries() {
-    let request =
-        CollectionRequest { selection: CollectionSelection::plain_snapshot(SnapshotDataset::Tuning), ..request() };
+    let request = CollectionRequest {
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
+        ..request()
+    };
     for error in terminal_failures() {
         let mut source = StateSource::with_io(
             FakeRead::new(vec![
@@ -752,7 +762,7 @@ async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verificat
 #[tokio::test]
 async fn terminal_optional_index_associations_stop_before_the_final_clock_and_identity_queries() {
     let request = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MissingIndexes),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
         ..request()
     };
     for error in terminal_failures() {

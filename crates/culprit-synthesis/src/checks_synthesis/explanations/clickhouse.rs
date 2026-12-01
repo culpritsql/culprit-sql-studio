@@ -133,3 +133,18 @@ fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation)
     };
     Some(t!("provider.clickhouse.context_table", table = table, observation = record))
 }
+
+pub(super) fn focused_report(
+    _fact: &culprit_core::facts::ClickhouseFact,
+    _report: &DiagnosticReport,
+    _original: &dyn OriginalProjection,
+    _position: usize,
+) -> Result<Explanation> {
+    Err(invalid())
+}
+
+pub(super) fn failure_context(
+    _fact: &culprit_core::facts::ClickhouseFact,
+) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
+    None
+}

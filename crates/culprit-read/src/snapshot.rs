@@ -298,17 +298,16 @@ impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
             (
                 SourceObservation::PagedSnapshot {
                     header: Some(PagedCaptureHeader::SourceRead(initial)),
-                    scope: None,
+                    scope: Some(_),
                     ..
                 },
                 Some(execution),
             ) => {
-                if !initial.question.accepts_dataset(declared.dataset) {
+                let question = description.observation.source_read_question().ok_or_else(invalid_source)?;
+                if !question.accepts_dataset(declared.dataset) {
                     return Err(invalid_source());
                 }
-                if !SourceReadExecutionScope::from_context(initial.question, &initial.execution)?
-                    .matches_context(&execution)
-                {
+                if !SourceReadExecutionScope::from_context(question, &initial.execution)?.matches_context(&execution) {
                     return Ok(SourceCompletion::Changed);
                 }
                 SourceCompletion::source_read(snapshot, execution)
@@ -330,9 +329,14 @@ fn declaration(description: &CollectionDescription) -> Result<&PagedSnapshotDesc
     match &description.observation {
         SourceObservation::PagedSnapshot {
             snapshot,
-            header: None | Some(PagedCaptureHeader::Acquisition { .. } | PagedCaptureHeader::SourceRead(_)),
+            header: None | Some(PagedCaptureHeader::Acquisition { .. }),
             scope: None,
         } => Ok(snapshot),
+        SourceObservation::PagedSnapshot { snapshot, header: Some(PagedCaptureHeader::SourceRead(_)), .. }
+            if description.observation.source_read_question().is_some_and(|q| q.accepts_dataset(snapshot.dataset)) =>
+        {
+            Ok(snapshot)
+        }
         _ => Err(invalid_source()),
     }
 }

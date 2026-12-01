@@ -5,6 +5,7 @@ use crate::resources::{
 };
 use crate::value::{Rec, Val};
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -53,7 +54,7 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     let mut shared_state = provider.telemetry_source(&wanted).unwrap();
     assert_eq!(shared_state.query_count(), 0);
     assert_eq!(shared_state.close().await, SourceShutdown::Quiescent);
-    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters);
+    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters));
     let mut instance_waits = provider.telemetry_source(&wanted).unwrap();
     assert_eq!(instance_waits.query_count(), 0, "construction grants no native instance wait authority");
     assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
@@ -174,8 +175,8 @@ async fn discovery_is_bounded_metadata_and_does_not_turn_a_nonpooled_database_in
         vec![
             TelemetryCollection::ResourceHistory,
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-            TelemetryCollection::Snapshot(SnapshotDataset::MemoryFailures),
-            TelemetryCollection::Snapshot(SnapshotDataset::WaitCounters),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
             TelemetryCollection::Snapshot(SnapshotDataset::Settings)
         ]
     );

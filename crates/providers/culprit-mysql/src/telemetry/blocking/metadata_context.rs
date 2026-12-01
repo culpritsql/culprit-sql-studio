@@ -2,8 +2,8 @@
 use super::*;
 use crate::Flavor;
 use crate::native::locks::metadata_context as tickets;
+use culprit_core::telemetry::MYSQL_METADATA_LOCK_CONTEXT_SOURCE as SOURCE;
 use culprit_core::{LockWait, blocking::*};
-const SOURCE: &str = "mysql-metadata-lock-context";
 
 pub(super) async fn observe<R: QueryRead>(
     reader: &mut R,

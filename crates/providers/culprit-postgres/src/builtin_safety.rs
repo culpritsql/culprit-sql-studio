@@ -35,7 +35,9 @@ pub(crate) fn policy(
         )
         | (
             "postgres.transaction-metadata",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::TransactionMetadata)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Postgres(
+                PostgresDataset::TransactionMetadata,
+            ))),
         )
         | ("postgres.maintenance-progress", RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress))
         | ("postgres.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)) => {

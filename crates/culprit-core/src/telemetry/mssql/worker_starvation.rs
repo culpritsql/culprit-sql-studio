@@ -1,6 +1,8 @@
 //! One bounded native worker/task point. Assigned workers, pending tasks and waiters keep different units.
 //! Native addresses are capture-local locators; neither task counts nor parallel reservations establish live DOP.
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 use std::collections::BTreeSet;
 mod evidence;
 pub use evidence::*;
@@ -258,15 +260,16 @@ impl MssqlWorkerStarvationPoint {
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: None,
+            scope: Some(_),
         } = &source.observation
         else {
             return false;
         };
         self.is_valid()
-            && header.question == SourceReadQuestion::WorkerStarvation
+            && source.observation.source_read_question()
+                == Some(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
             && header.execution.as_ref() == &self.context
-            && snapshot.dataset == SnapshotDataset::WorkerStarvation
+            && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation)
             && snapshot.records == 1
             && source.source == crate::source_id::WORKER_QUEUE
     }

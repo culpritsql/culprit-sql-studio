@@ -105,15 +105,9 @@ struct PublicSourceReadStage<'a> {
     state: &'static str,
     result: Option<&'a DiagnosticCaptureRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    context_reuse: Option<PublicSourceReadContextReuse<'a>>,
+    context_reuse: Option<SourceReadContextReuse<'a>>,
     /// Consistency only. Public keys cannot recreate original scope, cost authority or an answer.
     content_sha256: String,
-}
-
-#[derive(Serialize)]
-struct PublicSourceReadContextReuse<'a> {
-    question: SourceReadQuestion,
-    reference: &'a DiagnosticEvidenceRef,
 }
 
 pub(super) fn source_stage(episode: &DiagnosticEpisode, stage: &SourceReadStage) -> Result<Value> {
@@ -134,10 +128,7 @@ pub(super) fn source_stage(episode: &DiagnosticEpisode, stage: &SourceReadStage)
             SourceReadStageState::Stopped { .. } => "stopped",
         },
         result: stage.result(),
-        context_reuse: episode.source_read_context_reuse(&stage.focus).map(|reference| PublicSourceReadContextReuse {
-            question: SourceReadQuestion::CurrentExecutionProfile,
-            reference,
-        }),
+        context_reuse: episode.source_read_context_reuse(&stage.focus),
         content_sha256: digest(&body),
     })
     .map_err(|_| DeliveryProblem::Integrity.error())

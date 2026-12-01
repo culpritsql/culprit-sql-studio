@@ -216,10 +216,7 @@ mod tests {
                 "role" => {
                     let SourceObservation::Snapshot {
                         header:
-                            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                                profile: None,
-                                result,
-                            })),
+                            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
                         scope: None,
                         ..
                     } = &mut source.observation
@@ -235,11 +232,7 @@ mod tests {
                 "header" => {
                     let SourceObservation::Snapshot {
                         snapshot,
-                        header:
-                            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                                profile: None,
-                                ..
-                            })),
+                        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, .. })),
                         scope: None,
                     } = &mut source.observation
                     else {

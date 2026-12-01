@@ -1,5 +1,7 @@
 //! Structural retained-result eligibility only. Controlled receipts confer no native cost approval.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::{
     investigation_fixture, worker_starvation_basis, worker_starvation_result,
 };
@@ -27,7 +29,7 @@ fn fixture() -> (CollectionDescription, DiagnosticInvestigationLineage) {
     )
     .unwrap();
     let episode = observed.checkpoint.episodes[0].clone();
-    let focus = episode.source_read_focus(SourceReadQuestion::WorkerStarvation).unwrap().unwrap();
+    let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().unwrap();
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
     let mut recipe = investigation_fixture().recipe;
@@ -95,15 +97,12 @@ fn shared_worker_source_result_reuses_the_input_owner_only_with_exact_original_l
     assert!(changed.partition_is_consistent());
     assert!(eligible_source(&changed, Some(&lineage)).is_err(), "no current/foreign member rebinding");
     let mut changed = source.clone();
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, .. })),
-        ..
-    } = &mut changed.observation
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(_)), scope, .. } =
+        &mut changed.observation
     else {
         panic!()
     };
-    snapshot.dataset = SnapshotDataset::QueryCompilation;
-    *question = SourceReadQuestion::CompilationHistory;
+    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
+    *scope = (SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).snapshot_scope(culprit_core::Engine::Mssql);
     assert!(eligible_source(&changed, Some(&lineage)).is_err(), "shared scope supports only its declared question");
 }

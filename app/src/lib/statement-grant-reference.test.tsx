@@ -6,7 +6,7 @@ import type { Snapshot } from "../gen/Snapshot";
 import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import { ORIGINAL_CACHED_SQL, OTHER_CACHED_SQL, statementGrant, statementGrantRead, statementGrantReference, statementGrantSnapshot } from "../test/statement-grants";
 import { t } from "./i18n";
-import { originalStatementGrant } from "./statement-grant-reference";
+import { originalStatementGrant } from "../views/mssql/statement-grant-reference";
 
 function show(snapshot: Snapshot, reference: StatementGrantReference): string {
   return renderToStaticMarkup(<CachedGrantStatement snapshot={snapshot} reference={reference} />);

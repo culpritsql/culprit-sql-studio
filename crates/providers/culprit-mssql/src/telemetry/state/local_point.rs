@@ -1,5 +1,6 @@
 //! One existing bounded owner policy for single-point qualified local snapshots.
 use super::super::subject::Identity;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 // Profile1 + original/final local authority3+3 + clocks2 + admission1 + point batch1 + owned setup1.
 const MAX_QUERIES: u32 = 12;
@@ -28,12 +29,18 @@ pub(super) fn require_profile(identity: &Identity) -> Result<()> {
 
 pub(super) fn observation(snapshot: StateSnapshotDescription, identity: &Identity) -> Result<SourceObservation> {
     if let Identity::CatalogDatabase(owner) = identity {
-        if snapshot.dataset != SnapshotDataset::MissingIndexes || owner.owner()?.database_writable != Some(true) {
+        if snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)
+            || owner.owner()?.database_writable != Some(true)
+        {
             return Err(crate::read::invalid_data());
         }
         return Ok(SourceObservation::local_resource(snapshot, true));
     }
-    if !matches!(snapshot.dataset, SnapshotDataset::DatabasePerformanceCounters | SnapshotDataset::SuspectPages) {
+    if !matches!(
+        snapshot.dataset,
+        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+            | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
+    ) {
         return Ok(SourceObservation::plain_snapshot(snapshot));
     }
     require_profile(identity)?;
@@ -41,11 +48,11 @@ pub(super) fn observation(snapshot: StateSnapshotDescription, identity: &Identit
     let native_database = Box::new(owner.native_identity()?);
     let database_writable = owner.activity.writable.ok_or_else(crate::read::invalid_data)?;
     Ok(match snapshot.dataset {
-        SnapshotDataset::DatabasePerformanceCounters => SourceObservation::engine_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => SourceObservation::engine_snapshot(
             snapshot,
             culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, database_writable },
         ),
-        SnapshotDataset::SuspectPages => SourceObservation::engine_snapshot(
+        SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => SourceObservation::engine_snapshot(
             snapshot,
             culprit_core::facts::MssqlFact::SuspectPagesScope { native_database, database_writable },
         ),

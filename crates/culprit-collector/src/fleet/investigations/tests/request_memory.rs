@@ -50,7 +50,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::focused_request_memory(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::CurrentRequestMemory,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
                     observed_from: at.clone(),
                     observed_until: at.clone(),
                     records: 1,

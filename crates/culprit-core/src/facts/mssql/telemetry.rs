@@ -6,12 +6,15 @@ use crate::telemetry::*;
 
 impl MssqlFact {
     pub fn table_memory_selection(target: impl Into<Box<MssqlObjectIdentity>>) -> CollectionSelection {
-        CollectionSelection::target_snapshot(SnapshotDataset::TableMemory, Self::TableMemorySelection(target.into()))
+        CollectionSelection::target_snapshot(
+            SnapshotDataset::Mssql(MssqlDataset::TableMemory),
+            Self::TableMemorySelection(target.into()),
+        )
     }
 
     pub fn columnstore_rowgroups_selection(target: impl Into<Box<MssqlColumnstoreTarget>>) -> CollectionSelection {
         CollectionSelection::target_snapshot(
-            SnapshotDataset::ColumnstoreRowgroups,
+            SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
             Self::ColumnstoreRowgroupsSelection(target.into()),
         )
     }
@@ -20,14 +23,14 @@ impl MssqlFact {
         target: impl Into<Box<MssqlFullTextPopulationTarget>>,
     ) -> CollectionSelection {
         CollectionSelection::target_snapshot(
-            SnapshotDataset::FullTextPopulations,
+            SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
             Self::FullTextPopulationsSelection(target.into()),
         )
     }
 
     pub fn cache_entry_memory_selection(focus: impl Into<Box<CacheEntryMemoryFocus>>) -> CollectionSelection {
         CollectionSelection::target_snapshot(
-            SnapshotDataset::CacheEntryMemory,
+            SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
             Self::CacheEntryMemorySelection(focus.into()),
         )
     }
@@ -38,21 +41,21 @@ impl MssqlFact {
         original_requests: Vec<ActivityRequestSelector>,
     ) -> CollectionSelection {
         CollectionSelection::target_snapshot(
-            SnapshotDataset::PageWaitTargets,
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             Self::PageWaitTasksSelection { activity, original_context: original_context.into(), original_requests },
         )
     }
 
     pub fn page_wait_writers_selection(focus: impl Into<Box<PageWaitWriterFocus>>) -> CollectionSelection {
         CollectionSelection::target_snapshot(
-            SnapshotDataset::PageWaitWriters,
+            SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
             Self::PageWaitWritersSelection(focus.into()),
         )
     }
 
     pub fn page_task_holders_selection(focus: impl Into<Box<PageTaskHolderFocus>>) -> CollectionSelection {
         CollectionSelection::target_snapshot(
-            SnapshotDataset::PageTaskHolders,
+            SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
             Self::PageTaskHoldersSelection(focus.into()),
         )
     }
@@ -141,10 +144,6 @@ impl MssqlFact {
             }
     }
 
-    pub(crate) fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription> {
-        None
-    }
-
     pub(crate) fn is_valid_focused_blocking_scope(
         &self,
         _snapshot: &ActivitySnapshotDescription,
@@ -176,27 +175,37 @@ impl MssqlFact {
 
     pub(crate) fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         let dataset = match self {
-            Self::CacheEntryMemoryScope { .. } => SnapshotDataset::CacheEntryMemory,
-            Self::BackupHistoryScope { .. } => SnapshotDataset::BackupHistory,
-            Self::SuspectPagesScope { .. } => SnapshotDataset::SuspectPages,
-            Self::TableMemoryScope { .. } => SnapshotDataset::TableMemory,
+            Self::FocusedRequestMemoryScope { .. } => SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            Self::CacheEntryMemoryScope { .. } => SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
+            Self::BackupHistoryScope { .. } => SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
+            Self::SuspectPagesScope { .. } => SnapshotDataset::Mssql(MssqlDataset::SuspectPages),
+            Self::TableMemoryScope { .. } => SnapshotDataset::Mssql(MssqlDataset::TableMemory),
             Self::MssqlPoolSettingsScope { .. } => SnapshotDataset::Settings,
             Self::MssqlReplicationScope { .. } => SnapshotDataset::Replication,
-            Self::ColumnstoreRowgroupsScope { .. } => SnapshotDataset::ColumnstoreRowgroups,
-            Self::FullTextPopulationsScope { .. } => SnapshotDataset::FullTextPopulations,
+            Self::ColumnstoreRowgroupsScope { .. } => SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
+            Self::FullTextPopulationsScope { .. } => SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
             Self::MssqlAgentJobsScope { .. } => SnapshotDataset::Jobs,
-            Self::DatabasePerformanceCountersScope { .. } => SnapshotDataset::DatabasePerformanceCounters,
-            Self::PageWaitTargetsScope { .. } | Self::FocusedPageWaitScope { .. } => SnapshotDataset::PageWaitTargets,
-            Self::PageWaitWritersScope { .. } => SnapshotDataset::PageWaitWriters,
-            Self::PageTaskHoldersScope { .. } => SnapshotDataset::PageTaskHolders,
-            Self::FocusedCompilationAdmissionScope { .. } => SnapshotDataset::CompilerAdmission,
+            Self::DatabasePerformanceCountersScope { .. } => {
+                SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+            }
+            Self::PageWaitTargetsScope { .. } | Self::FocusedPageWaitScope { .. } => {
+                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
+            }
+            Self::PageWaitWritersScope { .. } => SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
+            Self::PageTaskHoldersScope { .. } => SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
+            Self::FocusedCompilationAdmissionScope { .. } => SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
             _ => snapshot.dataset,
         };
         TelemetryCollection::Snapshot(dataset)
     }
 
+    pub(crate) fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
+        None
+    }
+
     pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
         match self {
+            Self::FocusedRequestMemoryScope { result } => Some(&result.focus),
             Self::FocusedPageWaitScope { result } => Some(&result.focus.participant),
             Self::PageWaitWritersScope { focus, .. } => Some(&focus.waiter.participant),
             Self::PageTaskHoldersScope { focus, .. } => Some(&focus.participant),
@@ -207,6 +216,9 @@ impl MssqlFact {
 
     pub(crate) fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
         match self {
+            Self::FocusedRequestMemoryScope { result } => {
+                Some(DiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()) })
+            }
             Self::FocusedCompilationAdmissionScope { result } => {
                 Some(DiagnosticFocus::CompilationAdmission { focus: Box::new(result.focus.clone()) })
             }
@@ -219,6 +231,7 @@ impl MssqlFact {
 
     pub(crate) fn scope_focus_key(&self) -> crate::Result<Option<String>> {
         match self {
+            Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
             Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
             Self::TableMemoryScope { target, .. } => target.key().map(Some),
             Self::ColumnstoreRowgroupsScope { target, .. } => target.key().map(Some),
@@ -238,6 +251,15 @@ impl MssqlFact {
 
     pub(crate) fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
         match self {
+            Self::FocusedRequestMemoryScope { result } => {
+                snapshot.is_valid()
+                    && result.is_valid()
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)
+                    && snapshot.records as usize
+                        == result.peers.len() + usize::from(result.membership == RequestMemoryMembership::Observed)
+                    && snapshot.observed_from == result.observed_from
+                    && snapshot.observed_until == result.observed_until
+            }
             Self::BackupHistoryScope { .. } => backup_history_header_is_valid(snapshot),
             Self::SuspectPagesScope { native_database, .. } => {
                 suspect_pages_header_is_valid(snapshot) && validate_database_performance_identity(native_database)
@@ -266,7 +288,9 @@ impl MssqlFact {
                 full_text_population_header_is_valid(snapshot, metadata) && target.is_valid()
             }
             Self::CacheEntryMemoryScope { focus } => {
-                snapshot.is_valid() && focus.is_valid() && snapshot.dataset == SnapshotDataset::CacheEntryMemory
+                snapshot.is_valid()
+                    && focus.is_valid()
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
             }
             Self::DatabasePerformanceCountersScope { native_database, .. } => {
                 database_performance_header_is_valid(snapshot)
@@ -275,13 +299,13 @@ impl MssqlFact {
             Self::PageWaitTargetsScope { original_activity, .. } => {
                 original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
                     && snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::PageWaitTargets
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
                     && snapshot.sources.iter().all(|source| !source.complete_scope)
             }
             Self::FocusedPageWaitScope { result } => snapshot.is_valid() && result.is_valid(),
             Self::PageTaskHoldersScope { focus, database_writable } => {
                 snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::PageTaskHolders
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders)
                     && snapshot.records == 1
                     && snapshot.sources.len() == 1
                     && !snapshot.sources[0].complete_scope
@@ -292,7 +316,7 @@ impl MssqlFact {
             }
             Self::PageWaitWritersScope { focus, database_writable } => {
                 snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::PageWaitWriters
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters)
                     && snapshot.records == 1
                     && focus.is_valid()
                     && database_writable.is_some()
@@ -301,7 +325,7 @@ impl MssqlFact {
             Self::FocusedCompilationAdmissionScope { result } => {
                 snapshot.is_valid()
                     && result.is_valid()
-                    && snapshot.dataset == SnapshotDataset::CompilerAdmission
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission)
                     && snapshot.records as usize
                         == result.gateways.len()
                             + usize::from(result.membership == CompilationAdmissionMembership::Observed)
@@ -332,6 +356,7 @@ impl MssqlFact {
 
     pub(crate) fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
         match self {
+            Self::FocusedRequestMemoryScope { result } => Some(result.focus.database_writable),
             Self::FocusedPageWaitScope { result } => {
                 if is_shared_target {
                     None
@@ -364,6 +389,12 @@ impl MssqlFact {
                 )
         };
         match self {
+            Self::FocusedRequestMemoryScope { result } => {
+                source.target.database().is_some()
+                    && source.is_partition_qualified()
+                    && result.focus.matches_target_partition(source)
+                    && self.snapshot_scope_covers_request(snapshot)
+            }
             Self::MssqlPoolCurrentScope { .. } => {
                 mssql_pool_current_authority(source).is_ok_and(|authority| authority.is_some())
             }
@@ -412,15 +443,17 @@ impl MssqlFact {
                     && focus.context.target == source.target
                     && focus.context.partition == source.partition
                     && snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::CacheEntryMemory
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
                     && ObservationBounds::new(&focus.context.observed_until, &snapshot.observed_from).is_some()
                     && source.is_partition_qualified()
             }
             Self::FocusedPageWaitScope { .. } => {
-                snapshot.dataset == SnapshotDataset::PageWaitTargets && source.is_partition_qualified()
+                snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
+                    && source.is_partition_qualified()
             }
             Self::FocusedCompilationAdmissionScope { .. } => {
-                snapshot.dataset == SnapshotDataset::CompilerAdmission && source.is_partition_qualified()
+                snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission)
+                    && source.is_partition_qualified()
             }
             _ => false,
         }
@@ -443,9 +476,20 @@ impl MssqlFact {
             return false;
         };
         match self {
+            Self::FocusedRequestMemoryScope { result } => {
+                matches!((dataset,requested_source,requested_focus,requested_target,requested_partition),
+                     (SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),None,Some(SnapshotSelectionFocus::Request(focus)),None,None) if &result.focus == focus.as_ref() && focus.matches_capture_scope(source))
+                    && self.snapshot_scope_covers_request(snapshot)
+                    && request.subject == CollectionSubject::Database
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
             Self::FocusedPageWaitScope { result } => {
-                let (SnapshotDataset::PageWaitTargets, None, Some(SnapshotSelectionFocus::Wait(focus)), None) =
-                    (dataset, requested_source, requested_focus, requested_target)
+                let (
+                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    None,
+                    Some(SnapshotSelectionFocus::Wait(focus)),
+                    None,
+                ) = (dataset, requested_source, requested_focus, requested_target)
                 else {
                     return false;
                 };
@@ -455,14 +499,18 @@ impl MssqlFact {
                     && focus.is_valid_for(&request.subject)
                     && focus.matches_capture_scope(source)
                     && requested_partition.as_ref().is_none_or(|partition| source.partition == *partition)
-                    && snapshot.dataset == SnapshotDataset::PageWaitTargets
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
                     && snapshot.records <= request.budget.max_snapshot_rows
                     && snapshot.observed_from == result.observed_from
                     && snapshot.observed_until == result.observed_until
             }
             Self::FocusedCompilationAdmissionScope { result } => {
-                let (SnapshotDataset::CompilerAdmission, None, Some(SnapshotSelectionFocus::Request(focus)), None) =
-                    (dataset, requested_source, requested_focus, requested_target)
+                let (
+                    SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                    None,
+                    Some(SnapshotSelectionFocus::Request(focus)),
+                    None,
+                ) = (dataset, requested_source, requested_focus, requested_target)
                 else {
                     return false;
                 };
@@ -474,7 +522,7 @@ impl MssqlFact {
             }
             Self::PageTaskHoldersScope { focus: original, .. } => {
                 let (
-                    SnapshotDataset::PageTaskHolders,
+                    SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
                     None,
                     None,
                     Some(EngineFact::Mssql(Self::PageTaskHoldersSelection(focus))),
@@ -490,7 +538,7 @@ impl MssqlFact {
             }
             Self::PageWaitWritersScope { focus: original, .. } => {
                 let (
-                    SnapshotDataset::PageWaitWriters,
+                    SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
                     None,
                     None,
                     Some(EngineFact::Mssql(Self::PageWaitWritersSelection(focus))),
@@ -506,7 +554,7 @@ impl MssqlFact {
             }
             Self::TableMemoryScope { target: original, .. } => {
                 let (
-                    SnapshotDataset::TableMemory,
+                    SnapshotDataset::Mssql(MssqlDataset::TableMemory),
                     None,
                     None,
                     Some(EngineFact::Mssql(Self::TableMemorySelection(target))),
@@ -521,7 +569,7 @@ impl MssqlFact {
             }
             Self::ColumnstoreRowgroupsScope { target: original, .. } => {
                 let (
-                    SnapshotDataset::ColumnstoreRowgroups,
+                    SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
                     None,
                     None,
                     Some(EngineFact::Mssql(Self::ColumnstoreRowgroupsSelection(target))),
@@ -536,7 +584,7 @@ impl MssqlFact {
             }
             Self::FullTextPopulationsScope { target: original, .. } => {
                 let (
-                    SnapshotDataset::FullTextPopulations,
+                    SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
                     None,
                     None,
                     Some(EngineFact::Mssql(Self::FullTextPopulationsSelection(target))),
@@ -551,7 +599,7 @@ impl MssqlFact {
             }
             Self::CacheEntryMemoryScope { focus: original } => {
                 let (
-                    SnapshotDataset::CacheEntryMemory,
+                    SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
                     None,
                     None,
                     Some(EngineFact::Mssql(Self::CacheEntryMemorySelection(focus))),
@@ -563,7 +611,7 @@ impl MssqlFact {
                 focus.is_valid()
                     && original == focus
                     && snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::CacheEntryMemory
+                    && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
                     && snapshot.records <= request.budget.max_snapshot_rows
             }
             Self::MssqlAgentJobsScope { metadata } => {
@@ -582,7 +630,7 @@ impl MssqlFact {
                     requested_partition,
                 ) {
                     (
-                        SnapshotDataset::PageWaitTargets,
+                        SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                         None,
                         None,
                         Some(EngineFact::Mssql(Self::PageWaitTasksSelection { activity, original_context, .. })),
@@ -593,7 +641,9 @@ impl MssqlFact {
                             && NativeReadContext::from_snapshot(source)
                                 .is_ok_and(|current| current.matches_earlier_scope(original_context))
                     }
-                    (SnapshotDataset::PageWaitTargets, None, None, None, None) => original_activity.is_none(),
+                    (SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets), None, None, None, None) => {
+                        original_activity.is_none()
+                    }
                     _ => false,
                 };
                 associated
@@ -628,23 +678,25 @@ impl MssqlFact {
 
     pub(crate) fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
         match (dataset, self) {
-            (SnapshotDataset::TableMemory, Self::TableMemorySelection(_)) => Some(FocusedRecipeKind::TableMemory),
-            (SnapshotDataset::ColumnstoreRowgroups, Self::ColumnstoreRowgroupsSelection(_)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::TableMemory), Self::TableMemorySelection(_)) => {
+                Some(FocusedRecipeKind::TableMemory)
+            }
+            (SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups), Self::ColumnstoreRowgroupsSelection(_)) => {
                 Some(FocusedRecipeKind::ColumnstoreRowgroups)
             }
-            (SnapshotDataset::FullTextPopulations, Self::FullTextPopulationsSelection(_)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations), Self::FullTextPopulationsSelection(_)) => {
                 Some(FocusedRecipeKind::FullTextPopulations)
             }
-            (SnapshotDataset::CacheEntryMemory, Self::CacheEntryMemorySelection(_)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory), Self::CacheEntryMemorySelection(_)) => {
                 Some(FocusedRecipeKind::CacheEntryMemory)
             }
-            (SnapshotDataset::PageWaitTargets, Self::PageWaitTasksSelection { .. }) => {
+            (SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets), Self::PageWaitTasksSelection { .. }) => {
                 Some(FocusedRecipeKind::PageWaitTasks)
             }
-            (SnapshotDataset::PageWaitWriters, Self::PageWaitWritersSelection(_)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters), Self::PageWaitWritersSelection(_)) => {
                 Some(FocusedRecipeKind::PageWaitWriters)
             }
-            (SnapshotDataset::PageTaskHolders, Self::PageTaskHoldersSelection(_)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders), Self::PageTaskHoldersSelection(_)) => {
                 Some(FocusedRecipeKind::PageTaskHolders)
             }
             _ => None,
@@ -692,10 +744,10 @@ impl MssqlFact {
 
     pub(crate) fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
         match (dataset, self) {
-            (SnapshotDataset::PageWaitWriters, Self::PageWaitWritersSelection(focus)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters), Self::PageWaitWritersSelection(focus)) => {
                 Some(DiagnosticFocus::PageWaitWriters { focus: focus.clone() })
             }
-            (SnapshotDataset::PageTaskHolders, Self::PageTaskHoldersSelection(focus)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders), Self::PageTaskHoldersSelection(focus)) => {
                 Some(DiagnosticFocus::PageTaskHolders { focus: focus.clone() })
             }
             _ => None,
@@ -718,6 +770,9 @@ impl MssqlFact {
     ) -> crate::Result<Option<bool>> {
         use crate::ObservationBody;
         match self {
+            Self::FocusedRequestMemoryScope { result } => Ok(Some(
+                row.body.engine_fact().is_some_and(|fact| fact.fits_focused_request_memory_source(source, result)),
+            )),
             Self::MssqlPoolCurrentScope { authority } => {
                 if authority.native.is_some() {
                     Ok(Some(authority.accepts_operational(snapshot, row)))
@@ -817,7 +872,7 @@ impl MssqlFact {
         execution: &NativeReadContext,
     ) -> bool {
         match (dataset, self) {
-            (SnapshotDataset::CurrentRequestMemory, Self::ExecutionGrant(grant)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory), Self::ExecutionGrant(grant)) => {
                 RequestMemorySnapshot::acquisition_context(source).is_ok_and(|context| context == *execution)
                     && grant.fits_context(execution)
                     && grant.fits_source(source)
@@ -828,10 +883,13 @@ impl MssqlFact {
             (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
                 point.fits_source(source)
             }
-            (SnapshotDataset::WorkerStarvation, Self::MssqlWorkerStarvation(point)) => point.fits_source(source),
-            (SnapshotDataset::CurrentExecutionProfile, Self::MssqlCurrentExecutionProfile(point)) => {
+            (SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation), Self::MssqlWorkerStarvation(point)) => {
                 point.fits_source(source)
             }
+            (
+                SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile),
+                Self::MssqlCurrentExecutionProfile(point),
+            ) => point.fits_source(source),
             _ => false,
         }
     }
@@ -885,7 +943,7 @@ impl MssqlFact {
 
     pub(crate) fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
         match self {
-            Self::ReadableSecondaryRecovery(point) => answer.matches_mssql_point(point),
+            Self::ReadableSecondaryRecovery(point) => point.matches_answer(answer),
             _ => false,
         }
     }

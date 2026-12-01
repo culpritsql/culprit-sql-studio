@@ -1,5 +1,6 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuspectPageHistoryCase {
     Empty,
@@ -66,7 +67,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
             )),
         ))]
     };
-    snapshot.dataset = SnapshotDataset::SuspectPages;
+    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::SuspectPages);
     snapshot.records = rows.len() as u32;
     snapshot.sources = vec![if unavailable {
         StateSourceCoverage::unavailable(

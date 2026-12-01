@@ -1,5 +1,7 @@
 //! The actual controller, journal and bounded source pipeline over controlled native-shaped originals.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::{
     ExecutionProfileCase, current_execution_profile_basis, current_execution_profile_result,
     current_execution_profile_work,
@@ -9,13 +11,13 @@ async fn prepared(qualified: bool) -> Runtime {
     let mut harness = fixture_for(Frame { source, records }).await;
     let mut profile = harness.backend.recipe.clone();
     profile.id = "controlled.current-execution-profile".into();
-    profile.selector = SourceReadQuestion::CurrentExecutionProfile.selector();
+    profile.selector = SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile).selector();
     let RecipeAdmission::Measured(receipt) = &mut profile.admission else { panic!() };
     receipt.recipe_id = profile.id.clone();
     receipt.selector = profile.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
-            SourceReadQuestion::CurrentExecutionProfile,
+            SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
             &NativeReadContext::from_activity(&harness.backend.activity.source).unwrap(),
         )
         .unwrap(),
@@ -62,7 +64,7 @@ async fn episode(runtime: &Runtime) -> DiagnosticEpisode {
 async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_preserves_terminal_answer_and_sibling() {
     let mut runtime = prepared(true).await;
     let before = episode(&runtime).await;
-    let q = SourceReadQuestion::CurrentExecutionProfile;
+    let q = SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile);
     assert!(before.source_reads.get(q).unwrap().needs_work());
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
@@ -96,12 +98,12 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
     assert_eq!(answered.first, before.first);
     assert_eq!(answered.report, before.report);
     let SourceReadStageState::Answered { answer } = &answered.source_reads.get(q).unwrap().state else { panic!() };
-    let SourceReadAnswer::CurrentExecutionProfile(answer) = answer.as_ref() else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = answer.as_ref() else { panic!() };
     assert_eq!(answer.result, capture);
     assert_eq!(answer.evidence.profile_rows, 2);
     assert_eq!(runtime.native_calls(), calls);
     assert!(
-        answered.source_reads.get(SourceReadQuestion::RelationalInputContext).is_some(),
+        answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).is_some(),
         "terminal/unsupported sibling questions do not suppress this source"
     );
     runtime.reconcile().await;
@@ -127,7 +129,7 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
 #[tokio::test]
 async fn unqualified_profile_remains_visible_without_native_dispatch() {
     let mut runtime = prepared(false).await;
-    let q = SourceReadQuestion::CurrentExecutionProfile;
+    let q = SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile);
     assert!(matches!(
         episode(&runtime).await.source_reads.get(q).unwrap().state,
         SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }
@@ -153,12 +155,12 @@ async fn source_failure_or_cancellation_retains_original_without_successful_prof
                 .await;
         assert_eq!(retained.first, before.first);
         assert!(!matches!(
-            retained.source_reads.get(SourceReadQuestion::CurrentExecutionProfile).unwrap().state,
+            retained.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).unwrap().state,
             SourceReadStageState::Answered { .. }
         ));
         let status = runtime.fixture.outbox.status(100, None).await.unwrap();
         assert!(!status.entries.iter().any(|entry| entry.request.collection()
-            == TelemetryCollection::Snapshot(SnapshotDataset::CurrentExecutionProfile)
+            == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile))
             && entry.state == OutboxCaptureState::Ready));
     }
 }

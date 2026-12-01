@@ -1,6 +1,7 @@
 //! Mapping an observed wait target identifies current metadata and affected participants. It does not establish
 //! continuous page identity, an allocation's origin or the request that owns a transient latch.
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{ObservedWaitResource, WaitResourceKind};
 mod resource;
 use std::collections::BTreeSet;
@@ -431,7 +432,7 @@ impl PageWaitObservation {
         };
         if !self.is_valid()
             || !source.partition_is_consistent()
-            || snapshot.dataset != SnapshotDataset::PageWaitTargets
+            || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
             || !bounds.contains(&self.observed_from)
             || !bounds.contains(&self.observed_until)
         {

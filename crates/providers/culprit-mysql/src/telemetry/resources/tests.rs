@@ -1,5 +1,6 @@
 use super::*;
 use crate::{native::error_log::context::tests as rows, read::test_support::Read};
+use culprit_core::telemetry::MysqlDataset;
 
 fn request() -> ResourceDiscoveryRequest {
     ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: Default::default() }
@@ -21,8 +22,8 @@ async fn resource_discovery_closes_and_advertises_supported_native_profiles_on_o
         discovered[0].collections,
         [
             TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
-            TelemetryCollection::Snapshot(SnapshotDataset::SessionMemory),
-            TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
         ]
     );
     assert_eq!(reader.queries.len(), 6);
@@ -37,11 +38,11 @@ async fn each_native_profile_keeps_its_own_product_and_version_boundary() {
             "8.0.30",
             vec![
                 TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
-                TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication),
+                TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
             ],
         ),
-        ("8.0.21", vec![TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication)]),
-        ("5.7.17", vec![TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication)]),
+        ("8.0.21", vec![TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication))]),
+        ("5.7.17", vec![TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication))]),
     ] {
         let mut replies = frame();
         for index in [0, 3] {
@@ -102,7 +103,7 @@ async fn mariadb_galera_discovery_uses_its_actual_native_uid_without_performance
     assert_eq!(
         discovered[0].collections,
         [
-            TelemetryCollection::Snapshot(SnapshotDataset::Galera),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
             TelemetryCollection::Snapshot(SnapshotDataset::Operational)
         ]
     );

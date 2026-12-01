@@ -7,6 +7,7 @@ use culprit_collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisInput, SynthesisRequest},
 };
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{limits::OperationGuard, plan_facts::RelationalInputKind};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_mssql::native_test_support::{self, APPLICATION, INPUT_ROWS, SerialInputFixture, SourceEndpoint};
@@ -252,7 +253,7 @@ fn question(
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: reference.clone() });
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::CurrentExecutionProfile,
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         &episode,
         work.source()?,
         &reference,
@@ -364,7 +365,9 @@ async fn gold(
         .transition_source_read(
             focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::CurrentExecutionProfile(Box::new(answer.clone()))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(
+                    answer.clone(),
+                )))),
             },
         )?;
     let revision = DiagnosticRevision::between(None, recorded, input.recorded_at())?.ok_or_else(invalid)?;

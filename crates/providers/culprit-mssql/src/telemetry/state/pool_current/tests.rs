@@ -8,6 +8,7 @@ use crate::{
     },
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, SourceState};
 const BEFORE: &str = "2020-01-01T06:00:00Z";
 const FROM: &str = "2020-01-01T06:00:01Z";
@@ -68,7 +69,7 @@ fn request(total: u32) -> CollectionRequest {
                 native: NativeIdentity::new("fixture-pool"),
             },
         },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
         budget: CollectionBudget { max_queries: total, ..Default::default() },
     }
 }

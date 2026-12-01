@@ -1,5 +1,6 @@
 use super::*;
 use crate::ComponentVersion;
+use crate::telemetry::MssqlDataset;
 
 mod page_tasks;
 pub(super) mod page_writers;
@@ -425,7 +426,7 @@ fn result_source(result: ActivityWaitFocusResult) -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::PageWaitTargets,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,
@@ -455,7 +456,7 @@ fn owner_manifest(scenario: &Scenario) -> CollectionManifest {
         request: CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::PageWaitTargets,
+                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                 Box::new(intent.focus.page_wait().unwrap().clone()),
             ),
             budget: intent.budget.clone(),

@@ -1,12 +1,13 @@
 use super::streamed::{SnapshotAcquisition, SnapshotRecipe};
 use crate::{cached_runtime, read::NativeRead, value::Rec};
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct CachedRuntime;
 #[async_trait::async_trait]
 impl SnapshotRecipe for CachedRuntime {
     type Layout = cached_runtime::Layout;
     const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::KnownReadableDatabaseCache;
-    const DATASET: SnapshotDataset = SnapshotDataset::CachedRuntime;
+    const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::CachedRuntime);
     const NAME: &'static str = "statement-runtime-cache";
     const SOURCE: &'static Source = &crate::sources::PLAN_CACHE;
     async fn layout<R: NativeRead>(&self, reader: &mut R, _budget: &CollectionBudget) -> Result<Option<Self::Layout>> {

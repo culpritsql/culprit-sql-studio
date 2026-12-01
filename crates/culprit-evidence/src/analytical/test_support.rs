@@ -251,10 +251,12 @@ pub fn assert_memory_participants_capture(
     assert_operational_capture(capture, source, records);
     let dataset = source.observation.snapshot().expect("native memory snapshot").dataset;
     match &source.target {
-        CollectionTarget::Database(_) => assert_eq!(dataset, SnapshotDataset::CurrentRequestMemory),
+        CollectionTarget::Database(_) => {
+            assert_eq!(dataset, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))
+        }
         CollectionTarget::ConfiguredConnection(_) => panic!("native memory fixture cannot represent collector control"),
         CollectionTarget::Shared(resource) => {
-            assert_eq!(dataset, SnapshotDataset::SessionMemory);
+            assert_eq!(dataset, SnapshotDataset::Mysql(MysqlDataset::SessionMemory));
             assert_eq!(resource.kind, SharedResourceKind::Instance);
         }
     }
@@ -266,7 +268,7 @@ pub fn assert_page_wait_capture(
     records: &[TelemetryRecord],
 ) {
     assert_operational_capture(capture, source, records);
-    assert_eq!(source.observation.snapshot().unwrap().dataset, SnapshotDataset::PageWaitTargets);
+    assert_eq!(source.observation.snapshot().unwrap().dataset, SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets));
     for record in records {
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
@@ -327,7 +329,10 @@ pub fn assert_runtime_distribution_capture(
 ) {
     assert_operational_capture(capture, source, records);
     assert!(source.target.database().is_some());
-    assert_eq!(source.observation.snapshot().unwrap().dataset, SnapshotDataset::RuntimeDistributions);
+    assert_eq!(
+        source.observation.snapshot().unwrap().dataset,
+        SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)
+    );
 }
 
 pub fn assert_operational_capture(
@@ -800,7 +805,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
     let source = culprit_core::source_id::QUERY_COMPILATION;
     manifest.source.source = "query-compilation-fixture".into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-        dataset: SnapshotDataset::QueryCompilation,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         records: 1,
@@ -1065,7 +1070,7 @@ pub fn waits(destination: &str, schema: &str, sequence: u64, empty: bool, comple
     let (mut manifest, _) = fixture();
     manifest.source.source = "wait-counters".into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-        dataset: SnapshotDataset::WaitCounters,
+        dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         records: u32::from(!empty),

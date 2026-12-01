@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 
 fn original() -> (CollectionDescription, NativeCounterSet) {
     let owner = SharedResourceIdentity {
@@ -134,7 +135,7 @@ fn wrong_instance_epoch_clock_dataset_or_database_route_refuses_original_source_
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut dataset.observation else {
         panic!()
     };
-    header.dataset = SnapshotDataset::MemoryFailures;
+    header.dataset = SnapshotDataset::Mssql(MssqlDataset::MemoryFailures);
     let mut database = source.clone();
     database.target = crate::DatabaseIdentity::server(
         crate::Engine::Mssql,

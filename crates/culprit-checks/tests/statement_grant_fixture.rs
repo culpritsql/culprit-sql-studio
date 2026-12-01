@@ -1,4 +1,5 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, ResetMarker, Snapshot, SourceState, source_id, telemetry::*};
 
 pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
@@ -63,7 +64,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             },
             source: source.clone(),
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::StatementGrants,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
                 observed_from: "2026-11-03T12:00:00Z".into(),
                 observed_until: "2026-11-03T12:00:00.020Z".into(),
                 records: 1,

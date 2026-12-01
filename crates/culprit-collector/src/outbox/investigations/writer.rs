@@ -221,15 +221,8 @@ impl Files {
                 known.insert(reference.key()?);
             }
         }
-        let paired_original = if let SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                    original_activity: Some(activity),
-                    ..
-                })),
-            ..
-        } = &current.source.observation
+        let paired_original = if let Some(activity) =
+            current.source.observation.page_wait_targets().and_then(|capture| capture.original_activity)
         {
             Some(self.verified_page_task_activity(activity)?.0)
         } else {
@@ -313,22 +306,10 @@ impl Files {
                         return Err(integrity());
                     }
                     match &source.observation {
-                        SourceObservation::Snapshot {
-                            header: None,
-                            scope:
-                                Some(culprit_core::facts::EngineFact::Mssql(
-                                    culprit_core::facts::MssqlFact::PageWaitWritersScope { .. },
-                                )),
-                            ..
-                        } => (),
-                        SourceObservation::Snapshot {
-                            header: None,
-                            scope:
-                                Some(culprit_core::facts::EngineFact::Mssql(
-                                    culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. },
-                                )),
-                            ..
-                        } => self.verify_page_task_holder_focus(focus)?,
+                        obs if obs.page_wait_writer_focus().is_some() => (),
+                        obs if let Some(focus) = obs.page_task_holder_focus() => {
+                            self.verify_page_task_holder_focus(focus)?
+                        }
                         _ => {
                             if let Some(focus) = focus {
                                 self.verify_focus_parent(focus)?;
@@ -395,15 +376,7 @@ impl Files {
                     return Err(integrity());
                 }
                 if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                    let SourceObservation::Snapshot {
-                        header: None,
-                        scope:
-                            Some(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. },
-                            )),
-                        ..
-                    } = &current.source.observation
-                    else {
+                    let Some(result) = current.source.observation.focused_page_wait() else {
                         return Err(integrity());
                     };
                     self.verify_focus_parent(&result.focus.participant)?;
@@ -425,174 +398,27 @@ impl Files {
         input: &DiagnosticInput,
         original: Option<&DiagnosticOriginalEvidence>,
     ) -> Result<()> {
-        match report {
-            DiagnosticReport::OriginalObservation { observation, .. } => {
-                if !original.ok_or_else(integrity)?.matches_episode(episode) {
-                    return Err(integrity());
-                }
-                if observation.capture_ref() != input.parent
-                    || !input.rows.iter().any(|input| input.reference == *observation && input.row == *row)
-                    || !report.matches_observation(episode, source, row)
-                {
-                    return Err(integrity());
-                }
+        if let DiagnosticReport::OriginalObservation { observation, .. } = report {
+            if !original.ok_or_else(integrity)?.matches_episode(episode)
+                || observation.capture_ref() != input.parent
+                || !input.rows.iter().any(|entry| entry.reference == *observation && entry.row == *row)
+                || !report.matches_observation(episode, source, row)
+            {
+                return Err(integrity());
             }
-            DiagnosticReport::Blocking { .. } => {
-                let rows = input
-                    .rows
-                    .iter()
-                    .map(|row| match &row.row.record {
-                        TelemetryRecord::Activity(observation) => Ok((&row.reference, observation.as_ref())),
-                        _ => Err(integrity()),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if !report.matches_blocking_input(episode, source, rows) {
-                    return Err(integrity());
-                }
+            return Ok(());
+        }
+        report.verify_focused_rows(episode, source, &input.original_rows()).map_err(|_| integrity())?;
+        if let Some(required) = report.required_activity_evidence(source, &row.record).map_err(|_| integrity())? {
+            let parent = self.diagnostic_input(&required.activity.capture.observation_id, input.controller_version)?;
+            if parent.parent != required.activity.capture_ref() {
+                return Err(integrity());
             }
-            DiagnosticReport::CurrentRequestWork { .. } => {
-                let rows = input
-                    .rows
-                    .iter()
-                    .map(|row| match &row.row.record {
-                        TelemetryRecord::Operational(observation) => Ok((&row.reference, observation)),
-                        _ => Err(integrity()),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if !report.matches_current_request_work_input(source, rows) {
-                    return Err(integrity());
-                }
-            }
-            DiagnosticReport::PageWaitWriters { blocking_contexts, .. } => {
-                let SourceObservation::Snapshot {
-                    header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                            focus,
-                            ..
-                        })),
-                    ..
-                } = &source.observation
-                else {
-                    return Err(integrity());
-                };
-                let rows = input
-                    .rows
-                    .iter()
-                    .map(|row| match &row.row.record {
-                        TelemetryRecord::Operational(observation) => Ok((&row.reference, observation)),
-                        _ => Err(integrity()),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if !report.matches_writer_input(source, rows) {
-                    return Err(integrity());
-                }
-                if *blocking_contexts != self.page_writer_contexts(focus)? {
-                    return Err(integrity());
-                }
-            }
-            DiagnosticReport::PageTaskHolders { .. } => {
-                let SourceObservation::Snapshot {
-                    header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                            focus,
-                            ..
-                        })),
-                    ..
-                } = &source.observation
-                else {
-                    return Err(integrity());
-                };
-                self.verify_page_task_holder_focus(focus)?;
-                let rows = input
-                    .rows
-                    .iter()
-                    .map(|row| match &row.row.record {
-                        TelemetryRecord::Operational(observation) => Ok((&row.reference, observation)),
-                        _ => Err(integrity()),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if !report.matches_task_holder_input(source, rows) {
-                    return Err(integrity());
-                }
-            }
-            DiagnosticReport::CompilationAdmission { .. } => {
-                let rows = input
-                    .rows
-                    .iter()
-                    .map(|row| match &row.row.record {
-                        TelemetryRecord::Operational(observation) => Ok((&row.reference, observation)),
-                        _ => Err(integrity()),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if !report.matches_compiler_admission_input(source, rows) {
-                    return Err(integrity());
-                }
-            }
-            DiagnosticReport::RequestMemory { .. } => {
-                let rows = input
-                    .rows
-                    .iter()
-                    .map(|row| match &row.row.record {
-                        TelemetryRecord::Operational(culprit_core::Observation {
-                            body:
-                                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
-                                )),
-                            ..
-                        }) => Ok((&row.reference, grant.as_ref())),
-                        _ => Err(integrity()),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if !report.matches_request_memory_input(source, rows) {
-                    return Err(integrity());
-                }
-            }
-            DiagnosticReport::PageWait { blocking_contexts, .. } => {
-                let SourceObservation::Snapshot {
-                    header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                            result,
-                            ..
-                        })),
-                    ..
-                } = &source.observation
-                else {
-                    return Err(integrity());
-                };
-                let TelemetryRecord::Operational(culprit_core::Observation {
-                    body:
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::PageWait(page),
-                        )),
-                    ..
-                }) = &row.record
-                else {
-                    return Err(integrity());
-                };
-                let parent = self.diagnostic_input(
-                    &result.focus.participant.parent.capture.observation_id,
-                    input.controller_version,
-                )?;
-                let rows = parent
-                    .rows
-                    .iter()
-                    .map(|row| match &row.row.record {
-                        TelemetryRecord::Activity(observation) => {
-                            Ok(ActivityFrameRow { observation, reference: Some(&row.reference) })
-                        }
-                        _ => Err(integrity()),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let frame = ActivityFrameEvidence::new(&parent.source, &rows, true)?;
-                let participation =
-                    culprit_core::page_wait_blocking_participation(source, page, &result.focus.participant, &frame)?;
-                if !blocking_contexts.iter().eq(participation.references()) {
-                    return Err(integrity());
-                }
-            }
+            let frame = parent.activity_frame()?;
+            let related = required.related.map(|reference| self.diagnostic_reference(reference)).transpose()?;
+            required
+                .verify(&frame, related.as_ref().map(|(source, row)| (source, &row.record)))
+                .map_err(|_| integrity())?;
         }
         Ok(())
     }
@@ -704,14 +530,7 @@ fn validate_new_episode(
     }
     if matches!(episode.signal, DiagnosticSignal::PageTaskWait { .. }) {
         let frame = original.ok_or_else(integrity)?;
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(page),
-                )),
-            ..
-        }) = &row.row.record
-        else {
+        let Some(page) = row.row.record.operational().and_then(|row| row.body.page_wait()) else {
             return Err(integrity());
         };
         let DiagnosticFocusPlan::Ready(focus) =

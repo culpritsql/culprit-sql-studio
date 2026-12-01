@@ -247,7 +247,7 @@ fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_cur
             let source = culprit_plans::mssql::test_support::test_source(if retained {
                 SnapshotDataset::RetainedPlans
             } else {
-                SnapshotDataset::CachedDefinitions
+                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
             });
             let row = crate::cached_definitions::tests::module_row(&sql, &xml);
             let (plan, missing) = if retained {

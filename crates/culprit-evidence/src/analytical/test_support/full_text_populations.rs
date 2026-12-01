@@ -1,5 +1,6 @@
 //! One original runtime corpus; SDK, local captures and both stores reuse these same rows and gaps.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +116,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::FullTextPopulations,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: rows.len() as u32,

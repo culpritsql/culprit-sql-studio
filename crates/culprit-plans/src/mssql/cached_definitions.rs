@@ -1,11 +1,13 @@
 //! Pure native-definition adapters share statement selection and kind qualification with interactive reads.
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Plan, Result, telemetry::*};
 
 pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &CollectionDescription) -> Result<Plan> {
     if !definition.native_plan_proofs_match(source) {
         return Err(DeliveryProblem::Integrity.error());
     }
-    require_source(source, SnapshotDataset::CachedDefinitions)?;
+    require_source(source, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions))?;
     if !definition.is_valid() {
         return Err(crate::mssql::invalid_data());
     }
@@ -71,24 +73,32 @@ fn require_source(source: &CollectionDescription, dataset: SnapshotDataset) -> R
         SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: None,
+            scope: Some(_),
         } if dataset == SnapshotDataset::RetainedPlans => {
             snapshot.dataset == dataset
-                && header.question == SourceReadQuestion::RelationalInputContext
+                && source.observation.source_read_question()
+                    == Some(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
                 && source.partition_is_consistent()
-                && SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, &header.execution)
-                    .is_ok()
+                && SourceReadExecutionScope::from_context(
+                    SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+                    &header.execution,
+                )
+                .is_ok()
         }
         SourceObservation::PagedSnapshot {
             snapshot,
             header: Some(PagedCaptureHeader::SourceRead(header)),
-            scope: None,
+            scope: Some(_),
         } if dataset == SnapshotDataset::RetainedPlans => {
             snapshot.dataset == dataset
-                && header.question == SourceReadQuestion::RelationalInputContext
+                && source.observation.source_read_question()
+                    == Some(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
                 && source.partition_is_consistent()
-                && SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, &header.execution)
-                    .is_ok()
+                && SourceReadExecutionScope::from_context(
+                    SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+                    &header.execution,
+                )
+                .is_ok()
         }
         _ => false,
     };

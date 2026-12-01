@@ -4,6 +4,7 @@ use crate::{
     conn::Pool,
     read::{NativeRead, ReadError, ReadSession, integer, invalid_data, stops_remaining_reads, text},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ErrorCode, Result, telemetry::*};
 use std::sync::Arc;
 const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
@@ -37,24 +38,31 @@ pub(super) use tuning::bounded_budget as tuning_budget;
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
     if pool_operational::selected(request) {
         pool_operational_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::MissingIndexes) {
+    } else if request.selection
+        == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes))
+    {
         super::streamed::catalog_budget(&request.budget)
     } else if wait_counters::instance_selected(request) {
         wait_counter_budget(&request.budget)
     } else if pool_current::selected(request) {
         pool_current_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::ProcessCpu) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))
+    {
         process_cpu_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::NumaNodes) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes))
+    {
         numa_nodes_budget(&request.budget)
     } else if pool_settings::selected(request) {
         pool_settings_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::MemoryFailures) {
+    } else if request.selection
+        == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))
+    {
         memory_failure_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Tuning) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)) {
         tuning_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::DatabasePerformanceCounters)
-        || request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::SuspectPages)
+    } else if request.selection
+        == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
+        || request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
     {
         local_point_budget(&request.budget)
     } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
@@ -137,14 +145,14 @@ impl StateSource {
                 partition: None,
             } => operational_budget(&request.budget),
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::MemoryFailures,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
                 source: None,
                 focus: None,
                 target: None,
                 partition: None,
             } => memory_failure_budget(&request.budget),
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::WaitCounters,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
                 source: None,
                 focus: None,
                 target: None,
@@ -255,13 +263,13 @@ impl<R: NativeRead> StateSource<R> {
             || wait_counters::instance_selected(&request)
             || matches!(
                 dataset,
-                SnapshotDataset::ProcessCpu
-                    | SnapshotDataset::NumaNodes
-                    | SnapshotDataset::Tuning
+                SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
+                    | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
+                    | SnapshotDataset::Mssql(MssqlDataset::Tuning)
                     | SnapshotDataset::Settings
-                    | SnapshotDataset::DatabasePerformanceCounters
-                    | SnapshotDataset::SuspectPages
-                    | SnapshotDataset::MissingIndexes
+                    | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+                    | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
+                    | SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)
             )
         {
             request.budget = native_budget(&request);
@@ -525,10 +533,14 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                 }
             }
         }
-        if matches!(dataset, SnapshotDataset::DatabasePerformanceCounters | SnapshotDataset::SuspectPages) {
+        if matches!(
+            dataset,
+            SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+                | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
+        ) {
             local_point::require_profile(&read.identity)?;
         }
-        if dataset == SnapshotDataset::ProcessCpu
+        if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
             && !matches!(&read.identity,subject::Identity::Instance(owner) if [2,3,4].contains(&owner.engine_edition()))
         {
             return Err(culprit_core::Error::new(
@@ -537,8 +549,10 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             ));
         }
         let target = read.identity.target();
-        if matches!(dataset, SnapshotDataset::NumaNodes | SnapshotDataset::ProcessCpu)
-            || wait_counters::instance_selected(&self.request)
+        if matches!(
+            dataset,
+            SnapshotDataset::Mssql(MssqlDataset::NumaNodes) | SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
+        ) || wait_counters::instance_selected(&self.request)
         {
             self.point_generation = Some(
                 self.io
@@ -640,16 +654,16 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             target,
             source: if pool_current::selected(&self.request) {
                 MSSQL_POOL_CURRENT_SOURCE
-            } else if dataset == SnapshotDataset::ProcessCpu {
+            } else if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
                 MSSQL_CPU_PROFILE_SOURCE
-            } else if dataset == SnapshotDataset::NumaNodes {
+            } else if dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes) {
                 MSSQL_NUMA_NODES_SOURCE
             } else if pool_settings::selected(&self.request) {
                 MSSQL_POOL_SETTINGS_SOURCE
             } else if shared {
-                if dataset == SnapshotDataset::MemoryFailures {
+                if dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) {
                     "shared-memory-failure-state"
-                } else if dataset == SnapshotDataset::WaitCounters {
+                } else if dataset == SnapshotDataset::Mssql(MssqlDataset::WaitCounters) {
                     "shared-wait-counter-state"
                 } else {
                     "shared-operational-state"
@@ -657,64 +671,63 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             } else {
                 match dataset {
                     SnapshotDataset::Operational => "operational-state",
-                    SnapshotDataset::DatabasePerformanceCounters => "database-performance-counter-state",
-                    SnapshotDataset::SuspectPages => "suspect-page-history-state",
-                    SnapshotDataset::WaitCounters => "wait-counter-state",
+                    SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => {
+                        "database-performance-counter-state"
+                    }
+                    SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => "suspect-page-history-state",
+                    SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => "wait-counter-state",
                     SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
                     SnapshotDataset::Settings => "settings-state",
-                    SnapshotDataset::PlanCacheSummary => "plan-cache-state",
-                    SnapshotDataset::MissingIndexes => "missing-index-state",
-                    SnapshotDataset::Tuning => "tuning-state",
-                    SnapshotDataset::ProcessCpu
-                    | SnapshotDataset::NumaNodes
-                    | SnapshotDataset::HyperscaleLogComponents
+                    SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary) => "plan-cache-state",
+                    SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) => "missing-index-state",
+                    SnapshotDataset::Mssql(MssqlDataset::Tuning) => "tuning-state",
+                    SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
+                    | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
+                    | SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)
                     | SnapshotDataset::StatementCounters
-                    | SnapshotDataset::RuntimeDistributions
+                    | SnapshotDataset::Mysql(_)
                     | SnapshotDataset::StatementDefinitions
                     | SnapshotDataset::Sequences
                     | SnapshotDataset::Cleanup
-                    | SnapshotDataset::StatementGrants
-                    | SnapshotDataset::CacheEntryMemory
-                    | SnapshotDataset::IndexOperations
+                    | SnapshotDataset::Mssql(MssqlDataset::StatementGrants)
+                    | SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
+                    | SnapshotDataset::Mssql(MssqlDataset::IndexOperations)
                     | SnapshotDataset::Tables
                     | SnapshotDataset::ForeignKeys
                     | SnapshotDataset::Columns
                     | SnapshotDataset::Statistics
                     | SnapshotDataset::Indexes
                     | SnapshotDataset::CheckConstraints
-                    | SnapshotDataset::QueryCompilation
-                    | SnapshotDataset::WorkerStarvation
-                    | SnapshotDataset::TransactionMetadata
-                    | SnapshotDataset::CurrentExecutionProfile
+                    | SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
+                    | SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation)
+                    | SnapshotDataset::Postgres(_)
+                    | SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile)
                     | SnapshotDataset::ReadableSecondaryRecovery
-                    | SnapshotDataset::CompilerAdmission
+                    | SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission)
                     | SnapshotDataset::MaintenanceProgress
                     | SnapshotDataset::CurrentRequestWork
-                    | SnapshotDataset::CachedRuntime
+                    | SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
                     | SnapshotDataset::Objects
                     | SnapshotDataset::Triggers
                     | SnapshotDataset::Partitions
-                    | SnapshotDataset::CachedDefinitions
+                    | SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
                     | SnapshotDataset::RetainedPlans
-                    | SnapshotDataset::CurrentRequestMemory => {
+                    | SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory) => {
                         return Err(invalid_data());
                     }
-                    SnapshotDataset::MemoryFailures
+                    SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
                     | SnapshotDataset::NativeFailures
                     | SnapshotDataset::Jobs
-                    | SnapshotDataset::ColumnstoreRowgroups
-                    | SnapshotDataset::TableMemory
-                    | SnapshotDataset::GroupReplication
-                    | SnapshotDataset::Galera
-                    | SnapshotDataset::FullTextPopulations
-                    | SnapshotDataset::Cdc
-                    | SnapshotDataset::ChangeFeed
-                    | SnapshotDataset::BackupHistory
-                    | SnapshotDataset::SessionMemory
-                    | SnapshotDataset::PageWaitTargets
-                    | SnapshotDataset::TaskSpace
-                    | SnapshotDataset::PageWaitWriters
-                    | SnapshotDataset::PageTaskHolders => return Err(invalid_data()),
+                    | SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)
+                    | SnapshotDataset::Mssql(MssqlDataset::TableMemory)
+                    | SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations)
+                    | SnapshotDataset::Mssql(MssqlDataset::Cdc)
+                    | SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)
+                    | SnapshotDataset::Mssql(MssqlDataset::BackupHistory)
+                    | SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
+                    | SnapshotDataset::Mssql(MssqlDataset::TaskSpace)
+                    | SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters)
+                    | SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders) => return Err(invalid_data()),
                 }
             }
             .into(),

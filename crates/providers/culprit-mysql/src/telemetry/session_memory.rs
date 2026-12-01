@@ -6,13 +6,14 @@ use crate::{
     read::{OwnedRead, ReadSession},
     session_memory, sources,
 };
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
-    shared_instance(request, SnapshotDataset::SessionMemory)?;
+    shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::SessionMemory))?;
     Ok(Box::new(FrozenSource::new(
         Reader {
             io: ReadSession::new(connector, session_memory::bounded_budget(&request.budget), Scope::Server),
@@ -30,7 +31,7 @@ struct Reader<R: OwnedRead> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let expected = shared_instance(request, SnapshotDataset::SessionMemory)?;
+        let expected = shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::SessionMemory))?;
         let limit = native_memory::MAX_ROWS.min(request.budget.max_snapshot_rows as usize);
         let captured = session_memory::capture(&mut self.io, limit, Some(expected)).await?;
         let source_coverage = captured.source_coverage();
@@ -41,7 +42,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             source: "mysql-session-memory".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::SessionMemory,
+                dataset: SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
                 observed_from: snapshot.observed_from,
                 observed_until: snapshot.observed_until,
                 records: snapshot.observations.len() as u32,

@@ -1,6 +1,7 @@
 //! Synthetic original change-feed points; these do not attest native support or collection cost.
 use super::*;
 use culprit_core::ErrorCode;
+use culprit_core::telemetry::MssqlDataset;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeFeedCase {
     ProgressAndError,
@@ -154,7 +155,7 @@ pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec
         source: "mssql-change-feed".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::ChangeFeed,
+            dataset: SnapshotDataset::Mssql(MssqlDataset::ChangeFeed),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: rows.len() as u32,

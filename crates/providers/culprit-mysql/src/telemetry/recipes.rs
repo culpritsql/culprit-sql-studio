@@ -1,5 +1,7 @@
 //! One source-owned catalog selects existing native readers and declares their bounded construction envelopes.
 use super::*;
+use culprit_core::telemetry::MysqlDataset;
+use culprit_core::telemetry::MysqlQuestion;
 
 #[derive(Clone, Copy)]
 enum Acquisition {
@@ -22,13 +24,17 @@ impl Acquisition {
         match self {
             Self::Activity | Self::Blocking | Self::MetadataLocks => TelemetryCollection::Activity,
             Self::Deadlocks => TelemetryCollection::DeadlockHistory,
-            Self::RuntimeDistributions => TelemetryCollection::Snapshot(SnapshotDataset::RuntimeDistributions),
+            Self::RuntimeDistributions => {
+                TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))
+            }
             Self::NativeFailures => TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
             Self::Jobs => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-            Self::SessionMemory => TelemetryCollection::Snapshot(SnapshotDataset::SessionMemory),
-            Self::GroupReplication => TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication),
+            Self::SessionMemory => TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
+            Self::GroupReplication => {
+                TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication))
+            }
             Self::ThreadPool => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-            Self::Galera => TelemetryCollection::Snapshot(SnapshotDataset::Galera),
+            Self::Galera => TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
             Self::CurrentRequestWork => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
             Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
         }
@@ -134,7 +140,7 @@ impl Registration {
     fn selector(&self) -> RecipeSelector {
         match self.acquisition {
             Acquisition::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
-            Acquisition::MetadataLocks => RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext),
+            Acquisition::MetadataLocks => SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
             Acquisition::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
             _ => RecipeSelector::Collection(self.acquisition.collection()),
         }

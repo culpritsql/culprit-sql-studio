@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::{owned_captures::OwnedCaptures, receipt_directory, save_cost_receipt};
 use culprit_collector::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 struct Factory<'a>(&'a MssqlProvider);
 #[async_trait::async_trait]
@@ -26,7 +27,7 @@ async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_
     let mut originals = OwnedCaptures::from_pool(member.pool.clone(), fixture.port).unwrap();
     let cancellation = CollectionCancellation::default();
     let captured = Box::pin(originals.capture_with_subject(
-        CollectionSelection::plain_snapshot(SnapshotDataset::NumaNodes),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
         CollectionSubject::Shared { resource: owner.identity.clone() },
         &cancellation,
         &Factory(&member),

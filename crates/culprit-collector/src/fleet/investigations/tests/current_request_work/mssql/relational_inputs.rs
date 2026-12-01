@@ -1,6 +1,7 @@
 //! Real enrollment/Fleet/Outbox/CAS over controlled originals; these fixtures qualify no production cost.
 use super::*;
 use crate::fleet::scheduler::FocusStatus;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::analytical::test_support::{TvpLoopCase, relational_input_question_fixture};
 
 async fn prepared(qualified: bool) -> Runtime {
@@ -23,13 +24,13 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     };
     let mut retained = harness.backend.recipe.clone();
     retained.id = "controlled.selected-retained-input".into();
-    retained.selector = SourceReadQuestion::RelationalInputContext.selector();
+    retained.selector = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext).selector();
     let RecipeAdmission::Measured(receipt) = &mut retained.admission else { panic!() };
     receipt.recipe_id = retained.id.clone();
     receipt.selector = retained.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
-            SourceReadQuestion::RelationalInputContext,
+            SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
             &NativeReadContext::from_activity(&harness.backend.activity.source).unwrap(),
         )
         .unwrap(),
@@ -44,7 +45,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     let participant = intent.focus.activity_participant().unwrap();
     let mut source = original.work_source;
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &mut source.observation
     else {
@@ -148,10 +149,12 @@ async fn capture_retained_answer(runtime: &mut Runtime) -> (DiagnosticCaptureRef
 async fn adverse_current_work_automatically_owes_one_selected_retained_question_and_pins_answer_across_recovery() {
     let mut runtime = prepared(true).await;
     let before = episode(&runtime).await;
-    let stage = before.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap();
-    assert_eq!(stage.focus.question, SourceReadQuestion::RelationalInputContext);
+    let stage = before.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap();
+    assert_eq!(stage.focus.question, SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext));
     let selected_basis = stage.focus.basis.as_ref().clone();
-    let SourceReadPrerequisite::ObservedCurrentRequestPlan { observation, .. } = &stage.focus.prerequisite else {
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { observation, .. }) =
+        &stage.focus.prerequisite
+    else {
         panic!()
     };
     {
@@ -170,9 +173,9 @@ async fn adverse_current_work_automatically_owes_one_selected_retained_question_
     let answered = episode(&runtime).await;
     assert_eq!(answered.first, before.first);
     assert_eq!(answered.report, before.report);
-    let stage = answered.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap();
+    let stage = answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap();
     let SourceReadStageState::Answered { answer } = &stage.state else { panic!() };
-    let SourceReadAnswer::RelationalInputs(answer) = answer.as_ref() else { panic!() };
+    let SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(answer)) = answer.as_ref() else { panic!() };
     assert_eq!(answer.result, capture);
     assert_eq!(answer.basis, selected_basis);
     assert_ne!(answer.basis, answered.first);
@@ -197,13 +200,14 @@ async fn adverse_current_work_automatically_owes_one_selected_retained_question_
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(recovered.first, before.first);
     assert_eq!(
-        recovered.source_reads.get(SourceReadQuestion::RelationalInputContext),
-        answered.source_reads.get(SourceReadQuestion::RelationalInputContext),
+        recovered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)),
+        answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)),
         "the historical retained answer remains immutable",
     );
-    let profile = answered.source_reads.get(SourceReadQuestion::CurrentExecutionProfile).unwrap();
+    let profile = answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).unwrap();
     assert_eq!(profile.state, SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::Unsupported });
-    let recovered_profile = recovered.source_reads.get(SourceReadQuestion::CurrentExecutionProfile).unwrap();
+    let recovered_profile =
+        recovered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).unwrap();
     assert_eq!(recovered_profile.focus, profile.focus);
     assert_eq!(recovered_profile.state, SourceReadStageState::Recovered);
     assert!(recovered.recovery.is_some(), "only the genuine complete successor retires unadmitted live work");
@@ -214,7 +218,7 @@ async fn unqualified_retained_recipe_keeps_question_visible_without_native_dispa
     let mut runtime = prepared(false).await;
     let episode = episode(&runtime).await;
     assert!(matches!(
-        episode.source_reads.get(SourceReadQuestion::RelationalInputContext).unwrap().state,
+        episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap().state,
         SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }
     ));
     let calls = runtime.native_calls();

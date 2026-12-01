@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MysqlQuestion;
 use culprit_evidence::analytical::test_support::metadata_lock_original;
 #[tokio::test]
 async fn sealed_native_mdl_original_enrolls_an_independent_cost_deferred_question_without_changing_primary_blocking() {
@@ -22,7 +23,7 @@ async fn sealed_native_mdl_original_enrolls_an_independent_cost_deferred_questio
                     recipe("mysql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking)),
                     recipe(
                         "mysql.metadata-lock-context",
-                        RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext),
+                        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
                     ),
                 ],
             )
@@ -36,11 +37,14 @@ async fn sealed_native_mdl_original_enrolls_an_independent_cost_deferred_questio
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::CostUnqualified));
     let stage = episode
         .source_reads
-        .get(SourceReadQuestion::MetadataLockContext)
+        .get(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext))
         .expect("the native adverse original nominates its exact independent question");
     assert!(matches!(stage.state, SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }));
     assert_eq!(stage.focus.basis.as_ref(), &episode.first);
-    assert_eq!(stage.focus.question.selector(), RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext));
+    assert_eq!(
+        stage.focus.question.selector(),
+        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector()
+    );
     let mut primary_done = episode.clone();
     primary_done.analysis = DiagnosticAnalysisStatus::Unresolved;
     primary_done.issue = Some(DiagnosticAnalysisIssue::Unsupported);

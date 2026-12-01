@@ -1,5 +1,6 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
 use super::*;
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Engine, ErrorCode, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupReplicationCase {
@@ -147,7 +148,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::GroupReplication,
+                dataset: SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: records.len() as u32,

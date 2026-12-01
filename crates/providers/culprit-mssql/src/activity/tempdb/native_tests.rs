@@ -1,5 +1,6 @@
 //! App writes run only in a nonce database on the disposable loopback fixture. The observer reads metadata.
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 mod qualification;
 use super::*;
 use crate::{
@@ -213,7 +214,7 @@ async fn prove_factory(pool: Arc<Pool>, session: &str, port: u16, original: &Tas
     let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.task-space").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
         budget: recipe.budget.intersection(&CollectionBudget::default()),
     };
     assert_eq!(request.budget.max_queries, crate::task_space::MAX_QUERIES + ReadSession::SESSION_SETUP_QUERIES);

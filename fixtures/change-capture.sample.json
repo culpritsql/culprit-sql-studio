@@ -81,7 +81,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "cdc",
+            "dataset": {
+              "mssql": "cdc"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 1,
@@ -228,7 +230,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "cdc",
+            "dataset": {
+              "mssql": "cdc"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 1,
@@ -428,7 +432,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "cdc",
+            "dataset": {
+              "mssql": "cdc"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 2,
@@ -665,7 +671,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "cdc",
+            "dataset": {
+              "mssql": "cdc"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 3,
@@ -1346,7 +1354,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "cdc",
+            "dataset": {
+              "mssql": "cdc"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 15,
@@ -1584,7 +1594,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "cdc",
+            "dataset": {
+              "mssql": "cdc"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 3,
@@ -1733,7 +1745,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "change-feed",
+            "dataset": {
+              "mssql": "change-feed"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 1,
@@ -1880,7 +1894,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "change-feed",
+            "dataset": {
+              "mssql": "change-feed"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 1,
@@ -2296,7 +2312,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "change-feed",
+            "dataset": {
+              "mssql": "change-feed"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 5,
@@ -3339,7 +3357,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "change-feed",
+            "dataset": {
+              "mssql": "change-feed"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 16,
@@ -3755,7 +3775,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "change-feed",
+            "dataset": {
+              "mssql": "change-feed"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 5,
@@ -4172,7 +4194,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "change-feed",
+            "dataset": {
+              "mssql": "change-feed"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 5,
@@ -4588,7 +4612,9 @@
       "observation": {
         "data": {
           "snapshot": {
-            "dataset": "change-feed",
+            "dataset": {
+              "mssql": "change-feed"
+            },
             "observed_from": "2020-01-01T00:00:00Z",
             "observed_until": "2020-01-01T00:00:01Z",
             "records": 5,

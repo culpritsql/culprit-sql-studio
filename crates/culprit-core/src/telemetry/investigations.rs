@@ -54,7 +54,7 @@ impl RecipeCostReceipt {
     fn investigation_selector_is_valid(&self) -> bool {
         match (&self.scope, &self.selector) {
             (RecipeCostScope::NativeRead(_), selector) => {
-                SourceReadQuestion::ALL.iter().any(|question| *selector == question.selector())
+                SourceReadQuestion::all().any(|question| *selector == question.selector())
             }
             (_, RecipeSelector::Focused(kind)) => kind.allows_cost_receipt(),
             _ => false,

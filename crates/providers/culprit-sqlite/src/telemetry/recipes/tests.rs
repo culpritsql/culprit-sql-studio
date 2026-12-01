@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::MssqlDataset;
 
 fn unopened_path(label: &str) -> PathBuf {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -64,7 +65,9 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
     };
     let mut activity = request(SnapshotDataset::Settings, CollectionBudget::default());
     activity.selection = CollectionSelection::plain_activity();
-    for request in [shared, activity, request(SnapshotDataset::TaskSpace, CollectionBudget::default())] {
+    for request in
+        [shared, activity, request(SnapshotDataset::Mssql(MssqlDataset::TaskSpace), CollectionBudget::default())]
+    {
         assert!(select(&request).is_none());
         assert!(crate::telemetry_recipes().iter().all(|recipe| !recipe.accepts(&request)));
         assert_eq!(provider.telemetry_source(&request).err().unwrap().code, ErrorCode::Unsupported);

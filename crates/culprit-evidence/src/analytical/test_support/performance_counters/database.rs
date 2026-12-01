@@ -1,5 +1,6 @@
 //! One exact original population, shared by SDK and both physical warehouse codecs.
 use super::*;
+use culprit_core::telemetry::MssqlDataset;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DatabasePerformanceCounterCase {
     Exact,
@@ -82,7 +83,7 @@ pub fn database_performance_counter_evidence(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::DatabasePerformanceCounters,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters),
                 observed_from: "2020-01-01T12:00:00.000000000Z".into(),
                 observed_until: "2020-01-01T12:00:01.000000000Z".into(),
                 records: count,

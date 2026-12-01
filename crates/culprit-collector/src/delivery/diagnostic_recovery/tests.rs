@@ -4,6 +4,7 @@ use crate::delivery::evidence::PreparedRange;
 use crate::delivery::file_store::FileOwnership;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::stage_and_commit;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_evidence::delivery::contract::Contract;
 use std::path::Path;
@@ -96,7 +97,7 @@ impl CapturedInvestigation {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::PageWaitTargets,
+                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     observed_from: result.observed_from.clone(),
                     observed_until: result.observed_until.clone(),
                     records: 1,
@@ -115,7 +116,7 @@ impl CapturedInvestigation {
             CollectionRequest {
                 subject: CollectionSubject::Database,
                 selection: CollectionSelection::focused_wait_snapshot(
-                    SnapshotDataset::PageWaitTargets,
+                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
                     Box::new(intent.focus.page_wait().unwrap().clone()),
                 ),
                 budget: intent.budget.clone(),

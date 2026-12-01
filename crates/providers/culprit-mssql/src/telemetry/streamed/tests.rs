@@ -1,3 +1,4 @@
+use culprit_core::telemetry::MssqlDataset;
 mod connected_cache;
 mod hyperscale_log_components;
 mod native_catalog;
@@ -72,7 +73,7 @@ fn pressure() -> Rec {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementGrants),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::StatementGrants)),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 100_000, ..Default::default() },
     }
 }
@@ -408,7 +409,7 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
     use crate::telemetry::index_operations::IndexOperations;
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::IndexOperations),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::IndexOperations)),
         budget: Default::default(),
     };
     let io = StreamingRead {

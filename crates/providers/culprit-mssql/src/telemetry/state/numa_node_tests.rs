@@ -5,6 +5,7 @@ use crate::{
     value::Val,
 };
 use culprit_core::SourceState;
+use culprit_core::telemetry::MssqlDataset;
 struct OriginalRead {
     inner: FakeRead,
     generation: Option<u64>,
@@ -36,7 +37,7 @@ impl NativeRead for OriginalRead {
 }
 fn request(total: u32) -> CollectionRequest {
     let mut request = super::shared_tests::request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::NumaNodes);
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes));
     request.budget.max_queries = total;
     request
 }

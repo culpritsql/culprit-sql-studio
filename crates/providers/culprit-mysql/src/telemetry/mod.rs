@@ -1,4 +1,6 @@
 //! Thin native recipes over the shared snapshot lifecycle. No archive, scheduler or destination ownership.
+use culprit_core::telemetry::MysqlDataset;
+use culprit_core::telemetry::MysqlQuestion;
 mod activity;
 mod blocking;
 mod events;
@@ -142,7 +144,7 @@ pub(crate) fn safety_source(
             settings_profile::source(connector, request, profile)
         }
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => blocking::profile_source(connector, request, profile),
-        RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext) => {
+        selector if selector == SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector() => {
             blocking::metadata_profile_source(connector, request, profile)
         }
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
@@ -478,9 +480,9 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
 }
 
 pub(crate) fn require_group_instance(request: &CollectionRequest) -> Result<&SharedResourceIdentity> {
-    shared_instance(request, SnapshotDataset::GroupReplication)
+    shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::GroupReplication))
 }
 
 pub(crate) fn require_galera_instance(request: &CollectionRequest) -> Result<&SharedResourceIdentity> {
-    shared_instance(request, SnapshotDataset::Galera)
+    shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::Galera))
 }

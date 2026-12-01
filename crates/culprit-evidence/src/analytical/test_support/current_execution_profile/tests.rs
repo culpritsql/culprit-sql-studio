@@ -1,8 +1,9 @@
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 #[test]
 fn exact_adverse_original_and_matched_current_work_nominate_distinct_question_and_keep_original_scope() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-    assert_eq!(fixture.focus.question, SourceReadQuestion::CurrentExecutionProfile);
+    assert_eq!(fixture.focus.question, SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile));
     assert!(fixture.focus.matches_prerequisite_input(
         &fixture.basis_source,
         &fixture.basis,
@@ -24,7 +25,9 @@ fn exact_adverse_original_and_matched_current_work_nominate_distinct_question_an
         .transition_source_read(
             &fixture.focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::CurrentExecutionProfile(Box::new(fixture.answer.clone()))),
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(
+                    fixture.answer.clone(),
+                )))),
             },
         )
         .unwrap();
@@ -50,10 +53,7 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
                 let SourceObservation::Snapshot {
                     snapshot,
                     header:
-                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                            profile: Some(_),
-                            result,
-                        })),
+                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
                     scope: None,
                 } = &mut fixture.work_source.observation
                 else {
@@ -77,7 +77,7 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
             }
         }
         let result = SourceReadFocus::from_followup_input(
-            SourceReadQuestion::CurrentExecutionProfile,
+            SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
             &fixture.episode,
             &fixture.work_source,
             &fixture.work_ref,
@@ -97,7 +97,7 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
             "scope" => {
                 let SourceObservation::Snapshot {
                     header: Some(SnapshotCaptureHeader::SourceRead(header)),
-                    scope: None,
+                    scope: Some(_),
                     ..
                 } = &mut source.observation
                 else {
@@ -110,7 +110,7 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
                 let SourceObservation::Snapshot {
                     snapshot,
                     header: Some(SnapshotCaptureHeader::SourceRead(_)),
-                    scope: None,
+                    scope: Some(_),
                 } = &mut source.observation
                 else {
                     panic!()
@@ -153,7 +153,9 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
 #[test]
 fn adverse_serial_or_unknown_exchange_context_uses_same_profile_without_needing_a_parallel_wait() {
     let fixture = current_execution_profile_fixture_without_exchange_wait(ExecutionProfileCase::Observed);
-    let SourceReadPrerequisite::ObservedCurrentExecutionRequest { exchange_wait, .. } = &fixture.focus.prerequisite
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+        CurrentExecutionPrerequisite { exchange_wait, .. },
+    )) = &fixture.focus.prerequisite
     else {
         panic!()
     };
@@ -205,7 +207,7 @@ fn later_authenticated_request_parent_enrolls_without_rebinding_first_or_recursi
     episode.report = fixture.episode.report.clone();
     assert!(episode.is_valid());
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::CurrentExecutionProfile,
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         &episode,
         &fixture.work_source,
         &fixture.work_ref,
@@ -222,7 +224,10 @@ fn later_authenticated_request_parent_enrolls_without_rebinding_first_or_recursi
     assert_eq!(restored, enrolled);
     for defect in ["source", "member", "epoch", "clock", "key"] {
         let mut changed = focus.clone();
-        let SourceReadPrerequisite::ObservedCurrentExecutionRequest { request, .. } = &mut changed.prerequisite else {
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+            CurrentExecutionPrerequisite { request, .. },
+        )) = &mut changed.prerequisite
+        else {
             panic!()
         };
         match defect {

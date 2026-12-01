@@ -3,6 +3,7 @@
 //! statement acquired the reservation, and a waiting participant is affected rather than a memory owner.
 use super::*;
 use crate::MeasurementScope;
+use crate::telemetry::MssqlDataset;
 use std::collections::BTreeSet;
 mod workload_group_tempdb;
 pub use workload_group_tempdb::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
@@ -22,7 +23,11 @@ pub struct RequestMemorySnapshot {
 impl RequestMemorySnapshot {
     /// Native memory measurements use their original acquisition context; logical history snapshots keep their own policy.
     pub fn acquisition_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-        if source.observation.snapshot().is_none_or(|header| header.dataset != SnapshotDataset::CurrentRequestMemory) {
+        if source
+            .observation
+            .snapshot()
+            .is_none_or(|header| header.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))
+        {
             return Err(CollectionStop::InvalidPage.error());
         }
         if source.observation.source_read_header().is_some() {
@@ -279,7 +284,7 @@ impl ExecutionGrantObservation {
             || source
                 .observation
                 .snapshot()
-                .is_some_and(|header| header.dataset == SnapshotDataset::CurrentRequestMemory)
+                .is_some_and(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))
                 && RequestMemorySnapshot::acquisition_context(source).is_ok_and(|context| self.fits_context(&context))
     }
 }

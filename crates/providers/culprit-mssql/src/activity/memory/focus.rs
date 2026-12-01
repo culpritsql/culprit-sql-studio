@@ -1,5 +1,6 @@
 //! Select the original native grant participant before any guarded SQL enrichment; absence is not recovery.
 use super::*;
+use culprit_core::telemetry::MssqlQuestion;
 
 pub(crate) struct FocusedMemoryCapture {
     pub capture: MemoryCapture,
@@ -18,7 +19,9 @@ impl<R: NativeRead> ActivityReader<R> {
         focus: &ActivityRequestFocus,
         execution: &SourceReadExecutionScope,
     ) -> Result<FocusedMemoryCapture> {
-        if !focus.is_output_memory_focus() || !execution.accepts_question(SourceReadQuestion::OutputGrantRetention) {
+        if !focus.is_output_memory_focus()
+            || !execution.accepts_question(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
+        {
             return Err(invalid_data());
         }
         self.capture_memory_focus(focus, Some(execution)).await

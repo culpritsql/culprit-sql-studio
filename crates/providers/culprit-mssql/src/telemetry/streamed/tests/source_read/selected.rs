@@ -77,7 +77,7 @@ fn original_query(query_id: &str) -> OriginalQuery {
     .unwrap();
     *focus.basis =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"selected-query-original-manifest"), &row, 0).unwrap();
-    focus.prerequisite = SourceReadPrerequisite::ObservedQueryHistoryFailure { query };
+    focus.prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query });
     request.validate().unwrap();
     OriginalQuery { source, row, request }
 }

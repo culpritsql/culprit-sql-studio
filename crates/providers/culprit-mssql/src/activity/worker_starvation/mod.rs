@@ -9,6 +9,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, boolean, integer, invalid_data},
     value::Rec,
 };
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 mod decode;
@@ -28,7 +29,7 @@ struct Population {
 }
 impl<R: NativeRead> ActivityReader<R> {
     pub(crate) async fn capture_worker_starvation(&mut self, expected: &SourceReadExecutionScope) -> Result<Capture> {
-        if self.observed || !expected.accepts_question(SourceReadQuestion::WorkerStarvation) {
+        if self.observed || !expected.accepts_question(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)) {
             return Err(invalid_data());
         }
         self.observed = true;

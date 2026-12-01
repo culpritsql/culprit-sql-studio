@@ -1,4 +1,6 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
+use crate::telemetry::MssqlQuestion;
 
 struct Originals {
     original_source: CollectionDescription,
@@ -155,8 +157,10 @@ fn originals() -> Originals {
     let focus = SourceReadFocus {
         basis: Box::new(basis),
         target: original_source.target.clone(),
-        question: SourceReadQuestion::CompilationHistory,
-        prerequisite: SourceReadPrerequisite::ObservedQueryHistoryFailure { query: query.clone() },
+        question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure {
+            query: query.clone(),
+        }),
     };
     context.observed_from = "2020-01-01T12:00:02.000000000Z".into();
     context.observed_until = "2020-01-01T12:00:03.000000000Z".into();
@@ -167,13 +171,13 @@ fn originals() -> Originals {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::QueryCompilation,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
                 records: 0,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 sources: vec![StateSourceCoverage::collected(crate::source_id::QUERY_COMPILATION.into(), 0)],
             },
-            SourceReadQuestion::CompilationHistory,
+            SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
             focus.key().unwrap(),
             Box::new(context),
         ),
@@ -373,7 +377,11 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
         "foreign families must reach refusal, not disappear as unrelated queries"
     );
     let mut forged = values.focus.clone();
-    let SourceReadPrerequisite::ObservedQueryHistoryFailure { query } = &mut forged.prerequisite else { panic!() };
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) =
+        &mut forged.prerequisite
+    else {
+        panic!()
+    };
     query.qualifiers.insert("context_settings_id".into(), "6".into());
     let execution = SourceReadExecutionScope::from_context(
         values.focus.question,

@@ -3,6 +3,8 @@ use super::*;
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::outbox::Outbox;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{ErrorDetail, SourceState};
 use culprit_evidence::analytical::test_support::compiler_admission_evidence;
 use culprit_evidence::analytical::test_support::compiler_admission_investigation_fixture;
@@ -111,7 +113,10 @@ impl Fixture {
         let (manifest, _) = capture_frame(
             &mut outbox,
             Frame { source: gateway, rows, source_calls: source_calls.clone() },
-            CollectionSelection::focused_request_snapshot(SnapshotDataset::CompilerAdmission, Box::new(participant)),
+            CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                Box::new(participant),
+            ),
         )
         .await;
         let gateway =
@@ -143,8 +148,10 @@ impl Fixture {
         let focus = SourceReadFocus {
             basis: Box::new(original.reference.clone()),
             target: input.source.target.clone(),
-            question: SourceReadQuestion::CompilationHistory,
-            prerequisite: SourceReadPrerequisite::CompilationAdmission { report: Box::new(prerequisite) },
+            question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission {
+                report: Box::new(prerequisite),
+            }),
         };
         let (mut source, rows) = query_compilation_evidence();
         source.target = input.source.target.clone();
@@ -175,7 +182,7 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let mut outbox = Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
         outbox.recover().await.unwrap();
-        let (mut source, mut rows) = if dataset == SnapshotDataset::QueryCompilation {
+        let (mut source, mut rows) = if dataset == SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
             query_compilation_evidence()
         } else {
             culprit_evidence::analytical::test_support::cached_runtime_evidence_cases().pop().unwrap()
@@ -247,7 +254,7 @@ async fn capture_frame(
 #[tokio::test]
 async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_without_execution_scope_transfer() {
     let fixture = Fixture::source_read().await;
-    let read = fixture.read(SnapshotDataset::QueryCompilation).await;
+    let read = fixture.read(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)).await;
     let source = read.source().clone();
     let rows = read.records().to_vec();
     let reference = read.reference(0).unwrap();
@@ -287,8 +294,8 @@ async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_with
 #[tokio::test]
 async fn complete_local_body_keeps_native_partial_and_unavailable_outcomes_without_healthy_empty_reinterpretation() {
     for expected in [SourceState::Partial, SourceState::Unavailable] {
-        let fixture = Fixture::ordinary(expected, SnapshotDataset::QueryCompilation).await;
-        let read = fixture.read(SnapshotDataset::QueryCompilation).await;
+        let fixture = Fixture::ordinary(expected, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)).await;
+        let read = fixture.read(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)).await;
         let calls = fixture.source_calls.load(Ordering::SeqCst);
         let analysis = completed_compilation(read).unwrap();
         assert_eq!(analysis.report().source_state, Some(expected));
@@ -301,8 +308,8 @@ async fn complete_local_body_keeps_native_partial_and_unavailable_outcomes_witho
 
 #[tokio::test]
 async fn another_valid_completed_dataset_cannot_be_reinterpreted_as_compiler_history() {
-    let fixture = Fixture::ordinary(SourceState::Collected, SnapshotDataset::CachedRuntime).await;
-    let read = fixture.read(SnapshotDataset::CachedRuntime).await;
+    let fixture = Fixture::ordinary(SourceState::Collected, SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)).await;
+    let read = fixture.read(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)).await;
     let calls = fixture.source_calls.load(Ordering::SeqCst);
     let error = completed_compilation(read).unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));

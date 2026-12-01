@@ -2,6 +2,7 @@ use super::*;
 use crate::capture;
 use crate::capture::SourceFactory;
 use culprit_core::ErrorDetail;
+use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::cached_runtime_evidence_cases;
 use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
@@ -81,7 +82,7 @@ impl Fixture {
         header.sources[0] = StateSourceCoverage::observed(header.sources[0].source.clone(), rows, !partial);
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::CachedRuntime),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)),
             budget: CollectionBudget::default(),
         };
         assert!(source.matches_request(&request));
@@ -117,7 +118,7 @@ impl Fixture {
             .delivery()
             .completed_snapshot(
                 &self.attempt,
-                SnapshotDataset::CachedRuntime,
+                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
                 budget,
                 &CollectionCancellation::default(),
             )
@@ -200,7 +201,7 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
             .delivery()
             .completed_snapshot(
                 &attempt,
-                SnapshotDataset::CachedRuntime,
+                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
                 CompletedCaptureBudget::default(),
                 &CollectionCancellation::default(),
             )
@@ -214,7 +215,7 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
         .delivery()
         .completed_snapshot(
             &fixture.attempt,
-            SnapshotDataset::QueryCompilation,
+            SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
             CompletedCaptureBudget::default(),
             &CollectionCancellation::default(),
         )
@@ -293,7 +294,7 @@ async fn a_queued_read_obeys_its_original_deadline_and_cancellation_without_touc
         delivery
             .completed_snapshot(
                 &attempt,
-                SnapshotDataset::CachedRuntime,
+                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
                 CompletedCaptureBudget { timeout: Duration::from_millis(1), ..Default::default() },
                 &CollectionCancellation::default(),
             )
@@ -309,7 +310,12 @@ async fn a_queued_read_obeys_its_original_deadline_and_cancellation_without_touc
     let token = cancellation.clone();
     let reading = tokio::spawn(async move {
         delivery
-            .completed_snapshot(&attempt, SnapshotDataset::CachedRuntime, CompletedCaptureBudget::default(), &token)
+            .completed_snapshot(
+                &attempt,
+                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+                CompletedCaptureBudget::default(),
+                &token,
+            )
             .await
     });
     tokio::task::yield_now().await;
@@ -365,7 +371,7 @@ impl artifacts::VerificationObserver for ObservedRead {
 fn reader(attempt: DiagnosticAttemptReceipt) -> CompletedCaptureRead {
     CompletedCaptureRead::snapshot(
         attempt,
-        SnapshotDataset::CachedRuntime,
+        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
         CompletedCaptureBudget::default(),
         CollectionCancellation::default(),
     )

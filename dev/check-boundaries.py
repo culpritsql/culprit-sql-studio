@@ -400,7 +400,8 @@ STRUCTURAL_COLLECTION_SELECTIONS = {
     "Snapshot",
     "SourceRead",
 }
-STRUCTURAL_RECIPE_SELECTORS = {"Collection", "Focused", "Source", "SourceRead"}
+STRUCTURAL_RECIPE_SELECTORS = {"Collection", "Focused", "Source"}
+SOURCE_READ_ENGINES = {"Mssql", "Mysql", "Postgres", "Clickhouse", "Sqlite", "Yugabyte"}
 STRUCTURAL_SOURCE_COMPLETIONS = {"Changed", "QueryHistory", "Snapshot", "Verified"}
 FRONTEND_ENGINE_SWITCH_CEILINGS: dict[str, int] = {}
 CHECKS_VIEW_ENGINE_CEILINGS: dict[str, int] = {}
@@ -607,14 +608,41 @@ def _iter_non_test_rust(directory: Path):
     if not directory.is_dir():
         return
     for path in sorted(directory.rglob("*.rs")):
-        if any("test" in part for part in path.parts):
+        if any(re.search(r"(?:^|_)tests?(?:_|$)", Path(part).stem) for part in path.relative_to(directory).parts):
             continue
         if path.name == "words.rs" and "checks" in path.parts and "views" not in path.parts:
             continue
         yield path, _strip_rust_test_tail(path.read_text())
 
 
+DATASET_EMISSION = re.compile(
+    r'(?:\bdataset:\s*|(?:TelemetryCollection::Snapshot|plain_snapshot)\(\s*|=>\s*'
+    r'|(?:streamed|state)!\(\s*"[^"]+",\s*)SnapshotDataset::(\w+)'
+)
+
+
+def verify_dataset_owners(root):
+    model = root / "crates/culprit-core/src/telemetry/state.rs"
+    if not model.is_file():
+        return
+    variants = _extract_pub_enum_variants(model.read_text(), "SnapshotDataset") or set()
+    portable = {variant for variant in variants if variant.lower() not in ENGINE_DIRS}
+    owners = {variant: set() for variant in portable}
+    providers = root / "crates/providers"
+    for provider in providers.glob("culprit-*"):
+        engine = provider.name.removeprefix("culprit-")
+        for _, body in _iter_non_test_rust(provider / "src"):
+            for name in DATASET_EMISSION.findall(re.sub(r"//[^\n]*", "", body)):
+                if name in owners:
+                    owners[name].add(engine)
+    for name, engines in sorted(owners.items()):
+        if len(engines) < 2:
+            raise RuntimeError(f"shared SnapshotDataset::{name} needs two provider owners, found {sorted(engines)}")
+
+
 def verify_semantic_boundaries(root=ROOT):
+    verify_dataset_owners(root)
+
     # 1. Forbid check-ID string comparisons in refine/ and views/ (must use FindingFacts).
     check_id_switch = re.compile(r"\.check\s*(?:==|!=|\.as_str\(\))")
     for rel_dir in ("crates/culprit-checks/src/refine", "crates/culprit-checks/src/views"):
@@ -709,6 +737,29 @@ def verify_semantic_boundaries(root=ROOT):
             if engine_fact_re.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
 
+    # The scheduler can enumerate engine catalogs. Each question, prerequisite and answer variant is native.
+    native_question = re.compile(
+        r"\b(Mssql|Mysql|Postgres|Yugabyte|Clickhouse|Sqlite)(Question|Prerequisite|Answer)"
+        r"\s*(?:::\s*(?!ALL\b)(?=[A-Z])|as\b)"
+    )
+    native_fact = re.compile(r"\b(Mssql|Mysql|Postgres|Yugabyte|Clickhouse|Sqlite)(Fact)\b")
+    for crate in ("culprit-core", "culprit-checks", "culprit-evidence", "culprit-collector",
+                  "culprit-synthesis", "culprit-warehouse"):
+        source = root / "crates" / crate / "src"
+        # Core and Checks also enforce their own model and check-registration constraints below.
+        patterns = [native_question] if crate in ("culprit-core", "culprit-checks") else [native_fact, native_question]
+        for path, body in _iter_non_test_rust(source):
+            relative = path.relative_to(source)
+            owners = [name for name in (*relative.parts[:-1], path.stem) if name in ENGINE_DIRS]
+            owner = owners[-1] if owners else None
+            production = re.sub(r"//[^\n]*", "", body)
+            for pattern in patterns:
+                for match in pattern.finditer(production):
+                    engine, kind = (part.lower() for part in match.groups())
+                    if engine != owner:
+                        line_number = production.count("\n", 0, match.start()) + 1
+                        raise RuntimeError(f"{path.relative_to(root)}:{line_number} inspects {engine} {kind} outside {engine}/")
+
     core_src = root / "crates/culprit-core/src"
     fact_variant_re = re.compile(r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|Sqlite)Fact::")
     for path, body in _iter_non_test_rust(core_src):
@@ -780,6 +831,12 @@ def verify_semantic_boundaries(root=ROOT):
             STRUCTURAL_COLLECTION_SELECTIONS,
         ),
         ("crates/culprit-core/src/telemetry/recipes.rs", "RecipeSelector", STRUCTURAL_RECIPE_SELECTORS),
+        ("crates/culprit-core/src/telemetry/source_read/question.rs", "SourceReadQuestion",
+         SOURCE_READ_ENGINES | {"ReadableSecondaryRecovery"}),
+        ("crates/culprit-core/src/telemetry/source_read.rs", "SourceReadPrerequisite",
+         SOURCE_READ_ENGINES | {"ObservedReadableSecondaryReader"}),
+        ("crates/culprit-core/src/telemetry/source_read/answer.rs", "SourceReadAnswer",
+         SOURCE_READ_ENGINES | {"ReadableSecondaryRecovery"}),
         ("crates/culprit-core/src/telemetry/mod.rs", "SourceCompletion", STRUCTURAL_SOURCE_COMPLETIONS),
     ):
         enum_file = root / enum_rel

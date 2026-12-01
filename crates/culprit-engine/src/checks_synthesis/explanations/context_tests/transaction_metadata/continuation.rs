@@ -1,5 +1,6 @@
 //! Authenticated warehouse handles feed the unchanged pure owner; second points never replace first actor context.
 use super::*;
+use culprit_core::telemetry::PostgresQuestion;
 use test_support::{TransactionMetadataContinuationCase as Continued, TransactionMetadataObservation as Observation};
 struct Captures {
     basis: EvidenceCapture,
@@ -44,7 +45,7 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
     .unwrap();
     let before = update.checkpoint.episodes.into_iter().find(|next| next.id == episode.id).unwrap();
     let focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::TransactionMetadata,
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
         &before,
         fresh.source(),
         &reference,
@@ -83,7 +84,7 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::TransactionMetadata(Box::new(answer))),
+                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
             },
         )
         .unwrap();

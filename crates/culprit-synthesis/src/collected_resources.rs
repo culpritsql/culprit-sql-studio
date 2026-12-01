@@ -5,6 +5,8 @@ use culprit_core::{
 };
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceFamily};
 mod incident_history;
+mod mssql;
+mod mysql;
 pub use incident_history::incident_history;
 mod source_overhead;
 pub use source_overhead::source_overhead;
@@ -14,54 +16,51 @@ pub use state::read_outcome;
 mod activity;
 mod blocking;
 pub mod references;
+pub use backup_history::backup_history;
 pub use blocking::blocking;
-mod cached_plans;
+pub use cache_entry_memory::cache_entry_memory;
 pub use cached_plans::cached_plans;
 pub use cached_plans::explain_cached_plan_original;
-mod cache_entry_memory;
-pub use cache_entry_memory::cache_entry_memory;
-mod backup_history;
-pub use backup_history::backup_history;
-mod cdc;
-mod change_feed;
 pub use change_feed::change_feed;
-mod columnstore_rowgroups;
-mod full_text_populations;
-pub use full_text_populations::full_text_populations;
-mod table_memory;
 pub use columnstore_rowgroups::columnstore_rowgroups;
+pub use full_text_populations::full_text_populations;
+use mssql::backup_history;
+use mssql::cache_entry_memory;
+use mssql::cached_plans;
+use mssql::cdc;
+use mssql::change_feed;
+use mssql::columnstore_rowgroups;
+use mssql::full_text_populations;
+use mssql::table_memory;
 pub use table_memory::table_memory;
 pub mod cleanup;
 pub use cdc::cdc;
 pub use cleanup::cleanup;
-mod tuning;
-pub use tuning::tuning;
-mod compilation;
-mod completed_spills;
-pub use compilation::compilation;
 pub use completed_spills::completed_spills;
-mod compiler_admission;
+pub use mssql::compilation::compilation;
+use mssql::compiler_admission;
+use mssql::completed_spills;
+pub use mssql::tuning::tuning;
 mod instance_resources;
 pub use instance_resources::{instance_resources, process_cpu_interval};
-pub mod table_full_text;
-pub use table_full_text::table_full_text;
-pub mod table_temporal;
-pub use table_temporal::table_temporal;
-mod database_properties;
-mod suspect_pages;
+use mssql::database_properties;
+use mssql::suspect_pages;
+pub use mssql::table_full_text;
+pub use mssql::table_temporal;
 pub use suspect_pages::suspect_pages;
+pub use table_full_text::table_full_text;
+pub use table_temporal::table_temporal;
 mod memory_clerks;
-mod tempdb_metadata_memory;
 pub use database_properties::database_properties;
 pub use memory_clerks::memory_clerks;
+use mssql::tempdb_metadata_memory;
 pub use tempdb_metadata_memory::tempdb_metadata_memory;
 mod counter_ratios;
 mod performance_counters;
-pub use performance_counters::performance_counters;
-mod wait_counters;
 pub use compiler_admission::compiler_admission;
 pub use counter_ratios::counter_ratios;
-pub use wait_counters::wait_counters;
+pub use mssql::wait_counters::wait_counters;
+pub use performance_counters::performance_counters;
 mod maintenance_progress;
 pub use maintenance_progress::maintenance_progress;
 mod maintenance_blocking;
@@ -71,124 +70,42 @@ pub use current_request_work::current_request_work;
 pub mod jobs;
 pub use jobs::jobs;
 mod replication;
+use mssql::configured_log_rates;
 pub use replication::explain_read as explain_replication_read;
 pub use replication::replication;
-mod configured_log_rates;
 mod connection_outcomes;
-mod hyperscale_log_components;
 pub use configured_log_rates::configured_log_rates;
 pub use connection_outcomes::connection_outcomes;
 pub use hyperscale_log_components::hyperscale_log_components;
+use mssql::hyperscale_log_components;
 mod maintenance;
 pub use maintenance::maintenance;
-mod request_memory;
-pub use request_memory::request_memory;
-mod session_memory;
-pub use session_memory::session_memory;
-mod page_waits;
+use mssql::page_waits;
+use mssql::request_memory;
+use mysql::session_memory;
 pub use page_waits::page_waits;
+pub use request_memory::request_memory;
+pub use session_memory::session_memory;
 pub mod page_server_reads;
 pub use page_server_reads::page_server_reads;
 pub mod query_wait_fragments;
 pub use query_wait_fragments::query_wait_fragments;
 mod query_history_fragments;
 mod query_runtime_fragments;
-pub use query_runtime_fragments::query_runtime_fragments;
-mod page_wait_writers;
-pub use page_wait_writers::page_wait_writers;
-mod page_task_holders;
+use mssql::page_task_holders;
+use mssql::page_wait_writers;
 pub use page_task_holders::page_task_holders;
+pub use page_wait_writers::page_wait_writers;
+pub use query_runtime_fragments::query_runtime_fragments;
 mod statement_work;
-pub use statement_work::statement_work;
-mod statement_grants;
+use mssql::statement_grants;
+use mssql::task_space;
+pub use mysql::runtime_distributions::runtime_distributions;
 pub use statement_grants::statement_grants;
-mod task_space;
+pub use statement_work::statement_work;
 pub use task_space::task_space;
-mod runtime_distributions;
-pub use runtime_distributions::runtime_distributions;
 
-fn memory_failures_target(
-    source: &CollectionDescription,
-) -> Result<(&StateSnapshotDescription, &SharedResourceIdentity)> {
-    let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    if native.dataset != SnapshotDataset::MemoryFailures
-        || native.dataset.stream() != TelemetryStream::OperationalSamples
-    {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    let CollectionTarget::Shared(resource) = &source.target else {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    };
-    if !matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Pool)
-        || resource.engine != Engine::Mssql
-    {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    Ok((native, resource))
-}
-
-/// Positions identify captured rows, never incidents across observations. Native offset-free event time remains
-/// distinct from UTC capture and delivery clocks.
-pub fn memory_failures(capture: &EvidenceCapture) -> Result<CollectedRetainedFailureAnalysis> {
-    if !capture.families().contains(&EvidenceFamily::OperationalSamples) {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    memory_failures_target(capture.source())?;
-    let original = capture.verified_original()?;
-    let report = memory_failures_from_original(&original)?;
-    Ok(CollectedRetainedFailureAnalysis { context: crate::collected_context::from_capture(capture), report })
-}
-
-pub fn memory_failures_from_original(
-    original: &dyn culprit_evidence::original_projection::OriginalProjection,
-) -> Result<culprit_core::RetainedFailureReport> {
-    let source = original.source();
-    let (native, resource) = memory_failures_target(source)?;
-    if !original.selected_streams().any(|stream| stream == TelemetryStream::OperationalSamples) {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    if !source.target.is_valid() || !native.is_valid() {
-        return Err(invalid());
-    }
-    let [coverage] = native.sources.as_slice() else {
-        return Err(invalid());
-    };
-    let mut observations = Vec::new();
-    for record in original.records() {
-        let TelemetryRecord::Operational(observation) = &record.row().record else {
-            return Err(invalid());
-        };
-        if !observation.is_valid() || !native.sources.iter().any(|entry| entry.source == observation.source) {
-            return Err(invalid());
-        }
-        if observation.source != coverage.source {
-            continue;
-        }
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
-        )) = &observation.body
-        else {
-            return Err(invalid());
-        };
-        observations.push(failure.as_ref().clone());
-    }
-    observations.sort_by_key(|observation| observation.position);
-    let source_outcome = read_outcome(coverage, observations.len(), original.is_read_complete())?;
-    let mut report = culprit_checks::memory_failures::explain(
-        &MemoryFailureSnapshot {
-            source: coverage.source.clone(),
-            observed_from: native.observed_from.clone(),
-            observed_until: native.observed_until.clone(),
-            scope: source.target.measurement_scope(),
-            resource: Some(resource.clone()),
-            observations,
-        },
-        Some(&source_outcome),
-    )?;
-    report.qualify_incident_input(source);
-    Ok(report)
-}
-
+pub use mssql::memory_failures::{memory_failures, memory_failures_from_original};
 fn native_failures_target(
     source: &CollectionDescription,
 ) -> Result<(&StateSnapshotDescription, Option<SharedResourceIdentity>)> {
@@ -275,20 +192,20 @@ mod storage;
 pub use session_census::session_census;
 pub use storage::storage;
 
-mod group_replication;
 pub use group_replication::group_replication;
+use mysql::group_replication;
 
-mod galera;
 pub use galera::galera;
+use mysql::galera;
 
-mod pool_settings;
+use mssql::pool_settings;
 pub use pool_settings::pool_settings;
 
-mod managed_instance_resources;
 pub use managed_instance_resources::managed_instance_resources;
+use mssql::managed_instance_resources;
 
-mod index_configuration;
 pub use index_configuration::index_configuration;
+use mssql::index_configuration;
 
-mod indexed_views;
 pub use indexed_views::indexed_views;
+use mssql::indexed_views;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, Engine, ResetMarker};
 
 fn row(generation: &str) -> StatementGrantStatistics {
@@ -53,7 +54,7 @@ fn read() -> StatementGrantSnapshot {
             source: crate::source_id::GRANTS.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::StatementGrants,
+                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
                 observed_from: "2020-01-01T06:02:00Z".into(),
                 observed_until: "2020-01-01T06:02:01Z".into(),
                 records: 1,
@@ -182,7 +183,7 @@ fn duplicate_entries_and_native_header_contradictions_are_rejected_even_for_part
                 header(&mut invalid).sources[0].records = 2;
             }
             "source" => header(&mut invalid).sources[0].source = "other-native-source".into(),
-            "dataset" => header(&mut invalid).dataset = SnapshotDataset::CurrentRequestMemory,
+            "dataset" => header(&mut invalid).dataset = SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             "backwards" => header(&mut invalid).observed_until = "2020-01-01T06:01:59Z".into(),
             "clock" => header(&mut invalid).observed_until = "2020-01-01T06:02:01".into(),
             "sum" => header(&mut invalid).sources[0].records = 2,

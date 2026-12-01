@@ -3,12 +3,13 @@ use crate::{
     native::{error_log::context::tests as instance_rows, session_memory::tests as native_rows},
     read::test_support::Read,
 };
+use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Error, ErrorCode, SourceState};
 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: instance_rows::resource() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::SessionMemory),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -81,7 +82,7 @@ async fn collection_uses_the_same_native_projection_as_scan_then_freezes_rows_wi
     assert!(description.matches_request(&request()));
     assert_eq!(description.target, CollectionTarget::Shared(instance_rows::resource()));
     let SourceObservation::Snapshot { snapshot: state, .. } = description.observation else { panic!("snapshot") };
-    assert_eq!(state.dataset, SnapshotDataset::SessionMemory);
+    assert_eq!(state.dataset, SnapshotDataset::Mysql(MysqlDataset::SessionMemory));
     assert_eq!(state.sources[0].state, SourceState::Collected);
     assert_eq!(source.query_count(), 10);
     let records = retained_page(&mut source).await;

@@ -2,7 +2,7 @@
 use super::*;
 
 pub const MAX_TRANSACTION_METADATA_OBSERVATIONS: usize = 2;
-pub const MAX_SOURCE_READ_STAGES: usize = SourceReadQuestion::ALL.len() + MAX_TRANSACTION_METADATA_OBSERVATIONS - 1;
+pub const MAX_SOURCE_READ_STAGES: usize = SourceReadQuestion::COUNT + MAX_TRANSACTION_METADATA_OBSERVATIONS - 1;
 
 #[derive(Serialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(transparent)]
@@ -27,7 +27,6 @@ impl SourceReadStages {
         self.0.len() <= MAX_SOURCE_READ_STAGES
             && self.0.iter().enumerate().all(|(index, stage)| {
                 stage.is_valid()
-                    && SourceReadQuestion::ALL.contains(&stage.focus.question)
                     && self.0[..index].iter().all(|earlier| !same_observation(&earlier.focus, &stage.focus))
                     && self.continuation_is_valid(stage)
             })
@@ -94,32 +93,22 @@ impl SourceReadStages {
             })
     }
     fn continuation_is_valid(&self, stage: &SourceReadStage) -> bool {
-        let SourceReadPrerequisite::ObservedTransactionMetadataContinuation { continuation } =
-            &stage.focus.prerequisite
-        else {
-            return true;
-        };
-        self.get(SourceReadQuestion::TransactionMetadata).is_some_and(|initial| {
-            initial.focus.observation_ordinal() == ObservationOrdinal::Initial
-                && matches!(&initial.state, SourceReadStageState::Answered { answer }
-                if matches!(answer.as_ref(), SourceReadAnswer::TransactionMetadata(first)
-                    if continuation.matches_first(first)))
-        })
+        match &stage.focus.prerequisite {
+            SourceReadPrerequisite::Postgres(proof) => {
+                proof.continuation().is_none_or(|continuation| continuation.first_answer(self).is_some())
+            }
+            _ => true,
+        }
     }
     fn insert(&mut self, stage: SourceReadStage) -> Result<()> {
         if !stage.is_valid()
             || self.0.len() >= MAX_SOURCE_READ_STAGES
-            || !SourceReadQuestion::ALL.contains(&stage.focus.question)
             || self.iter().any(|before| same_observation(&before.focus, &stage.focus))
         {
             return Err(invalid());
         }
-        let wanted_rank = rank(&stage.focus)?;
-        let index = self
-            .0
-            .iter()
-            .position(|existing| rank(&existing.focus).is_ok_and(|value| value > wanted_rank))
-            .unwrap_or(self.0.len());
+        let wanted_rank = rank(&stage.focus);
+        let index = self.0.iter().position(|existing| rank(&existing.focus) > wanted_rank).unwrap_or(self.0.len());
         self.0.insert(index, stage);
         Ok(())
     }
@@ -127,10 +116,8 @@ impl SourceReadStages {
 fn same_observation(left: &SourceReadFocus, right: &SourceReadFocus) -> bool {
     left.question == right.question && left.observation_ordinal() == right.observation_ordinal()
 }
-fn rank(focus: &SourceReadFocus) -> Result<(usize, ObservationOrdinal)> {
-    let question =
-        SourceReadQuestion::ALL.iter().position(|question| *question == focus.question).ok_or_else(invalid)?;
-    Ok((question, focus.observation_ordinal()))
+fn rank(focus: &SourceReadFocus) -> (usize, ObservationOrdinal) {
+    (focus.question.order(), focus.observation_ordinal())
 }
 impl<'de> Deserialize<'de> for SourceReadStages {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {

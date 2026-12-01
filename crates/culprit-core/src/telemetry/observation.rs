@@ -205,17 +205,17 @@ impl CollectionSelection {
                     (dataset, None, None, None, None) => {
                         Some(RecipeSelector::Collection(TelemetryCollection::Snapshot(*dataset)))
                     }
-                    (dataset, Some(source), None, None, None) => Some(RecipeSelector::Source {
-                        collection: TelemetryCollection::Snapshot(*dataset),
-                        source: std::borrow::Cow::Owned(source.clone()),
-                    }),
-                    (
-                        SnapshotDataset::CurrentRequestMemory,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(_)),
-                        None,
-                        None,
-                    ) => Some(RecipeSelector::Focused(FocusedRecipeKind::RequestMemory)),
+                    (dataset, Some(source), None, None, None)
+                        if !SourceReadQuestion::reserves_source(TelemetryCollection::Snapshot(*dataset), source) =>
+                    {
+                        Some(RecipeSelector::Source {
+                            collection: TelemetryCollection::Snapshot(*dataset),
+                            source: std::borrow::Cow::Owned(source.clone()),
+                        })
+                    }
+                    (SnapshotDataset::Mssql(dataset), None, Some(focus), None, partition) => {
+                        dataset.focused_recipe(focus, partition.as_ref()).map(RecipeSelector::Focused)
+                    }
                     (
                         SnapshotDataset::MaintenanceProgress,
                         None,
@@ -230,12 +230,6 @@ impl CollectionSelection {
                         None,
                         None,
                     ) => Some(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
-                    (SnapshotDataset::CompilerAdmission, None, Some(SnapshotSelectionFocus::Request(_)), None, _) => {
-                        Some(RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission))
-                    }
-                    (SnapshotDataset::PageWaitTargets, None, Some(SnapshotSelectionFocus::Wait(_)), None, _) => {
-                        Some(RecipeSelector::Focused(FocusedRecipeKind::PageWait))
-                    }
                     (dataset, None, None, Some(target), None) => {
                         target.selection_recipe_kind(*dataset).map(RecipeSelector::Focused)
                     }
@@ -514,23 +508,17 @@ impl DiagnosticCaptureDescription {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct SourceReadHeader {
-    pub question: SourceReadQuestion,
     pub focus_key: String,
     pub execution: Box<NativeReadContext>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[serde(deny_unknown_fields)]
 #[ts(export)]
-pub enum FocusedSnapshotHeader {
-    RequestWork {
-        #[serde(deserialize_with = "Option::deserialize")]
-        profile: Option<CurrentRequestWorkProfile>,
-        result: Box<FocusedRequestResult>,
-    },
-    RequestMemory {
-        result: Box<ActivityRequestMemoryFocusResult>,
-    },
+pub struct FocusedSnapshotHeader {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub profile: Option<CurrentRequestWorkProfile>,
+    pub result: Box<FocusedRequestResult>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -762,27 +750,12 @@ impl SourceObservation {
         focus_key: String,
         execution: impl Into<Box<NativeReadContext>>,
     ) -> Self {
+        let execution = execution.into();
+        let scope = question.snapshot_scope(execution.target.engine());
         Self::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader {
-                question,
-                focus_key,
-                execution: execution.into(),
-            })),
-            scope: None,
-        }
-    }
-
-    pub fn focused_request_memory(
-        snapshot: StateSnapshotDescription,
-        result: impl Into<Box<ActivityRequestMemoryFocusResult>>,
-    ) -> Self {
-        Self::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory {
-                result: result.into(),
-            })),
-            scope: None,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution })),
+            scope,
         }
     }
 
@@ -792,7 +765,7 @@ impl SourceObservation {
     ) -> Self {
         Self::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
                 profile: None,
                 result: result.into(),
             })),
@@ -807,7 +780,7 @@ impl SourceObservation {
     ) -> Self {
         Self::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
                 profile: Some(profile),
                 result: result.into(),
             })),
@@ -837,14 +810,12 @@ impl SourceObservation {
         focus_key: String,
         execution: impl Into<Box<NativeReadContext>>,
     ) -> Self {
+        let execution = execution.into();
+        let scope = question.snapshot_scope(execution.target.engine());
         Self::PagedSnapshot {
             snapshot,
-            header: Some(PagedCaptureHeader::SourceRead(SourceReadHeader {
-                question,
-                focus_key,
-                execution: execution.into(),
-            })),
-            scope: None,
+            header: Some(PagedCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution })),
+            scope,
         }
     }
 
@@ -866,7 +837,6 @@ impl SourceObservation {
 
     pub fn activity_source_read(
         snapshot: ActivitySnapshotDescription,
-        question: SourceReadQuestion,
         focus_key: String,
         execution: impl Into<Box<NativeReadContext>>,
         scope: impl Into<crate::facts::EngineFact>,
@@ -874,7 +844,6 @@ impl SourceObservation {
         Self::Activity {
             snapshot,
             header: Some(ActivityCaptureHeader::SourceRead(SourceReadHeader {
-                question,
                 focus_key,
                 execution: execution.into(),
             })),
@@ -960,10 +929,19 @@ impl SourceObservation {
         }
     }
 
+    pub fn source_read_question(&self) -> Option<SourceReadQuestion> {
+        let header = self.source_read_header()?;
+        let scope = self.engine_scope()?;
+        if scope.engine() != header.execution.target.engine() {
+            return None;
+        }
+        scope.captured_question()
+    }
+
     pub fn source_read_header(&self) -> Option<&SourceReadHeader> {
         match self {
-            Self::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), scope: None, .. }
-            | Self::PagedSnapshot { header: Some(PagedCaptureHeader::SourceRead(header)), scope: None, .. }
+            Self::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. }
+            | Self::PagedSnapshot { header: Some(PagedCaptureHeader::SourceRead(header)), .. }
             | Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(header)), .. } => Some(header),
             _ => None,
         }
@@ -982,34 +960,8 @@ impl SourceObservation {
         match self {
             Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => Some(result),
             Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), .. } => {
-                scope.metadata_lock_context().map(|ctx| &ctx.request)
+                scope.activity_blocking_result()
             }
-            _ => None,
-        }
-    }
-
-    pub fn metadata_lock_context(
-        &self,
-    ) -> Option<(&ActivitySnapshotDescription, &SourceReadHeader, &MetadataLockContextDescription)> {
-        match self {
-            Self::Activity {
-                snapshot,
-                header: Some(ActivityCaptureHeader::SourceRead(header)),
-                scope: Some(scope),
-            } => scope.metadata_lock_context().map(|ctx| (snapshot, header, ctx)),
-            _ => None,
-        }
-    }
-
-    pub fn focused_request_memory_result(
-        &self,
-    ) -> Option<(&StateSnapshotDescription, &ActivityRequestMemoryFocusResult)> {
-        match self {
-            Self::Snapshot {
-                snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-                scope: None,
-            } => Some((snapshot, result)),
             _ => None,
         }
     }
@@ -1018,11 +970,7 @@ impl SourceObservation {
         match self {
             Self::Snapshot {
                 snapshot,
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: None,
-                        result,
-                    })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
                 scope: None,
             } => Some((snapshot, result)),
             _ => None,
@@ -1036,10 +984,7 @@ impl SourceObservation {
             Self::Snapshot {
                 snapshot,
                 header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: Some(profile),
-                        result,
-                    })),
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(profile), result })),
                 scope: None,
             } => Some((*profile, snapshot, result)),
             _ => None,
@@ -1065,13 +1010,9 @@ impl SourceObservation {
             Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), .. } => {
                 scope.scope_activity_focus()
             }
+
             Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-                scope: None,
-                ..
-            } => Some(&result.focus),
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
                 scope: None,
                 ..
             } => result.focus.as_deref(),
@@ -1086,22 +1027,14 @@ impl SourceObservation {
                 Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) })
             }
             Self::Snapshot {
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: Some(_),
-                        result,
-                    })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
                 scope: None,
                 ..
             } => result
                 .focus
                 .as_deref()
                 .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-                scope: None,
-                ..
-            } => Some(DiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()) }),
+
             Self::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_diagnostic_focus(),
             _ => None,
         }
@@ -1114,22 +1047,13 @@ impl SourceObservation {
             Self::EventHistory { .. } => TelemetryCollection::DeadlockHistory,
             Self::Activity { .. } => TelemetryCollection::Activity,
             Self::Snapshot { snapshot, header: None, scope: Some(scope) } => scope.snapshot_collection(snapshot),
+
             Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { .. })),
-                ..
-            } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory),
-            Self::Snapshot {
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: None, ..
-                    })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, .. })),
                 ..
             } => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
             Self::Snapshot {
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: Some(_), ..
-                    })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), .. })),
                 ..
             } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
             Self::Diagnostics(_) => TelemetryCollection::Diagnostics,
@@ -1182,14 +1106,10 @@ impl SourceObservation {
             Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(header)), .. } => {
                 TelemetryRange::Focused { key: header.focus_key.clone() }
             }
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-                scope: None,
-                ..
-            } => TelemetryRange::Focused { key: result.focus.key()? },
+
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
                 scope: None,
             } => match &result.focus {
                 Some(focus) => TelemetryRange::Focused { key: focus.key()? },
@@ -1270,7 +1190,6 @@ impl SourceObservation {
         match self {
             Self::DerivedDiagnosis(description) => description.is_valid(),
             Self::CollectorConnection(description) => description.is_valid(),
-            Self::Snapshot { header: Some(_), scope: Some(_), .. } => false,
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {
                 local_resource_header_is_valid(snapshot)
             }
@@ -1279,11 +1198,13 @@ impl SourceObservation {
                 header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context }),
                 scope: None,
             } => super::snapshot_acquisition::completed_header_is_valid(snapshot, execution, settings_context.as_ref()),
-            Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), scope: None } => {
+            Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), scope: Some(_) } => {
                 snapshot.is_valid()
-                    && header.question.accepts_dataset(snapshot.dataset)
+                    && self.source_read_question().is_some_and(|question| question.accepts_dataset(snapshot.dataset))
                     && valid_digest(&header.focus_key)
-                    && SourceReadExecutionScope::from_context(header.question, &header.execution).is_ok()
+                    && self.source_read_question().is_some_and(|question| {
+                        SourceReadExecutionScope::from_context(question, &header.execution).is_ok()
+                    })
                     && same_time(&snapshot.observed_from, &header.execution.observed_from)
                     && same_time(&snapshot.observed_until, &header.execution.observed_until)
             }
@@ -1305,7 +1226,9 @@ impl SourceObservation {
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope } => {
                 scope.as_ref().is_some_and(|scope| scope.is_valid_activity_source_read_header(snapshot, header))
                     && valid_digest(&header.focus_key)
-                    && SourceReadExecutionScope::from_context(header.question, &header.execution).is_ok()
+                    && self.source_read_question().is_some_and(|question| {
+                        SourceReadExecutionScope::from_context(question, &header.execution).is_ok()
+                    })
                     && same_time(&snapshot.observed_from, &header.execution.observed_from)
                     && same_time(&snapshot.observed_until, &header.execution.observed_until)
             }
@@ -1314,53 +1237,25 @@ impl SourceObservation {
             }
             Self::Snapshot {
                 snapshot,
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: None,
-                        result,
-                    })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
                 scope: None,
             } => snapshot.dataset == SnapshotDataset::MaintenanceProgress && result.is_valid_header(snapshot),
             Self::Snapshot {
                 snapshot,
                 header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
-                        profile: Some(profile),
-                        result,
-                    })),
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(profile), result })),
                 scope: None,
             } => {
                 snapshot.dataset == SnapshotDataset::CurrentRequestWork
                     && result.is_valid_header(snapshot)
                     && result.focus.as_deref().is_none_or(|focus| profile.accepts_focus(focus))
             }
-            Self::Snapshot {
-                snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-                scope: None,
-            } => {
-                snapshot.is_valid()
-                    && result.is_valid()
-                    && snapshot.dataset == SnapshotDataset::CurrentRequestMemory
-                    && snapshot.records as usize
-                        == result.peers.len() + usize::from(result.membership == RequestMemoryMembership::Observed)
-                    && snapshot.observed_from == result.observed_from
-                    && snapshot.observed_until == result.observed_until
-            }
+
             Self::Diagnostics(description) => description.is_valid(),
             Self::Snapshot { snapshot, header: None, scope: None } => {
-                !matches!(
-                    snapshot.dataset,
-                    SnapshotDataset::Jobs
-                        | SnapshotDataset::CacheEntryMemory
-                        | SnapshotDataset::MaintenanceProgress
-                        | SnapshotDataset::CurrentRequestWork
-                        | SnapshotDataset::PageWaitTargets
-                        | SnapshotDataset::PageWaitWriters
-                        | SnapshotDataset::PageTaskHolders
-                ) && snapshot.is_valid()
+                snapshot.dataset.permits_plain_capture() && snapshot.is_valid()
             }
-            Self::PagedSnapshot { .. } => false,
+            Self::Snapshot { header: Some(_), .. } | Self::PagedSnapshot { .. } => false,
         }
     }
 
@@ -1501,14 +1396,16 @@ impl CollectionDescription {
                 let SourceObservation::PagedSnapshot {
                     snapshot: declared,
                     header: Some(PagedCaptureHeader::SourceRead(initial)),
-                    scope: None,
+                    scope: Some(_),
                 } = &self.observation
                 else {
                     return Err(CollectionStop::InvalidPage.error());
                 };
+                let question =
+                    self.observation.source_read_question().ok_or_else(|| CollectionStop::InvalidPage.error())?;
                 if !declared.accepts_completion(&snapshot)
-                    || !initial.question.accepts_dataset(snapshot.dataset)
-                    || !SourceReadExecutionScope::from_context(initial.question, &initial.execution)?
+                    || !question.accepts_dataset(snapshot.dataset)
+                    || !SourceReadExecutionScope::from_context(question, &initial.execution)?
                         .matches_context(&execution)
                     || !same_time(&initial.execution.observed_from, &execution.observed_from)
                     || ObservationBounds::new(&initial.execution.observed_until, &execution.observed_until).is_none()
@@ -1517,7 +1414,7 @@ impl CollectionDescription {
                 }
                 let mut completed = self.clone();
                 completed.observation =
-                    SourceObservation::source_read(snapshot, initial.question, initial.focus_key.clone(), execution);
+                    SourceObservation::source_read(snapshot, question, initial.focus_key.clone(), execution);
                 if !completed.partition_is_consistent() || !completed.observation.covers_request() {
                     return Err(CollectionStop::InvalidPage.error());
                 }
@@ -1604,12 +1501,8 @@ impl CollectionDescription {
             CollectionSelection::SourceRead { focus, execution: expected },
         ) = (&self.observation, &request.selection)
         {
-            let Some(result) = scope.metadata_lock_context() else {
-                return false;
-            };
-            return focus.question == header.question
-                && focus.question == SourceReadQuestion::MetadataLockContext
-                && focus.metadata_lock_request() == Some(&result.request.focus)
+            return self.observation.source_read_question() == Some(focus.question)
+                && focus.matches_activity_capture_scope(scope)
                 && focus.key().ok().as_ref() == Some(&header.focus_key)
                 && scope.is_valid_activity_source_read_source(self, snapshot, header)
                 && self.observation.covers_request()
@@ -1625,17 +1518,17 @@ impl CollectionDescription {
                 SourceObservation::Snapshot {
                     snapshot,
                     header: Some(SnapshotCaptureHeader::SourceRead(header)),
-                    scope: None,
+                    scope: Some(_),
                 } => (snapshot.dataset, snapshot.records, header, self.observation.covers_request()),
                 SourceObservation::PagedSnapshot {
                     snapshot,
                     header: Some(PagedCaptureHeader::SourceRead(header)),
-                    scope: None,
+                    scope: Some(_),
                 } => (snapshot.dataset, 0, header, snapshot.is_valid()),
                 _ => return false,
             };
             return valid
-                && header.question == focus.question
+                && self.observation.source_read_question() == Some(focus.question)
                 && focus.question.accepts_dataset(dataset)
                 && focus.key().ok().as_ref() == Some(&header.focus_key)
                 && expected.accepts_question(focus.question)
@@ -1707,29 +1600,7 @@ impl CollectionDescription {
         if let (
             SourceObservation::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
-                scope: None,
-            },
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::CurrentRequestMemory,
-                source: None,
-                focus: Some(SnapshotSelectionFocus::Request(focus)),
-                target: None,
-                partition: None,
-            },
-        ) = (&self.observation, &request.selection)
-        {
-            return self.observation.covers_request()
-                && &result.focus == focus.as_ref()
-                && focus.matches_capture_scope(self)
-                && request.subject == CollectionSubject::Database
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (
-            SourceObservation::Snapshot {
-                snapshot,
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile, result })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile, result })),
                 scope: None,
             },
             CollectionSelection::Snapshot {

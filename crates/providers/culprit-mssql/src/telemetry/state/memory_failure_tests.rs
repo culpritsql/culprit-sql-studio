@@ -4,6 +4,7 @@ use crate::{
     resources::{pool::test_support::identity_row, test_support::FakeRead},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Engine, SourceState};
 
 fn request() -> CollectionRequest {
@@ -16,7 +17,7 @@ fn request() -> CollectionRequest {
                 native: NativeIdentity::new("fixture-pool"),
             },
         },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MemoryFailures),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -109,7 +110,7 @@ async fn explicit_pool_capture_pages_a_frozen_native_multiset_and_rechecks_the_e
         matches!(description.target, CollectionTarget::Shared(ref target) if target.kind==SharedResourceKind::Pool)
     );
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::MemoryFailures);
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::MemoryFailures));
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, SourceState::Collected);
     let mut positions = vec![];
@@ -189,7 +190,7 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
         }
         assert!(StateSource::with_io(FakeRead::new(vec![]), &invalid, "route".into(), 1433).is_err(), "{fault}");
     }
-    let families = point::shared_families(SnapshotDataset::MemoryFailures).unwrap();
+    let families = point::shared_families(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)).unwrap();
     assert_eq!(families.len(), 1);
     assert!(matches!(families[0], point::Family::MemoryFailures));
     assert!(
@@ -206,6 +207,6 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
     assert_eq!(source.request.budget.max_queries, 22);
     assert!(source.io.calls.is_empty());
     let mut refused = operational;
-    refused.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Tuning);
+    refused.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));
     assert!(StateSource::with_io(FakeRead::new(vec![]), &refused, "route".into(), 1433).is_err());
 }

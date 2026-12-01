@@ -2,6 +2,7 @@
 //! have the held-output actor. The source, completed work and retained history remain independent evidence.
 use super::*;
 use crate::activity::memory::native_tests::{CONTROL_TIMEOUT, fixture::Fixture};
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{MemoryParticipantMechanism, SourceOutcome};
 use culprit_plans::plan_compare::NativeRuntimeInputRelation;
 use futures_util::future::LocalBoxFuture;
@@ -128,7 +129,7 @@ fn capture_episode<'a>(
         let mut owner = OwnedCaptures::from_pool(probe.pool.clone(), probe.port)?;
         let holder_point = capture_original(
             &mut owner,
-            CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
+            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             &cancellation,
             &native_work,
         )
@@ -353,7 +354,7 @@ async fn capture_waiter(
     .await?;
     let captured = Box::pin(capture_original(
         owner,
-        CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         &cancellation,
         native_work,
     ))
