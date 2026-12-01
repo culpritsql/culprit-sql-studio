@@ -22,7 +22,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
         partition: request.partition.clone(),
         source: request.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             at: request.original_observed_at.clone(),
             observed_from: request.original_observed_at.clone(),
             observed_until: request.original_observed_at.clone(),
@@ -92,7 +92,10 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     }
     let capture_request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CurrentRequestWork { focus: Box::new(request.clone()) },
+        selection: CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestWork,
+            Box::new(request.clone()),
+        ),
         budget: CollectionBudget::default(),
     };
     let mut source = super::super::current_request_work::Source::with_io(
@@ -121,19 +124,29 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     };
     let mut record = records.remove(0);
     if defect == Some("partial") {
-        let SourceObservation::CurrentRequestWork { snapshot, .. } = &mut description.observation else { panic!() };
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { .. })),
+            ..
+        } = &mut description.observation
+        else {
+            panic!()
+        };
         snapshot.sources = vec![StateSourceCoverage::observed(description.source.clone(), 1, false)];
     }
     if defect == Some("missing-plan") {
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::CurrentRequestWork(point),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+                )),
             ..
         }) = &mut record
         else {
             panic!()
         };
-        let CurrentRequestWorkNative::Mssql { work } = &mut point.native else { panic!() };
-        work.current_plan = MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved };
+        point.work.current_plan =
+            MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved };
     }
     if defect == Some("foreign-member") {
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut description.partition else { panic!() };
@@ -144,13 +157,16 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
         DiagnosticEvidenceRef::from_export(&description, &digest(b"controlled-parallel-work-manifest"), &work, 0)
             .unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::CurrentRequestWork(point),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+            )),
         ..
     }) = &work.record
     else {
         panic!()
     };
-    let CurrentRequestWorkNative::Mssql { work: native } = &point.native else { panic!() };
+    let native = &point.work;
     if let MssqlCurrentRequestPlan::Observed { context, .. } = &native.current_plan {
         assert_eq!(context.origin, origin);
     } else {

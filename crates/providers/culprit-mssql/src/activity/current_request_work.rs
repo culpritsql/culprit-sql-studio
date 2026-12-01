@@ -90,14 +90,14 @@ impl<R: NativeRead> ActivityReader<R> {
                 if let Some((left, right)) = caches {
                     work.current_plan = qualify_cache(left, right, work.request_plan.as_ref(), &mut statement)?;
                 }
-                observations.push(CurrentRequestWorkObservation {
+                observations.push(MssqlCurrentRequestWorkObservation {
                     observed_at: first.check.at,
                     actor: focus.original.key.clone(),
                     database: before.activity.database.database.clone(),
                     scope: ActivityScopeBasis::RequestDatabase,
                     statement_identity: focus.statement_identity.clone(),
                     statement,
-                    native: CurrentRequestWorkNative::Mssql { work: Box::new(work) },
+                    work: Box::new(work),
                 });
             }
         }
@@ -124,6 +124,8 @@ impl<R: NativeRead> ActivityReader<R> {
         } else {
             StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, !observations.is_empty())
         };
+        let observations =
+            observations.into_iter().map(|point| point.into_observation(SOURCE)).collect::<Result<Vec<_>>>()?;
         let snapshot = CurrentRequestWorkSnapshot {
             profile: CurrentRequestWorkProfile::MssqlRequest,
             source: SOURCE.into(),

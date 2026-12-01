@@ -209,19 +209,16 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
         partition: context.partition,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                scope: Box::new(scope),
-                database_writable: true,
-            }),
-        },
+            culprit_core::facts::MssqlFact::BackupHistoryScope { scope: Box::new(scope), database_writable: true },
+        ),
     };
     assert!(backup_history_context(&source).is_ok());
     (source, records)

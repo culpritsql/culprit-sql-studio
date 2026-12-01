@@ -36,7 +36,7 @@ impl CapturedInvestigation {
             fixture.baseline_record.capture.clone(),
             CollectionRequest {
                 subject: CollectionSubject::Database,
-                selection: CollectionSelection::Activity,
+                selection: CollectionSelection::plain_activity(),
                 budget: Default::default(),
             },
             None,
@@ -94,18 +94,16 @@ impl CapturedInvestigation {
             target: intent.focus.target().clone(),
             source: "focused-pages".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: result.observed_from.clone(),
                     observed_until: result.observed_until.clone(),
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result: Box::new(result),
-                }),
-            },
+                culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+            ),
         };
         let mut capture = committed.manifest().capture.clone();
         capture.observation_id = "native-focused-result".into();
@@ -116,9 +114,10 @@ impl CapturedInvestigation {
             capture,
             CollectionRequest {
                 subject: CollectionSubject::Database,
-                selection: CollectionSelection::FocusedPageWait {
-                    focus: Box::new(intent.focus.page_wait().unwrap().clone()),
-                },
+                selection: CollectionSelection::focused_wait_snapshot(
+                    SnapshotDataset::PageWaitTargets,
+                    Box::new(intent.focus.page_wait().unwrap().clone()),
+                ),
                 budget: intent.budget.clone(),
             },
             owned.then(|| DiagnosticInvestigationLineage::from_intent(&intent).unwrap()),

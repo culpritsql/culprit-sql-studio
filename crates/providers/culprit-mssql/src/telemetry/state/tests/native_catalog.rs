@@ -56,7 +56,7 @@ fn script(edition: i64, visible: bool, links: bool, empty: bool, after: Rec) -> 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::MissingIndexes },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MissingIndexes),
         budget: crate::telemetry::streamed::catalog_budget(&CollectionBudget::default()),
     }
 }
@@ -79,7 +79,14 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
             FakeRead::new(script(edition, true, true, false, authority(edition, Some(true), FINAL))).with_generation(1);
         let mut source = capture(native, &request());
         let description = source.describe().await.unwrap();
-        assert!(matches!(description.observation, SourceObservation::LocalResource { database_writable: true, .. }));
+        assert!(matches!(
+            description.observation,
+            SourceObservation::Snapshot {
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true }),
+                scope: None,
+                ..
+            }
+        ));
         assert!(description.target.database().unwrap().incarnation.is_none());
         assert!(NativeReadContext::from_snapshot(&description).unwrap().has_qualified_local_owner());
         let rows = drain(&mut source).await;

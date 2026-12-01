@@ -60,12 +60,13 @@ impl ManualArchive {
             row.key = page.key().unwrap();
             assert!(row.is_valid(), "the changed native actor has its own canonical page key");
         }
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                     focus: template,
                     ..
-                }),
+                })),
             ..
         } = &fixture.source.observation
         else {
@@ -75,7 +76,7 @@ impl ManualArchive {
             root.path(),
             &contract,
             template.participant.parent.capture.clone(),
-            request(CollectionSelection::Activity),
+            request(CollectionSelection::plain_activity()),
             None,
             fixture.activity_source.clone(),
             fixture.activity_rows.clone(),
@@ -103,7 +104,7 @@ impl ManualArchive {
             root.path(),
             &contract,
             template.page.capture.clone(),
-            request(CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets }),
+            request(CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets)),
             None,
             fixture.page_source.clone(),
             fixture.page_rows.clone(),
@@ -193,12 +194,13 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
     let mut source = fixture.source.clone();
     let mut other = capture_reference(&fixture.original).unwrap();
     other.manifest_sha256 = digest(b"not-the-original-manifest");
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity,
                 ..
-            }),
+            })),
         ..
     } = &mut source.observation
     else {
@@ -212,10 +214,10 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
         fixture.root.path(),
         &fixture.contract,
         capture,
-        request(CollectionSelection::PageWaitTasks {
-            activity: other,
-            original_context: Box::new(NativeReadContext::from_activity(&fixture.original.source).unwrap()),
-            original_requests: {
+        request(culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+            other,
+            Box::new(NativeReadContext::from_activity(&fixture.original.source).unwrap()),
+            {
                 let original = load_diagnostic_input(&fixture.store, &fixture.original.range_id).await.unwrap();
                 let rows = super::super::input_rows(&original).unwrap();
                 let activity = super::super::activity_rows(&rows).unwrap();
@@ -224,7 +226,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
                     .page_wait_task_requests()
                     .unwrap()
             },
-        }),
+        )),
         None,
         source.clone(),
         vec![fixture.record.clone()],
@@ -271,10 +273,10 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     // prerequisites; it neither invokes a native cost verifier nor admits any source work.
     let mut recipe = culprit_evidence::analytical::test_support::investigation_fixture().recipe;
     recipe.id = "fixture.archived-page-task-population".into();
-    recipe.selector = RecipeSelector::PageWaitTasks;
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks);
     let RecipeAdmission::Measured(cost) = &mut recipe.admission else { panic!() };
     cost.recipe_id = recipe.id.clone();
-    cost.selector = recipe.selector;
+    cost.selector = recipe.selector.clone();
     cost.scope = episode.scope.clone().into();
     let component = cost.component.clone();
     let intent =

@@ -10,7 +10,7 @@ async fn fixture(qualified: bool) -> Harness {
     fixture.backend.recipe.selector = SourceReadQuestion::OutputGrantRetention.selector();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.recipe_id = fixture.backend.recipe.id.clone();
-    receipt.selector = fixture.backend.recipe.selector;
+    receipt.selector = fixture.backend.recipe.selector.clone();
     receipt.tested_budget.max_snapshot_rows = 64;
     receipt.tested_budget.page_rows = 64;
     receipt.scope = RecipeCostScope::NativeRead(

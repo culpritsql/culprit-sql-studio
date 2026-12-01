@@ -14,7 +14,7 @@ use std::sync::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }

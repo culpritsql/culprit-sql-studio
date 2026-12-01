@@ -8,7 +8,7 @@ use std::path::Path;
 pub(in crate::telemetry::native_tests) fn request(budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Replication },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
         budget,
     }
 }

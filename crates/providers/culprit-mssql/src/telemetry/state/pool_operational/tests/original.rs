@@ -73,11 +73,12 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     assert!(!serde_json::to_string(&public).unwrap().contains(PHYSICAL));
     assert!(factory.0.lock().unwrap().is_none()); // no reopened native source for any consumer.
     let mut tampered = original.clone();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
-                authority, ..
-            }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
+                authority,
+                ..
+            })),
         ..
     } = &mut tampered.description.observation
     else {

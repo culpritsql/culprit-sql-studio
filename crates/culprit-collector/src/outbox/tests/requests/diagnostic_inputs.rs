@@ -161,7 +161,7 @@ async fn cold_restoration_charges_all_retained_copies_before_insertion_at_the_ex
     let input_charge = restored_charge(&input);
     let filler = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget { page_bytes: 1024, total_bytes: 1024 * 1024, ..Default::default() },
     };
     filler.validate().unwrap();

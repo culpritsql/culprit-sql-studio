@@ -22,7 +22,7 @@ fn the_selected_schema_lock_envelope_pays_twelve_total_and_preserves_every_tight
     assert_eq!(bounded_budget(&strict), strict);
     let recipes = crate::telemetry::recipes();
     let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
-    assert_eq!(recipe.selector, RecipeSelector::FocusedBlocking);
+    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
     assert_eq!(
         recipe.version, 3,
         "Root-owned revision: two selected native endpoint reads invalidate revision2 receipts"
@@ -59,7 +59,7 @@ async fn a_tighter_total_caller_allowance_cannot_skip_the_last_native_authority_
 async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_final_bound() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedBlocking { focus: Box::new(focus().await) },
+        selection: CollectionSelection::focused_blocking(focus().await),
         budget: bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
     };
     let reader = reader(replies(vec![waiter(), owner()], true, true), request.budget.clone());
@@ -95,7 +95,7 @@ async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_fina
 async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_verified_capture() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedBlocking { focus: Box::new(focus().await) },
+        selection: CollectionSelection::focused_blocking(focus().await),
         budget: bounded_budget(&CollectionBudget::default()),
     };
     let mut values = replies(vec![waiter(), owner()], true, true);

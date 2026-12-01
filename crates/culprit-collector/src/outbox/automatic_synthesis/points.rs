@@ -19,10 +19,12 @@ pub(super) fn is_statement_counter(source: &CollectionDescription) -> bool {
 
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     match &source.observation {
-        SourceObservation::SourceRead { snapshot, .. } if snapshot.dataset == SnapshotDataset::TransactionMetadata => {
+        SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None }
+            if snapshot.dataset == SnapshotDataset::TransactionMetadata =>
+        {
             return Some(snapshot.dataset);
         }
-        SourceObservation::SourceRead { .. } | SourceObservation::PagedSourceRead { .. } => return None,
+        obs if obs.source_read_header().is_some() => return None,
         _ => (),
     }
     let dataset = source.observation.snapshot()?.dataset;

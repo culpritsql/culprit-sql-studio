@@ -213,7 +213,7 @@ async fn prove_factory(pool: Arc<Pool>, session: &str, port: u16, original: &Tas
     let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.task-space").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::TaskSpace },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace),
         budget: recipe.budget.intersection(&CollectionBudget::default()),
     };
     assert_eq!(request.budget.max_queries, crate::task_space::MAX_QUERIES + ReadSession::SESSION_SETUP_QUERIES);

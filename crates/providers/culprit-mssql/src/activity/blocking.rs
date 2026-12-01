@@ -144,9 +144,10 @@ fn finish_observation(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let SourceObservation::Activity(snapshot) = completed.description.observation else { return Err(invalid()) };
+    let SourceObservation::Activity { snapshot, .. } = completed.description.observation else {
+        return Err(invalid());
+    };
     let result = ActivityBlockingFocusResult {
-        maintenance_progress: None,
         focus: focus.clone(),
         binding: selected.binding,
         membership: if selected.observed() {
@@ -158,12 +159,12 @@ fn finish_observation(
         closure: selected.context.closure,
     };
     completed.description.source = SOURCE.into();
-    completed.description.observation = SourceObservation::FocusedBlocking { snapshot, result: Box::new(result) };
+    completed.description.observation = SourceObservation::focused_blocking(snapshot, Box::new(result), None);
     let observations = crate::telemetry::activity::export_observations(completed.frame.records);
     let rows =
         observations.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
     let evidence = ActivityFrameEvidence::new(&completed.description, &rows, true)?;
-    let SourceObservation::FocusedBlocking { result, .. } = &completed.description.observation else {
+    let Some((_, result)) = completed.description.observation.focused_blocking_result() else {
         return Err(invalid());
     };
     if !result.accepts_frame(&evidence) {

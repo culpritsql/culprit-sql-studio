@@ -19,8 +19,11 @@ async fn sealed_native_mdl_original_enrolls_an_independent_cost_deferred_questio
             .with_recipes(
                 "fixture",
                 vec![
-                    recipe("mysql.blocking", RecipeSelector::FocusedBlocking),
-                    recipe("mysql.metadata-lock-context", RecipeSelector::FocusedMetadataLocks),
+                    recipe("mysql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking)),
+                    recipe(
+                        "mysql.metadata-lock-context",
+                        RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext),
+                    ),
                 ],
             )
             .unwrap();
@@ -37,7 +40,7 @@ async fn sealed_native_mdl_original_enrolls_an_independent_cost_deferred_questio
         .expect("the native adverse original nominates its exact independent question");
     assert!(matches!(stage.state, SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified }));
     assert_eq!(stage.focus.basis.as_ref(), &episode.first);
-    assert_eq!(stage.focus.question.selector(), RecipeSelector::FocusedMetadataLocks);
+    assert_eq!(stage.focus.question.selector(), RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext));
     let mut primary_done = episode.clone();
     primary_done.analysis = DiagnosticAnalysisStatus::Unresolved;
     primary_done.issue = Some(DiagnosticAnalysisIssue::Unsupported);

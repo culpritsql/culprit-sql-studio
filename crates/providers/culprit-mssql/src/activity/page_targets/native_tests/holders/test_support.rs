@@ -27,7 +27,7 @@ impl RetainedScenario {
             partition: captured.source_partition().unwrap(),
             source: culprit_core::source_id::SESSIONS.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Activity(ActivitySnapshotDescription {
+            observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
                 epoch: captured.context.epoch.clone(),
                 database_writable: captured.database_writable(),
                 observed_from: page.observed_from.clone(),
@@ -45,19 +45,19 @@ impl RetainedScenario {
             partition: activity_source.partition.clone(),
             source: page.source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: page.observed_from.clone(),
                     observed_until: page.observed_until.clone(),
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                     database_writable: captured.database_writable(),
                     original_activity: None,
-                }),
-            },
+                },
+            ),
         };
         let mut scenario =
             Self { activity_source, page_source, rows: vec![page.request.clone()], references: Vec::new(), page };
@@ -66,7 +66,9 @@ impl RetainedScenario {
     }
 
     pub(super) fn rebind_originals(&mut self) {
-        let SourceObservation::Activity(native) = &mut self.activity_source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: native, .. } = &mut self.activity_source.observation else {
+            panic!()
+        };
         native.native_rows = self.rows.len() as u32;
         native.observations = self.rows.len() as u32;
         native.coverage = StateSourceCoverage::collected(self.activity_source.source.clone(), native.observations);

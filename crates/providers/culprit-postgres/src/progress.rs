@@ -123,7 +123,14 @@ fn project(session: &str, captured: reader::Acquired) -> QueryProgress {
     }
     match captured.progress {
         reader::CapturedProgress::Maintenance(snapshot) => {
-            if let Some(point) = snapshot.observations.first() {
+            if let Some(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                    )),
+                ..
+            }) = snapshot.observations.first()
+            {
                 let fraction = phase_fraction(point);
                 progress.phase = Some(format!("{}: {}", point.command.as_native(), point.phase));
                 progress.phase_percent = fraction;
@@ -132,11 +139,16 @@ fn project(session: &str, captured: reader::Acquired) -> QueryProgress {
             }
         }
         reader::CapturedProgress::CurrentWork(snapshot) => {
-            if let Some(point) = snapshot.observations.first()
-                && let CurrentRequestWorkNative::PostgresCopy { progress: copy } = &point.native
+            if let Some(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+                    )),
+                ..
+            }) = snapshot.observations.first()
             {
                 progress.taken_at = point.observed_at.clone();
-                progress.note = Some(copy_text(copy));
+                progress.note = Some(copy_text(&point.progress));
             }
             progress.current_work = Some(Box::new(snapshot));
         }
@@ -158,22 +170,22 @@ fn number(value: &Option<String>) -> Option<f64> {
     value.as_deref()?.parse().ok()
 }
 
-fn phase_fraction(point: &MaintenanceProgressObservation) -> Option<f64> {
+fn phase_fraction(point: &PostgresMaintenanceProgressObservation) -> Option<f64> {
     match &point.work {
-        MaintenanceProgressWork::PostgreSqlIndexBuild { progress } => {
+        PostgresMaintenanceWork::IndexBuild { progress } => {
             if point.phase.contains("scanning") {
                 ratio(number(&progress.blocks_done), number(&progress.blocks_total))
             } else {
                 ratio(number(&progress.tuples_done), number(&progress.tuples_total)).filter(|value| *value > 0.0)
             }
         }
-        MaintenanceProgressWork::PostgreSqlVacuum { progress } if point.phase == "scanning heap" => {
+        PostgresMaintenanceWork::Vacuum { progress } if point.phase == "scanning heap" => {
             ratio(number(&progress.heap_blks_scanned), number(&progress.heap_blks_total))
         }
-        MaintenanceProgressWork::PostgreSqlAnalyze { progress } if point.phase == "acquiring sample rows" => {
+        PostgresMaintenanceWork::Analyze { progress } if point.phase == "acquiring sample rows" => {
             ratio(number(&progress.sample_blks_scanned), number(&progress.sample_blks_total))
         }
-        MaintenanceProgressWork::PostgreSqlCluster { progress }
+        PostgresMaintenanceWork::Cluster { progress }
             if matches!(point.phase.as_str(), "seq scanning heap" | "index scanning heap") =>
         {
             ratio(number(&progress.heap_blks_scanned), number(&progress.heap_blks_total))

@@ -45,10 +45,10 @@ async fn fixture(long_running: bool, siblings: bool) -> Harness {
 
 fn configure_recipe(fixture: &mut Harness) {
     fixture.backend.recipe.id = "fixture.paired-page-tasks".into();
-    fixture.backend.recipe.selector = RecipeSelector::PageWaitTasks;
+    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks);
     let RecipeAdmission::Measured(cost) = &mut fixture.backend.recipe.admission else { panic!() };
     cost.recipe_id = fixture.backend.recipe.id.clone();
-    cost.selector = RecipeSelector::PageWaitTasks;
+    cost.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks);
     assert!(fixture.backend.recipe.is_valid(), "mock accounting is never production qualification");
 }
 
@@ -63,13 +63,14 @@ pub(super) fn population_frame(
     let native = current.source.observation.activity().unwrap();
     let from = chrono::DateTime::parse_from_rfc3339(&native.observed_until).unwrap() + chrono::Duration::seconds(1);
     let at = |milliseconds| (from + chrono::Duration::milliseconds(milliseconds)).to_rfc3339();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 database_writable,
                 original_activity,
-            }),
+            })),
+        ..
     } = &mut source.observation
     else {
         panic!()
@@ -204,7 +205,7 @@ async fn a_declared_but_unqualified_request_reader_is_not_bypassed_by_a_measured
     let mut fixture = fixture(true, false).await;
     let mut request = fixture.backend.recipe.clone();
     request.id = "fixture.current-request-work".into();
-    request.selector = RecipeSelector::CurrentRequestWork;
+    request.selector = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
     request.admission = RecipeAdmission::Unqualified;
     fixture.backend.additional_recipes.push(request);
     let mut runtime = Runtime::from_fixture(fixture).await;
@@ -232,9 +233,10 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     let DiagnosticFocus::PageWaitTasks { focus, original_context, .. } = &intent.focus else { panic!() };
     let mut empty = population_frame(&focus.parent.capture_ref(), original_context, &runtime.fixture.backend.activity);
     empty.records.clear();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        ..
     } = &mut empty.source.observation
     else {
         panic!()

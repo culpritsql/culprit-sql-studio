@@ -175,7 +175,7 @@ async fn run(
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: crate::jobs::bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
 }

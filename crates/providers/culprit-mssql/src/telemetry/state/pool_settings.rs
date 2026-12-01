@@ -7,13 +7,17 @@ const PAGE_BYTES: u32 = 16 * 1024;
 const TOTAL_BYTES: u32 = 32 * 1024;
 
 pub(super) fn selected(request: &CollectionRequest) -> bool {
-    request.selection == CollectionSelection::ResourcePoolSettings
+    request.selection == culprit_core::facts::MssqlFact::resource_pool_settings_selection()
 }
 
 pub(super) fn dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
+    if selection == &culprit_core::facts::MssqlFact::resource_pool_settings_selection() {
+        return Ok(SnapshotDataset::Settings);
+    }
     match selection {
-        CollectionSelection::ResourcePoolSettings => Ok(SnapshotDataset::Settings),
-        CollectionSelection::Snapshot { dataset } => Ok(*dataset),
+        CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None } => {
+            Ok(*dataset)
+        }
         _ => Err(crate::read::invalid_data()),
     }
 }
@@ -61,19 +65,20 @@ pub(super) fn observation(
     if !membership.matches_target(&identity.target()) || !membership.matches_snapshot(&snapshot) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(SourceObservation::EngineSnapshot {
+    Ok(SourceObservation::engine_snapshot(
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
-            membership: Box::new(membership),
-        }),
-    })
+        culprit_core::facts::MssqlFact::MssqlPoolSettingsScope { membership: Box::new(membership) },
+    ))
 }
 
 pub(super) fn confirmed_by(source: &CollectionDescription, identity: &Identity) -> bool {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope { membership }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                membership,
+            })),
+        ..
     } = &source.observation
     else {
         return true;

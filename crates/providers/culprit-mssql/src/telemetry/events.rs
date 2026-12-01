@@ -303,7 +303,7 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
             partition,
             target,
             source: culprit_core::source_id::DEADLOCKS.into(),
-            observation: SourceObservation::RetainedEvents(EventHistoryDescription {
+            observation: SourceObservation::event_history(EventHistoryDescription {
                 from: from.to_rfc3339(),
                 until: until.to_rfc3339(),
                 observed_at: at,

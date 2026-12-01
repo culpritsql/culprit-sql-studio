@@ -113,7 +113,7 @@ impl WorkerStarvationFixture<'_> {
         let main_endpoint = self.endpoint()?;
         let warm_req = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: CollectionBudget {
                 max_queries: 10,
                 statement_timeout_ms: 2_000,
@@ -191,7 +191,7 @@ impl WorkerStarvationFixture<'_> {
 
         let starved_req = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: CollectionBudget {
                 max_queries: 10,
                 statement_timeout_ms: 250,

@@ -38,7 +38,14 @@ impl Source {
 fn validated(request: &CollectionRequest) -> Result<CollectionRequest> {
     request.validate()?;
     request.subject.require_database()?;
-    let CollectionSelection::CurrentRequestWork { focus } = &request.selection else {
+    let CollectionSelection::Snapshot {
+        dataset: SnapshotDataset::CurrentRequestWork,
+        source: None,
+        focus: Some(SnapshotSelectionFocus::Request(focus)),
+        target: None,
+        partition: None,
+    } = &request.selection
+    else {
         return Err(invalid_data());
     };
     crate::activity::current_request_work::validate_focus(focus)?;
@@ -62,38 +69,35 @@ impl<R: NativeRead> Source<R> {
 #[async_trait::async_trait]
 impl<R: NativeRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let CollectionSelection::CurrentRequestWork { focus } = &request.selection else {
+        let CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::CurrentRequestWork,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus)),
+            target: None,
+            partition: None,
+        } = &request.selection
+        else {
             return Err(invalid_data());
         };
         let capture = self.activity.capture_current_request_work(focus).await?;
         let context = capture.context;
-        let records = capture
-            .observations
-            .into_iter()
-            .map(|point| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    capture.source.clone(),
-                    point.key()?,
-                    culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
-                )))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let records = capture.observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
         let description = CollectionDescription {
             target: context.target,
             partition: context.partition,
             source: capture.source,
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::CurrentRequestWork {
-                profile: CurrentRequestWorkProfile::MssqlRequest,
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::current_request_work(
+                CurrentRequestWorkProfile::MssqlRequest,
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::CurrentRequestWork,
                     observed_from: context.observed_from,
                     observed_until: context.observed_until,
                     records: records.len() as u32,
                     sources: vec![capture.coverage],
                 },
-                result: Box::new(capture.result),
-            },
+                Box::new(capture.result),
+            ),
         };
         self.verified = Some(description.clone());
         Ok(FrozenObservation { description, records })

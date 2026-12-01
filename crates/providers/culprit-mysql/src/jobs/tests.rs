@@ -3,7 +3,7 @@ use crate::{native::scheduled_events::test_support::*, read::test_support::Read}
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
 }

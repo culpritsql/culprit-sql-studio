@@ -145,24 +145,24 @@ impl Harness {
     }
     async fn capture_with_budget(&mut self, frame: Frame, budget: CollectionBudget) -> CaptureIdentity {
         let selection = match &frame.source.observation {
-            SourceObservation::Activity(_) => CollectionSelection::Activity,
-            SourceObservation::FocusedBlocking { result, .. } => {
-                CollectionSelection::FocusedBlocking { focus: Box::new(result.focus.clone()) }
+            SourceObservation::Activity { header: None, .. } => CollectionSelection::plain_activity(),
+            SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+                CollectionSelection::focused_blocking(result.focus.clone())
             }
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                         result,
                         ..
-                    }),
+                    })),
                 ..
-            } => CollectionSelection::FocusedPageWait { focus: Box::new(result.focus.clone()) },
-            SourceObservation::EngineSnapshot {
+            } => CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, result.focus.clone()),
+            SourceObservation::Snapshot {
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                         original_activity: Some(activity),
                         ..
-                    }),
+                    })),
                 ..
             } => {
                 let original = self
@@ -171,27 +171,29 @@ impl Harness {
                     .await
                     .unwrap();
                 let frame = original.activity_frame().unwrap();
-                CollectionSelection::PageWaitTasks {
-                    original_requests: frame.page_wait_task_requests().unwrap(),
-                    activity: activity.clone(),
-                    original_context: Box::new(frame.context()),
-                }
+                culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+                    activity.clone(),
+                    Box::new(frame.context()),
+                    frame.page_wait_task_requests().unwrap(),
+                )
             }
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                        ..
+                    })),
                 ..
-            } => CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
-            SourceObservation::EngineSnapshot {
+            } => CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
+            SourceObservation::Snapshot {
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                         focus,
                         ..
-                    }),
+                    })),
                 ..
-            } => CollectionSelection::PageTaskHolders { focus: focus.clone() },
+            } => culprit_core::facts::MssqlFact::page_task_holders_selection(focus.clone()),
             observation if observation.snapshot().is_some() => {
-                CollectionSelection::Snapshot { dataset: observation.snapshot().unwrap().dataset }
+                CollectionSelection::plain_snapshot(observation.snapshot().unwrap().dataset)
             }
             SourceObservation::QueryHistory(history) => CollectionSelection::QueryHistory {
                 from: history.interval.from.clone(),
@@ -327,7 +329,9 @@ fn participant() -> ActivityObservation {
 }
 fn baseline(second: u32, rows: Vec<ActivityObservation>) -> Frame {
     let (mut source, _) = activity_evidence_cases().remove(0);
-    let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     native.observed_from = clock(second);
     native.at = clock(second);
     native.observed_until = clock(second + 1);
@@ -344,15 +348,15 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
             target: focus.participant().target.clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: clock(second),
                     observed_until: clock(second + 1),
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source, 0, false)],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                     result: Box::new(ActivityWaitFocusResult {
                         focus,
                         observed_from: clock(second),
@@ -362,7 +366,7 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
                         wait: PageWaitRelation::Unqualified,
                     }),
                 }),
-            },
+            ),
         },
         records: vec![],
     }

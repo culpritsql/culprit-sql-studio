@@ -69,7 +69,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
             case != ProcessCpuCase::Partial,
         )
     };
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = rows.len() as u32;
     header.sources.push(coverage);
     assert!(source.partition_is_consistent());
@@ -147,7 +147,7 @@ pub fn instance_resource_evidence(case: InstanceResourceCase) -> (CollectionDesc
         )));
         StateSourceCoverage::observed(INSTANCE_RESOURCES_SOURCE.into(), 1, complete)
     };
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.observed_from = "2020-01-01T11:59:59Z".into();
     header.observed_until = "2020-01-01T12:00:01Z".into();
     header.records = rows.len() as u32;

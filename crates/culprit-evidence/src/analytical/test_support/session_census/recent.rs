@@ -54,7 +54,7 @@ pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription,
         }),
         epoch: Some(epoch.clone()),
     };
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     native.epoch = Some(epoch);
     native.database_writable = Some(true);
     let TelemetryRecord::Activity(first) = rows.into_iter().next().unwrap() else { unreachable!() };
@@ -142,7 +142,7 @@ pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription,
         }
         RecentClientCase::Empty | RecentClientCase::EmptySubset => vec![],
     };
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     native.observations = observations.len() as u32;
     native.native_rows = native.observations;
     native.coverage = StateSourceCoverage::collected(source.source.clone(), native.observations);

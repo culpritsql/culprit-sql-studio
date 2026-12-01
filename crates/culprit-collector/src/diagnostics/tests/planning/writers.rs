@@ -14,7 +14,10 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
         wait.native_type = Some("PAGEIOLATCH_SH".into());
         wait.identified_resources[0].kind = WaitResourceKind::PageIo;
     }
-    let SourceObservation::Activity(native) = &mut activity_source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut activity_source.observation
+    else {
+        panic!()
+    };
     native.native_rows = 1;
     native.observations = 1;
     native.coverage = StateSourceCoverage::collected(activity_source.source.clone(), 1);
@@ -62,9 +65,9 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
     // question bounds, so re-observe those header fields together rather than mixing the two descriptions.
     snapshot.observed_from = page.observed_from.clone();
     snapshot.observed_until = page.observed_until.clone();
-    source.observation = SourceObservation::EngineSnapshot {
+    source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
                 focus: *focus,
                 observed_from: page.observed_from.clone(),
@@ -74,11 +77,14 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
                 wait: PageWaitRelation::OriginalObserved,
             }),
         }),
-    };
+    );
     row.key = page.key().unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result,
+                ..
+            })),
         ..
     } = &source.observation
     else {
@@ -87,7 +93,10 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
     assert!(
         source.matches_request(&CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::FocusedPageWait { focus: Box::new(result.focus.clone()) },
+            selection: CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::PageWaitTargets,
+                result.focus.clone(),
+            ),
             budget: CollectionBudget::default(),
         }),
         "the focused fixture must satisfy its real descriptor/request boundary before capture"
@@ -102,16 +111,16 @@ fn writer_recipe(input: &DiagnosticInput, measured: bool) -> RecipeDescriptor {
     if !measured {
         return RecipeDescriptor {
             id: "fixture.page-writers".into(),
-            selector: RecipeSelector::FocusedPageWaitWriters,
+            selector: RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters),
             ..recipe()
         };
     }
     let mut recipe = investigation_fixture().recipe;
     recipe.id = "fixture.page-writers".into();
-    recipe.selector = RecipeSelector::FocusedPageWaitWriters;
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector;
+    receipt.selector = recipe.selector.clone();
     receipt.scope = input
         .checkpoint
         .as_ref()

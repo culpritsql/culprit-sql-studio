@@ -111,7 +111,7 @@ fn a_shared_owner_never_resigns_a_changed_counter_under_the_original_manifest_re
         &mut files,
         CollectionRequest {
             subject: CollectionSubject::Shared { resource },
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
             budget: Default::default(),
         },
         fixture.owner_source,
@@ -186,24 +186,24 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         partition: original.source.partition,
         source: "focused-page-reader".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: rows.len() as u32,
                 sources: vec![StateSourceCoverage::observed("native-page-point".into(), rows.len() as u32, !with_row)],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(result),
             }),
-        },
+        ),
     };
     shared::seal(
         files,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::FocusedPageWait { focus: Box::new(focus) },
+            selection: CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, focus),
             budget: Default::default(),
         },
         source,
@@ -238,10 +238,13 @@ fn missing_changed_and_empty_focus_results_remain_exact_empty_points_not_origina
         let capture = focused(&mut files, request, false);
         let input = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         assert!(input.rows.is_empty());
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                })),
+            ..
         } = &input.source.observation
         else {
             panic!()
@@ -325,7 +328,7 @@ fn unconfirmed_native_work_cannot_publish_a_buffer_and_generic_cached_runtime_ca
         &mut unrelated,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::CachedRuntime },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::CachedRuntime),
             budget: Default::default(),
         },
         source,

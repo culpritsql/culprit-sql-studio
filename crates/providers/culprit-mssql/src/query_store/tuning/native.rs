@@ -193,15 +193,16 @@ fn hints_sql(layout: &Layout) -> String {
     )
 }
 fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningFact> {
-    Ok(match kind {
-        Kind::Options => TuningFact::AutomaticOption(culprit_core::AutomaticTuningOption {
+    use culprit_core::facts::{EngineFact, MssqlFact};
+    let fact = match kind {
+        Kind::Options => MssqlFact::MssqlTuningAutomaticOption(culprit_core::AutomaticTuningOption {
             name: text(row, "name")?,
             desired: text(row, "desired_state_desc")?,
             actual: text(row, "actual_state_desc")?,
             reason: optional_text(row, "reason_desc")?,
         }),
-        Kind::Recommendations => TuningFact::Recommendation(Box::new(recommendation(row, layout)?)),
-        Kind::ForcedPlans => TuningFact::ForcedPlan(NativeForcedPlan {
+        Kind::Recommendations => MssqlFact::MssqlTuningRecommendation(Box::new(recommendation(row, layout)?)),
+        Kind::ForcedPlans => MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
             plan_scope: layout.plan_scope(),
             query_id: integer(row, "query_id")?.to_string(),
             plan_id: integer(row, "plan_id")?.to_string(),
@@ -210,8 +211,8 @@ fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningFact> {
             last_execution_at: instant(row, "last_execution")?,
             forcing: optional_text(row, "forcing")?,
             reset: culprit_core::ResetMarker::Unknown,
-        }),
-        Kind::Hints => TuningFact::QueryHint(NativeQueryHint {
+        })),
+        Kind::Hints => MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
             hint_id: integer(row, "query_hint_id")?.to_string(),
             query_id: integer(row, "query_id")?.to_string(),
             scope: hint_scope(row, layout)?,
@@ -224,8 +225,9 @@ fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningFact> {
                 .map_err(|_| invalid_data())?,
             native_source_name: optional_text(row, "native_source_name")?,
             reset: culprit_core::ResetMarker::Unknown,
-        }),
-    })
+        })),
+    };
+    Ok(TuningFact::Engine(EngineFact::Mssql(fact)))
 }
 fn hint_scope(row: &Rec, layout: &Layout) -> Result<culprit_core::QueryStoreScope> {
     use culprit_core::QueryStoreScope;

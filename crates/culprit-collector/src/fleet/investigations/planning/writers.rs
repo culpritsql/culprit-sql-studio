@@ -19,7 +19,7 @@ impl EvidencePlanner<'_> {
         if let Some(DiagnosticReport::PageWait { observation, .. }) = &episode.report {
             return self.page_writers(outbox, target, episode, observation).await;
         }
-        if question.selector() == RecipeSelector::PageWaitTasks {
+        if question.selector() == RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks) {
             return self.page_tasks(outbox, target, episode).await;
         }
         let recorded = episode.signal.recorded_execution_selector() == Some(question.selector());
@@ -51,11 +51,13 @@ impl EvidencePlanner<'_> {
         else {
             return Ok(None);
         };
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                    ..
+                })),
             ..
         } = &source.observation
         else {

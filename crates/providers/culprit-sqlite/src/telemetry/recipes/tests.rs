@@ -12,7 +12,7 @@ fn unopened_path(label: &str) -> PathBuf {
 fn request(dataset: SnapshotDataset, budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset },
+        selection: CollectionSelection::plain_snapshot(dataset),
         budget,
     }
 }
@@ -63,7 +63,7 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
         },
     };
     let mut activity = request(SnapshotDataset::Settings, CollectionBudget::default());
-    activity.selection = CollectionSelection::Activity;
+    activity.selection = CollectionSelection::plain_activity();
     for request in [shared, activity, request(SnapshotDataset::TaskSpace, CollectionBudget::default())] {
         assert!(select(&request).is_none());
         assert!(crate::telemetry_recipes().iter().all(|recipe| !recipe.accepts(&request)));

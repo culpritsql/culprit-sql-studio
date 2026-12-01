@@ -20,14 +20,18 @@ pub(super) fn sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Resu
     )
 }
 
-pub(super) fn decode(row: &Row, database_oid: &str, actor: &ActivityKey) -> Result<MaintenanceProgressObservation> {
+pub(super) fn decode(
+    row: &Row,
+    database_oid: &str,
+    actor: &ActivityKey,
+) -> Result<PostgresMaintenanceProgressObservation> {
     selected::observation(
         row,
         database_oid,
         actor,
         MaintenanceCommand::Analyze,
         None,
-        MaintenanceProgressWork::PostgreSqlAnalyze {
+        PostgresMaintenanceWork::Analyze {
             progress: Box::new(PostgresAnalyzeProgress {
                 sample_blks_total: row.unsigned_text("sample_blks_total")?,
                 sample_blks_scanned: row.unsigned_text("sample_blks_scanned")?,

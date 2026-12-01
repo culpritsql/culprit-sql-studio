@@ -9,7 +9,7 @@ async fn native_subscription_error_intervals() {
     let connection = specification("culprit_smoke", budget.clone()).await;
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
     let mut captured = capture_parent(&connection, request.clone(), &CollectionCancellation::default()).await;

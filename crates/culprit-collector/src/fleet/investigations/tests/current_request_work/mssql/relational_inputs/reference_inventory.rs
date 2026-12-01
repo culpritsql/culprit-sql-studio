@@ -5,7 +5,8 @@ use crate::fleet::investigations::tests::source_reads::recovery::archive_ready;
 use culprit_evidence::delivery::contract::Contract;
 
 async fn positive_baseline(runtime: &mut Runtime, at: &str) {
-    let SourceObservation::Activity(header) = &mut runtime.fixture.backend.activity.source.observation else {
+    let SourceObservation::Activity { snapshot: header, .. } = &mut runtime.fixture.backend.activity.source.observation
+    else {
         panic!()
     };
     header.at = at.into();

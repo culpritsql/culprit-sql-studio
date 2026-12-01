@@ -16,12 +16,13 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = super::super::super::input(&catalog, &range).unwrap();
     let public = &published["source"]["observation"];
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result,
-            }),
+            })),
     } = &source.observation
     else {
         panic!()
@@ -73,12 +74,13 @@ async fn another_valid_compiler_question_cannot_reuse_the_sealed_investigation_o
     let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
     let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records, 240_001);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result,
                 ..
-            }),
+            })),
         ..
     } = &mut recovery.manifest.source.observation
     else {

@@ -126,7 +126,7 @@ async fn missing_wait_body_preserves_original_native_counts_and_bounds_as_an_exp
 #[tokio::test]
 async fn an_unavailable_native_wait_source_remains_unavailable_after_a_complete_archive_read() {
     let (mut source, _) = test_support::rbio_wait_evidence();
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
         culprit_core::source_id::WAITS.into(),

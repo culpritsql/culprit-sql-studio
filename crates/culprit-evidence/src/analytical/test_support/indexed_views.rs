@@ -76,7 +76,7 @@ pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription,
     if matches!(case, IndexedViewsCase::Empty | IndexedViewsCase::Denied) {
         rows.clear();
     }
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = rows.len() as u32;
     header.sources = vec![if case == IndexedViewsCase::Denied {
         StateSourceCoverage::unavailable(

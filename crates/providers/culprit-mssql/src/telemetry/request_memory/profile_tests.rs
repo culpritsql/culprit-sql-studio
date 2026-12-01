@@ -12,7 +12,7 @@ use crate::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestMemory },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 64, ..Default::default() },
     }
 }
@@ -54,7 +54,10 @@ async fn grant(source: &mut MemorySource<FakeRead>, description: &CollectionDesc
     )
     .unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
         ..
     }) = exported.record
     else {

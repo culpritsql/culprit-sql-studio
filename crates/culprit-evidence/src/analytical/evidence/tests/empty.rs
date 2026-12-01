@@ -93,7 +93,11 @@ async fn empty_capture(
         _ => panic!("this control requires an existing native-shaped operational fixture"),
     };
     let snapshot = match &mut source.observation {
-        SourceObservation::Snapshot(snapshot) | SourceObservation::LocalResource { snapshot, .. } => snapshot,
+        SourceObservation::Snapshot {
+            snapshot,
+            header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+            scope: None,
+        } => snapshot,
         _ => panic!("the original fixture retains a completed native snapshot"),
     };
     assert_eq!(snapshot.dataset, dataset);
@@ -170,7 +174,7 @@ async fn an_unpublished_empty_snapshot_remains_unpublished_evidence() {
 #[test]
 fn a_bare_shared_pool_cannot_impersonate_a_complete_empty_operational_original() {
     let (mut source, _) = test_support::memory_failure_evidence();
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.dataset = SnapshotDataset::Operational;
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::collected("native-buffer".into(), 0)];

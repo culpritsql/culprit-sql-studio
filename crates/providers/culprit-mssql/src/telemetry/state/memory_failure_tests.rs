@@ -16,7 +16,7 @@ fn request() -> CollectionRequest {
                 native: NativeIdentity::new("fixture-pool"),
             },
         },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::MemoryFailures },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MemoryFailures),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -70,7 +70,7 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut other = request();
-    other.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational };
+    other.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     assert!(pool_operational::selected(&other));
     let limits = native_budget(&other);
     assert_eq!(limits.max_queries, 22, "shared tempdb retains its own admission and native point");
@@ -199,13 +199,13 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
             .any(|family| matches!(family, point::Family::MemoryFailures))
     );
     let mut operational = request();
-    operational.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational };
+    operational.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     assert!(pool_operational::selected(&operational));
     let source = StateSource::with_io(FakeRead::new(vec![]), &operational, "route".into(), 1433).unwrap();
     assert_eq!(source.request.selection, operational.selection);
     assert_eq!(source.request.budget.max_queries, 22);
     assert!(source.io.calls.is_empty());
     let mut refused = operational;
-    refused.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Tuning };
+    refused.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Tuning);
     assert!(StateSource::with_io(FakeRead::new(vec![]), &refused, "route".into(), 1433).is_err());
 }

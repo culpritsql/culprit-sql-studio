@@ -46,27 +46,25 @@ fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
         partition: original.partition.clone(),
         source: source_name.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 records: 1,
                 observed_from: FIRST.into(),
                 observed_until: FIRST.into(),
                 sources: vec![StateSourceCoverage::observed(source_name, 1, false)],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result: Box::new(ActivityCompilationAdmissionFocusResult {
-                        focus: original.clone(),
-                        observed_from: FIRST.into(),
-                        observed_until: FIRST.into(),
-                        source: FocusSourceState::Matched,
-                        membership: CompilationAdmissionMembership::Observed,
-                        gateways: vec![],
-                    }),
-                },
-            ),
-        },
+            culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result: Box::new(ActivityCompilationAdmissionFocusResult {
+                    focus: original.clone(),
+                    observed_from: FIRST.into(),
+                    observed_until: FIRST.into(),
+                    source: FocusSourceState::Matched,
+                    membership: CompilationAdmissionMembership::Observed,
+                    gateways: vec![],
+                }),
+            },
+        ),
     };
     let capture = CaptureIdentity {
         observation_id: "protocol-only-original-compiler-context".into(),
@@ -142,7 +140,10 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
     ));
     let completion = source.finish().await.unwrap();
     let final_source = initial.completed(completion).unwrap().unwrap();
-    assert!(matches!(final_source.observation, SourceObservation::SourceRead { .. }));
+    assert!(matches!(
+        final_source.observation,
+        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+    ));
     assert!(final_source.matches_request(&request));
     let data = NativeReadContext::from_snapshot(&final_source).unwrap();
     assert_eq!(data.partition, SourcePartition::Target);

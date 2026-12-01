@@ -61,7 +61,7 @@ fn from_reader_with_profile<R: NativeRead>(
 ) -> Result<culprit_read::FrozenSource<BlockingReader<R>>> {
     request.validate()?;
     request.subject.require_database()?;
-    if !matches!(request.selection, CollectionSelection::FocusedBlocking { .. }) {
+    if !matches!(request.selection, CollectionSelection::Activity { focus: Some(_) }) {
         return Err(CollectionStop::InvalidPage.error());
     }
     culprit_read::FrozenSource::new(BlockingReader { reader, verified: None, profile }, request)
@@ -74,7 +74,7 @@ struct BlockingReader<R: NativeRead> {
 #[async_trait::async_trait]
 impl<R: NativeRead> culprit_read::ObservationReader for BlockingReader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
-        let CollectionSelection::FocusedBlocking { focus } = &request.selection else {
+        let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
             return Err(CollectionStop::InvalidPage.error());
         };
         let observation = self.reader.capture_focused_blocking_with_profile(focus, self.profile.as_ref()).await?;

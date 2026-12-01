@@ -16,7 +16,7 @@ impl MemoryInvestigation {
         let baseline = seal(
             &mut files,
             fixture.baseline_source,
-            CollectionSelection::Activity,
+            CollectionSelection::plain_activity(),
             vec![fixture.baseline_record.record],
         );
         let input = files.diagnostic_input(&baseline.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
@@ -52,9 +52,16 @@ impl MemoryInvestigation {
             )
             .unwrap();
         let (mut source, records) = focused_request_memory_evidence_with_peers(peers);
-        let SourceObservation::FocusedRequestMemory { result, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            ..
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         result.focus.parent = input.rows[0].reference.clone();
-        let selection = CollectionSelection::FocusedRequestMemory { focus: Box::new(result.focus.clone()) };
+        let selection =
+            CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestMemory, result.focus.clone());
         let captured = seal(&mut files, source, selection, records);
         let input = files.diagnostic_input(&captured.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         Self { _root: root, files, input }
@@ -67,7 +74,10 @@ impl MemoryInvestigation {
             .iter()
             .map(|row| match &row.row.record {
                 TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ExecutionGrant(observation),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::ExecutionGrant(observation),
+                        )),
                     ..
                 }) => DiagnosticMemoryRow { reference: &row.reference, observation },
                 _ => panic!(),

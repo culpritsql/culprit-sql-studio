@@ -13,7 +13,9 @@ pub(super) fn recipe(purpose: RecipePurpose) -> RecipeDescriptor {
         RecipePurpose::Baseline => {
             ("clickhouse.activity", RecipeSelector::Collection(TelemetryCollection::Activity), MAX_ROWS_PER_SOURCE)
         }
-        RecipePurpose::Investigation => ("clickhouse.current-request-work", RecipeSelector::CurrentRequestWork, 1),
+        RecipePurpose::Investigation => {
+            ("clickhouse.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork), 1)
+        }
     };
     let mut recipe = RecipeDescriptor {
         id: id.into(),
@@ -117,12 +119,14 @@ impl Reader {
         request: &CollectionRequest,
     ) -> Result<FrozenObservation> {
         let focus = match &request.selection {
-            CollectionSelection::Activity => None,
-            CollectionSelection::CurrentRequestWork { focus }
-                if CurrentRequestWorkProfile::ClickHouseProcess.accepts_focus(focus) =>
-            {
-                Some(focus.as_ref())
-            }
+            CollectionSelection::Activity { focus: None } => None,
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CurrentRequestWork,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(focus)),
+                target: None,
+                partition: None,
+            } if CurrentRequestWorkProfile::ClickHouseProcess.accepts_focus(focus) => Some(focus.as_ref()),
             _ => return Err(CollectionStop::InvalidPage.error()),
         };
         let target = before.target(&self.host, self.port);
@@ -200,7 +204,7 @@ impl Frame {
             observations: n,
             coverage,
         };
-        Ok(self.freeze(SourceObservation::Activity(snapshot), records))
+        Ok(self.freeze(SourceObservation::plain_activity(snapshot), records))
     }
     fn focused(&self, focus: &ActivityRequestFocus) -> Result<FrozenObservation> {
         if self.capped || !focused_request_original_scope_matches(focus, &self.context) {
@@ -215,23 +219,17 @@ impl Frame {
             }
             binding = self.clocks.processes.binding(row.elapsed_us, &request.generation)?;
             if binding == FocusedRequestBinding::Matched {
-                let point = CurrentRequestWorkObservation {
+                let point = ClickHouseCurrentRequestWorkObservation {
                     observed_at: self.context.observed_until.clone(),
                     actor: focus.original.key.clone(),
                     database: row.database.clone(),
                     scope: ActivityScopeBasis::SessionDatabase,
                     statement_identity: focus.statement_identity.clone(),
                     statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                    native: CurrentRequestWorkNative::ClickHouse {
-                        work: Box::new(row.counters()),
-                        interval: self.clocks.processes,
-                    },
+                    work: Box::new(row.counters()),
+                    interval: self.clocks.processes,
                 };
-                records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    SOURCE,
-                    point.key()?,
-                    culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
-                )));
+                records.push(TelemetryRecord::Operational(point.into_observation(SOURCE)?));
             }
         }
         let count = records.len() as u32;
@@ -253,11 +251,11 @@ impl Frame {
             },
         };
         Ok(self.freeze(
-            SourceObservation::CurrentRequestWork {
-                profile: CurrentRequestWorkProfile::ClickHouseProcess,
+            SourceObservation::current_request_work(
+                CurrentRequestWorkProfile::ClickHouseProcess,
                 snapshot,
-                result: Box::new(result),
-            },
+                Box::new(result),
+            ),
             records,
         ))
     }

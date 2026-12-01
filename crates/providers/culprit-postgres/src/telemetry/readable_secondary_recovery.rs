@@ -220,7 +220,7 @@ async fn capture<R: NativeRead>(
         }
         _ => (FocusedRequestBinding::ParticipantChanged, FocusedRequestMembership::NotObserved),
     };
-    let point = ReadableSecondaryRecoveryPoint {
+    let point = PostgresReadableSecondaryRecoveryPoint {
         context: completion.context,
         focus: Box::new(original.clone()),
         observed_at: canonical_time(&first.at)?,
@@ -232,7 +232,8 @@ async fn capture<R: NativeRead>(
             .map(|frame| request_state(frame, original))
             .transpose()?
             .unwrap_or(BlockingRequestState::NotRead),
-        native: ReadableSecondaryRecoveryNative::Postgres { before, after },
+        before,
+        after,
     };
     let (description, record) = point.into_source_read(focus)?;
     if !description.matches_request(request) {

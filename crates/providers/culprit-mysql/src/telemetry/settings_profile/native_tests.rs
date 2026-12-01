@@ -21,7 +21,7 @@ impl SourceFactory for Factory {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: bounded_budget(&CollectionBudget { page_rows: 2, page_bytes: 4096, ..Default::default() }),
     }
 }

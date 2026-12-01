@@ -24,7 +24,7 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
             .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
     let mut captures = Vec::new();

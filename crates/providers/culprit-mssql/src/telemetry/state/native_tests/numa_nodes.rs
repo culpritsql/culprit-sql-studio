@@ -26,7 +26,7 @@ async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_
     let mut originals = OwnedCaptures::from_pool(member.pool.clone(), fixture.port).unwrap();
     let cancellation = CollectionCancellation::default();
     let captured = Box::pin(originals.capture_with_subject(
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::NumaNodes },
+        CollectionSelection::plain_snapshot(SnapshotDataset::NumaNodes),
         CollectionSubject::Shared { resource: owner.identity.clone() },
         &cancellation,
         &Factory(&member),

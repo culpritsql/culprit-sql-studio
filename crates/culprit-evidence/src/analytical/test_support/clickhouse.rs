@@ -30,7 +30,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2025-01-01T12:01:00Z".into(),
             observed_until: "2025-01-01T12:01:01Z".into(),
@@ -50,7 +50,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
 
 pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, failure) = clickhouse_failure();
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     let family = ClickHouseObservation::QueryFamily(ClickHouseQueryFamily {
         resources: Some(Box::new(ClickHouseQueryResources {
             bytes_read: 0,
@@ -127,7 +127,7 @@ pub fn clickhouse_incident_capture() -> (CollectionDescription, Vec<TelemetryRec
         read_rows: 1,
         written_rows: 0,
     });
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records += 1;
     header.sources.push(StateSourceCoverage::collected(sibling.source_name().into(), 1));
     records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -150,7 +150,7 @@ pub fn clickhouse_archive_capture() -> (CollectionDescription, Vec<TelemetryReco
         started_us: 1735732770000000,
         ended_us: 1735732772000000,
     };
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     let count = u32::try_from(ClickHousePressureEvent::ALL.len()).unwrap();
     header.sources.push(StateSourceCoverage::collected(CLICKHOUSE_PRESSURE_SOURCE.into(), count));
     header.records += count;

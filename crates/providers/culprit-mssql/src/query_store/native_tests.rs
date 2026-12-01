@@ -377,8 +377,13 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         if let Some(facts) = facts {
             assert!(facts.iter().all(culprit_core::telemetry::TuningFact::is_valid));
             if matches!(kind, crate::query_store::tuning::Kind::Hints) {
-                assert!(facts.iter().any(|fact|matches!(fact,culprit_core::telemetry::TuningFact::QueryHint(value)
-                    if value.query_id==query_id && matches!(&value.hint,culprit_core::telemetry::DefinitionPayload::Available{text,..} if text.contains("MAXDOP")))));
+                assert!(facts.iter().any(|fact| matches!(
+                    fact,
+                    culprit_core::telemetry::TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
+                    )) if value.query_id == query_id
+                        && matches!(&value.hint, culprit_core::telemetry::DefinitionPayload::Available { text, .. } if text.contains("MAXDOP"))
+                )));
             }
         }
     }

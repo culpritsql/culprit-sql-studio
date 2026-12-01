@@ -17,7 +17,12 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
     let (_, mut records) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     let at = (chrono::DateTime::parse_from_rfc3339(&focus.original_observed_at).unwrap()
         + chrono::Duration::seconds(1))
     .to_rfc3339();
@@ -43,15 +48,15 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
             partition: focus.partition.clone(),
             source: row.source.to_string(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedRequestMemory {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::focused_request_memory(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::CurrentRequestMemory,
                     observed_from: at.clone(),
                     observed_until: at.clone(),
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(row.source.to_string(), 1, true)],
                 },
-                result: Box::new(ActivityRequestMemoryFocusResult {
+                ActivityRequestMemoryFocusResult {
                     focus: focus.clone(),
                     observed_from: at.clone(),
                     observed_until: at,
@@ -60,8 +65,8 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
                     subject: Some(grant.identity.clone()),
                     resource: grant.resource.clone(),
                     peers: vec![],
-                }),
-            },
+                },
+            ),
         },
         records,
     }
@@ -73,7 +78,7 @@ async fn fixture() -> Harness {
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let activity = &mut fixture.backend.activity;
     activity.source.partition = memory_source.partition;
-    let SourceObservation::Activity(frame) = &mut activity.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut activity.source.observation else { panic!() };
     frame.epoch = activity.source.partition.native_epoch().map(str::to_owned);
     frame.database_writable = Some(true);
     let TelemetryRecord::Activity(row) = &mut activity.records[0] else { panic!() };
@@ -85,10 +90,10 @@ async fn fixture() -> Harness {
     wait.native_type = Some("synthetic-native-grant-wait".into());
     wait.identified_resources.clear();
     wait.owners.clear();
-    fixture.backend.recipe.selector = RecipeSelector::FocusedRequestMemory;
+    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
     fixture.backend.recipe.id = "synthetic.focused-request-memory".into();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
-    receipt.selector = RecipeSelector::FocusedRequestMemory;
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.scope = DiagnosticScope::from_source(&activity.source).unwrap().into();
     fixture
@@ -101,7 +106,7 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };
     let intent = intent.clone();
-    assert_eq!(intent.focus.selector(), RecipeSelector::FocusedRequestMemory);
+    assert_eq!(intent.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::RequestMemory));
     let key = intent.key().unwrap();
     let parent = intent.focus.parent().clone();
     let original = runtime.fixture.outbox.diagnostic_evidence(&parent).await.unwrap();
@@ -120,10 +125,13 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
         .await
         .unwrap();
     assert_eq!(input.rows.len(), 1);
-    let SourceObservation::FocusedRequestMemory { result, .. } = &input.source.observation else { panic!() };
+    let (_, result) = input.source.observation.focused_request_memory_result().unwrap();
     assert_eq!(result.focus, *intent.focus.activity_participant().unwrap());
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
         ..
     }) = &input.rows[0].row.record
     else {

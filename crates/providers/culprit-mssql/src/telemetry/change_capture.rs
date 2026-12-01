@@ -94,12 +94,12 @@ async fn availability(
     }
 }
 fn family(selection: &CollectionSelection) -> Result<MssqlChangeCaptureFamily> {
-    match selection {
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::Cdc } => Ok(MssqlChangeCaptureFamily::Cdc),
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::ChangeFeed } => {
-            Ok(MssqlChangeCaptureFamily::ChangeFeed)
-        }
-        _ => Err(invalid_data()),
+    if *selection == CollectionSelection::plain_snapshot(SnapshotDataset::Cdc) {
+        Ok(MssqlChangeCaptureFamily::Cdc)
+    } else if *selection == CollectionSelection::plain_snapshot(SnapshotDataset::ChangeFeed) {
+        Ok(MssqlChangeCaptureFamily::ChangeFeed)
+    } else {
+        Err(invalid_data())
     }
 }
 const MAX_ROWS: u32 = 1 + MAX_MSSQL_CDC_SCAN_ROWS as u32 + MAX_MSSQL_CDC_ERROR_ROWS as u32;
@@ -234,7 +234,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for ChangeCaptureReader<R> {
             partition: read.partition,
             source: self.family.source().into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: self.family.dataset(),
                 observed_from: read.observed_from,
                 observed_until: until,

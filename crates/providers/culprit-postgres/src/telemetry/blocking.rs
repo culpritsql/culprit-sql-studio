@@ -48,7 +48,7 @@ fn open(
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    let CollectionSelection::FocusedBlocking { focus } = &request.selection else {
+    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
         return Err(native::invalid());
     };
     if focus.target.engine() != culprit_core::Engine::Postgres {
@@ -118,7 +118,7 @@ async fn capture_with_profile<R: NativeRead>(
         profile.ensure_active()?;
     }
     request.validate()?;
-    let CollectionSelection::FocusedBlocking { focus } = &request.selection else {
+    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
         return Err(native::invalid());
     };
     let pid = pid(&focus.original.key.session.id)?;
@@ -199,7 +199,6 @@ async fn capture_with_profile<R: NativeRead>(
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
     let result = ActivityBlockingFocusResult {
-        maintenance_progress,
         focus: focus.as_ref().clone(),
         binding,
         membership,
@@ -216,8 +215,8 @@ async fn capture_with_profile<R: NativeRead>(
         partition: context.partition,
         source: SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedBlocking {
-            snapshot: ActivitySnapshotDescription {
+        observation: culprit_core::facts::postgres::focused_blocking_with_maintenance_progress(
+            ActivitySnapshotDescription {
                 epoch: Some(before.activity_epoch()),
                 database_writable: context.database_writable,
                 observed_from: context.observed_from,
@@ -229,8 +228,9 @@ async fn capture_with_profile<R: NativeRead>(
                 observations: count,
                 coverage,
             },
-            result: Box::new(result),
-        },
+            Box::new(result),
+            maintenance_progress,
+        ),
     };
     if !description.matches_request(request) {
         return Err(CollectionStop::SourceChanged.error());
@@ -238,7 +238,7 @@ async fn capture_with_profile<R: NativeRead>(
     let rows =
         observations.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
     let evidence = ActivityFrameEvidence::new(&description, &rows, true)?;
-    let SourceObservation::FocusedBlocking { result, .. } = &description.observation else {
+    let Some((_, result)) = description.observation.focused_blocking_result() else {
         return Err(native::invalid());
     };
     if !result.accepts_frame(&evidence) {

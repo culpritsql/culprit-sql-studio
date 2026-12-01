@@ -7,7 +7,10 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         DefinitionPayload::sql("SELECT payload FROM dbo.orders WHERE customer_id=9264", culprit_core::Engine::Mssql);
     let (source, rows) = request_memory_evidence(sql, true);
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(holder),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(holder),
+            )),
         ..
     }) = &rows[0]
     else {
@@ -39,7 +42,9 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     .into_iter()
     .map(|(rows, state)| {
         let mut source = source.clone();
-        let SourceObservation::Snapshot(native) = &mut source.observation else { panic!("snapshot fixture") };
+        let SourceObservation::Snapshot { snapshot: native, .. } = &mut source.observation else {
+            panic!("snapshot fixture")
+        };
         native.records = rows.len() as u32;
         let source_id = native.sources[0].source.clone();
         native.sources = vec![if state == culprit_core::SourceState::Unavailable {
@@ -57,7 +62,10 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     member.kind = SharedResourceKind::Instance;
     for record in &mut rows {
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )),
             ..
         }) = record
         else {
@@ -82,7 +90,10 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     cases.push((source.clone(), rows.clone()));
     for record in &mut rows {
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )),
             ..
         }) = record
         else {
@@ -117,8 +128,12 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
         .find(|(_, rows)| {
             rows.iter().any(|row| {
                 matches!(row,
-            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. })
-                if grant.resource_observation.is_some() && grant.workload_group_tempdb.is_none())
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )),
+                ..
+            }) if grant.resource_observation.is_some() && grant.workload_group_tempdb.is_none())
             })
         })
         .expect("native admission-resource fixture");
@@ -126,7 +141,10 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
         rows.iter()
             .find_map(|row| match row {
                 TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        )),
                     ..
                 }) if grant.state == state => Some(grant.as_ref().clone()),
                 _ => None,
@@ -165,7 +183,7 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
             }
             let records = grants.into_iter().map(record).collect::<Vec<_>>();
             let mut source = source.clone();
-            let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
             snapshot.records = records.len() as u32;
             snapshot.sources = vec![StateSourceCoverage::observed(source.source.clone(), snapshot.records, complete)];
             (source, records)
@@ -175,10 +193,10 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
 
 fn record(grant: ExecutionGrantObservation) -> TelemetryRecord {
     assert!(grant.is_valid());
-    TelemetryRecord::Operational(culprit_core::Observation::sample(
+    TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         grant.source.clone(),
         grant.key().unwrap(),
-        culprit_core::ObservationBody::ExecutionGrant(Box::new(grant)),
+        culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
     ))
 }
 
@@ -192,7 +210,10 @@ pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
             let mut records = rows.clone();
             for record in &mut records {
                 let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        )),
                     ..
                 }) = record
                 else {
@@ -206,7 +227,7 @@ pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                 }
             }
             let mut source = source.clone();
-            let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
             snapshot.sources = vec![StateSourceCoverage::observed(source.source.clone(), snapshot.records, complete)];
             (source, records)
         })
@@ -227,14 +248,17 @@ pub fn scalar_grant_pressure_evidence() -> (CollectionDescription, Vec<Telemetry
     let (mut source, records) = output_wait_grant_evidence();
     source.target = plan_source.target;
     source.partition = plan_source.partition;
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.observed_from = "2020-01-01T11:59:58.1000000Z".into();
     snapshot.observed_until = "2020-01-01T11:59:58.9000000Z".into();
     let rows = records
         .into_iter()
         .map(|row| {
             let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )),
                 ..
             }) = row
             else {

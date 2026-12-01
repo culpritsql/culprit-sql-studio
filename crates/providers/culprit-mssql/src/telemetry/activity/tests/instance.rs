@@ -113,7 +113,7 @@ fn observed_source(
 async fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: instance().await },
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: bounded_budget(&CollectionBudget::default()),
     }
 }
@@ -317,7 +317,7 @@ async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_ro
             let resource = instance_on(*edition).await;
             let request = CollectionRequest {
                 subject: CollectionSubject::Shared { resource: resource.clone() },
-                selection: CollectionSelection::Activity,
+                selection: CollectionSelection::plain_activity(),
                 budget: bounded_budget(&CollectionBudget::default()),
             };
             let mut replies = script(*edition, vec![actor_on(*edition, 0, "other_db", 8)]);
@@ -350,7 +350,7 @@ async fn unknown_azure_or_older_native_profile_never_becomes_an_instance_census_
     for (edition, major) in [(0, 16), (1, 16), (5, 16), (6, 16), (7, 16), (9, 16), (11, 16), (12, 16), (3, 10)] {
         let request = CollectionRequest {
             subject: CollectionSubject::Shared { resource: resource.clone() },
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: bounded_budget(&CollectionBudget::default()),
         };
         let native = replace(&platform(edition), &[("major", Val::Text(major.to_string()))]);
@@ -387,7 +387,7 @@ async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_an
     ] {
         let mut request = CollectionRequest {
             subject: CollectionSubject::Shared { resource: instance_on(3).await },
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: bounded_budget(&CollectionBudget::default()),
         };
         let mut replies = script(3, vec![actor_on(3, 0, "other_db", 8)]);

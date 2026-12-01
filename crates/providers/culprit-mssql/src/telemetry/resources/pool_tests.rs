@@ -41,7 +41,7 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     let mut source = provider.telemetry_source(&wanted).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    wanted.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational };
+    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     let mut pool_state = provider.telemetry_source(&wanted).unwrap();
     assert_eq!(pool_state.query_count(), 0, "construction grants no native pool authority");
     assert_eq!(pool_state.close().await, SourceShutdown::Quiescent);
@@ -53,7 +53,7 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     let mut shared_state = provider.telemetry_source(&wanted).unwrap();
     assert_eq!(shared_state.query_count(), 0);
     assert_eq!(shared_state.close().await, SourceShutdown::Quiescent);
-    wanted.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::WaitCounters };
+    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters);
     let mut instance_waits = provider.telemetry_source(&wanted).unwrap();
     assert_eq!(instance_waits.query_count(), 0, "construction grants no native instance wait authority");
     assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
@@ -98,7 +98,11 @@ async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_dat
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(_)));
     assert_eq!(description.source, culprit_core::source_id::POOL_RESOURCES);
-    let SourceObservation::RetainedSamples(history) = &description.observation else { panic!() };
+    let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } =
+        &description.observation
+    else {
+        panic!()
+    };
     assert_eq!(history.nominal_period_ms, None);
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap()

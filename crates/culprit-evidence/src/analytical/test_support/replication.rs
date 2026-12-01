@@ -173,7 +173,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
         }
         .into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Replication,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -192,7 +192,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             }),
             epoch: Some("replica-start".into()),
         };
-        let SourceObservation::Snapshot(snapshot) = source.observation else { unreachable!() };
+        let SourceObservation::Snapshot { snapshot, .. } = source.observation else { unreachable!() };
         let execution = NativeReadContext {
             target: source.target.clone(),
             partition: source.partition.clone(),
@@ -200,8 +200,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             observed_from: snapshot.observed_from.clone(),
             observed_until: snapshot.observed_until.clone(),
         };
-        source.observation =
-            SourceObservation::SnapshotAcquisition { snapshot, execution: Box::new(execution), settings_context: None };
+        source.observation = SourceObservation::snapshot_acquisition(snapshot, Box::new(execution), None);
     }
     if matches!(
         case,
@@ -227,14 +226,14 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             }),
             epoch: Some("original-native-process".into()),
         };
-        let SourceObservation::Snapshot(snapshot) = source.observation else { unreachable!() };
-        source.observation = SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot { snapshot, .. } = source.observation else { unreachable!() };
+        source.observation = SourceObservation::engine_snapshot(
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
+            culprit_core::facts::MssqlFact::MssqlReplicationScope {
                 scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: HS_OBSERVER.into() }),
                 database_writable: true,
-            }),
-        };
+            },
+        );
     }
     assert!(source.partition_is_consistent(), "{case:?}");
     let input = ReplicationSnapshot::from_source(&source, rows.clone()).unwrap();
@@ -822,7 +821,7 @@ mod tests {
             .collect();
         for change in [0, 1, 2] {
             let mut source = source.clone();
-            let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
             match change {
                 0 => header.observed_until = "2019-01-01T00:00:00Z".into(),
                 1 => header.sources[0].records += 1,

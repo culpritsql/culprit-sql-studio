@@ -20,15 +20,24 @@ async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<Curren
     }
 }
 
+fn copy_point(snapshot: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+    )) = &snapshot.observations[0].body
+    else {
+        panic!()
+    };
+    point
+}
+
 fn native(snapshot: &CurrentRequestWorkSnapshot) -> &PostgresCopyProgress {
-    let CurrentRequestWorkNative::PostgresCopy { progress } = &snapshot.observations[0].native else { panic!() };
-    progress
+    &copy_point(snapshot).progress
 }
 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CurrentRequestWork { focus: Box::new(original_focus()) },
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, original_focus()),
         budget: progress::current_work_budget(&CollectionBudget::default()),
     }
 }
@@ -69,7 +78,7 @@ async fn selected_copy_uses_one_native_view_and_exact_counts_without_a_phase_or_
         assert!(query.contains("a.backend_type='client backend'") && query.ends_with("LIMIT 2"));
         assert!(query.contains("pg_catalog.to_jsonb(p)->>'tuples_skipped' AS tuples_skipped"));
         assert!(!query.contains("p.phase") && !io.calls[2].contains("current_sql"));
-        let point = &input.observations[0];
+        let point = copy_point(&input);
         assert_eq!(point.actor, original_focus().original.key);
         assert_eq!(point.statement_identity, original_focus().statement_identity);
         assert_eq!(point.scope, ActivityScopeBasis::SessionDatabase);
@@ -102,7 +111,7 @@ async fn genuine_same_native_original_can_match_but_a_logical_origin_is_never_up
     let independent = capture(&mut io, &original_focus()).await.unwrap();
     let mut source = original_source();
     source.partition = independent.context.partition.clone();
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
     frame.epoch = independent.context.partition.native_epoch().map(str::to_owned);
     let focus = focus_from(&source, original_focus().original);
     let mut io = progress_reader(180_000, 0, Some(copy_progress(&[])));
@@ -209,7 +218,12 @@ async fn stricter_limits_and_close_ownership_are_preserved_through_the_existing_
     };
     assert_eq!(records.len(), 1);
     let TelemetryRecord::Operational(point) = &records[0] else { panic!() };
-    let culprit_core::ObservationBody::CurrentRequestWork(point) = &point.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+    )) = &point.body
+    else {
+        panic!()
+    };
     assert!(point.fits_source_scope(&descriptor));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

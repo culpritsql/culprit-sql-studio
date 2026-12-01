@@ -14,7 +14,7 @@ use std::sync::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::TaskSpace },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -303,10 +303,11 @@ async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owne
 #[tokio::test]
 async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task_factory() {
     for selection in [
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestMemory },
-        CollectionSelection::FocusedRequestMemory {
-            focus: Box::new(crate::activity::memory::focus::tests::original_focus()),
-        },
+        CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
+        CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestMemory,
+            Box::new(crate::activity::memory::focus::tests::original_focus()),
+        ),
     ] {
         let mut wrong = request();
         wrong.selection = selection;
@@ -345,7 +346,11 @@ async fn question_request() -> CollectionRequest {
     let (mut source, records) = culprit_evidence::analytical::test_support::temporary_resource_basis();
     source.target = execution.target.clone();
     source.partition = execution.partition.clone();
-    let SourceObservation::LocalResource { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.observed_from = execution.observed_from.clone();
     snapshot.observed_until = execution.observed_until.clone();
     let capture = CaptureIdentity {

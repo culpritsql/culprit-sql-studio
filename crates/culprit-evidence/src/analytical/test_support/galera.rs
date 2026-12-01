@@ -132,18 +132,18 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         },
         source: MARIADB_GALERA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Galera,
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope {
+            culprit_core::facts::MysqlFact::GaleraScope {
                 metadata: Box::new(MariadbGaleraMetadata { observed_at: "2020-01-01T00:00:00Z".into(), enabled }),
-            }),
-        },
+            },
+        ),
     };
     assert!(galera_context(&description).is_ok());
     for record in &records {

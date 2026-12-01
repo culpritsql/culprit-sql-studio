@@ -53,9 +53,10 @@ fn question(output: PathBuf, stage: FailureStage) -> AdmittedQuestion {
 fn request(question: &DiagnosticInvestigationIntent) -> CollectionRequest {
     let value = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedPageWait {
-            focus: Box::new(question.focus.page_wait().unwrap().clone()),
-        },
+        selection: CollectionSelection::focused_wait_snapshot(
+            SnapshotDataset::PageWaitTargets,
+            Box::new(question.focus.page_wait().unwrap().clone()),
+        ),
         budget: question.budget.clone(),
     };
     value.validate().unwrap();
@@ -213,7 +214,11 @@ async fn invalid_or_different_admitted_question_and_budget_fail_before_factory_o
             "invalid-owner" => factory.intent.recipe_version = 0,
             "budget" => requested.budget.max_queries += 1,
             "question" => {
-                let CollectionSelection::FocusedPageWait { focus } = &mut requested.selection else { panic!() };
+                let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } =
+                    &mut requested.selection
+                else {
+                    panic!()
+                };
                 let original_resource = focus.resource.clone();
                 focus.resource.native.id = "7:1:9999".into();
                 let observed = focus
@@ -299,7 +304,7 @@ async fn alternate_writer_callers_share_request_validation_before_creating_initi
     let owner = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     let unrelated = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: intent.budget.clone(),
     };
     let output = root.path().join("capture");

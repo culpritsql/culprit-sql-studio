@@ -122,7 +122,7 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
         )
     };
     let original = source.observation.snapshot().unwrap();
-    source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Tables,
         observed_from: original.observed_from.clone(),
         observed_until: original.observed_until.clone(),

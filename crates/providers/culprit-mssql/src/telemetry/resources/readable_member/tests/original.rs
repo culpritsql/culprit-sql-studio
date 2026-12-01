@@ -35,9 +35,11 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 9);
     let description = manifest.description.as_ref().unwrap();
-    let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlReadableResources(history),
-    )) = &description.observation
+    let SourceObservation::SampleHistory {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReadableResources(history))),
+        ..
+    } = &description.observation
     else {
         panic!()
     };

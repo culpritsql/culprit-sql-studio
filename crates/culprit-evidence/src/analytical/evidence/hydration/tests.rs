@@ -256,7 +256,7 @@ async fn one_native_batch_repairs_multiple_rows_once_with_original_one_based_ord
     native.context.identity.plan_generation = "7".into();
     *definition = ObjectDefinitionRecord::new(definition.source.clone(), definition.fact.clone()).unwrap();
     records.push(second);
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 2;
     snapshot.sources[0].records = 2;
     let fixture = Fixture::new(source, records).await;

@@ -31,7 +31,9 @@ pub(super) fn require_successful_reads(metrics: &ReadWorkMetrics) -> Result<()> 
 
 pub(super) fn require_readable_source(source: &CollectionDescription) -> Result<()> {
     let coverage = match &source.observation {
-        SourceObservation::Activity(activity) => std::slice::from_ref(&activity.coverage),
+        SourceObservation::Activity { snapshot: activity, header: None, scope: None } => {
+            std::slice::from_ref(&activity.coverage)
+        }
         observation => observation
             .snapshot()
             .map(|snapshot| snapshot.sources.as_slice())

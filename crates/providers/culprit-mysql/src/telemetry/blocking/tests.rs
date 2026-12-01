@@ -60,7 +60,7 @@ pub(super) async fn request_on(version: &str) -> (CollectionRequest, DiagnosticS
     (
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::FocusedBlocking { focus: Box::new(focus) },
+            selection: CollectionSelection::focused_blocking(focus),
             budget: bounded_budget(&CollectionBudget::default()),
         },
         scope,
@@ -118,7 +118,7 @@ fn evidence<'a>(
             ActivityFrameRow { observation: actor.as_ref(), reference: None }
         })
         .collect();
-    let SourceObservation::FocusedBlocking { result, .. } = &source.observation else { panic!() };
+    let (_, result) = source.observation.focused_blocking_result().expect("focused blocking result");
     (rows, result)
 }
 #[tokio::test]
@@ -411,7 +411,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_
 
 pub(in crate::telemetry) async fn metadata_request_on(version: &str) -> CollectionRequest {
     let (mut request, _) = request_on(version).await;
-    let CollectionSelection::FocusedBlocking { focus } = request.selection else { panic!() };
+    let CollectionSelection::Activity { focus: Some(focus) } = request.selection else { panic!() };
     let context = NativeReadContext {
         target: focus.target.clone(),
         partition: focus.partition.clone(),

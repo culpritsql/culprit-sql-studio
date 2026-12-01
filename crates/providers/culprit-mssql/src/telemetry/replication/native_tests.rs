@@ -28,7 +28,7 @@ fn budget() -> CollectionBudget {
 fn request(budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Replication },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
         budget,
     }
 }

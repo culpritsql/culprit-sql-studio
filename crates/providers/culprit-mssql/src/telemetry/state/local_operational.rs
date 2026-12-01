@@ -48,7 +48,12 @@ pub(super) fn validate(
                 space.population == StoragePopulation::DatabaseTransactionLog
                     && space.database.as_deref() == Some(database)
             }
-            (point::Family::FileIo, culprit_core::ObservationBody::FileIo(file)) => {
+            (
+                point::Family::FileIo,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FileIo(file),
+                )),
+            ) => {
                 file.scope == FileScope::Database
                     && file.native_database_id == database_id
                     && file.database.as_deref().is_none_or(|name| name == database)

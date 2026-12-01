@@ -28,7 +28,7 @@ fn activity() -> Frame {
         }),
         epoch: source.observation.activity().unwrap().epoch.clone(),
     };
-    let SourceObservation::Activity(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.database_writable = Some(true);
     let TelemetryRecord::Activity(row) = &mut record else { panic!() };
     row.key = ActivityKey {
@@ -62,10 +62,10 @@ async fn fixture() -> Harness {
 async fn fixture_for(activity: Frame) -> Harness {
     let mut fixture = Harness::with_activity(activity).await;
     fixture.backend.recipe.id = "synthetic.current-request-work".into();
-    fixture.backend.recipe.selector = RecipeSelector::CurrentRequestWork;
+    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.recipe_id = fixture.backend.recipe.id.clone();
-    receipt.selector = RecipeSelector::CurrentRequestWork;
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
     assert!(fixture.backend.recipe.is_valid());
     fixture
 }
@@ -75,27 +75,25 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
         + chrono::Duration::seconds(1))
     .to_rfc3339();
     let request = focus.original.key.request.as_ref().unwrap();
-    let point = CurrentRequestWorkObservation {
+    let point = MysqlCurrentRequestWorkObservation {
         observed_at: observed_at.clone(),
         actor: focus.original.key.clone(),
         database: "app".into(),
         scope: focus.original.scope,
         statement_identity: focus.statement_identity.clone(),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        native: CurrentRequestWorkNative::Mysql {
-            work: Box::new(MysqlCurrentRequestWork {
-                thread_id: focus.original.key.session.generation.clone(),
-                statement_event_id: request.id.clone(),
-                timer_start_ps: request.generation.clone(),
-                timer_wait_ps: Some("9007199254740993".into()),
-                rows_examined: Some("9007199254740993".into()),
-                rows_sent: Some("1".into()),
-                created_tmp_tables: Some("3".into()),
-                created_tmp_disk_tables: Some("2".into()),
-                sort_merge_passes: Some("7".into()),
-                stage: MysqlStageObservation::NotObserved,
-            }),
-        },
+        work: Box::new(MysqlCurrentRequestWork {
+            thread_id: focus.original.key.session.generation.clone(),
+            statement_event_id: request.id.clone(),
+            timer_start_ps: request.generation.clone(),
+            timer_wait_ps: Some("9007199254740993".into()),
+            rows_examined: Some("9007199254740993".into()),
+            rows_sent: Some("1".into()),
+            created_tmp_tables: Some("3".into()),
+            created_tmp_disk_tables: Some("2".into()),
+            sort_merge_passes: Some("7".into()),
+            stage: MysqlStageObservation::NotObserved,
+        }),
     };
     let source = "synthetic-current-request-work".to_owned();
     Frame {
@@ -104,34 +102,35 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
             partition: focus.partition.clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::CurrentRequestWork {
-                profile: CurrentRequestWorkProfile::MysqlStatementEvent,
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::current_request_work(
+                CurrentRequestWorkProfile::MysqlStatementEvent,
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::CurrentRequestWork,
                     observed_from: observed_at.clone(),
                     observed_until: observed_at,
                     records: 1,
                     sources: vec![StateSourceCoverage::collected(source.clone(), 1)],
                 },
-                result: Box::new(FocusedRequestResult {
+                FocusedRequestResult {
                     focus: Some(Box::new(focus.clone())),
                     database_writable: focus.database_writable,
                     binding: FocusedRequestBinding::Matched,
                     membership: FocusedRequestMembership::Observed,
-                }),
-            },
+                },
+            ),
         },
-        records: vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            source,
-            point.key().unwrap(),
-            culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
-        ))],
+        records: vec![TelemetryRecord::Operational(point.into_observation(source).unwrap())],
     }
 }
 
 fn missing_frame(focus: &ActivityRequestFocus) -> Frame {
     let mut frame = focused_frame(focus);
-    let SourceObservation::CurrentRequestWork { snapshot, result, .. } = &mut frame.source.observation else {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        ..
+    } = &mut frame.source.observation
+    else {
         panic!()
     };
     snapshot.records = 0;
@@ -153,7 +152,7 @@ async fn one_admitted_native_event_is_captured_consumed_and_pinned_on_the_origin
     let mut runtime = Runtime::from_fixture(fixture().await).await;
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;
-    assert_eq!(intent.focus.selector(), RecipeSelector::CurrentRequestWork);
+    assert_eq!(intent.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
     let original = runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap();
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
@@ -278,7 +277,7 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
             fixture.backend.recipe.admission = RecipeAdmission::Unqualified;
         } else {
             let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
-            receipt.selector = RecipeSelector::FocusedRequestMemory;
+            receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
             assert!(!fixture.backend.recipe.is_valid());
         }
         if !unqualified {
@@ -300,7 +299,7 @@ async fn a_caller_cannot_commit_partial_current_work_as_a_completed_native_expla
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;
     let mut frame = focused_frame(intent.focus.activity_participant().unwrap());
-    let SourceObservation::CurrentRequestWork { snapshot, .. } = &mut frame.source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut frame.source.observation else { panic!() };
     snapshot.sources[0] = StateSourceCoverage::observed(frame.source.source.clone(), 1, false);
     runtime.fixture.backend.current_work = Some(frame);
     let job = runtime.take_focus().await;

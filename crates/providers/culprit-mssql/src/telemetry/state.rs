@@ -37,28 +37,27 @@ pub(super) use tuning::bounded_budget as tuning_budget;
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
     if pool_operational::selected(request) {
         pool_operational_budget(&request.budget)
-    } else if request.selection == (CollectionSelection::Snapshot { dataset: SnapshotDataset::MissingIndexes }) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::MissingIndexes) {
         super::streamed::catalog_budget(&request.budget)
     } else if wait_counters::instance_selected(request) {
         wait_counter_budget(&request.budget)
     } else if pool_current::selected(request) {
         pool_current_budget(&request.budget)
-    } else if request.selection == (CollectionSelection::Snapshot { dataset: SnapshotDataset::ProcessCpu }) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::ProcessCpu) {
         process_cpu_budget(&request.budget)
-    } else if request.selection == (CollectionSelection::Snapshot { dataset: SnapshotDataset::NumaNodes }) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::NumaNodes) {
         numa_nodes_budget(&request.budget)
     } else if pool_settings::selected(request) {
         pool_settings_budget(&request.budget)
-    } else if request.selection == (CollectionSelection::Snapshot { dataset: SnapshotDataset::MemoryFailures }) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::MemoryFailures) {
         memory_failure_budget(&request.budget)
-    } else if request.selection == (CollectionSelection::Snapshot { dataset: SnapshotDataset::Tuning }) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Tuning) {
         tuning_budget(&request.budget)
-    } else if request.selection
-        == (CollectionSelection::Snapshot { dataset: SnapshotDataset::DatabasePerformanceCounters })
-        || request.selection == (CollectionSelection::Snapshot { dataset: SnapshotDataset::SuspectPages })
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::DatabasePerformanceCounters)
+        || request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::SuspectPages)
     {
         local_point_budget(&request.budget)
-    } else if request.selection == (CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings }) {
+    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
         settings_budget(&request.budget)
     } else {
         request.budget.clone()
@@ -119,20 +118,38 @@ impl StateSource {
         admission: &SourceProfileAdmission,
     ) -> Result<Self> {
         request.validate()?;
-        let expected_budget = match request.selection {
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings } => {
+        let expected_budget = match &request.selection {
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::Settings,
+                source: None,
+                focus: None,
+                target: None,
+                partition: None,
+            } => {
                 request.subject.require_database()?;
                 settings_budget(&request.budget)
             }
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational } => {
-                operational_budget(&request.budget)
-            }
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::MemoryFailures } => {
-                memory_failure_budget(&request.budget)
-            }
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::WaitCounters } => {
-                wait_counter_budget(&request.budget)
-            }
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::Operational,
+                source: None,
+                focus: None,
+                target: None,
+                partition: None,
+            } => operational_budget(&request.budget),
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::MemoryFailures,
+                source: None,
+                focus: None,
+                target: None,
+                partition: None,
+            } => memory_failure_budget(&request.budget),
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::WaitCounters,
+                source: None,
+                focus: None,
+                target: None,
+                partition: None,
+            } => wait_counter_budget(&request.budget),
             _ => return Err(invalid_data()),
         };
         if expected_budget != request.budget {
@@ -355,7 +372,7 @@ impl<R: NativeRead> StateSource<R> {
         Ok(outcomes)
     }
     fn local_operational_profile(&self) -> bool {
-        matches!(self.request.selection, CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational })
+        self.request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Operational)
             && matches!(self.identity, Some(subject::Identity::LocalDatabase(_)))
     }
     fn check_local_transport(&self) -> Result<()> {
@@ -575,10 +592,10 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     if self.rows.len() >= self.request.budget.max_snapshot_rows as usize {
                         return Err(CollectionStop::RowLimit.error());
                     }
-                    self.rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    self.rows.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                         CONFIGURED_LOG_RATES_SOURCE,
                         point.key()?,
-                        culprit_core::ObservationBody::ConfiguredLogRateLimits(Box::new(point)),
+                        culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(Box::new(point)).into(),
                     )));
                     StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), 1, false)
                 }
@@ -715,23 +732,23 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     NativeSettingsFormat::MssqlSettings
                 };
                 let partition = owner.source_partition()?;
-                SourceObservation::SnapshotAcquisition {
-                    snapshot: StateSnapshotDescription {
+                SourceObservation::snapshot_acquisition(
+                    StateSnapshotDescription {
                         dataset,
                         observed_from: observed_from.clone(),
                         observed_until: observed_until.clone(),
                         records: self.rows.len() as u32,
                         sources,
                     },
-                    execution: Box::new(NativeReadContext {
+                    Box::new(NativeReadContext {
                         target: owner.activity.database.clone().into(),
                         partition,
                         observed_from,
                         observed_until,
                         database_writable: owner.activity.writable,
                     }),
-                    settings_context: Some(NativeSettingsContext { format, version: owner.activity.major.to_string() }),
-                }
+                    Some(NativeSettingsContext { format, version: owner.activity.major.to_string() }),
+                )
             } else {
                 pool_settings::observation(
                     StateSnapshotDescription {
@@ -749,12 +766,10 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         let mut description = description;
         if let Some(authority) = pool_authority {
             let snapshot = description.observation.snapshot().ok_or_else(invalid_data)?.clone();
-            description.observation = SourceObservation::EngineSnapshot {
+            description.observation = SourceObservation::engine_snapshot(
                 snapshot,
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
-                    authority: Box::new(authority),
-                }),
-            };
+                culprit_core::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
+            );
             mssql_pool_current_authority(&description)?;
         }
         if !description.matches_request(&self.request) {

@@ -79,7 +79,7 @@ async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied
         if outside {
             conflict.get_mut("DefinitionPayloads").unwrap()[0]["pointer"] = serde_json::json!("/record/data/key");
         } else {
-            let suffix = pointer.strip_prefix("/record/data/body/data").unwrap();
+            let suffix = pointer.strip_prefix("/record/data/body/data/fact/data").unwrap();
             conflict.get_mut("Details").unwrap().pointer_mut(suffix).unwrap()["preview"] =
                 serde_json::json!("another statement");
         }

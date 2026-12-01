@@ -144,7 +144,7 @@ impl SnapshotReader for Reader {
                 format!("ysql-{}-{}", self.recipe.source(), meta.node)
             },
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+            observation: SourceObservation::paged(PagedSnapshotDescription {
                 dataset: self.recipe.dataset(),
                 observed_from: meta.probe.now.clone(),
                 sources: vec![self.recipe.source().into()],

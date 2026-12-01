@@ -48,7 +48,7 @@ async fn enqueue(harness: &mut Harness, scheduler: &mut Scheduler) -> Diagnostic
 async fn recover_symptom(harness: &mut Harness, manager: &mut Investigations) {
     let mut recovered = harness.backend.activity.clone();
     recovered.records.clear();
-    let SourceObservation::Activity(frame) = &mut recovered.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
     frame.at = "2020-01-01T12:01:00Z".into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();
@@ -380,18 +380,18 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
         target: intent.focus.target().clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,
                 sources: vec![StateSourceCoverage::not_applicable("page wait targets".into())],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(result),
             }),
-        },
+        ),
     };
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     assert!(result_matches_intent(&source, Some(&lineage), &intent).unwrap());

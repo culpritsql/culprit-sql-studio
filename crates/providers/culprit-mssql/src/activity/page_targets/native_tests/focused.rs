@@ -32,7 +32,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         if fixture.workers_finished() {
             break;
         }
-        let captured = captures.capture(CollectionSelection::Activity).await?;
+        let captured = captures.capture(CollectionSelection::plain_activity()).await?;
         require_readable_capture(&captured)?;
         baseline_captures += 1;
         baseline_reads += captured.manifest.source_queries;
@@ -58,12 +58,16 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
     let (original, focus) = selected.ok_or_else(|| {
         invalid("finite native work exposed no complete original page-latch Activity capture; no incident proof")
     })?;
-    let detail = captures.capture(CollectionSelection::FocusedPageWait { focus: Box::new(focus.clone()) }).await?;
+    let detail = captures
+        .capture(CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, focus.clone()))
+        .await?;
     require_readable_capture(&detail)?;
     let source = detail.source()?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
     } = &source.observation
     else {
         return Err(invalid("native followup lost its original typed focus"));

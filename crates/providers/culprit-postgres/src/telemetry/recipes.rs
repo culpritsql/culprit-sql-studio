@@ -29,9 +29,9 @@ impl Route {
     }
     fn selector(self) -> RecipeSelector {
         match self {
-            Self::MaintenanceProgress => RecipeSelector::MaintenanceProgress,
-            Self::CurrentRequestWork => RecipeSelector::CurrentRequestWork,
-            Self::Blocking => RecipeSelector::FocusedBlocking,
+            Self::MaintenanceProgress => RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress),
+            Self::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+            Self::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
             _ => RecipeSelector::Collection(self.collection()),
         }
     }

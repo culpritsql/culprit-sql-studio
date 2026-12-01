@@ -705,7 +705,7 @@ async fn collect_posture(client: &mut ReadSession, probe: &Probe, snapshot: &mut
     let last_integrity_check_days = culprit_core::facts::mssql::database_properties(snapshot)
         .filter(|read| read.read_complete)
         .and_then(|read| read.observation.as_deref())
-        .and_then(|props| culprit_core::posture::mssql_integrity_check_age_days(props, probe.is_azure_sql_database()));
+        .and_then(|props| culprit_core::engines::mssql_integrity_check_age_days(props, probe.is_azure_sql_database()));
 
     let unencrypted_sessions = if probe.can_read_dmvs() {
         client

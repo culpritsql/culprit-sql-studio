@@ -25,7 +25,7 @@ pub fn replica_activity_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             epoch: epoch.map(str::to_owned),
         };
         let qualified = source.partition.is_qualified();
-        let SourceObservation::Activity(frame) = &mut source.observation else { unreachable!() };
+        let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { unreachable!() };
         frame.epoch = epoch.map(str::to_owned);
         frame.database_writable = writable;
         frame.coverage = StateSourceCoverage::observed(source.source.clone(), rows.len() as u32, qualified);
@@ -90,7 +90,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             None,
         )
         .into();
-        let SourceObservation::Activity(frame) = &mut activity.observation else { unreachable!() };
+        let SourceObservation::Activity { snapshot: frame, .. } = &mut activity.observation else { unreachable!() };
         frame.epoch = partition.native_epoch().map(str::to_owned);
         frame.database_writable = Some(writable);
         frame.native_rows = count;
@@ -143,7 +143,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
                 _ => unreachable!(),
             };
             source.source = source_name.into();
-            let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
             snapshot.records = count;
             snapshot.sources = vec![StateSourceCoverage::collected("plan-cache".into(), count)];
             let records = (0..count).map(|index| workload_record(&rows[0], index)).collect();
@@ -277,7 +277,7 @@ pub fn instance_activity_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
                 member: Some(member),
                 epoch: Some(digest(b"controlled-native-instance-process")),
             };
-            let SourceObservation::Activity(frame) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { unreachable!() };
             frame.epoch = source.partition.native_epoch().map(str::to_owned);
             frame.scope = culprit_core::MeasurementScope::Server;
             frame.population = ActivityPopulation::UserSessionsCurrentRequestsAndBlockers;

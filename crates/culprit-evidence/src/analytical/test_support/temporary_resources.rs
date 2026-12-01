@@ -3,10 +3,7 @@ use super::*;
 
 pub fn temporary_resource_basis() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, records) = cleanup_evidence(CleanupCase::LocalSnapshotProtector);
-    source.observation = SourceObservation::LocalResource {
-        snapshot: source.observation.snapshot().unwrap().clone(),
-        database_writable: true,
-    };
+    source.observation = SourceObservation::local_resource(source.observation.snapshot().unwrap().clone(), true);
     assert!(source.partition_is_consistent());
     (source, records)
 }
@@ -47,17 +44,15 @@ pub fn temporary_resource_result(
     }
     source.target = focus.target.clone();
     source.partition = SourcePartition::Target;
-    source.observation = SourceObservation::SourceRead {
-        execution: Box::new(NativeReadContext {
-            target: focus.target.clone(),
-            partition: execution.partition().clone(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-            database_writable: execution.database_writable(),
-        }),
-        focus_key: focus.key().unwrap(),
-        snapshot,
+    let context = NativeReadContext {
+        target: focus.target.clone(),
+        partition: execution.partition().clone(),
+        observed_from: snapshot.observed_from.clone(),
+        observed_until: snapshot.observed_until.clone(),
+        database_writable: execution.database_writable(),
     };
+    source.observation =
+        SourceObservation::source_read(snapshot, focus.question, focus.key().unwrap(), Box::new(context));
     assert!(source.partition_is_consistent());
     (source, records)
 }

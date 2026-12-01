@@ -32,7 +32,13 @@ pub(super) fn bounded_request(request: &CollectionRequest) -> Result<CollectionR
     request.validate()?;
     request.subject.require_database()?;
     match &request.selection {
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::TaskSpace } => (),
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::TaskSpace,
+            source: None,
+            focus: None,
+            target: None,
+            partition: None,
+        } => (),
         CollectionSelection::SourceRead { focus, execution }
             if focus.question == SourceReadQuestion::TemporarySpaceContributors
                 && matches!(execution.as_ref(), SourceReadExecutionScope::Local(_)) => {}
@@ -111,19 +117,17 @@ impl<R: NativeRead> culprit_read::ObservationReader for TaskSpaceReader<R> {
                 }
                 (
                     SourcePartition::Target,
-                    SourceObservation::SourceRead {
+                    SourceObservation::source_read(
                         snapshot,
-                        focus_key: focus_key.clone(),
-                        execution: Box::new(execution),
-                    },
+                        SourceReadQuestion::TemporarySpaceContributors,
+                        focus_key.clone(),
+                        Box::new(execution),
+                    ),
                 )
             }
             None => (
                 execution.partition.clone(),
-                SourceObservation::LocalResource {
-                    snapshot,
-                    database_writable: execution.database_writable.ok_or_else(invalid_data)?,
-                },
+                SourceObservation::local_resource(snapshot, execution.database_writable.ok_or_else(invalid_data)?),
             ),
         };
         let description = CollectionDescription {

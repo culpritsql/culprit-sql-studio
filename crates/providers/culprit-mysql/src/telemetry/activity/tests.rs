@@ -24,7 +24,7 @@ pub(in crate::telemetry) fn connector() -> Arc<Connector> {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     }
 }

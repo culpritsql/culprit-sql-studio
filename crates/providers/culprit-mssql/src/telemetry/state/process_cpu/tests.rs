@@ -31,7 +31,7 @@ impl NativeRead for Original {
 }
 fn request(total: u32) -> CollectionRequest {
     let mut request = super::super::shared_tests::request();
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::ProcessCpu };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::ProcessCpu);
     request.budget.max_queries = total;
     request
 }

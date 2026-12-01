@@ -85,14 +85,14 @@ pub(super) async fn activity_in_partition(
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     let mut lease = outbox.reserve("fixture", &request).await.unwrap();
     let mut source = source();
     source.partition = partition;
     source.source = "live_requests".into();
-    source.observation = SourceObservation::Activity(ActivitySnapshotDescription {
+    source.observation = SourceObservation::plain_activity(ActivitySnapshotDescription {
         database_writable: None,
         population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         epoch,

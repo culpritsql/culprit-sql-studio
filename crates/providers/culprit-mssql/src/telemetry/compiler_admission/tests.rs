@@ -9,7 +9,7 @@ use crate::value::Val;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedCompilationAdmission { focus: Box::new(focus()) },
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CompilerAdmission, Box::new(focus())),
         budget: focused_budget(&CollectionBudget::default()),
     }
 }
@@ -55,7 +55,7 @@ async fn a_final_owner_change_cannot_complete_and_a_generic_snapshot_cannot_repl
     let mut source = source(true);
     let description = source.describe().await.unwrap();
     let mut generic = request();
-    generic.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::CompilerAdmission };
+    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::CompilerAdmission);
     assert!(!description.matches_request(&generic));
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
@@ -78,12 +78,13 @@ async fn an_absent_or_unverified_waiter_never_declares_an_unread_gateway_populat
         )
         .unwrap();
         let description = source.describe().await.unwrap();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result,
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result },
+                )),
+            ..
         } = &description.observation
         else {
             panic!()

@@ -31,29 +31,24 @@ pub(super) fn observation(snapshot: StateSnapshotDescription, identity: &Identit
         if snapshot.dataset != SnapshotDataset::MissingIndexes || owner.owner()?.database_writable != Some(true) {
             return Err(crate::read::invalid_data());
         }
-        return Ok(SourceObservation::LocalResource { snapshot, database_writable: true });
+        return Ok(SourceObservation::local_resource(snapshot, true));
     }
     if !matches!(snapshot.dataset, SnapshotDataset::DatabasePerformanceCounters | SnapshotDataset::SuspectPages) {
-        return Ok(SourceObservation::Snapshot(snapshot));
+        return Ok(SourceObservation::plain_snapshot(snapshot));
     }
     require_profile(identity)?;
     let Identity::LocalDatabase(owner) = identity else { return Err(crate::read::invalid_data()) };
     let native_database = Box::new(owner.native_identity()?);
     let database_writable = owner.activity.writable.ok_or_else(crate::read::invalid_data)?;
     Ok(match snapshot.dataset {
-        SnapshotDataset::DatabasePerformanceCounters => SourceObservation::EngineSnapshot {
+        SnapshotDataset::DatabasePerformanceCounters => SourceObservation::engine_snapshot(
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, database_writable },
-            ),
-        },
-        SnapshotDataset::SuspectPages => SourceObservation::EngineSnapshot {
+            culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, database_writable },
+        ),
+        SnapshotDataset::SuspectPages => SourceObservation::engine_snapshot(
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesScope {
-                native_database,
-                database_writable,
-            }),
-        },
+            culprit_core::facts::MssqlFact::SuspectPagesScope { native_database, database_writable },
+        ),
         _ => return Err(crate::read::invalid_data()),
     })
 }

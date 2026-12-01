@@ -3,14 +3,22 @@ use std::collections::BTreeSet;
 
 fn non_index_cases() -> impl Iterator<Item = (CollectionDescription, Vec<TelemetryRecord>)> {
     test_support::maintenance_progress_evidence_cases().into_iter().filter(|(_, rows)| {
-        rows.iter().any(|row| matches!(row,
-            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::MaintenanceProgress(point), .. })
-                if matches!(point.work,
-                    MaintenanceProgressWork::PostgreSqlVacuum { .. }
-                    | MaintenanceProgressWork::PostgreSqlAnalyze { .. }
-                    | MaintenanceProgressWork::PostgreSqlCluster { .. }
+        rows.iter().any(|row| {
+            matches!(
+                row,
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                    )),
+                    ..
+                }) if matches!(
+                    point.work,
+                    PostgresMaintenanceWork::Vacuum { .. }
+                        | PostgresMaintenanceWork::Analyze { .. }
+                        | PostgresMaintenanceWork::Cluster { .. }
                 )
-        ))
+            )
+        })
     })
 }
 
@@ -20,7 +28,10 @@ pub async fn non_index_command_work_counter_and_original_request_tampering_fail_
     let mut seen = BTreeSet::new();
     for (source, records) in non_index_cases() {
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::MaintenanceProgress(point),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                )),
             ..
         }) = &records[0]
         else {
@@ -30,9 +41,9 @@ pub async fn non_index_command_work_counter_and_original_request_tampering_fail_
             continue;
         }
         let counter = match point.work {
-            MaintenanceProgressWork::PostgreSqlVacuum { .. } => "/work/progress/heap_blks_scanned",
-            MaintenanceProgressWork::PostgreSqlAnalyze { .. } => "/work/progress/sample_blks_scanned",
-            MaintenanceProgressWork::PostgreSqlCluster { .. } => "/work/progress/heap_tuples_written",
+            PostgresMaintenanceWork::Vacuum { .. } => "/work/progress/heap_blks_scanned",
+            PostgresMaintenanceWork::Analyze { .. } => "/work/progress/sample_blks_scanned",
+            PostgresMaintenanceWork::Cluster { .. } => "/work/progress/heap_tuples_written",
             _ => unreachable!(),
         };
         let replacement = if point.command == MaintenanceCommand::Analyze { "vacuum" } else { "analyze" };
@@ -43,7 +54,7 @@ pub async fn non_index_command_work_counter_and_original_request_tampering_fail_
         let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
         for (pointer, value) in [
             ("/command", json!(replacement)),
-            ("/work/kind", json!("ysql-index-build")),
+            ("/work/kind", json!("index-build")),
             ("/actor/request/generation", json!("2020-01-01T11:59:58Z")),
             ("/statement/id", json!("another-native-statement")),
             ("/database_oid", json!("16385")),

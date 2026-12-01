@@ -16,7 +16,7 @@ struct Factory {
 impl SourceFactory for Factory {
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let source = crate::telemetry::source(self.pool.clone(), request, "127.0.0.1".into(), self.port)?;
-        Ok(if matches!(request.selection, CollectionSelection::Snapshot { dataset: SnapshotDataset::RetainedPlans }) {
+        Ok(if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans) {
             diagnostics::source(source, self.capture.clone())
         } else {
             source

@@ -12,7 +12,7 @@ async fn prepared(qualified: bool) -> Runtime {
     profile.selector = SourceReadQuestion::CurrentExecutionProfile.selector();
     let RecipeAdmission::Measured(receipt) = &mut profile.admission else { panic!() };
     receipt.recipe_id = profile.id.clone();
-    receipt.selector = profile.selector;
+    receipt.selector = profile.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             SourceReadQuestion::CurrentExecutionProfile,
@@ -106,7 +106,10 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
     );
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
-    let SourceObservation::Activity(frame) = &mut runtime.fixture.backend.activity.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut runtime.fixture.backend.activity.source.observation
+    else {
+        panic!()
+    };
     frame.at = "2020-01-01T12:00:05Z".into();
     runtime.complete_empty_baseline().await;
     let policies = runtime.policies();

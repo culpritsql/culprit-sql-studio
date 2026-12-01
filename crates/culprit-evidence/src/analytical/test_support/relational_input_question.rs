@@ -47,7 +47,15 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
         panic!()
     };
     let (mut work_source, mut work_records) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-    let SourceObservation::CurrentRequestWork { result, snapshot, .. } = &mut work_source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header:
+            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile: Some(_), result })),
+        scope: None,
+    } = &mut work_source.observation
+    else {
+        panic!()
+    };
     let focus = result.focus.as_mut().unwrap();
     focus.target = native_source.target.clone();
     focus.partition = native_source.partition.clone();
@@ -71,7 +79,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
         partition: focus.partition.clone(),
         source: focus.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             at: focus.original_observed_at.clone(),
             observed_from: focus.original_observed_at.clone(),
             observed_until: focus.original_observed_at.clone(),
@@ -99,12 +107,17 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     snapshot.observed_from = "2020-01-01T12:00:01Z".into();
     snapshot.observed_until = "2020-01-01T12:00:02Z".into();
     let TelemetryRecord::Operational(work) = &mut work_records[0] else { panic!() };
-    let culprit_core::ObservationBody::CurrentRequestWork(point) = &mut work.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+    )) = &mut work.body
+    else {
+        panic!()
+    };
     point.actor = baseline.original.key.clone();
     point.database = baseline.original.database.clone().unwrap();
     point.statement_identity = baseline.statement_identity.clone();
     point.statement = baseline.original.statement.clone();
-    let CurrentRequestWorkNative::Mssql { work: native } = &mut point.native else { panic!() };
+    let native = &mut point.work;
     native.native_database_id = retained.context.database_id;
     native.request_plan = Some(
         NativeIdentity::new(retained.context.identity.plan_handle.strip_prefix("0x").unwrap())
@@ -153,8 +166,8 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
         partition: SourcePartition::Target,
         source: "retained-plans-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::RetainedPlans,
                 observed_from: execution.observed_from.clone(),
                 observed_until: execution.observed_until.clone(),
@@ -165,9 +178,10 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
                     case != TvpLoopCase::PartialSource,
                 )],
             },
-            execution: Box::new(execution),
-            focus_key: focus.key().unwrap(),
-        },
+            focus.question,
+            focus.key().unwrap(),
+            Box::new(execution),
+        ),
     };
     if let Some(proof) = retained.relational_input_proof.take() {
         retained.relational_input_proof =

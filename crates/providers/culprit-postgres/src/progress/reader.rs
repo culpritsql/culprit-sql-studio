@@ -84,26 +84,31 @@ impl NativeProgress {
         };
         match self {
             Self::Maintenance(read) => {
-                let snapshot = MaintenanceProgressSnapshot {
-                    source: source.into(),
-                    context,
-                    coverage,
-                    result,
-                    observations: read.observation.into_iter().collect(),
-                };
+                let observations = read
+                    .observation
+                    .into_iter()
+                    .map(|point| point.into_observation(source))
+                    .collect::<Result<Vec<_>>>()?;
+                let snapshot =
+                    MaintenanceProgressSnapshot { source: source.into(), context, coverage, result, observations };
                 if !snapshot.is_valid() {
                     return Err(native::invalid());
                 }
                 Ok(CapturedProgress::Maintenance(snapshot))
             }
             Self::CurrentWork(read) => {
+                let observations = read
+                    .observation
+                    .into_iter()
+                    .map(|point| point.into_observation(source))
+                    .collect::<Result<Vec<_>>>()?;
                 let snapshot = CurrentRequestWorkSnapshot {
                     profile: CurrentRequestWorkProfile::PostgresCopy,
                     source: source.into(),
                     context,
                     coverage,
                     result,
-                    observations: read.observation.into_iter().collect(),
+                    observations,
                 };
                 if !snapshot.is_valid() {
                     return Err(native::invalid());

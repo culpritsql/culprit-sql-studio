@@ -35,7 +35,7 @@ impl SnapshotReader for OperationalReader {
             target: meta.database.clone().into(),
             source: culprit_core::telemetry::ysql_operational_source(&meta.node),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+            observation: SourceObservation::paged(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: meta.probe.now.clone(),
                 sources: Kind::ALL.iter().map(|kind| kind.source().into()).collect(),

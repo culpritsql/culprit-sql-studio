@@ -333,16 +333,28 @@ impl Files {
         }
         if let CollectionSelection::SourceRead { focus, execution } = &request.selection {
             self.verify_source_read_parent(focus, execution)?;
-        } else if let CollectionSelection::PageWaitTasks { activity, original_context, original_requests } =
-            &request.selection
+        } else if let CollectionSelection::Snapshot { target: Some(target), .. } = &request.selection
+            && let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTasksSelection {
+                activity,
+                original_context,
+                original_requests,
+            }) = target.as_ref()
         {
             let (_, verified_context, verified_requests) = self.verified_page_task_activity(activity)?;
             if verified_context != **original_context || verified_requests != *original_requests {
                 return Err(problem(OutboxProblem::Integrity));
             }
-        } else if let CollectionSelection::PageWaitWriters { focus } = &request.selection {
+        } else if let CollectionSelection::Snapshot { target: Some(target), .. } = &request.selection
+            && let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersSelection(
+                focus,
+            )) = target.as_ref()
+        {
             self.verify_page_writer_focus(focus)?;
-        } else if let CollectionSelection::PageTaskHolders { focus } = &request.selection {
+        } else if let CollectionSelection::Snapshot { target: Some(target), .. } = &request.selection
+            && let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersSelection(
+                focus,
+            )) = target.as_ref()
+        {
             self.verify_page_task_holder_focus(focus)?;
         } else if let Some(focus) = request.focus() {
             self.verify_focus_parent(focus)?;
@@ -468,10 +480,12 @@ impl Files {
         }
         match artifacts::validate(&directory, &capture, None) {
             Ok(validated) => {
-                if matches!(
-                    validated.manifest.description.as_ref().map(|source| &source.observation),
-                    Some(SourceObservation::SourceRead { .. } | SourceObservation::MetadataLockContext { .. })
-                ) && let Some(intent) = validated.manifest.investigation_intent()?
+                if validated
+                    .manifest
+                    .description
+                    .as_ref()
+                    .is_some_and(|source| source.observation.is_source_read_result())
+                    && let Some(intent) = validated.manifest.investigation_intent()?
                 {
                     // Authenticate both exact originals before the queue/pin/Ready transaction becomes visible.
                     self.verify_investigation_intent(&intent)?;

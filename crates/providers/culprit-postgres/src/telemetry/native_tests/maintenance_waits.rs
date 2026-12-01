@@ -18,7 +18,7 @@ async fn concurrent_index_wait_is_generation_bound_and_the_reported_locker_remai
             let parent = original(&fixture.specification, fixture.builder_pid, &fixture.cancellation).await;
             let point = progress(&fixture.specification, &parent, &fixture.cancellation).await;
             let source = point.source();
-            let SourceObservation::MaintenanceProgress { snapshot, result } = &source.observation else { panic!() };
+            let (snapshot, result) = source.observation.maintenance_progress_result().unwrap();
             assert_eq!(result.binding, FocusedRequestBinding::Matched);
             assert_eq!(result.membership, FocusedRequestMembership::Observed);
             assert_eq!(snapshot.records, 1);
@@ -27,14 +27,19 @@ async fn concurrent_index_wait_is_generation_bound_and_the_reported_locker_remai
             assert!(source.partition.native_epoch().is_some());
             assert_eq!(point.records.len(), 1);
             let TelemetryRecord::Operational(row) = &point.records[0].record else { panic!() };
-            let culprit_core::ObservationBody::MaintenanceProgress(native) = &row.body else { panic!() };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::MaintenanceProgress(native),
+            )) = &row.body
+            else {
+                panic!()
+            };
             let wait = native.postgres_index_wait().unwrap();
             assert_eq!(native.actor.session.id, fixture.builder_pid.to_string());
             assert_eq!(native.command, MaintenanceCommand::CreateIndexConcurrently);
             assert_eq!(native.phase, "waiting for writers before build");
             assert_eq!(wait.phase, PostgresIndexWaitPhase::WritersBeforeBuild);
             assert_eq!(wait.unresolved_locker_pid, Some(fixture.holder_pid.to_string()));
-            let MaintenanceProgressWork::PostgreSqlIndexBuild { progress } = &native.work else { panic!() };
+            let PostgresMaintenanceWork::IndexBuild { progress } = &native.work else { panic!() };
             assert!(progress.lockers_total.as_deref().is_some_and(|value| value.parse::<u64>().unwrap() >= 1));
             assert_eq!(progress.lockers_done.as_deref(), Some("0"));
             assert!(native.index_reference().is_some());
@@ -62,9 +67,7 @@ async fn acknowledged_fixture_completion_does_not_turn_a_missing_native_request_
             fixture.release_and_complete().await;
             // Only this owned fixture observed the CREATE command finish. The retained source does not know its outcome.
             let point = progress(&fixture.specification, &parent, &fixture.cancellation).await;
-            let SourceObservation::MaintenanceProgress { snapshot, result } = &point.source().observation else {
-                panic!()
-            };
+            let (snapshot, result) = point.source().observation.maintenance_progress_result().unwrap();
             assert_eq!(result.focus.as_ref().unwrap().original.key, expected_key);
             assert_eq!(result.binding, FocusedRequestBinding::ParticipantChanged);
             assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
@@ -92,7 +95,7 @@ async fn an_original_native_activity_receipt_authenticates_the_focused_owner_and
             let parent = original.focus.parent.clone();
             let original_key = original.focus.original.key.clone();
             let current = original.blocking(&fixture.specification, &fixture.cancellation).await;
-            let SourceObservation::FocusedBlocking { result, .. } = &current.source().observation else { panic!() };
+            let (_, result) = current.source().observation.focused_blocking_result().unwrap();
             assert_eq!(result.focus.parent, parent);
             assert_eq!(result.focus.original.key, original_key);
             assert_eq!(result.binding, FocusedRequestBinding::Matched);

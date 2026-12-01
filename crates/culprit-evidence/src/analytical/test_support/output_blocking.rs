@@ -36,14 +36,14 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
     );
     let (original_source, mut victim, mut owner) = if pg {
         let (source, records) = blocking_evidence(BlockingCase::Matched);
-        let SourceObservation::FocusedBlocking { result, .. } = source.observation else { unreachable!() };
+        let (_, result) = source.observation.focused_blocking_result().unwrap();
         let TelemetryRecord::Activity(owner) = &records[1] else { unreachable!() };
         let original_source = CollectionDescription {
             target: result.focus.target.clone(),
             partition: result.focus.partition.clone(),
             source: result.focus.source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Activity(ActivitySnapshotDescription {
+            observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
                 epoch: Some(result.focus.epoch.clone()),
                 database_writable: result.focus.database_writable,
                 at: result.focus.original_observed_at.clone(),
@@ -243,8 +243,8 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         partition: original_source.partition.clone(),
         source: if pg { "postgres-blocking" } else { "mssql-blocking" }.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedBlocking {
-            snapshot: ActivitySnapshotDescription {
+        observation: SourceObservation::focused_blocking(
+            ActivitySnapshotDescription {
                 epoch: Some(focus.epoch.clone()),
                 database_writable: focus.database_writable,
                 at: "2020-01-01T12:00:01.1Z".into(),
@@ -260,8 +260,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                     false,
                 ),
             },
-            result: Box::new(ActivityBlockingFocusResult {
-                maintenance_progress: None,
+            Box::new(ActivityBlockingFocusResult {
                 focus: *focus,
                 binding: FocusedRequestBinding::Matched,
                 membership: FocusedRequestMembership::Observed,
@@ -281,7 +280,8 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                     max_participants: MAX_BLOCKING_PARTICIPANTS,
                 },
             }),
-        },
+            None,
+        ),
     };
     let records = rows.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>();
     assert!(source.partition_is_consistent());

@@ -133,9 +133,9 @@ impl Registration {
     }
     fn selector(&self) -> RecipeSelector {
         match self.acquisition {
-            Acquisition::Blocking => RecipeSelector::FocusedBlocking,
-            Acquisition::MetadataLocks => RecipeSelector::FocusedMetadataLocks,
-            Acquisition::CurrentRequestWork => RecipeSelector::CurrentRequestWork,
+            Acquisition::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
+            Acquisition::MetadataLocks => RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext),
+            Acquisition::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
             _ => RecipeSelector::Collection(self.acquisition.collection()),
         }
     }

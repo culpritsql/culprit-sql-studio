@@ -23,7 +23,7 @@ fn psp_owners_keep_native_phase_futures_and_retained_values_off_the_test_stack()
         },
     );
     assert_future_bound("native capture and sealed readback", |owner: &'static mut OwnedCaptures| {
-        owner.capture(CollectionSelection::Snapshot { dataset: SnapshotDataset::RetainedPlans })
+        owner.capture(CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans))
     });
     assert_future_bound("application capture and metadata close", |probe: &'static mut probe::Probe<'static>| {
         probe.record(1, RoutingExpectation::Variant, None)

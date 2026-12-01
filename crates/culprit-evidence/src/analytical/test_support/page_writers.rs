@@ -110,9 +110,10 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         statement_identity: page.statement_identity.clone().unwrap(),
     };
     let page_record = operational(page.clone());
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        ..
     } = &mut page_source.observation
     else {
         unreachable!()
@@ -176,24 +177,26 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         partition: page_source.partition.clone(),
         source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitWriters,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: 1,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+            culprit_core::facts::MssqlFact::PageWaitWritersScope {
                 focus: Box::new(focus),
                 database_writable: Some(true),
-            }),
-        },
+            },
+        ),
     };
     let context = NativeReadContext::from_snapshot(&source).unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus, ..
+            })),
         ..
     } = &source.observation
     else {
@@ -255,7 +258,7 @@ fn original_activity(
         TelemetryRecord::from(row)
     });
     let rows = std::iter::once(TelemetryRecord::from(page.request.clone())).chain(candidates).collect::<Vec<_>>();
-    let SourceObservation::Activity(frame) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { unreachable!() };
     frame.epoch = Some("original-writer-native-process".into());
     frame.database_writable = Some(true);
     frame.native_rows = rows.len() as u32;

@@ -55,8 +55,8 @@ pub(super) fn focused_frame(
             partition: focus.partition.clone(),
             source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::CompilerAdmission,
                     observed_from: at.clone(),
                     observed_until: at.clone(),
@@ -66,7 +66,7 @@ pub(super) fn focused_frame(
                         records.len() as u32,
                     )],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::EngineFact::Mssql(
                     culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
                         result: Box::new(ActivityCompilationAdmissionFocusResult {
                             focus: focus.clone(),
@@ -78,7 +78,7 @@ pub(super) fn focused_frame(
                         }),
                     },
                 ),
-            },
+            ),
         },
         records,
     }
@@ -89,10 +89,10 @@ async fn fixture() -> Harness {
     let compiler = compiler_admission_investigation_fixture();
     fixture.backend.activity =
         Frame { source: compiler.baseline_source, records: vec![compiler.baseline_record.record] };
-    fixture.backend.recipe.selector = RecipeSelector::FocusedCompilationAdmission;
+    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission);
     fixture.backend.recipe.id = "synthetic.focused-compiler-admission".into();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
-    receipt.selector = RecipeSelector::FocusedCompilationAdmission;
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission);
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.scope = DiagnosticScope::from_source(&fixture.backend.activity.source).unwrap().into();
     receipt.tested_budget.max_snapshot_rows = 64;
@@ -107,7 +107,7 @@ async fn an_admitted_compiler_waiter_retains_original_incident_and_all_gateway_r
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };
     let intent = intent.clone();
-    assert_eq!(intent.focus.selector(), RecipeSelector::FocusedCompilationAdmission);
+    assert_eq!(intent.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission));
     let parent = intent.focus.parent().clone();
     let original = runtime.fixture.outbox.diagnostic_evidence(&parent).await.unwrap();
     let job = runtime.take_focus().await;

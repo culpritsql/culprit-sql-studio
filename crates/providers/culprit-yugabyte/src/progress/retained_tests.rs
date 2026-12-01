@@ -13,7 +13,13 @@ async fn local_ysql_progress_retains_exact_backfill_work_and_unknown_original_sc
     assert!(!io.calls[4].contains("gv$"));
     assert!(!io.calls[4].contains("blocks_done"));
     assert_eq!(point.result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
-    let MaintenanceProgressWork::YsqlIndexBuild { progress } = &point.observations[0].work else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(
+        culprit_core::facts::YugabyteFact::MaintenanceProgress(obs),
+    )) = &point.observations[0].body
+    else {
+        panic!()
+    };
+    let progress = &obs.progress;
     assert_eq!(progress.tuples_done.as_deref(), Some("9007199254740993"));
     assert_eq!(progress.tuples_total_estimate.as_deref(), Some("42"));
     assert!(point.is_valid(), "native estimate may be lower than work already observed");
@@ -25,7 +31,7 @@ async fn exact_original_local_member_and_generation_can_match_but_remote_activit
     let captured = capture(&mut io, &original_focus()).await.unwrap();
     let mut source = original_source();
     source.partition = captured.context.partition.clone();
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
     frame.epoch = captured.context.partition.native_epoch().map(str::to_owned);
     let focus = focus_from(&source, original_focus().original);
     let mut io = scripted_reader();

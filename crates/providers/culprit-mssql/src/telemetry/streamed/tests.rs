@@ -72,7 +72,7 @@ fn pressure() -> Rec {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementGrants },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementGrants),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 100_000, ..Default::default() },
     }
 }
@@ -225,7 +225,7 @@ fn catalog_source_with_native<D: SnapshotRecipe>(
         io,
         &CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: D::DATASET },
+            selection: CollectionSelection::plain_snapshot(D::DATASET),
             budget,
         },
         "fixture.invalid".into(),
@@ -248,7 +248,7 @@ async fn native_rows_stream_once_and_only_drained_final_counts_can_complete_cove
     let mut source = fixture_source(true, vec![batch(row, false), batch(second, true)], identity());
     assert_eq!(source.query_count(), 0, "factory construction performs no native reads");
     let initial = source.describe().await.unwrap();
-    assert!(matches!(initial.observation, SourceObservation::PagedSnapshot(_)));
+    assert!(matches!(initial.observation, SourceObservation::PagedSnapshot { header: None, scope: None, .. }));
     assert!(!initial.observation.covers_request());
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -408,7 +408,7 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
     use crate::telemetry::index_operations::IndexOperations;
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::IndexOperations },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::IndexOperations),
         budget: Default::default(),
     };
     let io = StreamingRead {

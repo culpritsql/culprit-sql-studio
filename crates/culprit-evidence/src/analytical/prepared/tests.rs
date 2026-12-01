@@ -37,8 +37,12 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
         .find(|(_, records)| {
             records.iter().any(|record| {
                 matches!(record,
-            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. })
-                if grant.resource_observation.is_some())
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )),
+                ..
+            }) if grant.resource_observation.is_some())
             })
         })
         .expect("shared both-store corpus includes native admission counters");
@@ -46,8 +50,12 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
         .into_iter()
         .find(|record| {
             matches!(record,
-        TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. })
-            if grant.state == ExecutionGrantState::Waiting)
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
+            ..
+        }) if grant.state == ExecutionGrantState::Waiting)
         })
         .unwrap();
     let (manifest, _) = test_support::fixture();
@@ -70,7 +78,10 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
     );
     let mut changed = record;
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
         ..
     }) = &mut changed
     else {
@@ -232,8 +243,12 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         native_source_name: None,
         reset: culprit_core::ResetMarker::Unknown,
     };
-    let row =
-        TelemetryRecord::Tuning(TuningObservation { source: "query-hints".into(), fact: TuningFact::QueryHint(hint) });
+    let row = TelemetryRecord::Tuning(TuningObservation {
+        source: "query-hints".into(),
+        fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(Box::new(hint)),
+        )),
+    });
     assert!(row.is_valid());
     let projected = wire(schema::facts::tuning(&[]).unwrap(), &input(&row));
     assert_eq!(projected["DetailState"], "inline");

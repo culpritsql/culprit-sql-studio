@@ -117,18 +117,19 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
 }
 async fn capture(captures: &mut OwnedCaptures, cancellation: &CollectionCancellation) -> Result<Captured> {
     captures
-        .capture_with_cancellation(
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::BackupHistory },
-            cancellation,
-        )
+        .capture_with_cancellation(CollectionSelection::plain_snapshot(SnapshotDataset::BackupHistory), cancellation)
         .await
 }
 fn native_header(capture: &Captured) -> Result<(&MssqlBackupHistoryScope, &StateSnapshotDescription)> {
     let source = capture.source()?;
     backup_history_context(source)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                scope, ..
+            })),
     } = &source.observation
     else {
         return Err(invalid_data());

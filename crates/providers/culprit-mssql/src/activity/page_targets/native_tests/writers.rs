@@ -32,7 +32,7 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
         if fixture.writer_workload_finished() {
             break;
         }
-        let original = captures.capture(CollectionSelection::Activity).await;
+        let original = captures.capture(CollectionSelection::plain_activity()).await;
         report_phase(started, "original-activity-returned", attempt, &outcomes);
         let original = original?;
         require_readable_capture(&original)?;
@@ -41,8 +41,9 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
             report_phase(started, "original-wait-unavailable", attempt, &outcomes);
             continue;
         };
-        let page_capture =
-            captures.capture(CollectionSelection::FocusedPageWait { focus: Box::new(waiter.clone()) }).await;
+        let page_capture = captures
+            .capture(CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, waiter.clone()))
+            .await;
         report_phase(started, "focused-page-returned", attempt, &outcomes);
         let page_capture = page_capture?;
         require_readable_capture(&page_capture)?;
@@ -65,7 +66,8 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
             }
             Ok(())
         })?;
-        let captured = captures.capture(CollectionSelection::PageWaitWriters { focus: focus.clone() }).await;
+        let captured =
+            captures.capture(culprit_core::facts::MssqlFact::page_wait_writers_selection(focus.clone())).await;
         report_phase(started, "writer-source-returned", attempt, &outcomes);
         let captured = captured?;
         require_readable_capture(&captured)?;
@@ -130,12 +132,13 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
             NativeReadContext::from_snapshot(source)?
         };
         let same_role = match &source.observation {
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                         result,
                         ..
-                    }),
+                    })),
                 ..
             } => focused_role_matches(result, &focus.waiter, original_page, window.context().database_writable),
             _ => context.database_writable == window.context().database_writable,
@@ -150,7 +153,7 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
         }
     }
     // This real ended-request control preserves originals and cannot borrow a new request or current page.
-    let ended = captures.capture(CollectionSelection::PageWaitWriters { focus: focus.clone() }).await?;
+    let ended = captures.capture(culprit_core::facts::MssqlFact::page_wait_writers_selection(focus.clone())).await?;
     require_readable_capture(&ended)?;
     let result = writers(&ended, &focus)?;
     if result.target_state == PageWriterTargetState::CurrentMapped
@@ -414,8 +417,8 @@ mod tests {
             partition: focused.capture.source_partition().unwrap(),
             source: crate::sources::PAGE_WAIT_TARGETS.name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: focused.capture.snapshot.observed_from.clone(),
                     observed_until: focused.capture.snapshot.observed_until.clone(),
@@ -426,10 +429,8 @@ mod tests {
                         false,
                     )],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result: Box::new(result.clone()),
-                }),
-            },
+                culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result.clone()) },
+            ),
         };
         let generic = NativeReadContext::from_snapshot(&source).unwrap();
         assert_eq!(generic.database_writable, None);

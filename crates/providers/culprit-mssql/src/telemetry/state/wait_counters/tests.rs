@@ -13,7 +13,7 @@ const FINAL: &str = "2020-01-01T06:00:03Z";
 
 fn request(total: u32) -> CollectionRequest {
     let mut request = super::super::shared_tests::request();
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::WaitCounters };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters);
     request.budget.max_queries = total;
     request
 }

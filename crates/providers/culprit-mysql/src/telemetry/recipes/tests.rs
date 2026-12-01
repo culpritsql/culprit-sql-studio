@@ -30,17 +30,18 @@ async fn request(registration: &Registration) -> CollectionRequest {
         super::super::blocking::tests::metadata_request_on("8.4.6").await.selection
     } else {
         match registration.acquisition.collection() {
-            TelemetryCollection::Activity => CollectionSelection::Activity,
+            TelemetryCollection::Activity => CollectionSelection::plain_activity(),
             TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory {
                 from: "2020-01-01T00:00:00Z".into(),
                 until: "2020-01-01T01:00:00Z".into(),
             },
             TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork) => {
-                CollectionSelection::CurrentRequestWork {
-                    focus: Box::new(crate::progress::test_support::original_focus()),
-                }
+                CollectionSelection::focused_request_snapshot(
+                    SnapshotDataset::CurrentRequestWork,
+                    crate::progress::test_support::original_focus(),
+                )
             }
-            TelemetryCollection::Snapshot(dataset) => CollectionSelection::Snapshot { dataset },
+            TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
             _ => panic!("the catalog contains an unimplemented acquisition"),
         }
     };
@@ -136,7 +137,7 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
     );
     assert!(declarations.iter().all(|recipe| !matches!(
         recipe.selector,
-        RecipeSelector::FocusedPageWait
+        RecipeSelector::Focused(FocusedRecipeKind::PageWait)
             | RecipeSelector::Collection(TelemetryCollection::Diagnostics | TelemetryCollection::DerivedDiagnosis)
     )));
 }
@@ -167,11 +168,11 @@ async fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension
     assert_eq!((activity.budget.max_queries, activity.budget.max_snapshot_rows), (20, 500));
     assert_eq!((activity.budget.statement_timeout_ms, activity.budget.total_timeout_ms), (1000, 5000));
     let blocking = declarations().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
-    assert_eq!(blocking.selector, RecipeSelector::FocusedBlocking);
+    assert_eq!(blocking.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
     assert_eq!((blocking.budget.max_queries, blocking.budget.max_snapshot_rows), (33, MAX_BLOCKING_PARTICIPANTS));
     assert_eq!((blocking.budget.statement_timeout_ms, blocking.budget.total_timeout_ms), (1000, 5000));
     let metadata = declarations().into_iter().find(|recipe| recipe.id == "mysql.metadata-lock-context").unwrap();
-    assert_eq!(metadata.selector, RecipeSelector::FocusedMetadataLocks);
+    assert_eq!(metadata.selector, RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext));
     assert!(matches!(metadata.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((metadata.budget.max_queries, metadata.budget.max_snapshot_rows), (37, MAX_BLOCKING_PARTICIPANTS));
     assert_eq!((metadata.budget.statement_timeout_ms, metadata.budget.total_timeout_ms), (1000, 5000));
@@ -181,7 +182,7 @@ async fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension
     assert_eq!((group.budget.max_queries, group.budget.max_snapshot_rows), (23, 256));
     assert_eq!((group.budget.statement_timeout_ms, group.budget.total_timeout_ms), (1000, 5000));
     let current = declarations().into_iter().find(|recipe| recipe.id == "mysql.current-request-work").unwrap();
-    assert_eq!(current.selector, RecipeSelector::CurrentRequestWork);
+    assert_eq!(current.selector, RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
     assert_eq!((current.budget.max_queries, current.budget.max_snapshot_rows), (24, 1));
     assert_eq!((current.budget.statement_timeout_ms, current.budget.total_timeout_ms), (1000, 5000));
 }
@@ -246,8 +247,8 @@ fn unsupported_native_selections_are_explicit_and_never_construct_a_fallback() {
             from: "2020-01-01T00:00:00Z".into(),
             until: "2020-01-01T01:00:00Z".into(),
         },
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::MemoryFailures },
+        CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
+        CollectionSelection::plain_snapshot(SnapshotDataset::MemoryFailures),
     ] {
         let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() };
         request.validate().unwrap();
@@ -261,7 +262,7 @@ fn unsupported_native_selections_are_explicit_and_never_construct_a_fallback() {
 fn current_request_work_is_never_admitted_as_an_unfocused_periodic_snapshot() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestWork },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestWork),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_err());
@@ -283,13 +284,21 @@ async fn current_request_work_requires_its_database_subject_and_exact_source_sta
         },
         {
             let mut request = valid.clone();
-            let CollectionSelection::CurrentRequestWork { focus } = &mut request.selection else { panic!() };
+            let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
+                &mut request.selection
+            else {
+                panic!()
+            };
             focus.statement_identity = NativeIdentity::new("same-query-hash");
             request
         },
         {
             let mut request = valid.clone();
-            let CollectionSelection::CurrentRequestWork { focus } = &mut request.selection else { panic!() };
+            let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
+                &mut request.selection
+            else {
+                panic!()
+            };
             **focus = crate::progress::test_support::original_focus_in(SourcePartition::Target);
             focus.target =
                 culprit_core::DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into();
@@ -317,7 +326,7 @@ fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cos
     {
         let request = CollectionRequest {
             subject: CollectionSubject::Shared { resource: wrong },
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Galera },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Galera),
             budget: recipe.budget.clone(),
         };
         assert!(crate::telemetry::source(connector(), &request).is_err());

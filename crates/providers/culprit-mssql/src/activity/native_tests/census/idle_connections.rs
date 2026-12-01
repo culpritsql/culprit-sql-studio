@@ -125,7 +125,8 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
             cancellation,
         )).await?;
         owned_case::require_active(cancellation)?;
-        let captured = Box::pin(captures.capture_with_cancellation(CollectionSelection::Activity, cancellation)).await?;
+        let captured =
+            Box::pin(captures.capture_with_cancellation(CollectionSelection::plain_activity(), cancellation)).await?;
         if !(7..=8).contains(&captured.manifest.source_queries) { return Err(invalid_data()) }
         captured.with_activity_frame(|frame| {
             let report = culprit_checks::session_census::explain_frame(frame)?;

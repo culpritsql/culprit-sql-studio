@@ -31,12 +31,12 @@ impl Scenario {
             .diagnostic_input(&original_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
             .await
             .unwrap();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                     original_activity,
                     ..
-                }),
+                })),
             ..
         } = &mut page_source.observation
         else {
@@ -67,12 +67,12 @@ impl Scenario {
         };
         let DiagnosticFocus::PageTaskHolders { focus } = *question else { panic!() };
         let mut result = Frame { source, records };
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                     focus: declared,
                     ..
-                }),
+                })),
             ..
         } = &mut result.source.observation
         else {
@@ -159,7 +159,7 @@ async fn declaration_only_holder_recipe_defers_the_exact_question_without_native
         id: "fixture.task-holders".into(),
         version: 1,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::FocusedPageTaskHolders,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,

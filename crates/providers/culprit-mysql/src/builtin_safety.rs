@@ -17,7 +17,7 @@ pub(crate) fn policy(
     selector: RecipeSelector,
     budget: &CollectionBudget,
 ) -> Option<BuiltinRecipeSafety> {
-    let purpose = match (id, selector) {
+    let purpose = match (id, &selector) {
         ("mysql.activity", RecipeSelector::Collection(TelemetryCollection::Activity)) => RecipePurpose::Baseline,
         ("mysql.deadlock-history", RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)) => {
             RecipePurpose::Baseline
@@ -25,9 +25,11 @@ pub(crate) fn policy(
         ("mysql.settings", RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))) => {
             RecipePurpose::Baseline
         }
-        ("mysql.blocking", RecipeSelector::FocusedBlocking)
-        | ("mysql.metadata-lock-context", RecipeSelector::FocusedMetadataLocks)
-        | ("mysql.current-request-work", RecipeSelector::CurrentRequestWork) => RecipePurpose::Investigation,
+        ("mysql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking))
+        | ("mysql.metadata-lock-context", RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext))
+        | ("mysql.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)) => {
+            RecipePurpose::Investigation
+        }
         _ => return None,
     };
     Some(BuiltinRecipeSafety {

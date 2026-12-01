@@ -74,8 +74,8 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
         .into_iter()
         .map(|(records, state)| {
             let mut source = manifest.source.clone();
-            source.observation = SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            source.observation = SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),
@@ -90,11 +90,11 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
                         StateSourceCoverage::observed(source_id.into(), records.len() as u32, false)
                     }],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                     database_writable: None,
                     original_activity: None,
-                }),
-            };
+                },
+            );
             (source, records)
         })
         .collect::<Vec<_>>();
@@ -152,23 +152,21 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     source.target = CollectionTarget::Shared(resource);
     source.partition = partition;
     source.source = culprit_core::source_id::PAGE_WAIT_TARGETS.into();
-    source.observation = SourceObservation::EngineSnapshot {
-        snapshot: StateSnapshotDescription {
+    source.observation = SourceObservation::engine_snapshot(
+        StateSnapshotDescription {
             dataset: SnapshotDataset::PageWaitTargets,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 1,
             sources: vec![StateSourceCoverage::observed(culprit_core::source_id::PAGE_WAIT_TARGETS.into(), 1, false)],
         },
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-            database_writable: None,
-            original_activity: None,
-        }),
-    };
+        culprit_core::facts::MssqlFact::PageWaitTargetsScope { database_writable: None, original_activity: None },
+    );
     let mut empty = source.clone();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        ..
     } = &mut empty.observation
     else {
         unreachable!()
@@ -176,9 +174,10 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::observed(culprit_core::source_id::PAGE_WAIT_TARGETS.into(), 0, false);
     let mut unavailable = empty.clone();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        ..
     } = &mut unavailable.observation
     else {
         unreachable!()
@@ -200,7 +199,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         },
         epoch: Some("native-original-database-epoch".into()),
     };
-    let SourceObservation::Activity(frame) = &mut parent.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut parent.observation else { unreachable!() };
     frame.epoch = Some("native-original-database-epoch".into());
     frame.database_writable = Some(true);
     frame.native_rows = 1;
@@ -237,9 +236,9 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         },
         resource: first.resource.clone(),
     };
-    focused.observation = SourceObservation::EngineSnapshot {
-        snapshot: snapshot.clone(),
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+    focused.observation = SourceObservation::engine_snapshot(
+        snapshot.clone(),
+        culprit_core::facts::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
                 focus,
                 observed_from: snapshot.observed_from.clone(),
@@ -248,8 +247,8 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
                 request: PageWaitRequestState::SameStatement,
                 wait: PageWaitRelation::OriginalObserved,
             }),
-        }),
-    };
+        },
+    );
     let mut cases = vec![
         (source.clone(), vec![record(first.clone())]),
         (empty, vec![]),

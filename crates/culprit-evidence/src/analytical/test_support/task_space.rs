@@ -41,7 +41,7 @@ pub fn task_space_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     .map(|(records, state)| {
         let mut source = manifest.source.clone();
         source.source = "native-task-capture".into();
-        source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+        source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::TaskSpace,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),

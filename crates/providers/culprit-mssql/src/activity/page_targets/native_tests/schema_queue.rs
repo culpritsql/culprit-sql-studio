@@ -58,16 +58,12 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
         return Err(invalid());
     }
     let mut captures = OwnedCaptures::from_pool(fixture.pool.as_ref().ok_or_else(invalid)?.clone(), fixture.port)?;
-    let original = Box::new(captures.capture_with_cancellation(CollectionSelection::Activity, cancellation).await?);
+    let original =
+        Box::new(captures.capture_with_cancellation(CollectionSelection::plain_activity(), cancellation).await?);
     save_observation("original", &original)?;
     let focus = focus(&original)?;
     let current = Box::new(
-        captures
-            .capture_with_cancellation(
-                CollectionSelection::FocusedBlocking { focus: Box::new(focus.clone()) },
-                cancellation,
-            )
-            .await?,
+        captures.capture_with_cancellation(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?,
     );
     save_observation("focused", &current)?;
     let report = current.with_activity_frame(|frame| {
@@ -118,12 +114,9 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
         return Err(invalid());
     }
     owned_case::require_active(cancellation)?;
-    let ended = Box::new(
-        captures
-            .capture_with_cancellation(CollectionSelection::FocusedBlocking { focus: Box::new(focus) }, cancellation)
-            .await?,
-    );
-    let SourceObservation::FocusedBlocking { result, .. } = &ended.source()?.observation else {
+    let ended =
+        Box::new(captures.capture_with_cancellation(CollectionSelection::focused_blocking(focus), cancellation).await?);
+    let Some((_, result)) = ended.source()?.observation.focused_blocking_result() else {
         return Err(invalid());
     };
     if !matches!(result.binding, FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged)

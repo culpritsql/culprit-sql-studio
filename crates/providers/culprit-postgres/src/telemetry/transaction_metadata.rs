@@ -208,17 +208,18 @@ async fn capture<R: NativeRead>(
         partition: SourcePartition::Target,
         source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::TransactionMetadata,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: count,
                 sources: vec![coverage],
             },
-            focus_key: focus.key()?,
-            execution: Box::new(context),
-        },
+            SourceReadQuestion::TransactionMetadata,
+            focus.key()?,
+            Box::new(context),
+        ),
     };
     let records = point
         .take()

@@ -22,7 +22,7 @@ pub(super) struct Fixture {
 pub(super) fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: crate::native::jobs::bounded_budget(&CollectionBudget::default()),
     }
 }

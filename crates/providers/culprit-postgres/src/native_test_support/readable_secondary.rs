@@ -379,7 +379,7 @@ impl ReadableSecondaryFixture {
     pub async fn ended_source(
         &self,
         request: &CollectionRequest,
-    ) -> (ReadableSecondaryRecoveryPoint, ReadWorkMetrics, u32) {
+    ) -> (PostgresReadableSecondaryRecoveryPoint, ReadWorkMetrics, u32) {
         case::require_active(&self.cancellation).unwrap();
         let provider = crate::PostgresProvider::new(&self.specification).unwrap();
         let mut source = provider.telemetry_source(request).unwrap();
@@ -392,7 +392,10 @@ impl ReadableSecondaryFixture {
             };
             let [
                 TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                        )),
                     ..
                 }),
             ] = records.as_slice()

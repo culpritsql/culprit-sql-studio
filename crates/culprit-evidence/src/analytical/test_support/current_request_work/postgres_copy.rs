@@ -47,7 +47,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         source.partition = SourcePartition::Target;
     }
     source.source = "pg_stat_activity".into();
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
     frame.population = ActivityPopulation::ClientBackends;
     frame.coverage.source = source.source.clone();
     original.key = ActivityKey {
@@ -80,32 +80,26 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         _ => FocusedRequestMembership::Observed,
     };
     let rows = if membership == FocusedRequestMembership::Observed {
-        let point = CurrentRequestWorkObservation {
+        let point = PostgresCopyWorkObservation {
             observed_at: FROM.into(),
             actor: focus.original.key.clone(),
             database: "db".into(),
             scope: ActivityScopeBasis::SessionDatabase,
             statement_identity: focus.statement_identity.clone(),
             statement: DefinitionPayload::sql(&sql, Engine::Postgres),
-            native: CurrentRequestWorkNative::PostgresCopy {
-                progress: Box::new(PostgresCopyProgress {
-                    database_oid: "16384".into(),
-                    relation_oid: "0".into(),
-                    command: PostgresCopyCommand::To,
-                    io_type: PostgresCopyIo::Pipe,
-                    bytes_processed: Some("9007199254740993".into()),
-                    bytes_total: Some("0".into()),
-                    tuples_processed: Some("9007199254740993".into()),
-                    tuples_excluded: Some("0".into()),
-                    tuples_skipped: None,
-                }),
-            },
+            progress: Box::new(PostgresCopyProgress {
+                database_oid: "16384".into(),
+                relation_oid: "0".into(),
+                command: PostgresCopyCommand::To,
+                io_type: PostgresCopyIo::Pipe,
+                bytes_processed: Some("9007199254740993".into()),
+                bytes_total: Some("0".into()),
+                tuples_processed: Some("9007199254740993".into()),
+                tuples_excluded: Some("0".into()),
+                tuples_skipped: None,
+            }),
         };
-        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "pg_stat_progress_copy",
-            point.key().unwrap(),
-            culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
-        ))]
+        vec![TelemetryRecord::Operational(point.into_observation("pg_stat_progress_copy").unwrap())]
     } else {
         vec![]
     };
@@ -133,26 +127,26 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         partition,
         source: "pg_stat_progress_copy".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::CurrentRequestWork {
-            profile: CurrentRequestWorkProfile::PostgresCopy,
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::current_request_work(
+            CurrentRequestWorkProfile::PostgresCopy,
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-            result: Box::new(FocusedRequestResult {
+            Box::new(FocusedRequestResult {
                 focus: Some(Box::new(focus.clone())),
                 database_writable: Some(true),
                 binding,
                 membership,
             }),
-        },
+        ),
     };
     assert!(source.matches_request(&CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CurrentRequestWork { focus: Box::new(focus) },
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, Box::new(focus)),
         budget: CollectionBudget::default()
     }));
     for row in &rows {

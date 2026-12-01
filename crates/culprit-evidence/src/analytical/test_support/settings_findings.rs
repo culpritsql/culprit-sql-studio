@@ -73,12 +73,8 @@ pub fn settings_finding_evidence(case: SettingsFindingCase) -> (CollectionDescri
         partition: SourcePartition::Target,
         source: "postgres-settings".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SnapshotAcquisition {
-            settings_context: Some(NativeSettingsContext {
-                format: NativeSettingsFormat::PostgresSettings,
-                version: "180000".into(),
-            }),
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::snapshot_acquisition(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: from.into(),
                 observed_until: until.into(),
@@ -89,7 +85,7 @@ pub fn settings_finding_evidence(case: SettingsFindingCase) -> (CollectionDescri
                     case != SettingsFindingCase::Partial,
                 )],
             },
-            execution: Box::new(NativeReadContext {
+            Box::new(NativeReadContext {
                 target,
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
@@ -104,7 +100,8 @@ pub fn settings_finding_evidence(case: SettingsFindingCase) -> (CollectionDescri
                 observed_until: until.into(),
                 database_writable: Some(case != SettingsFindingCase::ReadOnly),
             }),
-        },
+            Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180000".into() }),
+        ),
     };
     (source, records)
 }

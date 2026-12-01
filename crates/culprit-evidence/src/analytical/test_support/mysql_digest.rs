@@ -36,8 +36,7 @@ pub fn mysql_digest_sample(
         observed_from: snapshot.observed_from.clone(),
         observed_until: snapshot.observed_until.clone(),
     };
-    let observation =
-        SourceObservation::SnapshotAcquisition { snapshot, execution: Box::new(execution), settings_context: None };
+    let observation = SourceObservation::snapshot_acquisition(snapshot, Box::new(execution), None);
     let source = CollectionDescription {
         target,
         partition,

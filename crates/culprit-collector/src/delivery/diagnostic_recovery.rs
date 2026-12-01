@@ -163,7 +163,10 @@ pub async fn load_diagnostic_input(store: &dyn RecoveryRead, range_id: &str) -> 
     )? {
         return Err(invalid());
     }
-    if matches!(range.manifest().source.observation, SourceObservation::SourceRead { .. }) {
+    if matches!(
+        range.manifest().source.observation,
+        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+    ) {
         let intent =
             range.manifest().investigation.as_ref().ok_or_else(invalid)?.intent_for_source(&range.manifest().source)?;
         source_reads::authenticate(store, &intent).await?;
@@ -610,12 +613,13 @@ async fn authenticate_report_participants(
             }
         }
         DiagnosticReport::PageWaitWriters { blocking_contexts, .. } => {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                         focus,
                         ..
-                    }),
+                    })),
                 ..
             } = &manifest.source.observation
             else {
@@ -636,12 +640,13 @@ async fn authenticate_report_participants(
             }
         }
         DiagnosticReport::PageTaskHolders { .. } => {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                         focus,
                         ..
-                    }),
+                    })),
                 ..
             } = &manifest.source.observation
             else {
@@ -676,7 +681,10 @@ async fn authenticate_report_participants(
                 .iter()
                 .map(|(reference, row)| match &row.record {
                     TelemetryRecord::Operational(culprit_core::Observation {
-                        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                        body:
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            )),
                         ..
                     }) => Ok((reference, grant.as_ref())),
                     _ => Err(invalid()),
@@ -687,12 +695,13 @@ async fn authenticate_report_participants(
             }
         }
         DiagnosticReport::PageWait { blocking_contexts, .. } => {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                         result,
                         ..
-                    }),
+                    })),
                 ..
             } = &manifest.source.observation
             else {
@@ -820,7 +829,7 @@ async fn authenticate_investigation_intent(
         let rows = input_rows(&original)?;
         let activity = activity_rows(&rows)?;
         let frame = ActivityFrameEvidence::new(source, &activity, true)?;
-        if !matches!(source.observation, SourceObservation::Activity(_))
+        if !matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. })
             || frame.context() != *context
             || frame.page_wait_task_requests()?.as_slice() != requests
             || !frame.row(&focus.original.key).is_some_and(|row| {

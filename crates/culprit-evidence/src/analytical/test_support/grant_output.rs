@@ -9,7 +9,7 @@ pub fn output_wait_counter_evidence() -> (CollectionDescription, Vec<TelemetryRe
     let TelemetryRecord::WaitCounter(counter) = &mut records[0] else { panic!("native wait fixture") };
     counter.wait_type = "ASYNC_NETWORK_IO".into();
     counter.mechanism = Some(WaitMechanism::ClientResultOutput);
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!("wait snapshot") };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("wait snapshot") };
     snapshot.records = 1;
     snapshot.sources[0].records = 1;
     (source, records)
@@ -19,7 +19,10 @@ pub fn output_wait_grant_evidence() -> (CollectionDescription, Vec<TelemetryReco
     let (source, mut records) = request_memory_evidence_cases().remove(0);
     for record in &mut records {
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )),
             ..
         }) = record
         else {
@@ -89,7 +92,10 @@ pub fn assert_grant_output_capture(
                 .iter()
                 .map(|record| match &record.row().record {
                     TelemetryRecord::Operational(culprit_core::Observation {
-                        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                        body:
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            )),
                         ..
                     }) => grant.as_ref(),
                     _ => panic!("native current grant"),
@@ -181,10 +187,10 @@ pub fn grant_output_evidence(case: GrantOutputCase) -> (CollectionDescription, V
             native: None,
         }));
         assert!(grant.is_valid());
-        peer = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        peer = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             grant.source.clone(),
             grant.key().unwrap(),
-            culprit_core::ObservationBody::ExecutionGrant(Box::new(grant.clone())),
+            culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant.clone())).into(),
         ));
         records.push(peer);
     }
@@ -202,7 +208,9 @@ pub fn grant_output_evidence(case: GrantOutputCase) -> (CollectionDescription, V
         }
         _ => {}
     }
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!("current grant snapshot") };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else {
+        panic!("current grant snapshot")
+    };
     snapshot.records = records.len() as u32;
     snapshot.sources = vec![StateSourceCoverage::observed(
         culprit_core::source_id::CURRENT_REQUEST_MEMORY.into(),
@@ -214,7 +222,10 @@ pub fn grant_output_evidence(case: GrantOutputCase) -> (CollectionDescription, V
 
 fn grant_mut(record: &mut TelemetryRecord) -> &mut ExecutionGrantObservation {
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
         ..
     }) = record
     else {

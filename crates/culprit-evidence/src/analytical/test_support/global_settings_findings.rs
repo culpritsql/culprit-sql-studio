@@ -101,13 +101,8 @@ pub fn global_settings_finding_evidence(
         partition: SourcePartition::Target,
         source: "mysql-global-variables".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SnapshotAcquisition {
-            settings_context: Some(NativeSettingsContext {
-                format,
-                version: if format == NativeSettingsFormat::MysqlGlobalVariables { "8.4.6" } else { "11.8.9-MariaDB" }
-                    .into(),
-            }),
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::snapshot_acquisition(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
@@ -118,7 +113,7 @@ pub fn global_settings_finding_evidence(
                     case != GlobalSettingsFindingCase::Partial,
                 )],
             },
-            execution: Box::new(NativeReadContext {
+            Box::new(NativeReadContext {
                 target,
                 partition: SourcePartition::InstanceLocal {
                     member: Some(member),
@@ -128,7 +123,12 @@ pub fn global_settings_finding_evidence(
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
             }),
-        },
+            Some(NativeSettingsContext {
+                format,
+                version: if format == NativeSettingsFormat::MysqlGlobalVariables { "8.4.6" } else { "11.8.9-MariaDB" }
+                    .into(),
+            }),
+        ),
     };
     assert!(source.partition_is_consistent());
     assert!(records.iter().all(TelemetryRecord::is_valid));

@@ -60,7 +60,7 @@ pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
         recipe_id: recipe.id.clone(),
         recipe_version: recipe.version,
         purpose: recipe.purpose,
-        selector: recipe.selector,
+        selector: recipe.selector.clone(),
         component: component_version(),
         templates_sha256: hash.clone(),
         budget: recipe.budget.clone(),

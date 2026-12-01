@@ -27,8 +27,10 @@ fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str
             identity = identity.qualified("subid", "42");
         }
     }
-    header.observation =
-        SourceObservation::Snapshot(StateSnapshotDescription { dataset: SnapshotDataset::Operational, ..snapshot });
+    header.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        ..snapshot
+    });
     let scope = MeasurementScope::Database;
     let mut total = NativeCounterSample::gauge(counter, count, CounterUnit::Count, scope, source_name, counter);
     total.nature = CounterNature::Cumulative;
@@ -102,7 +104,9 @@ fn error_increases_require_the_same_native_owner_generation_role_and_reset() {
                     );
                 }
                 "partial" => {
-                    let SourceObservation::Snapshot(header) = &mut frame.source.observation else { unreachable!() };
+                    let SourceObservation::Snapshot { snapshot: header, .. } = &mut frame.source.observation else {
+                        unreachable!()
+                    };
                     header.sources[0] = StateSourceCoverage::observed(error.native_source().into(), 1, false);
                 }
                 "renamed" => {

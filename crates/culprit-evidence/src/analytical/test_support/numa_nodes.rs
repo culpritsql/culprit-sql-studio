@@ -113,7 +113,7 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
             case != NumaNodeCase::PartialMemory || kind != MssqlNumaNodeKind::Memory,
         ));
     }
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.dataset = SnapshotDataset::NumaNodes;
     header.sources = sources;
     header.records = rows.len() as u32;

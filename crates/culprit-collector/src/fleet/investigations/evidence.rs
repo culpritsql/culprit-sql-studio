@@ -94,7 +94,7 @@ mod tests {
                     recipe_id: recipe.id.clone(),
                     recipe_version: recipe.version,
                     purpose: recipe.purpose,
-                    selector: recipe.selector,
+                    selector: recipe.selector.clone(),
                     component: harness.backend.component.clone(),
                     templates_sha256: digest(b"actual-controlled-reader"),
                     budget: recipe.budget.clone(),

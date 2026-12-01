@@ -83,7 +83,7 @@ fn sql() -> Row {
 fn request(focus: ActivityRequestFocus) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedBlocking { focus: Box::new(focus) },
+        selection: CollectionSelection::focused_blocking(focus),
         budget: bounded_budget(&CollectionBudget::default()),
     }
 }
@@ -100,7 +100,7 @@ async fn qualified_focus() -> ActivityRequestFocus {
     let context = Context::observe(&mut reader, &before).await.unwrap().unwrap().read_context().unwrap();
     let mut source = fixture::original_source();
     source.partition = context.partition;
-    let SourceObservation::Activity(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.epoch = Some(before.activity_epoch());
     snapshot.database_writable = context.database_writable;
     snapshot.observed_from = context.observed_from;
@@ -137,7 +137,7 @@ async fn original_native_member_and_request_bind_all_owner_roles_through_one_fro
     let request = request(qualified_focus().await);
     let mut source = source(scripted(), &request);
     let description = source.describe().await.unwrap();
-    let SourceObservation::FocusedBlocking { result, snapshot } = &description.observation else { unreachable!() };
+    let (snapshot, result) = description.observation.focused_blocking_result().unwrap();
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);
     assert_eq!(snapshot.observations, 2);
@@ -191,14 +191,14 @@ async fn original_native_member_and_request_bind_all_owner_roles_through_one_fro
 async fn a_real_qualified_current_capture_can_be_an_explicit_later_parent_without_upgrading_the_original() {
     let original = focus();
     let captured = capture(&mut scripted(), "fixture.invalid", 9, &request(original.clone())).await.unwrap();
-    let SourceObservation::FocusedBlocking { result, .. } = &captured.description.observation else { unreachable!() };
+    let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
     assert_eq!(result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     assert_eq!(result.focus.partition, SourcePartition::Target);
     let TelemetryRecord::Activity(row) = &captured.records[0] else { panic!() };
     let current = fixture::focus_from(&captured.description, row.as_ref().clone());
     assert!(current.matches_parent(&captured.description, row, &current.parent));
     let later = capture(&mut scripted(), "fixture.invalid", 9, &request(current)).await.unwrap();
-    let SourceObservation::FocusedBlocking { result, .. } = &later.description.observation else { unreachable!() };
+    let (_, result) = later.description.observation.focused_blocking_result().unwrap();
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(
         original.partition,
@@ -223,9 +223,7 @@ async fn request_reuse_missing_participants_and_native_scope_changes_never_borro
         ]
         .into();
         let captured = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.unwrap();
-        let SourceObservation::FocusedBlocking { result, .. } = &captured.description.observation else {
-            unreachable!()
-        };
+        let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
         assert!(matches!(
             result.binding,
             FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged
@@ -291,7 +289,7 @@ async fn final_statistics_visibility_loss_is_explicit_in_the_retained_focused_re
         })
         .collect::<Vec<_>>();
     let report = culprit_checks::focused_blocking::explain(&captured.description, &rows, true).unwrap();
-    let SourceObservation::FocusedBlocking { snapshot, .. } = &captured.description.observation else { panic!() };
+    let snapshot = captured.description.observation.activity().unwrap();
     assert_eq!(snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(report.binding, FocusedRequestBinding::Matched, "the independently observed original key stays exact");
     assert_eq!(report.source_state, culprit_core::SourceState::Partial);
@@ -310,9 +308,7 @@ async fn ending_during_enrichment_retains_earlier_facts_and_its_explicit_final_b
         let mut reader = scripted();
         reader.replies[7] = Ok(vec![last]);
         let captured = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.unwrap();
-        let SourceObservation::FocusedBlocking { result, .. } = &captured.description.observation else {
-            unreachable!()
-        };
+        let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
         assert_eq!(result.request_end, expected);
         assert_eq!(result.membership, FocusedRequestMembership::Observed);
         assert_eq!(captured.records.len(), 2);
@@ -329,9 +325,8 @@ async fn participant_limit_is_a_partial_positive_while_native_stops_abort_withou
     reader.replies.remove(4);
     reader.replies.remove(4); // No owner context or lock detail fits this prefix.
     let captured = capture(&mut reader, "fixture.invalid", 9, &limited).await.unwrap();
-    let SourceObservation::FocusedBlocking { result, snapshot } = &captured.description.observation else {
-        unreachable!()
-    };
+    let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
+    let snapshot = captured.description.observation.activity().unwrap();
     assert_eq!(result.closure.status, BlockingClosureStatus::ParticipantLimit);
     assert_eq!(snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
     assert_eq!(captured.records.len(), 1);
@@ -545,7 +540,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
             assert!(guard.ensure_active().is_err());
         } else {
             let captured = capture.unwrap();
-            let SourceObservation::FocusedBlocking { result, .. } = &captured.description.observation else { panic!() };
+            let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
             assert_eq!(result.binding, FocusedRequestBinding::Matched);
             assert_eq!(reader.native.calls.len(), 10);
             assert_eq!(captured.records.len(), 2);

@@ -110,7 +110,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Que
         }
         return progress;
     };
-    let CurrentRequestWorkNative::Mysql { work } = &point.observation.native else { return progress };
+    let work = &point.observation.work;
     progress.taken_at = point.observation.observed_at.clone();
     progress.statement = point.sql.clone();
     progress.state = Some(point.state.clone());

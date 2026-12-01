@@ -31,9 +31,13 @@ impl<R: NativeRead> MemorySource<R> {
         request.subject.require_database()?;
         if !matches!(
             request.selection,
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestMemory }
-                | CollectionSelection::FocusedRequestMemory { .. }
-                | CollectionSelection::SourceRead { .. }
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CurrentRequestMemory,
+                source: None,
+                focus: None | Some(SnapshotSelectionFocus::Request(_)),
+                target: None,
+                partition: None,
+            } | CollectionSelection::SourceRead { .. }
         ) {
             return Err(crate::read::invalid_data());
         }
@@ -56,7 +60,13 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
                 let observed = Box::pin(self.reader.capture_output_memory(request, execution)).await?;
                 (observed.capture, Some(observed.result))
             }
-            CollectionSelection::FocusedRequestMemory { focus } => {
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CurrentRequestMemory,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(focus)),
+                target: None,
+                partition: None,
+            } => {
                 let observed = self.reader.capture_focused_memory(focus).await?;
                 (observed.capture, Some(observed.result))
             }
@@ -67,10 +77,10 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
             .observations
             .into_iter()
             .map(|grant| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                     sources::CURRENT_REQUEST_MEMORY.name,
                     grant.key()?,
-                    culprit_core::ObservationBody::ExecutionGrant(Box::new(grant)),
+                    culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
                 )))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -95,19 +105,18 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
             source: sources::CURRENT_REQUEST_MEMORY.name.into(),
             continuity: SourceContinuity::Unverified,
             observation: match (&request.selection, focused) {
-                (CollectionSelection::SourceRead { focus, .. }, Some(_)) => SourceObservation::SourceRead {
-                    execution: Box::new(NativeReadContext {
+                (CollectionSelection::SourceRead { focus, .. }, Some(_)) => {
+                    let execution = Box::new(NativeReadContext {
                         target: captured.owner.activity.database.clone().into(),
                         partition: captured.owner.source_partition()?,
                         database_writable: captured.owner.activity.writable,
                         observed_from: snapshot.observed_from.clone(),
                         observed_until: snapshot.observed_until.clone(),
-                    }),
-                    focus_key: focus.key()?,
-                    snapshot,
-                },
-                (_, Some(result)) => SourceObservation::FocusedRequestMemory { snapshot, result: Box::new(result) },
-                (_, None) => SourceObservation::Snapshot(snapshot),
+                    });
+                    SourceObservation::source_read(snapshot, focus.question, focus.key()?, execution)
+                }
+                (_, Some(result)) => SourceObservation::focused_request_memory(snapshot, Box::new(result)),
+                (_, None) => SourceObservation::plain_snapshot(snapshot),
             },
         };
         self.context = Some(captured.owner);
@@ -116,11 +125,16 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
     async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
         match self.reader.verify_memory_context(self.context.as_ref().ok_or_else(crate::read::invalid_data)?).await {
             Ok(current) => match &source.observation {
-                SourceObservation::SourceRead { snapshot, execution, .. } => {
-                    Ok(SourceReadExecutionScope::from_context(SourceReadQuestion::OutputGrantRetention, execution)?
-                        .matches_context(&current)
-                        && ObservationBounds::new(&snapshot.observed_until, &current.observed_until).is_some())
-                }
+                SourceObservation::Snapshot {
+                    snapshot,
+                    header: Some(SnapshotCaptureHeader::SourceRead(header)),
+                    ..
+                } => Ok(SourceReadExecutionScope::from_context(
+                    SourceReadQuestion::OutputGrantRetention,
+                    &header.execution,
+                )?
+                .matches_context(&current)
+                    && ObservationBounds::new(&snapshot.observed_until, &current.observed_until).is_some()),
                 _ => Ok(true),
             },
             Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => Ok(false),

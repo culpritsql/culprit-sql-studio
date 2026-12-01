@@ -39,15 +39,15 @@ pub(super) fn observation(
     expected: &ActivityKey,
     command: MaintenanceCommand,
     index_oid: Option<String>,
-    work: MaintenanceProgressWork,
-) -> Result<MaintenanceProgressObservation> {
+    work: PostgresMaintenanceWork,
+) -> Result<PostgresMaintenanceProgressObservation> {
     let actor = actor(row, database_oid, expected)?;
     let statement = culprit_core::engines::postgres_activity_statement_identity(
         &actor.session.id,
         &actor.session.generation,
         &actor.request.as_ref().ok_or_else(native::invalid)?.generation,
     );
-    let observation = MaintenanceProgressObservation {
+    let observation = PostgresMaintenanceProgressObservation {
         observed_at: canonical_time(&native::text(row, "observed_at")?)?,
         actor,
         statement: Some(statement),

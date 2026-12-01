@@ -98,33 +98,27 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
         },
     };
     let rows = if membership == FocusedRequestMembership::Observed {
-        let point = CurrentRequestWorkObservation {
+        let point = MysqlCurrentRequestWorkObservation {
             observed_at: FROM.into(),
             actor: focus.original.key.clone(),
             database: "db".into(),
             scope: focus.original.scope,
             statement_identity: focus.statement_identity.clone(),
             statement: DefinitionPayload::sql(&sql, Engine::Mysql),
-            native: CurrentRequestWorkNative::Mysql {
-                work: Box::new(MysqlCurrentRequestWork {
-                    thread_id: "107".into(),
-                    statement_event_id: "3".into(),
-                    timer_start_ps: "0".into(),
-                    timer_wait_ps: Some("18446744073709551615".into()),
-                    rows_examined: Some("9007199254740993".into()),
-                    rows_sent: Some("0".into()),
-                    created_tmp_tables: Some("1".into()),
-                    created_tmp_disk_tables: Some("0".into()),
-                    sort_merge_passes: None,
-                    stage,
-                }),
-            },
+            work: Box::new(MysqlCurrentRequestWork {
+                thread_id: "107".into(),
+                statement_event_id: "3".into(),
+                timer_start_ps: "0".into(),
+                timer_wait_ps: Some("18446744073709551615".into()),
+                rows_examined: Some("9007199254740993".into()),
+                rows_sent: Some("0".into()),
+                created_tmp_tables: Some("1".into()),
+                created_tmp_disk_tables: Some("0".into()),
+                sort_merge_passes: None,
+                stage,
+            }),
         };
-        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            SOURCE,
-            point.key().unwrap(),
-            culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
-        ))]
+        vec![TelemetryRecord::Operational(point.into_observation(SOURCE).unwrap())]
     } else {
         vec![]
     };
@@ -152,31 +146,34 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
         partition: partition(case),
         source: SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::CurrentRequestWork {
-            profile: CurrentRequestWorkProfile::MysqlStatementEvent,
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::current_request_work(
+            CurrentRequestWorkProfile::MysqlStatementEvent,
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-            result: Box::new(FocusedRequestResult {
+            Box::new(FocusedRequestResult {
                 focus: Some(Box::new(focus.clone())),
                 database_writable: Some(true),
                 binding,
                 membership,
             }),
-        },
+        ),
     };
     assert!(source.matches_request(&CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CurrentRequestWork { focus: Box::new(focus) },
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, Box::new(focus)),
         budget: CollectionBudget::default()
     }));
     for record in &rows {
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::CurrentRequestWork(point),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+                )),
             ..
         }) = record
         else {
@@ -201,7 +198,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
     member.engine = Engine::Clickhouse;
     member.kind = SharedResourceKind::Node;
     source.source = "system.processes".into();
-    let SourceObservation::Activity(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.database_writable = None;
     header.coverage.source = source.source.clone();
     header.population = ActivityPopulation::InitialQueriesInCurrentDatabase;
@@ -220,39 +217,33 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
         memory_bytes: Some("0".into()),
         cpu_us: None,
     };
-    let point = CurrentRequestWorkObservation {
+    let point = ClickHouseCurrentRequestWorkObservation {
         actor: focus.original.key.clone(),
         scope: focus.original.scope,
         database: "db".into(),
         statement_identity: focus.statement_identity.clone(),
         statement: focus.original.statement.clone(),
         observed_at: FROM.into(),
-        native: CurrentRequestWorkNative::ClickHouse {
-            work: Box::new(work),
-            interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
-        },
+        work: Box::new(work),
+        interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
     };
-    let rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-        source.source.clone(),
-        point.key().unwrap(),
-        culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
-    ))];
-    source.observation = SourceObservation::CurrentRequestWork {
-        profile: CurrentRequestWorkProfile::ClickHouseProcess,
-        snapshot: StateSnapshotDescription {
+    let rows = vec![TelemetryRecord::Operational(point.into_observation(source.source.clone()).unwrap())];
+    source.observation = SourceObservation::current_request_work(
+        CurrentRequestWorkProfile::ClickHouseProcess,
+        StateSnapshotDescription {
             dataset: SnapshotDataset::CurrentRequestWork,
             observed_from: FROM.into(),
             observed_until: UNTIL.into(),
             records: 1,
             sources: vec![StateSourceCoverage::collected(source.source.clone(), 1)],
         },
-        result: Box::new(FocusedRequestResult {
+        Box::new(FocusedRequestResult {
             focus: Some(Box::new(focus)),
             database_writable: None,
             binding: FocusedRequestBinding::Matched,
             membership: FocusedRequestMembership::Observed,
         }),
-    };
+    );
     (source, rows)
 }
 
@@ -317,7 +308,7 @@ fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservatio
         partition: if case == Case::LogicalOriginal { SourcePartition::Target } else { partition(case) },
         source: "mysql-current-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some(EPOCH.into()),
             database_writable: Some(true),
             observed_from: PARENT_AT.into(),
@@ -359,43 +350,55 @@ pub fn assert_current_request_work_capture(
     rows: &[TelemetryRecord],
 ) {
     assert_operational_capture(capture, source, rows);
-    let SourceObservation::CurrentRequestWork { snapshot, result, .. } = &source.observation else {
+    let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
         panic!("current request work header")
     };
     assert_eq!(snapshot.dataset, SnapshotDataset::CurrentRequestWork);
     assert!(result.focus.as_ref().unwrap().is_valid());
     for row in capture.records() {
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::CurrentRequestWork(point),
+            body: culprit_core::ObservationBody::Engine(fact),
             ..
         }) = &row.row().record
         else {
             panic!("current request work point")
         };
-        assert!(point.fits_source_scope(source));
-        assert_eq!(&point.actor, result.expected_actor().unwrap());
-        match &point.native {
-            CurrentRequestWorkNative::ClickHouse { work, .. } => assert!(work.is_valid()),
-            CurrentRequestWorkNative::Mysql { work } => {
-                assert_eq!(work.rows_examined.as_deref(), Some("9007199254740993"));
-                assert_eq!(work.created_tmp_disk_tables.as_deref(), Some("0"));
-                assert!(work.sort_merge_passes.is_none());
+        match fact {
+            culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::CurrentRequestWork(
+                point,
+            )) => {
+                assert!(point.fits_source_scope(source));
+                assert_eq!(&point.actor, result.expected_actor().unwrap());
+                assert!(point.work.is_valid());
+            }
+            culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::CurrentRequestWork(point)) => {
+                assert!(point.fits_source_scope(source));
+                assert_eq!(&point.actor, result.expected_actor().unwrap());
+                assert_eq!(point.work.rows_examined.as_deref(), Some("9007199254740993"));
+                assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
+                assert!(point.work.sort_merge_passes.is_none());
                 assert!(
-                    work.stage != MysqlStageObservation::Unlinked || snapshot.sources[0].state == SourceState::Partial
+                    point.work.stage != MysqlStageObservation::Unlinked
+                        || snapshot.sources[0].state == SourceState::Partial
                 );
             }
-            CurrentRequestWorkNative::Mssql { work } => {
-                assert_eq!(work.reads.as_deref(), Some("9007199254740993"));
-                assert_eq!(work.writes.as_deref(), Some("0"));
-                assert_eq!(work.logical_reads, None);
-                assert!(work.is_valid());
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CurrentRequestWork(point)) => {
+                assert!(point.fits_source_scope(source));
+                assert_eq!(&point.actor, result.expected_actor().unwrap());
+                assert_eq!(point.work.reads.as_deref(), Some("9007199254740993"));
+                assert_eq!(point.work.writes.as_deref(), Some("0"));
+                assert_eq!(point.work.logical_reads, None);
+                assert!(point.work.is_valid());
             }
-            CurrentRequestWorkNative::PostgresCopy { progress } => {
-                assert_eq!(progress.bytes_processed.as_deref(), Some("9007199254740993"));
-                assert_eq!(progress.bytes_total.as_deref(), Some("0"));
-                assert_eq!(progress.tuples_processed.as_deref(), Some("9007199254740993"));
-                assert_eq!(progress.relation_oid, "0");
+            culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::CurrentRequestWork(point)) => {
+                assert!(point.fits_source_scope(source));
+                assert_eq!(&point.actor, result.expected_actor().unwrap());
+                assert_eq!(point.progress.bytes_processed.as_deref(), Some("9007199254740993"));
+                assert_eq!(point.progress.bytes_total.as_deref(), Some("0"));
+                assert_eq!(point.progress.tuples_processed.as_deref(), Some("9007199254740993"));
+                assert_eq!(point.progress.relation_oid, "0");
             }
+            _ => panic!("current request work point"),
         }
     }
 }

@@ -30,23 +30,24 @@ pub(super) fn frame(focus: &SourceReadFocus, execution: &NativeSourceReadScope) 
             partition: SourcePartition::Target,
             source: "fixture-source-read-compilation".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::SourceRead {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::source_read(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::QueryCompilation,
                     records: records.len() as u32,
                     observed_from: "2020-01-01T12:00:02Z".into(),
                     observed_until: "2020-01-01T12:00:03Z".into(),
                     sources: vec![StateSourceCoverage::observed(source.into(), records.len() as u32, false)],
                 },
-                focus_key: focus.key().unwrap(),
-                execution: Box::new(NativeReadContext {
+                focus.question,
+                focus.key().unwrap(),
+                NativeReadContext {
                     target: focus.target.clone(),
                     partition: execution.partition.clone(),
                     database_writable: Some(execution.database_writable),
                     observed_from: "2020-01-01T12:00:02Z".into(),
                     observed_until: "2020-01-01T12:00:03Z".into(),
-                }),
-            },
+                },
+            ),
         },
         records,
     }
@@ -71,10 +72,10 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
         None => Harness::with_activity(activity).await,
     };
     let scope = DiagnosticScope::from_source(&fixture.backend.activity.source).unwrap();
-    fixture.backend.recipe.selector = RecipeSelector::FocusedCompilationAdmission;
+    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission);
     fixture.backend.recipe.id = "fixture.focused-compiler-prerequisite".into();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
-    receipt.selector = fixture.backend.recipe.selector;
+    receipt.selector = fixture.backend.recipe.selector.clone();
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.scope = scope.into();
     receipt.tested_budget.max_snapshot_rows = 64;
@@ -84,7 +85,7 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
     history.selector = SourceReadQuestion::CompilationHistory.selector();
     let RecipeAdmission::Measured(receipt) = &mut history.admission else { panic!() };
     receipt.recipe_id = history.id.clone();
-    receipt.selector = history.selector;
+    receipt.selector = history.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         NativeSourceReadScope::from_context(
             &NativeReadContext::from_activity(&fixture.backend.activity.source).unwrap(),

@@ -222,17 +222,27 @@ impl FleetBackend for Backend {
             admission.window.check_start()?;
             assert_eq!(admission.route_revision.as_deref(), Some(self.revision.as_str()));
             let frame = match &request.selection {
-                CollectionSelection::Activity => {
+                CollectionSelection::Activity { focus: None } => {
                     assert!(admission.investigation.is_none());
                     self.activity.clone()
                 }
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup }
-                    if self.activity.source.observation.collection() == request.collection() =>
-                {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::Cleanup,
+                    source: None,
+                    focus: None,
+                    target: None,
+                    partition: None,
+                } if self.activity.source.observation.collection() == request.collection() => {
                     assert!(admission.investigation.is_none());
                     self.activity.clone()
                 }
-                CollectionSelection::FocusedPageWait { focus } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::PageWaitTargets,
+                    source: None,
+                    focus: Some(SnapshotSelectionFocus::Wait(focus)),
+                    target: None,
+                    partition: None,
+                } => {
                     let intent =
                         admission.investigation.as_ref().expect("automatic focus must retain its admitted intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
@@ -243,7 +253,19 @@ impl FleetBackend for Backend {
                         focused_frame(focus.as_ref().clone(), self.focus_request, self.focus_resolution)
                     }
                 }
-                CollectionSelection::PageWaitTasks { activity, original_context, .. } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::PageWaitTargets,
+                    source: None,
+                    focus: None,
+                    target: Some(target),
+                    partition: None,
+                } => {
+                    let culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWaitTasksSelection { activity, original_context, .. },
+                    ) = target.as_ref()
+                    else {
+                        panic!("unexpected PageWaitTargets target selection")
+                    };
                     let intent =
                         admission.investigation.as_ref().expect("paired population retains its exact original trigger");
                     assert_eq!(intent.selection().unwrap(), request.selection);
@@ -252,7 +274,19 @@ impl FleetBackend for Backend {
                         super::page_tasks::population_frame(activity, original_context, &self.activity)
                     })
                 }
-                CollectionSelection::PageTaskHolders { focus } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::PageTaskHolders,
+                    source: None,
+                    focus: None,
+                    target: Some(target),
+                    partition: None,
+                } => {
+                    let culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageTaskHoldersSelection(focus),
+                    ) = target.as_ref()
+                    else {
+                        panic!("unexpected PageTaskHolders target selection")
+                    };
                     let intent = admission
                         .investigation
                         .as_ref()
@@ -261,14 +295,38 @@ impl FleetBackend for Backend {
                     assert_eq!(intent.budget, request.budget);
                     super::page_task_holders::focused_frame(focus)
                 }
-                CollectionSelection::PageWaitWriters { focus } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::PageWaitWriters,
+                    source: None,
+                    focus: None,
+                    target: Some(target),
+                    partition: None,
+                } => {
+                    let culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWaitWritersSelection(focus),
+                    ) = target.as_ref()
+                    else {
+                        panic!("unexpected PageWaitWriters target selection")
+                    };
                     let intent =
                         admission.investigation.as_ref().expect("writer work retains its exact admitted roster");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.budget, request.budget);
                     super::page_writers::focused_frame(focus, &self.activity)
                 }
-                CollectionSelection::ClickHouseInvestigation { focus } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::Operational,
+                    source: None,
+                    focus: None,
+                    target: Some(target),
+                    partition: None,
+                } => {
+                    let culprit_core::facts::EngineFact::Clickhouse(
+                        culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
+                    ) = target.as_ref()
+                    else {
+                        panic!("unexpected Operational target selection")
+                    };
                     super::recorded::answer(&self.activity, focus)
                 }
                 CollectionSelection::SourceRead { focus, execution } => {
@@ -313,14 +371,26 @@ impl FleetBackend for Backend {
                         }
                     }
                 }
-                CollectionSelection::FocusedCompilationAdmission { focus } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::CompilerAdmission,
+                    source: None,
+                    focus: Some(SnapshotSelectionFocus::Request(focus)),
+                    target: None,
+                    partition: None,
+                } => {
                     let intent =
                         admission.investigation.as_ref().expect("automatic compiler question retains its intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.budget, request.budget);
                     super::compiler_admission::focused_frame(focus, self.compiler_gateways.as_deref())
                 }
-                CollectionSelection::FocusedRequestMemory { focus } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::CurrentRequestMemory,
+                    source: None,
+                    focus: Some(SnapshotSelectionFocus::Request(focus)),
+                    target: None,
+                    partition: None,
+                } => {
                     let intent = admission
                         .investigation
                         .as_ref()
@@ -329,18 +399,36 @@ impl FleetBackend for Backend {
                     assert_eq!(intent.budget, request.budget);
                     super::request_memory::focused_frame(focus)
                 }
-                CollectionSelection::CurrentRequestWork { focus } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::CurrentRequestWork,
+                    source: None,
+                    focus: Some(SnapshotSelectionFocus::Request(focus)),
+                    target: None,
+                    partition: None,
+                } => {
                     let intent =
                         admission.investigation.as_ref().expect("current work retains its admitted native request");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.budget, request.budget);
                     self.current_work.clone().unwrap_or_else(|| super::current_request_work::focused_frame(focus))
                 }
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::Operational,
+                    source: None,
+                    focus: None,
+                    target: None,
+                    partition: None,
+                } => {
                     assert!(admission.investigation.is_none());
                     self.shared.clone().expect("the shared route must have an independently observed frame")
                 }
-                CollectionSelection::SharedPageWaitFocus { focus, partition } => {
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::PageWaitTargets,
+                    source: None,
+                    focus: Some(SnapshotSelectionFocus::Wait(focus)),
+                    target: None,
+                    partition: Some(partition),
+                } => {
                     let intent = admission.investigation.as_ref().expect("shared work retains its admitted intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.subject(), request.subject);
@@ -476,7 +564,7 @@ impl Harness {
                 member: Some(member.clone()),
                 epoch: Some("native-database-generation".into()),
             };
-            let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+            let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
             frame.epoch = Some("native-database-generation".into());
             let target = &mut inventory.targets[0];
             target.subject = CollectionSubject::Shared { resource: member.clone() };
@@ -499,13 +587,13 @@ impl Harness {
             }
             records.push(row);
         }
-        let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
         frame.native_rows = rows as u32;
         frame.observations = rows as u32;
         frame.coverage.records = rows as u32;
         let activity = supplied.unwrap_or_else(|| Frame { source: source.clone(), records });
         source = activity.source.clone();
-        if let SourceObservation::LocalResource { snapshot, .. } = &source.observation {
+        if let Some((snapshot, _)) = source.observation.local_resource_writable() {
             inventory.targets[0].schedules[0].collection = ScheduledCollection::Snapshot { dataset: snapshot.dataset };
         } else if matches!(source.observation, SourceObservation::QueryHistory(_)) {
             let schedule = &mut inventory.targets[0].schedules[0];
@@ -648,7 +736,7 @@ fn shared_frame() -> Frame {
             },
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: "2020-01-01T12:00:00.500Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
@@ -725,18 +813,18 @@ fn focused_frame(
             target: result.focus.participant().target.clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: from,
                     observed_until: until,
                     records: records.len() as u32,
                     sources: vec![StateSourceCoverage::observed(source, records.len() as u32, false)],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                     result: Box::new(result),
                 }),
-            },
+            ),
         },
         records,
     }
@@ -768,17 +856,17 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
             CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
         },
         selection: match &frame.source.observation {
-            SourceObservation::Activity(_) => CollectionSelection::Activity,
+            SourceObservation::Activity { header: None, .. } => CollectionSelection::plain_activity(),
             SourceObservation::QueryHistory(history) => CollectionSelection::QueryHistory {
                 from: history.interval.from.clone(),
                 until: history.interval.until.clone(),
             },
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                         original_activity: Some(activity),
                         ..
-                    }),
+                    })),
                 ..
             } => {
                 let original = outbox
@@ -786,20 +874,24 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                     .await
                     .unwrap();
                 let frame = original.activity_frame().unwrap();
-                CollectionSelection::PageWaitTasks {
-                    original_requests: frame.page_wait_task_requests().unwrap(),
-                    activity: activity.clone(),
-                    original_context: Box::new(frame.context()),
-                }
+                culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+                    activity.clone(),
+                    Box::new(frame.context()),
+                    frame.page_wait_task_requests().unwrap(),
+                )
             }
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                        ..
+                    })),
                 ..
-            } => CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
-            SourceObservation::Snapshot(snapshot) | SourceObservation::LocalResource { snapshot, .. } => {
-                CollectionSelection::Snapshot { dataset: snapshot.dataset }
-            }
+            } => CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
+            SourceObservation::Snapshot {
+                snapshot,
+                header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+                scope: None,
+            } => CollectionSelection::plain_snapshot(snapshot.dataset),
             _ => panic!(),
         },
         budget: CollectionBudget { page_rows: 32, ..Default::default() },

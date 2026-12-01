@@ -200,7 +200,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
             culprit_core::Observation::from_counters(MSSQL_CPU_HISTORY_SOURCE, sample).unwrap(),
         ));
     }
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.dataset = SnapshotDataset::ProcessCpu;
     header.observed_from = from.into();
     header.observed_until = until.into();

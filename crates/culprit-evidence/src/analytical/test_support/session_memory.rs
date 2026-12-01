@@ -67,7 +67,7 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     .into_iter()
     .map(|(rows, state)| {
         let mut source = manifest.source.clone();
-        source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+        source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::SessionMemory,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -89,9 +89,9 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
 
 fn record(observation: SessionMemoryObservation) -> TelemetryRecord {
     assert!(observation.is_valid());
-    TelemetryRecord::Operational(culprit_core::Observation::sample(
+    TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         observation.source.clone(),
         observation.key().unwrap(),
-        culprit_core::ObservationBody::SessionMemory(Box::new(observation)),
+        culprit_core::facts::MysqlFact::SessionMemory(Box::new(observation)).into(),
     ))
 }

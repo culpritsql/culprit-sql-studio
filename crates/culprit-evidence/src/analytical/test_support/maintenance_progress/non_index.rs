@@ -38,8 +38,8 @@ pub(super) fn evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecor
     ]
 }
 
-fn vacuum(version: u32) -> MaintenanceProgressWork {
-    MaintenanceProgressWork::PostgreSqlVacuum {
+fn vacuum(version: u32) -> PostgresMaintenanceWork {
+    PostgresMaintenanceWork::Vacuum {
         progress: Box::new(PostgresVacuumProgress {
             heap_blks_total: Some("1000".into()),
             heap_blks_scanned: Some("0".into()),
@@ -57,8 +57,8 @@ fn vacuum(version: u32) -> MaintenanceProgressWork {
     }
 }
 
-fn analyze(version: u32) -> MaintenanceProgressWork {
-    MaintenanceProgressWork::PostgreSqlAnalyze {
+fn analyze(version: u32) -> PostgresMaintenanceWork {
+    PostgresMaintenanceWork::Analyze {
         progress: Box::new(PostgresAnalyzeProgress {
             sample_blks_total: Some("1000".into()),
             sample_blks_scanned: Some("0".into()),
@@ -72,8 +72,8 @@ fn analyze(version: u32) -> MaintenanceProgressWork {
     }
 }
 
-fn cluster() -> MaintenanceProgressWork {
-    MaintenanceProgressWork::PostgreSqlCluster {
+fn cluster() -> PostgresMaintenanceWork {
+    PostgresMaintenanceWork::Cluster {
         progress: Box::new(PostgresClusterProgress {
             // Exact int8-domain stress remains raw counter text, never a size, rate or completion proof.
             heap_tuples_scanned: Some("9007199254740993".into()),
@@ -88,7 +88,7 @@ fn cluster() -> MaintenanceProgressWork {
 fn evidence(
     name: &str,
     command: MaintenanceCommand,
-    work: MaintenanceProgressWork,
+    work: PostgresMaintenanceWork,
     index_oid: Option<&str>,
     phase: &str,
     partial: bool,
@@ -101,7 +101,7 @@ fn evidence(
         MaintenanceCommand::Cluster | MaintenanceCommand::VacuumFull => "pg_stat_progress_cluster",
         _ => unreachable!("the corpus explicitly lists non-index commands"),
     };
-    let point = MaintenanceProgressObservation {
+    let point = PostgresMaintenanceProgressObservation {
         observed_at: POINT_AT.into(),
         actor: focus.original.key.clone(),
         statement: Some(focus.statement_identity.clone()),
@@ -121,32 +121,28 @@ fn evidence(
         partition: original.partition.clone(),
         source: native_source.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MaintenanceProgress {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::maintenance_progress(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: POINT_AT.into(),
                 observed_until: POINT_AT.into(),
                 records: 1,
                 sources: vec![coverage],
             },
-            result: Box::new(FocusedRequestResult {
+            Box::new(FocusedRequestResult {
                 focus: Some(Box::new(focus.clone())),
                 database_writable: Some(true),
                 binding: FocusedRequestBinding::Matched,
                 membership: FocusedRequestMembership::Observed,
             }),
-        },
+        ),
     };
     assert!(source.matches_request(&CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::MaintenanceProgress { focus: Box::new(focus) },
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::MaintenanceProgress, Box::new(focus)),
         budget: CollectionBudget::default(),
     }));
-    let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-        native_source,
-        point.key().unwrap(),
-        culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)),
-    ));
+    let record = TelemetryRecord::Operational(point.into_observation(native_source).unwrap());
     ExportedRecord::new(&source, &fixture().0.capture, record.clone()).unwrap();
     (source, vec![record])
 }
@@ -218,7 +214,16 @@ mod tests {
                     *epoch = Some("another-native-process".into());
                 }
                 "role" => {
-                    let SourceObservation::MaintenanceProgress { result, .. } = &mut source.observation else {
+                    let SourceObservation::Snapshot {
+                        header:
+                            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                                profile: None,
+                                result,
+                            })),
+                        scope: None,
+                        ..
+                    } = &mut source.observation
+                    else {
                         panic!()
                     };
                     result.database_writable = Some(false);
@@ -228,14 +233,28 @@ mod tests {
                     database.database = "another_database".into();
                 }
                 "header" => {
-                    let SourceObservation::MaintenanceProgress { snapshot, .. } = &mut source.observation else {
+                    let SourceObservation::Snapshot {
+                        snapshot,
+                        header:
+                            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                                profile: None,
+                                ..
+                            })),
+                        scope: None,
+                    } = &mut source.observation
+                    else {
                         panic!()
                     };
                     snapshot.records = 0;
                 }
                 _ => {
                     let TelemetryRecord::Operational(row) = &mut record else { panic!() };
-                    let culprit_core::ObservationBody::MaintenanceProgress(point) = &mut row.body else { panic!() };
+                    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                    )) = &mut row.body
+                    else {
+                        panic!()
+                    };
                     if change == "command" {
                         point.command = MaintenanceCommand::Analyze;
                     } else {

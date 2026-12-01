@@ -64,9 +64,8 @@ async fn capture_native_file_census() {
     assert_eq!(expected.major, 16, "this positive exercises the existing owned SQL Server2022 fixture");
     assert!(expected.data_files > 0 && expected.log_files > 0, "owned fixture must expose real data and log files");
     let mut originals = Box::new(OwnedCaptures::from_pool(member.pool.clone(), fixture.port).unwrap());
-    let captured = Box::pin(originals.capture(CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational }))
-        .await
-        .unwrap();
+    let captured =
+        Box::pin(originals.capture(CollectionSelection::plain_snapshot(SnapshotDataset::Operational))).await.unwrap();
     Box::pin(originals.verify_retained(&captured)).await.unwrap();
     assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
@@ -112,7 +111,10 @@ async fn capture_native_file_census() {
         captured.reference(position).unwrap().validate_canonical_record(source, &record.record).unwrap();
         let TelemetryRecord::Operational(row) = &record.record else { panic!("native original file row") };
         assert!(admitted.contains(&row.source.as_str()));
-        if let culprit_core::ObservationBody::FileIo(file) = &row.body {
+        if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::FileIo(file),
+        )) = &row.body
+        {
             assert_eq!(file.native_database_id, expected.database_id);
             assert_eq!(file.scope, culprit_core::FileScope::Database);
             assert_eq!(file.database.as_deref(), Some(fixture.database.as_str()));

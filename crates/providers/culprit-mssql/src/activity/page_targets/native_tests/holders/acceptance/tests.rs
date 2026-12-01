@@ -140,9 +140,13 @@ async fn sampled_native_coverage_is_allowed_but_a_failed_or_stopped_source_read_
         },
     ] {
         let mut source = scenario.page_source.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    ..
+                })),
         } = &mut source.observation
         else {
             panic!()

@@ -90,17 +90,18 @@ pub fn query_compilation_followup_result(
         partition: SourcePartition::Target,
         source: "query-compilation-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::QueryCompilation,
                 records: rows.len() as u32,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 sources: vec![coverage],
             },
-            focus_key: focus.key().unwrap(),
-            execution: Box::new(context),
-        },
+            focus.question,
+            focus.key().unwrap(),
+            Box::new(context),
+        ),
     };
     (source, rows)
 }
@@ -160,7 +161,7 @@ pub fn query_compilation_followup_evidence(
     recipe.selector = focus.question.selector();
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { unreachable!() };
     receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector;
+    receipt.selector = recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(execution.clone());
     let intent = DiagnosticInvestigationIntent::new_source_read(
         &collecting,

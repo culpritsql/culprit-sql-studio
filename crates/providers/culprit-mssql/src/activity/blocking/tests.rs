@@ -97,10 +97,7 @@ pub(crate) async fn focus() -> ActivityRequestFocus {
 fn facts(
     observation: &culprit_read::FrozenObservation,
 ) -> (&ActivitySnapshotDescription, &ActivityBlockingFocusResult) {
-    let SourceObservation::FocusedBlocking { snapshot, result } = &observation.description.observation else {
-        panic!()
-    };
-    (snapshot, result)
+    observation.description.observation.focused_blocking_result().unwrap()
 }
 
 #[tokio::test]

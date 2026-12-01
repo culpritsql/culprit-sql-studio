@@ -95,14 +95,14 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R, kind: QueueKind) -> Resu
     Ok(sample)
 }
 pub(crate) fn observation(sample: QueueSample) -> culprit_core::Observation {
-    culprit_core::Observation::sample(
+    culprit_core::Observation::engine_sample(
         source(sample.kind).name,
         match sample.kind {
             QueueKind::MemoryGrants => "memory-grants",
             QueueKind::WorkerTasks => "worker-tasks",
             QueueKind::CompilationRequests => "compilation-requests",
         },
-        culprit_core::ObservationBody::Queue(sample),
+        culprit_core::facts::MssqlFact::Queue(sample).into(),
     )
 }
 fn record_application_result(coverage: &mut Coverage, kind: QueueKind, result: Result<QueueSample>) -> Option<Signal> {

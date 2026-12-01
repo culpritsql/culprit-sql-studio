@@ -83,7 +83,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                     )
                     .unwrap(),
                 );
-                let SourceObservation::Snapshot(snapshot) = &mut definitions.0.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot, .. } = &mut definitions.0.observation else { panic!() };
                 snapshot.dataset = SnapshotDataset::RetainedPlans;
             }
             "short_unicode_sql" => {
@@ -188,14 +188,14 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 definitions = definition(&runtime);
             }
             "partial" => {
-                let SourceObservation::Snapshot(snapshot) = &mut runtime.0.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot, .. } = &mut runtime.0.observation else { panic!() };
                 snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 1, false);
             }
             "native_unavailable" | "native_empty" => {
                 runtime.1.clear();
                 state = None;
                 binding = None;
-                let SourceObservation::Snapshot(snapshot) = &mut runtime.0.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot, .. } = &mut runtime.0.observation else { panic!() };
                 snapshot.records = 0;
                 snapshot.sources[0] = if name == "native_unavailable" {
                     StateSourceCoverage::unavailable(
@@ -275,7 +275,7 @@ fn definition(
     );
     let source = CollectionDescription {
         source: "cached-definitions-state".into(),
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::CachedDefinitions,
             observed_from: "2020-01-01T12:00:02Z".into(),
             observed_until: "2020-01-01T12:00:03Z".into(),

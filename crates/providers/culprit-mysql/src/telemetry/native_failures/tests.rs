@@ -10,7 +10,7 @@ use mysql_async::Value;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: context_rows::resource() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::NativeFailures },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -75,7 +75,7 @@ async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_curre
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(context_rows::resource()));
     assert!(description.matches_request(&request));
-    let SourceObservation::Snapshot(snapshot) = &description.observation else { panic!("native snapshot") };
+    let SourceObservation::Snapshot { snapshot, .. } = &description.observation else { panic!("native snapshot") };
     assert_eq!(snapshot.dataset, SnapshotDataset::NativeFailures);
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, SourceState::Collected);
@@ -115,7 +115,7 @@ async fn a_known_limit_is_partial_and_changed_native_context_cannot_complete_the
     request.budget.max_snapshot_rows = 2;
     let mut source = FrozenSource::new(reader(3), &request).unwrap();
     let description = source.describe().await.unwrap();
-    let SourceObservation::Snapshot(snapshot) = description.observation else { panic!("snapshot") };
+    let SourceObservation::Snapshot { snapshot, .. } = description.observation else { panic!("snapshot") };
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);

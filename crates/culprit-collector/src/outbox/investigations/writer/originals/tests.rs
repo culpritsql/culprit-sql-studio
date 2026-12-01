@@ -11,7 +11,7 @@ fn original(files: &mut Files, case: DiagnosticOriginalCase) -> DiagnosticInput 
             CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
             CollectionTarget::ConfiguredConnection(_) => panic!("an original corpus has a captured native target"),
         },
-        selection: CollectionSelection::Snapshot { dataset: source.observation.snapshot().unwrap().dataset },
+        selection: CollectionSelection::plain_snapshot(source.observation.snapshot().unwrap().dataset),
         budget: CollectionBudget { page_bytes: 512 * 1024, total_bytes: 4 * 1024 * 1024, ..Default::default() },
     };
     assert!(source.matches_request(&request), "the capture subject must retain the original native scope");
@@ -197,11 +197,11 @@ fn a_reused_body_cannot_replace_the_inputs_recorded_scope_or_role() {
                 database.incarnation = Some("a-different-native-database".into());
             }
             "epoch" => {
-                let SourceObservation::Activity(activity) = &mut changed.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: activity, .. } = &mut changed.observation else { panic!() };
                 activity.epoch = Some("a-different-native-process".into());
             }
             "role" => {
-                let SourceObservation::Activity(activity) = &mut changed.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: activity, .. } = &mut changed.observation else { panic!() };
                 activity.database_writable = Some(false);
             }
             _ => unreachable!(),

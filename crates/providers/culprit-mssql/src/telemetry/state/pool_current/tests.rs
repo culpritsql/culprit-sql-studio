@@ -68,7 +68,7 @@ fn request(total: u32) -> CollectionRequest {
                 native: NativeIdentity::new("fixture-pool"),
             },
         },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::WaitCounters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters),
         budget: CollectionBudget { max_queries: total, ..Default::default() },
     }
 }

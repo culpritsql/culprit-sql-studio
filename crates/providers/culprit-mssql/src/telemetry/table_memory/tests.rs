@@ -30,7 +30,7 @@ impl NativeRead for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::TableMemory { target: Box::new(rows::selection()) },
+        selection: culprit_core::facts::MssqlFact::table_memory_selection(Box::new(rows::selection())),
         budget: CollectionBudget::default(),
     }
 }
@@ -125,14 +125,15 @@ async fn missing_dmv_row_preserves_original_selected_header_without_synthetic_me
     let (mut source, _) = memory_source(data, &request(), Some(1));
     let description = source.describe().await.unwrap();
     assert!(drain(&mut source).await.is_empty());
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
                 target,
                 metadata,
                 ..
-            }),
+            })),
+        ..
     } = &description.observation
     else {
         panic!()

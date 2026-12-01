@@ -64,16 +64,13 @@ pub async fn collected_resource_recovery(
     let path = root.path().join("outbox");
     let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
     let selection = match &source.observation {
-        SourceObservation::RetainedSamples(history) => {
-            CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() }
+        SourceObservation::SampleHistory { header, .. } => {
+            CollectionSelection::ResourceHistory { from: header.from().to_owned(), until: header.until().to_owned() }
         }
-        SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-        )) => CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() },
-        SourceObservation::Activity(_) => CollectionSelection::Activity,
+        SourceObservation::Activity { header: None, scope: None, .. } => CollectionSelection::plain_activity(),
         observation => {
             let snapshot = observation.snapshot().expect("retained resource, Activity or snapshot fixture");
-            CollectionSelection::Snapshot { dataset: snapshot.dataset }
+            CollectionSelection::plain_snapshot(snapshot.dataset)
         }
     };
     let subject = match &source.target {

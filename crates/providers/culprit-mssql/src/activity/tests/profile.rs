@@ -48,7 +48,7 @@ fn context(writable: bool) -> NativeReadContext {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: crate::telemetry::activity::bounded_budget(&CollectionBudget::default()),
     }
 }

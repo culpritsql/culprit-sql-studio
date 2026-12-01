@@ -23,13 +23,28 @@ pub(super) fn project_execution_profile(input: &mut Value, point: &MssqlCurrentE
         &point.focus,
     )
 }
-pub(super) fn project_recovery(input: &mut Value, point: &ReadableSecondaryRecoveryPoint) -> Result<()> {
+pub(super) fn project_mssql_recovery(input: &mut Value, point: &MssqlReadableSecondaryRecoveryPoint) -> Result<()> {
     if !point.is_valid() {
         return Err(invalid());
     }
     project_request(
         input,
-        "/record/data/body/data",
+        "/record/data/body/data/fact/data",
+        SourceReadQuestion::ReadableSecondaryRecovery,
+        &point.context,
+        &point.focus,
+    )
+}
+pub(super) fn project_postgres_recovery(
+    input: &mut Value,
+    point: &PostgresReadableSecondaryRecoveryPoint,
+) -> Result<()> {
+    if !point.is_valid() {
+        return Err(invalid());
+    }
+    project_request(
+        input,
+        "/record/data/body/data/fact/data",
         SourceReadQuestion::ReadableSecondaryRecovery,
         &point.context,
         &point.focus,
@@ -93,7 +108,8 @@ mod tests {
                 prepared["_projection"]["payloads"].as_array().unwrap().is_empty(),
                 "the withheld private focus cannot leave a dangling public SQL locator"
             );
-            assert!(serde_json::from_value::<ReadableSecondaryRecoveryPoint>(details.clone()).is_err());
+            assert!(serde_json::from_value::<PostgresReadableSecondaryRecoveryPoint>(details.clone()).is_err());
+            assert!(serde_json::from_value::<MssqlReadableSecondaryRecoveryPoint>(details.clone()).is_err());
             assert_eq!(
                 serde_json::to_value(&records[0]).unwrap(),
                 original,

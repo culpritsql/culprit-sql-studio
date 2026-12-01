@@ -81,15 +81,15 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
         partition: SourcePartition::Target,
         source: MSSQL_POOL_SETTINGS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: "2026-11-01T00:00:01Z".into(),
                 observed_until: "2026-11-01T00:00:03Z".into(),
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+            culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
                 membership: Box::new(MssqlPoolSettingsMembership {
                     database: {
                         let mut database = member_database("pool-logical-server");
@@ -112,8 +112,8 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
                     point: available
                         .then(|| MssqlPoolSettingsPoint { database_id: 7, observed_at: "2026-11-01T00:00:02Z".into() }),
                 }),
-            }),
-        },
+            },
+        ),
     };
     if matches!(
         case,
@@ -122,12 +122,12 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
             | PoolSettingsCase::MembershipDenied
             | PoolSettingsCase::MembershipUnavailable
     ) {
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
                     membership,
                     ..
-                }),
+                })),
             ..
         } = &mut source.observation
         else {

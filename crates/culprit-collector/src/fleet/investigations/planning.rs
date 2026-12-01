@@ -51,16 +51,16 @@ struct SelectedRoute {
     revision: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum EpisodeQuestion<'a> {
     Primary(RecipeSelector),
     Followup(&'a SourceReadStage),
 }
 
 impl EpisodeQuestion<'_> {
-    fn selector(self) -> RecipeSelector {
+    fn selector(&self) -> RecipeSelector {
         match self {
-            Self::Primary(selector) => selector,
+            Self::Primary(selector) => selector.clone(),
             Self::Followup(stage) => stage.focus.question.selector(),
         }
     }
@@ -171,7 +171,7 @@ async fn bounded(
                     } else {
                         0
                     };
-                    for question in available.iter().copied().skip(question_offset) {
+                    for question in available.iter().skip(question_offset) {
                         if cancellation.is_cancelled() || questions == MAX_QUESTIONS_PER_PASS {
                             return Ok(prepared);
                         }
@@ -183,13 +183,13 @@ async fn bounded(
                             checkpoint: cursor.clone(),
                             episode: offset,
                             target: target_index,
-                            question: Some(PlanningQuestionCursor::after(episode, requested)),
+                            question: Some(PlanningQuestionCursor::after(episode, requested.clone())),
                         });
-                        let requested_key = route_key(target, requested)?;
+                        let requested_key = route_key(target, &requested)?;
                         if !routes.contains_key(&requested_key) {
                             routes.insert(
                                 requested_key.clone(),
-                                select_route(backend, target, &binding.revision, requested)?,
+                                select_route(backend, target, &binding.revision, &requested)?,
                             );
                         }
                         if routes.get(&requested_key).is_none_or(Option::is_none) {
@@ -203,7 +203,8 @@ async fn bounded(
                         {
                             continue;
                         }
-                        let population_stage = if requested == RecipeSelector::PageWaitTasks {
+                        let population_stage = if requested == RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)
+                        {
                             let stage =
                                 page_wait_tasks_stage_key(&episode.first.capture_ref(), &binding.source.target)?;
                             if populations.contains(&stage)
@@ -218,18 +219,20 @@ async fn bounded(
                         } else {
                             None
                         };
-                        let Some(focus) = evidence.focus(outbox, target, episode, binding, question).await? else {
+                        let Some(focus) = evidence.focus(outbox, target, episode, binding, question.clone()).await?
+                        else {
                             continue;
                         };
                         // A trigger without its own original token cannot consume a valid sibling's population.
                         if let Some(stage) = population_stage {
                             populations.insert(stage);
                         }
-                        let selected_key = route_key(target, focus.selector())?;
+                        let focus_selector = focus.selector();
+                        let selected_key = route_key(target, &focus_selector)?;
                         if !routes.contains_key(&selected_key) {
                             routes.insert(
                                 selected_key.clone(),
-                                select_route(backend, target, &binding.revision, focus.selector())?,
+                                select_route(backend, target, &binding.revision, &focus_selector)?,
                             );
                         }
                         let Some(route) = routes.get(&selected_key).and_then(Option::as_ref) else {
@@ -287,30 +290,38 @@ fn primary_questions(episode: &DiagnosticEpisode) -> [Option<RecipeSelector>; MA
         return [Some(selector), None];
     }
     match &episode.signal {
-        DiagnosticSignal::LockWait { .. } => [Some(RecipeSelector::FocusedBlocking), None],
-        DiagnosticSignal::PageTaskWait { .. } => [Some(RecipeSelector::FocusedPageTaskHolders), None],
-        DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => {
-            [Some(RecipeSelector::CurrentRequestWork), Some(RecipeSelector::PageWaitTasks)]
+        DiagnosticSignal::LockWait { .. } => [Some(RecipeSelector::Focused(FocusedRecipeKind::Blocking)), None],
+        DiagnosticSignal::PageTaskWait { .. } => {
+            [Some(RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders)), None]
         }
-        DiagnosticSignal::RequestMemory { .. } => [Some(RecipeSelector::FocusedRequestMemory), None],
-        DiagnosticSignal::CompilationAdmission { .. } => [Some(RecipeSelector::FocusedCompilationAdmission), None],
-        DiagnosticSignal::PageWait { .. } if matches!(episode.report, Some(DiagnosticReport::PageWait { .. })) => {
-            [Some(RecipeSelector::FocusedPageWaitWriters), Some(RecipeSelector::FocusedPageWait)]
+        DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => [
+            Some(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
+            Some(RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)),
+        ],
+        DiagnosticSignal::RequestMemory { .. } => {
+            [Some(RecipeSelector::Focused(FocusedRecipeKind::RequestMemory)), None]
         }
-        DiagnosticSignal::PageWait { .. } => [Some(RecipeSelector::FocusedPageWait), None],
+        DiagnosticSignal::CompilationAdmission { .. } => {
+            [Some(RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission)), None]
+        }
+        DiagnosticSignal::PageWait { .. } if matches!(episode.report, Some(DiagnosticReport::PageWait { .. })) => [
+            Some(RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters)),
+            Some(RecipeSelector::Focused(FocusedRecipeKind::PageWait)),
+        ],
+        DiagnosticSignal::PageWait { .. } => [Some(RecipeSelector::Focused(FocusedRecipeKind::PageWait)), None],
         _ => [None, None],
     }
 }
 
-fn route_key(target: &FleetTarget, selector: RecipeSelector) -> Result<(String, Vec<u8>)> {
-    Ok((target.id.clone(), serde_json::to_vec(&selector).map_err(|_| CollectionStop::InvalidPage.error())?))
+fn route_key(target: &FleetTarget, selector: &RecipeSelector) -> Result<(String, Vec<u8>)> {
+    Ok((target.id.clone(), serde_json::to_vec(selector).map_err(|_| CollectionStop::InvalidPage.error())?))
 }
 
 fn select_route(
     backend: &dyn FleetBackend,
     target: &FleetTarget,
     revision: &str,
-    selector: RecipeSelector,
+    selector: &RecipeSelector,
 ) -> Result<Option<SelectedRoute>> {
     if metadata(backend.route_revision(&target.connection))?.flatten().as_deref() != Some(revision) {
         return Ok(None);
@@ -321,14 +332,14 @@ fn select_route(
     if !recipe_catalog_is_valid(&recipes) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    if selector == RecipeSelector::PageWaitTasks
-        && crate::diagnostics::long_running_question(&recipes, &target.subject) != Some(selector)
+    if *selector == RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)
+        && crate::diagnostics::long_running_question(&recipes, &target.subject).as_ref() != Some(selector)
     {
         return Ok(None);
     }
     let Some(recipe) = recipes.into_iter().find(|recipe| {
         recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == selector
+            && recipe.selector == *selector
             && recipe.subjects.iter().any(|subject| subject.accepts(&target.subject))
             && !matches!(recipe.admission, RecipeAdmission::Unqualified)
     }) else {

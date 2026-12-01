@@ -36,7 +36,7 @@ impl TelemetrySource for Source {
             .into(),
             source: "fixture".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+            observation: SourceObservation::paged(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: "2020-01-01T06:00:00Z".into(),
                 sources: vec!["fixture".into()],
@@ -63,7 +63,7 @@ async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io(
     let directory = tempfile::tempdir().unwrap();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
     let files = ObservationWriter::create(

@@ -36,9 +36,14 @@ impl Collected {
                     successful += 1;
                     let facts = coverage.read_rows(kind.source(), Ok(facts)).unwrap_or_default();
                     if !kind.has_complete_attribution(&advice.plan_scope, &facts)
-                        || facts
-                            .iter()
-                            .any(|fact| matches!(fact,TuningFact::QueryHint(value) if !value.hint.is_available()))
+                        || facts.iter().any(|fact| {
+                            matches!(
+                                fact,
+                                TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                                    culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
+                                )) if !value.hint.is_available()
+                            )
+                        })
                     {
                         coverage.partial(kind.source(), culprit_core::message!("provider.mssql.tuning.partial"));
                         partial = true;
@@ -46,7 +51,14 @@ impl Collected {
                     for fact in facts {
                         // Configured forcing/hints remain collectible when Query Store is OFF. The app grades only
                         // its readable workload; background telemetry retains the native configuration independently.
-                        if query_store_readable || !matches!(fact, TuningFact::ForcedPlan(_) | TuningFact::QueryHint(_))
+                        if query_store_readable
+                            || !matches!(
+                                fact,
+                                TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                                    culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(_)
+                                        | culprit_core::facts::MssqlFact::MssqlTuningQueryHint(_)
+                                ))
+                            )
                         {
                             append_application(&mut advice, fact);
                         }
@@ -68,9 +80,13 @@ impl Collected {
 }
 
 pub(super) fn append_application(advice: &mut TuningAdvice, fact: TuningFact) {
+    use culprit_core::facts::{EngineFact, MssqlFact};
+    let TuningFact::Engine(EngineFact::Mssql(fact)) = fact else {
+        return;
+    };
     match fact {
-        TuningFact::AutomaticOption(value) => advice.automatic_tuning.push(value),
-        TuningFact::Recommendation(value) => {
+        MssqlFact::MssqlTuningAutomaticOption(value) => advice.automatic_tuning.push(value),
+        MssqlFact::MssqlTuningRecommendation(value) => {
             let gain = value.estimated_cpu_reduction();
             let error_prone = value.regressed_has_more_aborted_executions();
             advice.recommendations.push(TuningRecommendation {
@@ -91,7 +107,7 @@ pub(super) fn append_application(advice: &mut TuningAdvice, fact: TuningFact) {
                 index: value.index,
             });
         }
-        TuningFact::ForcedPlan(value) => advice.forced_plans.push(ForcedPlan {
+        MssqlFact::MssqlTuningForcedPlan(value) => advice.forced_plans.push(ForcedPlan {
             query_id: value.query_id,
             plan_id: value.plan_id,
             failures: value.failures.parse::<u64>().expect("validated native count") as f64,
@@ -99,7 +115,7 @@ pub(super) fn append_application(advice: &mut TuningAdvice, fact: TuningFact) {
             last_execution: value.last_execution_at,
             forcing: meaningful(value.forcing),
         }),
-        TuningFact::QueryHint(value) => {
+        MssqlFact::MssqlTuningQueryHint(value) => {
             if let Some(hint) = payload_text(value.hint) {
                 advice.hints.push(QueryHint {
                     query_id: value.query_id,
@@ -111,6 +127,7 @@ pub(super) fn append_application(advice: &mut TuningAdvice, fact: TuningFact) {
                 });
             }
         }
+        _ => {}
     }
 }
 fn meaningful(value: Option<String>) -> Option<String> {

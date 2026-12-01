@@ -36,7 +36,7 @@ pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
         id: "clickhouse.recorded-execution".into(),
         version: 5,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::ClickHouseInvestigation,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
         budget: CollectionBudget {
             max_queries: IDENTITY_READS + 4,
             max_snapshot_rows: 1 + 2 * MAX_ROWS_PER_SOURCE + followup::MAX_RETENTION_PARTS,
@@ -51,6 +51,24 @@ pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
     vec![baseline, followup, activity, current, node::recipe()]
 }
 
+fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
+    match selection {
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::Operational,
+            source: None,
+            focus: None,
+            target: Some(target),
+            partition: None,
+        } => match target.as_ref() {
+            culprit_core::facts::EngineFact::Clickhouse(
+                culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
+            ) => Some(focus.as_ref()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(crate) fn source(
     provider: &ClickHouseProvider,
     request: &CollectionRequest,
@@ -61,9 +79,9 @@ pub(crate) fn source(
         return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));
     }
     // Identity at both ends of capture plus final recheck all count against the native query budget.
-    let required = match &request.selection {
-        CollectionSelection::ClickHouseInvestigation { focus } => followup::required_queries(focus),
-        _ => IDENTITY_READS + 1,
+    let required = match investigation_focus(&request.selection) {
+        Some(focus) => followup::required_queries(focus),
+        None => IDENTITY_READS + 1,
     };
     if request.budget.max_queries < required {
         return Err(CollectionStop::QueryLimit.error());
@@ -170,17 +188,24 @@ impl ObservationReader for Reader {
         if let CollectionSubject::Shared { resource } = &request.subject {
             return self.node_health(&owner, resource, &request.budget).await;
         }
-        if matches!(&request.selection, CollectionSelection::Activity | CollectionSelection::CurrentRequestWork { .. })
-        {
+        if matches!(
+            &request.selection,
+            CollectionSelection::Activity { focus: None }
+                | CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::CurrentRequestWork,
+                    source: None,
+                    focus: Some(SnapshotSelectionFocus::Request(_)),
+                    target: None,
+                    partition: None,
+                }
+        ) {
             return self.activity_capture(&owner, request).await;
         }
         let started = owner.clock()?;
         let window = Window::ending(started, HISTORY_MINUTES)?;
-        let Captured { records, sources } = match &request.selection {
-            CollectionSelection::ClickHouseInvestigation { focus } => {
-                self.followup(focus, &owner, &target, &request.budget).await?
-            }
-            _ => self.baseline(&owner, &window, &request.budget).await?,
+        let Captured { records, sources } = match investigation_focus(&request.selection) {
+            Some(focus) => self.followup(focus, &owner, &target, &request.budget).await?,
+            None => self.baseline(&owner, &window, &request.budget).await?,
         };
         let after = self.owner().await?;
         if after.target(&self.host, self.port) != target {
@@ -194,14 +219,12 @@ impl ObservationReader for Reader {
             records: records.len() as u32,
             sources,
         };
-        let observation = match &request.selection {
-            CollectionSelection::ClickHouseInvestigation { focus } => SourceObservation::EngineSnapshot {
+        let observation = match investigation_focus(&request.selection) {
+            Some(focus) => SourceObservation::engine_snapshot(
                 snapshot,
-                scope: culprit_core::facts::EngineFact::Clickhouse(
-                    culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus: focus.clone() },
-                ),
-            },
-            _ => SourceObservation::Snapshot(snapshot),
+                culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) },
+            ),
+            None => SourceObservation::plain_snapshot(snapshot),
         };
         Ok(FrozenObservation {
             description: CollectionDescription {

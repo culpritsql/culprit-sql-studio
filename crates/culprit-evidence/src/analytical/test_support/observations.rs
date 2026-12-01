@@ -43,7 +43,7 @@ pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>
         native: NativeIdentity::new("fixture-native-pool"),
     });
     manifest.source.source = source.into();
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::MemoryFailures,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -141,10 +141,10 @@ pub fn request_memory_evidence(
     };
     assert!(grant.is_valid());
     let key = grant.key().unwrap();
-    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         source,
         key,
-        culprit_core::ObservationBody::ExecutionGrant(Box::new(grant)),
+        culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
     ))];
     manifest.source.source = source.into();
     manifest.source.partition = SourcePartition::InstanceLocal {
@@ -156,7 +156,7 @@ pub fn request_memory_evidence(
         }),
         epoch: Some("fixture-native-process-epoch".into()),
     };
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::CurrentRequestMemory,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -221,21 +221,21 @@ fn retention_capture(
     let source = "pg_replication_slots";
     let coverage = RetentionCoverage { native_sources: vec![source.into()], qualified_horizons };
     assert!(coverage.is_valid());
-    let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+    let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
-        culprit_core::ObservationBody::RetentionCoverage(coverage),
+        culprit_core::facts::PostgresFact::RetentionCoverage(coverage).into(),
     ))];
     let native_rows = u32::from(holder.is_some());
     if let Some(holder) = holder {
-        records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        records.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             holder.source.clone(),
             holder.key().unwrap(),
-            culprit_core::ObservationBody::Retention(Box::new(holder)),
+            culprit_core::facts::PostgresFact::Retention(Box::new(holder)).into(),
         )));
     }
     manifest.source.source = "cleanup-holders".into();
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Cleanup,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),

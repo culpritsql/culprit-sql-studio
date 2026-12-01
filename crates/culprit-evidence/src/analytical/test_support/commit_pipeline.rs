@@ -47,7 +47,7 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     let CollectionTarget::Database(target) = &mut source.target else { unreachable!() };
     target.incarnation = Some("controlled-original-commit-database-generation".into());
     let database = source.target.database().unwrap().database.clone();
-    let SourceObservation::Activity(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     header.at = "2020-01-01T12:00:01Z".into();
     header.observed_from = header.at.clone();
     header.observed_until = header.at.clone();
@@ -190,16 +190,16 @@ fn transaction_point(
         partition: primary.partition.clone(),
         source: "commit-cleanup-original".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::LocalResource {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::local_resource(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Cleanup,
                 observed_from: at.into(),
                 observed_until: at.into(),
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(row.source.to_string(), 1)],
             },
-            database_writable: true,
-        },
+            true,
+        ),
     };
     CommitPipelineOriginalFixture { source, records: vec![TelemetryRecord::Operational(row)] }
 }
@@ -207,7 +207,7 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
     let (mut source, mut records) = storage_evidence(case);
     source.target = primary.target.clone();
     source.partition = primary.partition.clone();
-    let SourceObservation::Snapshot(mut header) = source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: mut header, .. } = source.observation else { unreachable!() };
     header.observed_from = if after { "2020-01-01T12:00:02Z" } else { "2020-01-01T12:00:00Z" }.into();
     header.observed_until = if after { "2020-01-01T12:00:02.9Z" } else { "2020-01-01T12:00:00.9Z" }.into();
     for record in &mut records {
@@ -246,7 +246,7 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
             _ => unreachable!(),
         }
     }
-    source.observation = SourceObservation::Snapshot(header);
+    source.observation = SourceObservation::plain_snapshot(header);
     CommitPipelineOriginalFixture { source, records }
 }
 fn mutate_after(original: &mut CommitPipelineOriginalFixture, case: CommitPipelineCase) {
@@ -262,19 +262,27 @@ fn mutate_after(original: &mut CommitPipelineOriginalFixture, case: CommitPipeli
             }
         }
         CommitPipelineCase::UnknownRole => {
-            if let SourceObservation::LocalResource { snapshot, .. } = original.source.observation.clone() {
-                original.source.observation = SourceObservation::Snapshot(snapshot);
+            if let SourceObservation::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::LocalResource { .. }),
+                ..
+            } = original.source.observation.clone()
+            {
+                original.source.observation = SourceObservation::plain_snapshot(snapshot);
             }
         }
         CommitPipelineCase::ChangedRole => {
-            if let SourceObservation::LocalResource { database_writable, .. } = &mut original.source.observation {
+            if let SourceObservation::Snapshot {
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                ..
+            } = &mut original.source.observation
+            {
                 *database_writable = false;
             }
         }
         CommitPipelineCase::Partial | CommitPipelineCase::Denied => {
-            let header = match &mut original.source.observation {
-                SourceObservation::LocalResource { snapshot, .. } | SourceObservation::Snapshot(snapshot) => snapshot,
-                _ => unreachable!(),
+            let SourceObservation::Snapshot { snapshot: header, .. } = &mut original.source.observation else {
+                unreachable!()
             };
             if case == CommitPipelineCase::Partial {
                 for coverage in &mut header.sources {
@@ -299,13 +307,13 @@ fn mutate_after(original: &mut CommitPipelineOriginalFixture, case: CommitPipeli
 
 fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
     let (captured, records) = blocking_evidence(BlockingCase::Matched);
-    let SourceObservation::FocusedBlocking { result, .. } = captured.observation else { unreachable!() };
+    let (_, result) = captured.observation.focused_blocking_result().unwrap();
     let mut source = CollectionDescription {
         target: result.focus.target.clone(),
         partition: result.focus.partition.clone(),
         source: result.focus.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some(result.focus.epoch.clone()),
             database_writable: Some(true),
             at: "2020-01-01T12:00:01Z".into(),
@@ -373,7 +381,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
             partition: source.partition.clone(),
             source: "commit-instance-original".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),

@@ -13,7 +13,16 @@ struct Reader<R = ReadSession> {
 pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    let CollectionSelection::MaintenanceProgress { focus } = &request.selection else { return Err(native::invalid()) };
+    let CollectionSelection::Snapshot {
+        dataset: SnapshotDataset::MaintenanceProgress,
+        source: None,
+        focus: Some(SnapshotSelectionFocus::Request(focus)),
+        target: None,
+        partition: None,
+    } = &request.selection
+    else {
+        return Err(native::invalid());
+    };
     if focus.target.engine() != Engine::Yugabyte {
         return Err(native::invalid());
     }
@@ -34,36 +43,33 @@ pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Resul
 #[async_trait::async_trait]
 impl<R: NativeRead + culprit_pgwire::NoticeRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let CollectionSelection::MaintenanceProgress { focus } = &request.selection else {
+        let CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::MaintenanceProgress,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus)),
+            target: None,
+            partition: None,
+        } = &request.selection
+        else {
             return Err(native::invalid());
         };
         let captured = reader::capture(&mut self.io, &self.host, self.port, focus, &request.budget).await?;
-        let records = captured
-            .observations
-            .into_iter()
-            .map(|row| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    captured.source.clone(),
-                    row.key()?,
-                    culprit_core::ObservationBody::MaintenanceProgress(Box::new(row)),
-                )))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let records = captured.observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
         let description = CollectionDescription {
             target: captured.context.target,
             partition: captured.context.partition,
             source: "yugabyte-maintenance-progress".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::MaintenanceProgress {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::maintenance_progress(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::MaintenanceProgress,
                     observed_from: captured.context.observed_from,
                     observed_until: captured.context.observed_until,
                     records: records.len() as u32,
                     sources: vec![captured.coverage],
                 },
-                result: Box::new(captured.result),
-            },
+                Box::new(captured.result),
+            ),
         };
         if !description.matches_request(request) {
             return Err(CollectionStop::SourceChanged.error());
@@ -92,7 +98,10 @@ mod tests {
     fn frozen(io: NativeReader) -> FrozenSource<Reader<NativeReader>> {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::MaintenanceProgress { focus: Box::new(test_support::original_focus()) },
+            selection: CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::MaintenanceProgress,
+                Box::new(test_support::original_focus()),
+            ),
             budget: bounded_budget(&CollectionBudget::default()),
         };
         FrozenSource::new(Reader { io, host: "fixture.invalid".into(), port: 9, verified: None }, &request).unwrap()

@@ -30,7 +30,7 @@ async fn capture_original_profile() {
     let mut originals = Box::new(OwnedCaptures::from_pool(member.pool.clone(), fixture.port).unwrap());
     let cancellation = CollectionCancellation::default();
     let capture = Box::pin(originals.capture_with_subject(
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::ProcessCpu },
+        CollectionSelection::plain_snapshot(SnapshotDataset::ProcessCpu),
         CollectionSubject::Shared { resource: owner.identity.clone() },
         &cancellation,
         &Factory(&member),

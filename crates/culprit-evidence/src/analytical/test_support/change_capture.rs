@@ -56,7 +56,7 @@ pub fn multiple_errors(family: MssqlChangeCaptureFamily, count: u32) -> (Collect
         }
         rows.push(row);
     }
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     header.records = rows.len() as u32;
     header.sources[2].records = count;
     (source, rows)

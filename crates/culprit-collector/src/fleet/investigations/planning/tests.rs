@@ -41,13 +41,16 @@ async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualifie
     wait.owners.clear();
     let mut harness = Harness::with_activity(Frame { source: fixture.baseline_source, records: vec![record] }).await;
     harness.backend.recipe.id = "fixture.focused-blocking".into();
-    harness.backend.recipe.selector = RecipeSelector::FocusedBlocking;
+    harness.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
     harness.backend.recipe.admission = RecipeAdmission::Unqualified;
     let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     let episodes = &page.checkpoints[0].episodes;
     let [episode] = episodes.as_slice() else { panic!("one native lock question, without invented timed symptoms") };
     assert!(matches!(episode.signal, DiagnosticSignal::LockWait { .. }));
-    assert_eq!(possible_questions(episode), [EpisodeQuestion::Primary(RecipeSelector::FocusedBlocking)]);
+    assert_eq!(
+        possible_questions(episode),
+        [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Blocking))]
+    );
     assert!(harness.prepare(&CollectionCancellation::default()).await.unwrap().is_empty());
     assert_eq!(harness.backend.components.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
@@ -65,7 +68,7 @@ async fn unqualified_unknown_activation_changed_routes_and_stricter_caller_caps_
             "activation" => harness.bindings.invalidate("target"),
             "clock" => {
                 let mut source = harness.bindings.get("target").unwrap().source.clone();
-                let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
                 frame.at = "2019-01-01T00:00:00Z".into();
                 frame.observed_from = frame.at.clone();
                 frame.observed_until = frame.at.clone();
@@ -145,7 +148,7 @@ async fn the_real_planner_resolves_a_distinct_followup_ceiling_without_repaying_
             recipe_id: recipe.id.clone(),
             recipe_version: recipe.version,
             purpose: recipe.purpose,
-            selector: recipe.selector,
+            selector: recipe.selector.clone(),
             component: harness.backend.component.clone(),
             templates_sha256: digest(b"exact-controlled-reader"),
             budget: recipe.budget.clone(),

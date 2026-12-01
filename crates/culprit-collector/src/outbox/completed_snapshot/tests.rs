@@ -76,12 +76,12 @@ impl Fixture {
                 record
             })
             .collect::<Vec<_>>();
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
         header.records = rows;
         header.sources[0] = StateSourceCoverage::observed(header.sources[0].source.clone(), rows, !partial);
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::CachedRuntime },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::CachedRuntime),
             budget: CollectionBudget::default(),
         };
         assert!(source.matches_request(&request));

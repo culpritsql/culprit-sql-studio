@@ -53,7 +53,7 @@ async fn route_or_updateability_change_after_enrollment_dispatches_zero_history_
             runtime.fixture.backend.changed.store(true, Ordering::SeqCst);
         } else {
             let mut source = runtime.fixture.backend.activity.source.clone();
-            let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+            let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
             frame.database_writable = Some(false);
             runtime.investigations.bindings.observe(&job.target, &source, &runtime.fixture.backend.revision).unwrap();
         }

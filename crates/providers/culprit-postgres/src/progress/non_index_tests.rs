@@ -1,5 +1,15 @@
 use super::{test_support::*, *};
 
+fn maintenance_point(snapshot: &MaintenanceProgressSnapshot) -> &PostgresMaintenanceProgressObservation {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+    )) = &snapshot.observations[0].body
+    else {
+        panic!()
+    };
+    point
+}
+
 async fn capture(io: &mut Reader) -> Result<MaintenanceProgressSnapshot> {
     capture_from(io, "fixture.invalid", 9, "42", Some(&original_focus()), &bounded_budget(&CollectionBudget::default()))
         .await
@@ -16,13 +26,13 @@ async fn manual_vacuum_retains_legacy_and_new_native_counters_without_manufactur
         assert_eq!(captured.source, vacuum::SOURCE);
         assert_eq!(captured.coverage.source, vacuum::SOURCE);
         assert!(!captured.coverage.complete_scope);
-        let point = &captured.observations[0];
+        let point = maintenance_point(&captured);
         assert_eq!(point.actor, original_focus().original.key);
         assert_eq!(point.statement, Some(original_focus().statement_identity));
         assert_eq!(point.command, MaintenanceCommand::Vacuum);
         assert_eq!(point.index_oid, None);
         assert_eq!(point.relation_reference().unwrap().id, "16420");
-        let MaintenanceProgressWork::PostgreSqlVacuum { progress } = &point.work else { panic!() };
+        let PostgresMaintenanceWork::Vacuum { progress } = &point.work else { panic!() };
         assert_eq!(progress.heap_blks_total.as_deref(), Some("9007199254740993"));
         assert_eq!(progress.heap_blks_vacuumed.as_deref(), Some("0"));
         assert_eq!(progress.index_vacuum_count.as_deref(), Some("0"));
@@ -56,10 +66,10 @@ async fn analyze_retains_sampling_statistics_and_child_oid_as_independent_native
     let captured = capture(&mut io).await.unwrap();
     assert_eq!(captured.source, analyze::SOURCE);
     assert_eq!(io.calls.len(), 9);
-    let point = &captured.observations[0];
+    let point = maintenance_point(&captured);
     assert_eq!(point.command, MaintenanceCommand::Analyze);
     assert_eq!(point.index_oid, None);
-    let MaintenanceProgressWork::PostgreSqlAnalyze { progress } = &point.work else { panic!() };
+    let PostgresMaintenanceWork::Analyze { progress } = &point.work else { panic!() };
     assert_eq!(progress.sample_blks_total.as_deref(), Some("9007199254740993"));
     assert_eq!(progress.sample_blks_scanned.as_deref(), Some("0"));
     assert_eq!(progress.ext_stats_total.as_deref(), Some("2"));
@@ -81,11 +91,11 @@ async fn cluster_and_vacuum_full_use_native_command_and_preserve_optional_index_
         let captured = capture(&mut io).await.unwrap();
         assert_eq!(io.calls.len(), 10);
         assert_eq!(captured.source, cluster::SOURCE);
-        let point = &captured.observations[0];
+        let point = maintenance_point(&captured);
         assert_eq!(point.command, expected);
         assert_eq!(point.index_oid.as_deref(), Some(index));
         assert_eq!(point.index_reference().map(|identity| identity.id), (index != "0").then(|| index.into()));
-        let MaintenanceProgressWork::PostgreSqlCluster { progress } = &point.work else { panic!() };
+        let PostgresMaintenanceWork::Cluster { progress } = &point.work else { panic!() };
         assert_eq!(progress.heap_tuples_scanned.as_deref(), Some("9007199254740993"));
         assert_eq!(progress.heap_tuples_written.as_deref(), Some("0"));
         assert_eq!(progress.heap_blks_total, None);
@@ -197,7 +207,13 @@ async fn malformed_or_cross_actor_non_index_rows_fail_before_any_fallback() {
 async fn manual_scope_uses_native_backend_type_and_never_infers_command_from_current_sql() {
     let mut io = progress_reader(180_000, 1, Some(vacuum_progress(180_000, &[])));
     let captured = capture(&mut io).await.unwrap();
-    assert_eq!(captured.observations[0].command, MaintenanceCommand::Vacuum);
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+    )) = &captured.observations[0].body
+    else {
+        panic!()
+    };
+    assert_eq!(point.command, MaintenanceCommand::Vacuum);
     for sql in io.calls.iter().filter(|sql| sql.contains("FROM stamp LEFT JOIN LATERAL")) {
         assert!(sql.contains("backend_type IN ('client backend')"));
         assert!(!sql.contains("current_sql"), "retained progress does not acquire SQL bodies");
@@ -256,7 +272,13 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     };
     assert_eq!(snapshot.profile, CurrentRequestWorkProfile::PostgresCopy);
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Observed);
-    let CurrentRequestWorkNative::PostgresCopy { progress: copy } = &snapshot.observations[0].native else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+    )) = &snapshot.observations[0].body
+    else {
+        panic!()
+    };
+    let copy = &point.progress;
     assert_eq!(copy.bytes_processed.as_deref(), Some("20"));
     assert_eq!(copy.bytes_total.as_deref(), Some("100"));
     assert_eq!(copy.tuples_processed.as_deref(), Some("12"));

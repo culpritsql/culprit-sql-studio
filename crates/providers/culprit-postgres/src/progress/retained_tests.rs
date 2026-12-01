@@ -17,8 +17,13 @@ async fn one_existing_progress_read_retains_exact_phase_counts_without_promoting
     assert_eq!(snapshot.result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Observed);
     assert!(!reader.calls[2].contains("current_sql"), "retained progress does not reread SQL bodies");
-    let point = &snapshot.observations[0];
-    let MaintenanceProgressWork::PostgreSqlIndexBuild { progress } = &point.work else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+    )) = &snapshot.observations[0].body
+    else {
+        panic!()
+    };
+    let PostgresMaintenanceWork::IndexBuild { progress } = &point.work else { panic!() };
     assert_eq!(progress.blocks_total.as_deref(), Some("9007199254740993"));
     assert_eq!(progress.blocks_done.as_deref(), Some("0"));
     assert!(point.index_reference().is_none());
@@ -32,7 +37,7 @@ async fn exact_qualified_original_and_current_owner_can_match_without_borrowing_
     let captured = capture(&mut first, &original_focus()).await.unwrap();
     let mut source = original_source();
     source.partition = captured.context.partition.clone();
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
     frame.epoch = captured.context.partition.native_epoch().map(str::to_owned);
     let source_focus = focus_from(&source, original_focus().original);
     let mut next = scripted_reader();
@@ -177,7 +182,13 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
     };
     assert!(snapshot.context.has_qualified_local_owner());
     assert_eq!(snapshot.source, vacuum::SOURCE);
-    assert_eq!(phase_fraction(&snapshot.observations[0]), Some(0.2));
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+    )) = &snapshot.observations[0].body
+    else {
+        panic!()
+    };
+    assert_eq!(phase_fraction(point), Some(0.2));
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Observed);
     assert_eq!(snapshot.coverage.state, culprit_core::SourceState::Partial);
     assert!(snapshot.is_valid());

@@ -78,7 +78,7 @@ async fn a_truncated_activity_statement_stays_recovery_required_instead_of_becom
     row.statement =
         DefinitionPayload::sql(&format!("SELECT {} FROM dbo.orders", "字段".repeat(1000)), culprit_core::Engine::Mssql);
     records.truncate(1);
-    let SourceObservation::Activity(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.native_rows = 1;
     snapshot.observations = 1;
     snapshot.coverage.records = 1;

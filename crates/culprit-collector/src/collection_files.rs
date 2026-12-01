@@ -270,7 +270,7 @@ impl ObservationFiles {
                 history.coverage_stop().unwrap_or(CollectionStop::InvalidPage)
             } else {
                 match source.observation {
-                    culprit_core::telemetry::SourceObservation::Activity(_) => CollectionStop::SourceUnavailable,
+                    culprit_core::telemetry::SourceObservation::Activity { .. } => CollectionStop::SourceUnavailable,
                     _ => CollectionStop::RetentionGap,
                 }
             };
@@ -405,14 +405,14 @@ mod tests {
                 culprit_evidence::analytical::test_support::node_statement_work_evidence_cases().remove(0);
             let snapshot = completed.observation.snapshot().unwrap().clone();
             let mut provisional = completed.clone();
-            provisional.observation = SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+            provisional.observation = SourceObservation::paged(PagedSnapshotDescription {
                 dataset: snapshot.dataset,
                 observed_from: snapshot.observed_from.clone(),
                 sources: snapshot.sources.iter().map(|scope| scope.source.clone()).collect(),
             });
             let request = CollectionRequest {
                 subject: CollectionSubject::Database,
-                selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementCounters },
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
                 budget: CollectionBudget::default(),
             };
             let capture = CaptureIdentity { observation_id: "closed-row-proof".into(), revision: None };
@@ -421,7 +421,7 @@ mod tests {
             files.begin_page(0).unwrap();
             assert_eq!(files.write_page(0, &records).unwrap(), None);
             files.seal(0).unwrap();
-            files.confirm_source(SourceCompletion::Snapshot(snapshot)).unwrap();
+            files.confirm_source(SourceCompletion::plain_snapshot(snapshot)).unwrap();
             let path = directory.join(&files.manifest.files[0].file);
             match change {
                 "bytes" => files.manifest.files[0].bytes += 1,
@@ -470,7 +470,7 @@ mod tests {
             let temporary = tempfile::TempDir::new().unwrap();
             let request = CollectionRequest {
                 subject: culprit_core::telemetry::CollectionSubject::Database,
-                selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
                 budget: CollectionBudget { max_snapshot_rows: limit, ..Default::default() },
             };
             let mut files = ObservationFiles::create(
@@ -493,7 +493,7 @@ mod tests {
                     .into(),
                     source: "paged-fixture".into(),
                     continuity: SourceContinuity::Unverified,
-                    observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+                    observation: SourceObservation::paged(PagedSnapshotDescription {
                         dataset: SnapshotDataset::Operational,
                         observed_from: "2020-01-01T00:00:00Z".into(),
                         sources: vec!["fixture".into()],
@@ -523,7 +523,7 @@ mod tests {
             assert_eq!(files.manifest.files[0].rows, 1);
             files.seal(0).unwrap();
             assert!(!files.source_rechecked);
-            let completion = SourceCompletion::Snapshot(StateSnapshotDescription {
+            let completion = SourceCompletion::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
@@ -535,7 +535,10 @@ mod tests {
                 let manifest = files.finish(0).unwrap();
                 assert_eq!(manifest.status, CollectionStatus::Complete);
                 assert!(manifest.references.complete);
-                assert!(matches!(manifest.description.unwrap().observation, SourceObservation::Snapshot(_)));
+                assert!(matches!(
+                    manifest.description.unwrap().observation,
+                    SourceObservation::Snapshot { header: None, scope: None, .. }
+                ));
             } else if limit == 2 {
                 files.confirm_source(completion).unwrap();
                 assert_eq!(
@@ -584,7 +587,7 @@ mod tests {
             let capture = CaptureIdentity { observation_id: durable_fs::random_id().unwrap(), revision: None };
             let request = CollectionRequest {
                 subject: culprit_core::telemetry::CollectionSubject::Database,
-                selection: CollectionSelection::Snapshot { dataset },
+                selection: CollectionSelection::plain_snapshot(dataset),
                 budget: Default::default(),
             };
             let directory = temporary.path().join("observation");
@@ -602,7 +605,7 @@ mod tests {
                     .into(),
                     source: format!("{source}-state"),
                     continuity: SourceContinuity::Unverified,
-                    observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+                    observation: SourceObservation::paged(PagedSnapshotDescription {
                         dataset,
                         observed_from: "2026-11-10T08:00:00Z".into(),
                         sources: vec![source.into()],
@@ -614,7 +617,7 @@ mod tests {
             assert!(files.write_page(0, &[record]).unwrap().is_none());
             files.seal(0).unwrap();
             files
-                .confirm_source(SourceCompletion::Snapshot(StateSnapshotDescription {
+                .confirm_source(SourceCompletion::plain_snapshot(StateSnapshotDescription {
                     dataset,
                     observed_from: "2026-11-10T08:00:00Z".into(),
                     observed_until: "2026-11-10T08:00:01Z".into(),

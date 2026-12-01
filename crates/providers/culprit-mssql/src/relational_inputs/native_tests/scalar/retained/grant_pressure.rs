@@ -128,7 +128,7 @@ fn capture_episode<'a>(
         let mut owner = OwnedCaptures::from_pool(probe.pool.clone(), probe.port)?;
         let holder_point = capture_original(
             &mut owner,
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestMemory },
+            CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
             &cancellation,
             &native_work,
         )
@@ -198,7 +198,7 @@ fn capture_episode<'a>(
         crate::test_support::owned_case::require_active(&cancellation)?;
         let retained_capture = capture_original(
             &mut owner,
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::RetainedPlans },
+            CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
             &cancellation,
             &native_work,
         )
@@ -353,7 +353,7 @@ async fn capture_waiter(
     .await?;
     let captured = Box::pin(capture_original(
         owner,
-        CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestMemory },
+        CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
         &cancellation,
         native_work,
     ))
@@ -428,7 +428,10 @@ fn grants(captured: &Captured) -> Vec<&ExecutionGrantObservation> {
         .iter()
         .map(|row| {
             let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )),
                 ..
             }) = &row.record
             else {

@@ -8,7 +8,7 @@ use culprit_core::{Error, ErrorCode, SourceState};
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: instance_rows::resource() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::SessionMemory },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::SessionMemory),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -80,7 +80,7 @@ async fn collection_uses_the_same_native_projection_as_scan_then_freezes_rows_wi
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()));
     assert_eq!(description.target, CollectionTarget::Shared(instance_rows::resource()));
-    let SourceObservation::Snapshot(state) = description.observation else { panic!("snapshot") };
+    let SourceObservation::Snapshot { snapshot: state, .. } = description.observation else { panic!("snapshot") };
     assert_eq!(state.dataset, SnapshotDataset::SessionMemory);
     assert_eq!(state.sources[0].state, SourceState::Collected);
     assert_eq!(source.query_count(), 10);
@@ -89,7 +89,12 @@ async fn collection_uses_the_same_native_projection_as_scan_then_freezes_rows_wi
     assert_eq!(records.len(), 1);
     let TelemetryRecord::Operational(row) = &records[0] else { panic!("native memory fact") };
     assert_eq!(row.key, expected.key().unwrap());
-    assert_eq!(row.body, culprit_core::ObservationBody::SessionMemory(Box::new(expected)));
+    assert_eq!(
+        row.body,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::SessionMemory(Box::new(expected))
+        ))
+    );
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 14);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -124,7 +129,7 @@ async fn a_known_context_permission_gap_is_published_as_partial_with_its_native_
     reader.io.replies[5] = Err(Error::new(ErrorCode::PermissionDenied, "native context source denied"));
     let mut source = FrozenSource::new(reader, &request()).unwrap();
     let description = source.describe().await.unwrap();
-    let SourceObservation::Snapshot(snapshot) = description.observation else { panic!("snapshot") };
+    let SourceObservation::Snapshot { snapshot, .. } = description.observation else { panic!("snapshot") };
     assert_eq!(snapshot.records, 1);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert_eq!(snapshot.sources[0].error_code, Some(ErrorCode::PermissionDenied));

@@ -48,7 +48,7 @@ fn open(
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.collection() != TelemetryCollection::Activity {
+    if request.selection != CollectionSelection::plain_activity() {
         return Err(native::invalid());
     }
     crate::probe::database_of(&connector)?;
@@ -139,7 +139,7 @@ async fn capture<R: crate::read::QueryRead>(
         target: context.target,
         source: native::activity::SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: context.database_writable,
             epoch: Some(epoch),
             observed_from: context.observed_from,

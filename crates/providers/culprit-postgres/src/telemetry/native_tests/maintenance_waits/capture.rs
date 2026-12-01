@@ -12,7 +12,10 @@ pub(super) async fn progress(
         specification,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::MaintenanceProgress { focus: Box::new(original.focus.clone()) },
+            selection: CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::MaintenanceProgress,
+                original.focus.clone(),
+            ),
             budget: crate::progress::bounded_budget(&CollectionBudget::default()),
         },
         cancellation,

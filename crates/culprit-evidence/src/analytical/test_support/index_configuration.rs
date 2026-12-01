@@ -84,7 +84,7 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
         assert!(row.is_valid());
     }
     let header = match &mut source.observation {
-        SourceObservation::Snapshot(header) => header,
+        SourceObservation::Snapshot { snapshot: header, .. } => header,
         _ => panic!(),
     };
     header.records = rows.len() as u32;

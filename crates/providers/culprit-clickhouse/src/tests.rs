@@ -97,7 +97,7 @@ async fn disposable_http_source() {
     assert!(provider.live().await.unwrap().sessions.iter().all(|s| !s.id.starts_with("culprit-")));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: Default::default(),
     };
     let baseline = telemetry_recipes().remove(0);
@@ -155,7 +155,7 @@ async fn disposable_http_source() {
                         let condition = DiagnosticOriginalCondition::from_record(&description, &record).unwrap();
                         assert_eq!(
                             condition.recorded_execution_selector(),
-                            Some(RecipeSelector::ClickHouseInvestigation)
+                            Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
                         );
                         spill_request = Some(pressure.request.clone());
                     }
@@ -174,7 +174,7 @@ async fn disposable_http_source() {
     }
     assert!(failures > 0);
     assert!(saw_redacted_sample);
-    assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified | SourceCompletion::Snapshot(_)));
+    assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified | SourceCompletion::Snapshot { .. }));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let pressure_focus = ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
@@ -184,7 +184,7 @@ async fn disposable_http_source() {
     };
     let mut focused = provider
         .telemetry_source(&CollectionRequest {
-            selection: CollectionSelection::ClickHouseInvestigation { focus: Box::new(pressure_focus.clone()) },
+            selection: culprit_core::facts::clickhouse::investigation_selection(Box::new(pressure_focus.clone())),
             ..request.clone()
         })
         .unwrap();
@@ -208,14 +208,12 @@ async fn disposable_http_source() {
     let resources = successful.costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
     assert_eq!(resources.latency_samples, 2);
     let sample = &resources.examples[0];
-    let selection = CollectionSelection::ClickHouseInvestigation {
-        focus: Box::new(ClickHouseInvestigation {
-            target: snapshot.identity.clone().unwrap(),
-            request: sample.focus.clone(),
-            earlier_request: None,
-            table: None,
-        }),
-    };
+    let selection = culprit_core::facts::clickhouse::investigation_selection(Box::new(ClickHouseInvestigation {
+        target: snapshot.identity.clone().unwrap(),
+        request: sample.focus.clone(),
+        earlier_request: None,
+        table: None,
+    }));
     let mut reader = provider.telemetry_source(&CollectionRequest { selection, ..request.clone() }).unwrap();
     reader.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
@@ -241,7 +239,7 @@ async fn disposable_http_source() {
         table: Some("events".into()),
     };
     let request = CollectionRequest {
-        selection: CollectionSelection::ClickHouseInvestigation { focus: Box::new(focus) },
+        selection: culprit_core::facts::clickhouse::investigation_selection(Box::new(focus)),
         ..request
     };
     let recipe = telemetry_recipes().remove(1);

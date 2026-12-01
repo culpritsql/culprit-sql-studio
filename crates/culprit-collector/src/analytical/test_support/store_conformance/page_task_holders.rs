@@ -55,11 +55,13 @@ pub async fn all_native_holder_points_keep_exact_receipts_unknowns_and_clocks_th
             panic!("typed holder body")
         };
         assert_ne!(point.before.observed_at, point.after.observed_at);
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus,
+                    ..
+                })),
             ..
         } = &capture.source().observation
         else {

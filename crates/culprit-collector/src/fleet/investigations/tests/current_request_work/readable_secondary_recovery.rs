@@ -18,7 +18,7 @@ async fn runtime(child_qualified: bool) -> Runtime {
             recipe_id: child.id.clone(),
             recipe_version: child.version,
             purpose: child.purpose,
-            selector: child.selector,
+            selector: child.selector.clone(),
             component: harness.backend.component.clone(),
             templates_sha256: digest(b"controlled-recovery-reader"),
             budget: child.budget.clone(),
@@ -57,7 +57,7 @@ async fn unqualified_readonly_context_keeps_its_own_stage_without_suppressing_an
     let calls = runtime.native_calls();
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;
-    assert_eq!(intent.focus.selector(), RecipeSelector::CurrentRequestWork);
+    assert_eq!(intent.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
     assert_eq!(runtime.native_calls(), calls, "preparation/admission never performs source work");
     assert_eq!(episode(&runtime).await.source_reads, before.source_reads);
 }
@@ -99,7 +99,10 @@ async fn builtin_source_question_runs_through_the_existing_owner_and_retains_ans
     assert_eq!(answered.analysis, before.analysis, "the child cannot settle the separate unperformed primary");
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
-    let SourceObservation::Activity(frame) = &mut runtime.fixture.backend.activity.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut runtime.fixture.backend.activity.source.observation
+    else {
+        panic!()
+    };
     frame.at = "2020-01-01T12:00:07Z".into();
     runtime.complete_empty_baseline().await;
     let policies = runtime.policies();

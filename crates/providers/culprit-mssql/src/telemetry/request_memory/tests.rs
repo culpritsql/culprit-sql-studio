@@ -11,7 +11,7 @@ use crate::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestMemory },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -77,7 +77,12 @@ async fn explicit_request_memory_pages_export_the_same_typed_participants_and_gu
             )
             .unwrap();
             let TelemetryRecord::Operational(row) = exported.record else { panic!() };
-            let culprit_core::ObservationBody::ExecutionGrant(grant) = row.body else { panic!() };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )) = row.body
+            else {
+                panic!()
+            };
             assert_eq!(grant.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(), Some("app"));
             assert!(grant.is_valid());
             states.push(grant.state);

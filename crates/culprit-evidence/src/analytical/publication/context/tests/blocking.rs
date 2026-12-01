@@ -9,7 +9,7 @@ async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_wi
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let published = super::super::super::input(&catalog, &range).unwrap();
         let public = &published["source"]["observation"];
-        let SourceObservation::FocusedBlocking { snapshot, result } = &source.observation else { unreachable!() };
+        let Some((snapshot, result)) = source.observation.focused_blocking_result() else { unreachable!() };
         assert_eq!(public["kind"], "focused-blocking-context");
         assert_eq!(public["data"]["focus_key"], result.focus.key().unwrap());
         assert_eq!(public["data"]["snapshot"], serde_json::to_value(snapshot).unwrap());
@@ -48,16 +48,14 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
         test_support::Recovery::capture("fixture:metadata-context", catalog.digest(), source.clone(), records, 982_921);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = super::super::super::input(&catalog, &range).unwrap();
-    let SourceObservation::MetadataLockContext { focus_key, execution, result, .. } = &source.observation else {
-        panic!()
-    };
+    let Some((_, header, result)) = source.observation.metadata_lock_context() else { panic!() };
     let public = &published["source"]["observation"];
     assert_eq!(public["kind"], "metadata-lock-context");
-    assert_eq!(public["data"]["focus_key"], *focus_key);
+    assert_eq!(public["data"]["focus_key"], header.focus_key);
     assert_eq!(public["data"]["cohort_rows"], 3);
     assert_eq!(
         public["data"]["execution_key"],
-        SourceReadExecutionScope::from_context(SourceReadQuestion::MetadataLockContext, execution)
+        SourceReadExecutionScope::from_context(SourceReadQuestion::MetadataLockContext, &header.execution)
             .unwrap()
             .key()
             .unwrap()

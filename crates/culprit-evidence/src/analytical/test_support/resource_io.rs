@@ -85,7 +85,7 @@ pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
         .collect();
     let source = CollectionDescription {
         source: "wait-counters".into(),
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::WaitCounters,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),

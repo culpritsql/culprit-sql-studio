@@ -84,9 +84,13 @@ fn replies(rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     ]
 }
 fn history(description: &CollectionDescription) -> &MssqlManagedInstanceResourceHistory {
-    let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-    )) = &description.observation
+    let SourceObservation::SampleHistory {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+            )),
+        ..
+    } = &description.observation
     else {
         panic!()
     };

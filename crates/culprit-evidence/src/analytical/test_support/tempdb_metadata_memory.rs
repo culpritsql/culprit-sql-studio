@@ -144,7 +144,7 @@ pub fn tempdb_metadata_memory_evidence(
             |row| matches!(row, TelemetryRecord::Operational(row) if row.source == "independent-native-counters"),
         ),
     );
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.observed_from = "2020-01-01T12:00:00Z".into();
     snapshot.observed_until = "2020-01-01T12:00:01Z".into();
     snapshot.records = records.len() as u32;

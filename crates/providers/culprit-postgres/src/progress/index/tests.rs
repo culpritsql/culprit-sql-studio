@@ -41,7 +41,7 @@ fn native_decoder_retains_exact_wait_code_and_uses_the_common_typed_interpretati
         assert_eq!(point.phase, phase);
         assert_eq!(point.postgres_index_wait().unwrap().phase, expected);
         assert_eq!(point.postgres_index_wait().unwrap().unresolved_locker_pid.as_deref(), Some("91"));
-        let MaintenanceProgressWork::PostgreSqlIndexBuild { progress } = &point.work else { panic!() };
+        let PostgresMaintenanceWork::IndexBuild { progress } = &point.work else { panic!() };
         assert_eq!(progress.lockers_total.as_deref(), Some("9007199254740993"));
         assert_eq!(progress.lockers_done.as_deref(), Some("0"));
     }
@@ -86,9 +86,12 @@ async fn wait_explanation_uses_the_unchanged_generation_guarded_read_and_no_extr
     assert!(io.replies.is_empty());
     assert_eq!(io.calls.iter().filter(|sql| sql.contains("FROM pg_catalog.pg_stat_progress_create_index")).count(), 1);
     assert_eq!(captured.result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
-    assert_eq!(
-        captured.observations[0].postgres_index_wait().unwrap().phase,
-        PostgresIndexWaitPhase::WritersBeforeBuild
-    );
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+    )) = &captured.observations[0].body
+    else {
+        panic!()
+    };
+    assert_eq!(point.postgres_index_wait().unwrap().phase, PostgresIndexWaitPhase::WritersBeforeBuild);
     assert!(io.calls[3].contains("a.backend_start=") && io.calls[3].contains("a.query_start="));
 }

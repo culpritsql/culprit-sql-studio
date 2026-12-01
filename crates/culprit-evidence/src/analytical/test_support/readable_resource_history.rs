@@ -11,7 +11,10 @@ pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescri
             .qualified("kind", "azure-sql-logical-database"),
         native: NativeIdentity::new(id).qualified("kind", "azure-sql-hyperscale-replica"),
     });
-    let SourceObservation::RetainedSamples(history) = source.observation else { panic!() };
+    let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } = source.observation
+    else {
+        panic!()
+    };
     let reader = NativeReadContext {
         target: source.target.clone(),
         partition: SourcePartition::InstanceLocal { member, epoch: Some("a".repeat(64)) },
@@ -22,13 +25,14 @@ pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescri
     source.source = MSSQL_READABLE_RESOURCE_HISTORY_SOURCE.into();
     source.partition = SourcePartition::Target;
     source.continuity = SourceContinuity::Unverified;
-    source.observation = SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
+    source.observation = SourceObservation::engine_retained_samples(
+        history.clone(),
         culprit_core::facts::MssqlFact::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
             history,
             current_reader: Box::new(reader),
             observed_role: Some(MssqlResourceReplicaRole::HighAvailabilitySecondary),
         })),
-    ));
+    );
     for row in &mut records {
         let TelemetryRecord::ResourceSample(row) = row else { panic!() };
         row.replica_id = None;

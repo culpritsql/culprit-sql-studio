@@ -4,6 +4,16 @@ use culprit_core::{Error, ErrorCode, SourceState};
 use mysql_async::Value;
 use test_support::*;
 
+fn mysql_point(row: &culprit_core::Observation) -> &MysqlCurrentRequestWorkObservation {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+    )) = &row.body
+    else {
+        panic!("expected MySQL current request work observation")
+    };
+    point
+}
+
 async fn collect(reader: &mut Read, focus: Option<&ActivityRequestFocus>) -> Result<Captured> {
     capture_from(reader, &connector(), 7, focus, &bounded_budget(&CollectionBudget::default()), PlanRead::None).await
 }
@@ -22,17 +32,18 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
     assert_eq!(captured.snapshot.result.binding, FocusedRequestBinding::Matched);
     assert_eq!(captured.snapshot.result.membership, FocusedRequestMembership::Observed);
     assert_eq!(captured.snapshot.coverage.state, SourceState::Collected);
-    let [point] = captured.snapshot.observations.as_slice() else { panic!() };
+    let [row] = captured.snapshot.observations.as_slice() else { panic!() };
+    let point = mysql_point(row);
     assert_eq!(point.actor, focus.original.key);
     assert_eq!(point.statement_identity, focus.statement_identity);
     assert_eq!(point.scope, ActivityScopeBasis::RequestDatabase);
-    assert_eq!(point.native.mysql().unwrap().rows_examined.as_deref(), Some("9007199254740993"));
-    assert_eq!(point.native.mysql().unwrap().created_tmp_tables.as_deref(), Some("1"));
-    assert_eq!(point.native.mysql().unwrap().created_tmp_disk_tables.as_deref(), Some("0"));
-    assert!(point.native.mysql().unwrap().sort_merge_passes.is_none());
-    let MysqlStageObservation::Observed { event } = &point.native.mysql().unwrap().stage else { panic!() };
+    assert_eq!(point.work.rows_examined.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.work.created_tmp_tables.as_deref(), Some("1"));
+    assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
+    assert!(point.work.sort_merge_passes.is_none());
+    let MysqlStageObservation::Observed { event } = &point.work.stage else { panic!() };
     assert_eq!(event.nesting_event_type, "STATEMENT");
-    assert_eq!(event.nesting_event_id, point.native.mysql().unwrap().statement_event_id);
+    assert_eq!(event.nesting_event_id, point.work.statement_event_id);
     assert!(event.timer_start_ps.is_none(), "an untimed stage can retain native parentage/work");
     assert_eq!(event.work_completed.as_deref(), Some("9007199254740993"));
     assert!(point.fits_source_scope(&description(&captured.snapshot)));
@@ -93,10 +104,10 @@ async fn native_owner_changes_at_completion_withhold_every_provisional_point() {
 async fn stage_denial_preserves_request_temp_counters_and_terminal_errors_issue_no_followup() {
     let mut io = reader(after(), Err(Error::new(ErrorCode::PermissionDenied, "native stage denied")), statement(&[]));
     let captured = collect(&mut io, Some(&original_focus())).await.unwrap();
-    let point = &captured.snapshot.observations[0];
-    assert_eq!(point.native.mysql().unwrap().created_tmp_disk_tables.as_deref(), Some("0"));
+    let point = mysql_point(&captured.snapshot.observations[0]);
+    assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
     assert_eq!(
-        point.native.mysql().unwrap().stage,
+        point.work.stage,
         MysqlStageObservation::Unavailable { reason: MysqlStageUnavailable::PermissionDenied }
     );
     assert_eq!(captured.snapshot.coverage.state, SourceState::Partial);
@@ -127,7 +138,7 @@ async fn known_current_owner_does_not_supply_missing_original_owner_and_session_
     let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&[("request_db", Value::NULL)]));
     io.replies[4] = Ok(vec![statement(&[("request_db", Value::NULL)])]);
     let captured = collect(&mut io, None).await.unwrap();
-    assert_eq!(captured.snapshot.observations[0].scope, ActivityScopeBasis::SessionDatabase);
+    assert_eq!(mysql_point(&captured.snapshot.observations[0]).scope, ActivityScopeBasis::SessionDatabase);
     assert_eq!(captured.snapshot.coverage.state, SourceState::Partial);
     assert!(!captured.snapshot.coverage.complete_scope);
 }
@@ -160,8 +171,7 @@ async fn maria_stage_events_keep_parent_identity_but_never_project_mysql_only_wo
         &io.queries.iter().find(|(sql, _, _)| sql.contains("FROM performance_schema.events_stages_current")).unwrap().0;
     assert!(sql.contains("NULL AS work_completed, NULL AS work_estimated"));
     assert!(!sql.contains("WORK_COMPLETED AS"));
-    let MysqlStageObservation::Observed { event } = &captured.snapshot.observations[0].native.mysql().unwrap().stage
-    else {
+    let MysqlStageObservation::Observed { event } = &mysql_point(&captured.snapshot.observations[0]).work.stage else {
         panic!()
     };
     assert!(event.work_completed.is_none() && event.work_estimated.is_none());
@@ -200,7 +210,7 @@ async fn retained_construction_is_lazy_and_profile_budget_never_widens_a_caller_
     for focus in [original_focus(), original_focus_in(SourcePartition::Target)] {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::CurrentRequestWork { focus: Box::new(focus) },
+            selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus),
             budget: CollectionBudget::default(),
         };
         request.validate().unwrap();
@@ -234,7 +244,7 @@ async fn retained_construction_is_lazy_and_profile_budget_never_widens_a_caller_
 async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_plan() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CurrentRequestWork { focus: Box::new(original_focus()) },
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, original_focus()),
         budget: bounded_budget(&CollectionBudget::default()),
     };
     request.validate().unwrap();
@@ -252,7 +262,7 @@ async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_pl
     assert_eq!(records.len(), 1);
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let culprit_core::ObservationBody::CurrentRequestWork(point) = &row.body else { panic!() };
+    let point = mysql_point(row);
     assert!(point.fits_source_scope(&description));
     assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified));
     assert_eq!(source.query_count(), count);
@@ -283,16 +293,16 @@ async fn disabled_stage_consumers_skip_that_read_and_changed_stage_configuration
     let mut io = Read::with(replies);
     let captured = collect(&mut io, Some(&original_focus())).await.unwrap();
     assert_eq!(
-        captured.snapshot.observations[0].native.mysql().unwrap().stage,
+        mysql_point(&captured.snapshot.observations[0]).work.stage,
         MysqlStageObservation::Unavailable { reason: MysqlStageUnavailable::InstrumentationDisabled }
     );
     assert!(!io.queries.iter().any(|(sql, _, _)| sql.contains("FROM performance_schema.events_stages_current")));
     let mut io = reader(bound(AFTER, "8.4.0", Some(UUID), false, 100, false), Ok(vec![stage(&[])]), statement(&[]));
     let captured = collect(&mut io, Some(&original_focus())).await.unwrap();
-    assert_eq!(captured.snapshot.observations[0].native.mysql().unwrap().created_tmp_tables.as_deref(), Some("1"));
+    assert_eq!(mysql_point(&captured.snapshot.observations[0]).work.created_tmp_tables.as_deref(), Some("1"));
     assert_eq!(captured.snapshot.coverage.state, SourceState::Partial);
     assert!(matches!(
-        captured.snapshot.observations[0].native.mysql().unwrap().stage,
+        mysql_point(&captured.snapshot.observations[0]).work.stage,
         MysqlStageObservation::Unavailable { .. }
     ));
 }
@@ -311,17 +321,17 @@ async fn an_absent_stage_consumer_is_unknown_at_either_bound_instead_of_explicit
     let mut io = Read::with(rows);
     let captured = collect(&mut io, Some(&original_focus())).await.unwrap();
     assert_eq!(
-        captured.snapshot.observations[0].native.mysql().unwrap().stage,
+        mysql_point(&captured.snapshot.observations[0]).work.stage,
         MysqlStageObservation::Unavailable { reason: MysqlStageUnavailable::NotCollected }
     );
     assert!(!io.queries.iter().any(|(sql, _, _)| sql.contains("FROM performance_schema.events_stages_current")));
     let mut io = reader(unknown(AFTER), Ok(vec![stage(&[])]), statement(&[]));
     let captured = collect(&mut io, Some(&original_focus())).await.unwrap();
     assert_eq!(
-        captured.snapshot.observations[0].native.mysql().unwrap().stage,
+        mysql_point(&captured.snapshot.observations[0]).work.stage,
         MysqlStageObservation::Unavailable { reason: MysqlStageUnavailable::NotCollected }
     );
-    assert_eq!(captured.snapshot.observations[0].native.mysql().unwrap().created_tmp_tables.as_deref(), Some("1"));
+    assert_eq!(mysql_point(&captured.snapshot.observations[0]).work.created_tmp_tables.as_deref(), Some("1"));
     assert_eq!(captured.snapshot.coverage.state, SourceState::Partial);
 }
 

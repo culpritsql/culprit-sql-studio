@@ -112,7 +112,7 @@ async fn original_with_identity(outbox: &mut Outbox, lock_wait: bool, member: Re
         &ActivityFactory(std::sync::Mutex::new(Some(reader))),
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: crate::telemetry::activity::bounded_budget(&CollectionBudget::default()),
         },
     )
@@ -170,17 +170,25 @@ async fn maintenance(outbox: &mut Outbox, focus: &ActivityRequestFocus) -> Captu
         &ProgressFactory(std::sync::Mutex::new(Some(reader))),
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::MaintenanceProgress { focus: Box::new(focus.clone()) },
+            selection: CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::MaintenanceProgress,
+                focus.clone(),
+            ),
             budget: crate::progress::bounded_budget(&CollectionBudget::default()),
         },
     )
     .await
 }
 
-fn native_progress(captured: &Captured) -> &MaintenanceProgressObservation {
+fn native_progress(captured: &Captured) -> &PostgresMaintenanceProgressObservation {
     let [row] = captured.rows.as_slice() else { panic!("one actual native progress record") };
     let TelemetryRecord::Operational(row) = &row.record else { panic!() };
-    let culprit_core::ObservationBody::MaintenanceProgress(point) = &row.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+    )) = &row.body
+    else {
+        panic!()
+    };
     point
 }
 
@@ -255,7 +263,7 @@ async fn original_native_maintenance_lock_wait_already_plans_the_existing_blocki
     let planned = update.focuses.iter().find(|(id, _)| *id == episodes[0].id).unwrap();
     assert_eq!(planned.1, DiagnosticFocus::Blocking { focus: Box::new(focus.clone()) });
     let progress = maintenance(&mut outbox, &focus).await;
-    let SourceObservation::MaintenanceProgress { result, .. } = &progress.source.observation else { panic!() };
+    let (_, result) = progress.source.observation.maintenance_progress_result().unwrap();
     assert_eq!(result.focus.as_deref(), Some(&focus));
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(native_progress(&progress).actor, focus.original.key);
@@ -275,7 +283,7 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
     let progress = maintenance(&mut outbox, &focus).await;
     let historical = (progress.rows[0].clone(), progress.references[0].clone());
     let current = blocking(&mut outbox, focus.clone(), "44", NEW_OWNER_BACKEND).await;
-    let SourceObservation::FocusedBlocking { result, .. } = &current.source.observation else { panic!() };
+    let (_, result) = current.source.observation.focused_blocking_result().unwrap();
     assert_eq!(result.focus, focus);
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);
@@ -309,17 +317,26 @@ async fn supplemental_progress_must_belong_to_the_selected_request_database_and_
     let (_directory, mut outbox) = outbox();
     let original = original(&mut outbox, true).await;
     let current = blocking(&mut outbox, participant(&original), "44", NEW_OWNER_BACKEND).await;
-    let SourceObservation::FocusedBlocking { result, snapshot } = &current.source.observation else { panic!() };
-    assert!(result.is_valid_header(snapshot));
+    assert!(current.source.observation.covers_request());
     for corrupt in [
-        |point: &mut MaintenanceProgressObservation| point.database_oid = "9999".into(),
-        |point: &mut MaintenanceProgressObservation| point.statement = None,
-        |point: &mut MaintenanceProgressObservation| point.actor.session.id = "999".into(),
-        |point: &mut MaintenanceProgressObservation| point.observed_at = "2000-01-01T00:00:00Z".into(),
+        |point: &mut PostgresMaintenanceProgressObservation| point.database_oid = "9999".into(),
+        |point: &mut PostgresMaintenanceProgressObservation| point.statement = None,
+        |point: &mut PostgresMaintenanceProgressObservation| point.actor.session.id = "999".into(),
+        |point: &mut PostgresMaintenanceProgressObservation| point.observed_at = "2000-01-01T00:00:00Z".into(),
     ] {
-        let mut candidate = result.clone();
-        corrupt(candidate.maintenance_progress.as_deref_mut().unwrap());
-        assert!(!candidate.is_valid_header(snapshot));
+        let mut candidate = current.source.observation.clone();
+        let SourceObservation::Activity {
+            scope:
+                Some(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::BlockingMaintenanceProgress(point),
+                )),
+            ..
+        } = &mut candidate
+        else {
+            panic!()
+        };
+        corrupt(point);
+        assert!(!candidate.covers_request());
     }
 }
 
@@ -352,10 +369,10 @@ async fn an_explicit_new_qualified_parent_gives_only_the_fresh_owner_a_native_ge
     assert!(matches!(logical.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
     assert!(matches!(focus.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
     let progress = maintenance(&mut outbox, &focus).await;
-    let SourceObservation::MaintenanceProgress { result, .. } = &progress.source.observation else { panic!() };
+    let (_, result) = progress.source.observation.maintenance_progress_result().unwrap();
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     let current = blocking(&mut outbox, focus, "43", NEW_OWNER_BACKEND).await;
-    let SourceObservation::FocusedBlocking { result, .. } = &current.source.observation else { panic!() };
+    let (_, result) = current.source.observation.focused_blocking_result().unwrap();
     let rows = activity_rows(&current);
     let frame = ActivityFrameEvidence::new(&current.source, &rows, true).unwrap();
     assert!(result.has_complete_owner_context(&frame));
@@ -400,7 +417,7 @@ async fn the_current_request_can_leave_the_lock_wait_without_borrowing_the_histo
         ..Default::default()
     };
     let current = capture(&mut reader, "fixture.invalid", 9, &request(focus)).await.unwrap();
-    let SourceObservation::FocusedBlocking { result, .. } = &current.description.observation else { panic!() };
+    let (_, result) = current.description.observation.focused_blocking_result().unwrap();
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);
     assert_eq!(result.closure.status, BlockingClosureStatus::NotRead);
@@ -430,7 +447,7 @@ async fn changed_backend_or_query_generation_after_progress_never_dispatches_the
             ..Default::default()
         };
         let current = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.unwrap();
-        let SourceObservation::FocusedBlocking { result, .. } = &current.description.observation else { panic!() };
+        let (_, result) = current.description.observation.focused_blocking_result().unwrap();
         assert_eq!(result.binding, FocusedRequestBinding::ParticipantChanged);
         assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
         assert!(current.records.is_empty());
@@ -510,8 +527,10 @@ async fn absent_or_denied_progress_and_a_tight_budget_preserve_the_observed_bloc
             reader.replies.insert(8, response);
         }
         let output = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
-        let SourceObservation::FocusedBlocking { result, .. } = &output.description.observation else { panic!() };
-        assert!(result.maintenance_progress.is_none());
+        let (_, result) = output.description.observation.focused_blocking_result().unwrap();
+        assert!(
+            culprit_core::facts::postgres::blocking_maintenance_progress(&output.description.observation).is_none()
+        );
         assert_eq!(result.binding, FocusedRequestBinding::Matched);
         assert_eq!(result.closure.status, BlockingClosureStatus::Observed);
         assert_eq!(output.records.len(), 2);

@@ -66,7 +66,7 @@ pub fn instance_resource_scheduler_evidence(case: SchedulerCase) -> (CollectionD
             *coverage = StateSourceCoverage::observed(coverage.source.clone(), coverage.records, false);
         }
     }
-    source.observation = SourceObservation::Snapshot(header);
+    source.observation = SourceObservation::plain_snapshot(header);
     assert!(source.partition_is_consistent());
     (source, rows)
 }

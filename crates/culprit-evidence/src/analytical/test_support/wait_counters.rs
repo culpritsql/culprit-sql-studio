@@ -34,7 +34,7 @@ pub fn wait_counter_evidence(case: WaitCounterCase) -> (CollectionDescription, V
     if matches!(case, WaitCounterCase::Empty | WaitCounterCase::Denied) {
         rows.clear();
     }
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.observed_from = "2020-01-01T12:00:00.000000001Z".into();
     snapshot.observed_until = "2020-01-01T12:00:00.000000009Z".into();
     snapshot.records = rows.len() as u32;
@@ -140,12 +140,12 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
     source.partition = SourcePartition::Target;
     source.source = MSSQL_POOL_CURRENT_SOURCE.into();
     source.continuity = SourceContinuity::Unverified;
-    source.observation = SourceObservation::EngineSnapshot {
+    source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
+        culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
             authority: Box::new(MssqlPoolCurrentAuthority { before, after, native: None }),
-        }),
-    };
+        },
+    );
     assert!(source.partition_is_consistent());
     (source, rows)
 }

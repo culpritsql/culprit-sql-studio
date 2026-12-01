@@ -29,7 +29,7 @@ pub(crate) fn focus() -> ActivityRequestFocus {
         partition: focus.partition.clone(),
         source: focus.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: focus.database_writable,
             epoch: Some(focus.epoch.clone()),
             at: focus.original_observed_at.clone(),

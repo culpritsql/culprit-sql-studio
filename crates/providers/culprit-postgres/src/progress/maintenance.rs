@@ -7,7 +7,7 @@ pub(super) const SOURCE: &str = "postgres-maintenance-progress";
 
 pub(super) struct Read {
     pub source: &'static str,
-    pub observation: Option<MaintenanceProgressObservation>,
+    pub observation: Option<PostgresMaintenanceProgressObservation>,
     pub unavailable: Option<ErrorCode>,
 }
 
@@ -46,7 +46,7 @@ impl View {
         }
     }
 
-    fn decode(self, row: &Row, database: &str, actor: &ActivityKey) -> Result<MaintenanceProgressObservation> {
+    fn decode(self, row: &Row, database: &str, actor: &ActivityKey) -> Result<PostgresMaintenanceProgressObservation> {
         match self {
             Self::Index => index::decode(row, database, actor),
             Self::Vacuum => vacuum::decode(row, database, actor),

@@ -50,11 +50,11 @@ async fn observe_owned_holder(fixture: &mut Fixture) -> Result<NativeHolderEvide
     let original_context = Box::new(original.activity_context()?);
     let original_requests = original.with_activity_frame(|frame| frame.page_wait_task_requests())?;
     captures.verify_retained(&original).await?;
-    let selection = CollectionSelection::PageWaitTasks {
-        activity: activity.clone(),
+    let selection = culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+        activity.clone(),
         original_context,
-        original_requests: original_requests.clone(),
-    };
+        original_requests.clone(),
+    );
     let (first_pages, released_at) =
         super::durable_capture::capture_at_gate_release(&mut captures, fixture, selection.clone()).await?;
     let gate_held_client_ms = released_at.duration_since(work).as_secs_f64() * 1000.0;
@@ -73,9 +73,16 @@ async fn observe_owned_holder(fixture: &mut Fixture) -> Result<NativeHolderEvide
         };
         query_count += pages.manifest.source_queries;
         require_readable_capture(&pages)?;
-        if !matches!(&pages.source()?.observation,
-            SourceObservation::EngineSnapshot { scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(parent), .. }), .. } if *parent == activity)
-        {
+        if !matches!(
+            &pages.source()?.observation,
+            SourceObservation::Snapshot {
+                header: None,
+                scope: Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(parent), .. }
+                )),
+                ..
+            } if *parent == activity
+        ) {
             return Err(invalid("native task capture lost its exact original Activity parent"));
         }
         captures.verify_retained(&original).await?;
@@ -145,7 +152,8 @@ async fn capture_gated_original(captures: &mut OwnedCaptures) -> Result<(Capture
             if cancellation.is_cancelled() {
                 return Err(CollectionStop::Cancelled.error());
             }
-            let original = captures.capture_with_cancellation(CollectionSelection::Activity, &cancellation).await?;
+            let original =
+                captures.capture_with_cancellation(CollectionSelection::plain_activity(), &cancellation).await?;
             require_readable_capture(&original)?;
             queries += original.manifest.source_queries;
             if contains_all_gated_inserts(&original)? {
@@ -238,7 +246,8 @@ async fn inspect_holder(
     attempt: usize,
     outcomes: &mut BTreeMap<String, u32>,
 ) -> Result<(usize, u32)> {
-    let captured = captures.capture(CollectionSelection::PageTaskHolders { focus: Box::new(focus.clone()) }).await?;
+    let captured =
+        captures.capture(culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(focus.clone()))).await?;
     require_readable_capture(&captured)?;
     let source = captured.source()?;
     let context = NativeReadContext::from_snapshot(source)?;

@@ -29,7 +29,7 @@ impl SourceFactory for Factory {
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.selector.matches(request)).unwrap();
         let expected_admission =
-            crate::builtin_safety::policy(&recipe.id, recipe.version, recipe.selector, &recipe.budget)
+            crate::builtin_safety::policy(&recipe.id, recipe.version, recipe.selector.clone(), &recipe.budget)
                 .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
                 .unwrap_or(RecipeAdmission::Unqualified);
         assert_eq!(recipe.admission, expected_admission);
@@ -255,7 +255,7 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
             environment:Environment::Development, pool:fixture.pool.clone() });
         let mut captures = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port).unwrap();
         let cancellation = CollectionCancellation::default();
-        let activity = captures.capture_with_factory(CollectionSelection::Activity, &cancellation, &factory).await.unwrap();
+        let activity = captures.capture_with_factory(CollectionSelection::plain_activity(), &cancellation, &factory).await.unwrap();
         let native = activity.source().unwrap().observation.activity().unwrap();
         assert_eq!(native.database_writable, Some(!secondary), "the native source, rather than ApplicationIntent or the test label, supplies updateability");
         activity.with_activity_frame(|frame| {
@@ -265,7 +265,7 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
         }).unwrap();
         let mut receipts = Vec::new();
         for dataset in [SnapshotDataset::CachedRuntime, SnapshotDataset::CachedDefinitions, SnapshotDataset::RetainedPlans] {
-            let captured = captures.capture_with_factory(CollectionSelection::Snapshot { dataset }, &cancellation, &factory).await.unwrap();
+            let captured = captures.capture_with_factory(CollectionSelection::plain_snapshot(dataset), &cancellation, &factory).await.unwrap();
             receipts.push(assert_original_cache(&captured, &activity, &expected, &foreign));
             captures.verify_retained(&captured).await.unwrap();
         }

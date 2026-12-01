@@ -141,7 +141,7 @@ pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFo
         partition,
         source: source_native::activity::SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some(epoch.clone()),
             database_writable: Some(true),
             observed_from: BEFORE.into(),

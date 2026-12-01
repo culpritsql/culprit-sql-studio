@@ -106,7 +106,10 @@ async fn selected_original_uses_one_native_payload_and_binding_reader_with_exact
     assert_eq!(records.len(), 1);
     let completion = source.finish().await.expect("selected retained source final native proof");
     let completed = initial.completed(completion).expect("selected retained completed description").unwrap();
-    assert!(matches!(completed.observation, SourceObservation::SourceRead { .. }));
+    assert!(matches!(
+        completed.observation,
+        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+    ));
     assert_eq!(source.query_count(), 12);
     assert_eq!(source.inner.reader().io.starts, 1);
     let calls = &source.inner.reader().io.native.calls;

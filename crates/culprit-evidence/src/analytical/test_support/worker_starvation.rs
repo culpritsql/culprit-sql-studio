@@ -26,7 +26,7 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
         resources: None,
     });
     if !shared {
-        let SourceObservation::Activity(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: header, .. } = &mut source.observation else { panic!() };
         header.observations = 1;
         header.native_rows = 1;
         header.coverage = StateSourceCoverage::collected(source.source.clone(), 1);
@@ -34,7 +34,7 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
         return (source, vec![TelemetryRecord::from(actor)]);
     }
     source.source = "controlled-shared-scheduler".into();
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = 1;
     header.sources = vec![StateSourceCoverage::collected(culprit_core::source_id::SCHEDULERS.into(), 1)];
     let mut sample = NativeCounterSet {
@@ -235,17 +235,18 @@ pub fn worker_starvation_result(
         partition: SourcePartition::Target,
         source: row.source.to_string(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::WorkerStarvation,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(row.source.to_string(), 1)],
             },
-            focus_key: focus.key().unwrap(),
-            execution: Box::new(context),
-        },
+            focus.question,
+            focus.key().unwrap(),
+            Box::new(context),
+        ),
     };
     assert!(source.partition_is_consistent());
     (source, vec![TelemetryRecord::Operational(row)])

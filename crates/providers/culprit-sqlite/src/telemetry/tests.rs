@@ -12,7 +12,7 @@ fn unsupported_task_space_is_refused_before_opening_the_native_file() {
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::TaskSpace },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace),
         budget: CollectionBudget::default(),
     };
     assert_eq!(provider.telemetry_source(&request).err().unwrap().code, ErrorCode::Unsupported);
@@ -64,7 +64,7 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
         ] {
             let request = CollectionRequest {
                 subject: culprit_core::telemetry::CollectionSubject::Database,
-                selection: CollectionSelection::Snapshot { dataset },
+                selection: CollectionSelection::plain_snapshot(dataset),
                 budget: CollectionBudget { page_rows: 1, ..Default::default() },
             };
             let mut source = provider.telemetry_source(&request).unwrap();
@@ -122,7 +122,7 @@ async fn file_replacement_invalidates_the_observation() {
     let provider = fixture.provider();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: Default::default(),
     };
     let mut source = provider.telemetry_source(&request).unwrap();
@@ -142,7 +142,7 @@ async fn query_limit_preserves_failed_read_accounting_and_still_rolls_back_and_c
     let provider = fixture.provider();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget { max_queries: 4, ..Default::default() },
     };
     let mut source = provider.telemetry_source(&request).unwrap();

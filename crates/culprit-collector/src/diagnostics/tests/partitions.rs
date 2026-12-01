@@ -12,7 +12,10 @@ fn member() -> SharedResourceIdentity {
 
 fn local_baseline(second: u32, partition: SourcePartition) -> Frame {
     let mut frame = baseline(second, vec![participant()]);
-    let SourceObservation::Activity(native) = &mut frame.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut frame.source.observation
+    else {
+        panic!()
+    };
     native.epoch = partition.native_epoch().map(str::to_owned);
     native.database_writable = Some(true);
     native.coverage =

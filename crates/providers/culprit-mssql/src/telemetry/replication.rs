@@ -44,7 +44,7 @@ impl ReplicationSource {
 impl<R: NativeRead> ReplicationSource<R> {
     fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         request.subject.require_database()?;
-        if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::Replication }) {
+        if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Replication) {
             return Err(invalid_data());
         }
         let reader = Reader { io, host, port, owner: None, replica_authority: None };
@@ -99,14 +99,14 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             sources,
         };
         let observation = match scope {
-            Some(scope) => SourceObservation::EngineSnapshot {
+            Some(scope) => SourceObservation::engine_snapshot(
                 snapshot,
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
+                culprit_core::facts::MssqlFact::MssqlReplicationScope {
                     scope: Box::new(scope),
                     database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                }),
-            },
-            None => SourceObservation::Snapshot(snapshot),
+                },
+            ),
+            None => SourceObservation::plain_snapshot(snapshot),
         };
         let description = CollectionDescription {
             target: context.target,

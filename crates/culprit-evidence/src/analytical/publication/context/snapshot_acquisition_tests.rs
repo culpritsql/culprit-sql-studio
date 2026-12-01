@@ -24,20 +24,17 @@ fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority
         observed_until: "2026-11-01T00:00:01Z".into(),
         database_writable: Some(false),
     };
-    let original = SourceObservation::SnapshotAcquisition {
-        snapshot: StateSnapshotDescription {
+    let original = SourceObservation::snapshot_acquisition(
+        StateSnapshotDescription {
             dataset: SnapshotDataset::Settings,
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),
             records: 0,
             sources: vec![StateSourceCoverage::collected("pg_settings".into(), 0)],
         },
-        execution: Box::new(context.clone()),
-        settings_context: Some(NativeSettingsContext {
-            format: NativeSettingsFormat::PostgresSettings,
-            version: "180006".into(),
-        }),
-    };
+        Box::new(context.clone()),
+        Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+    );
     assert!(original.covers_request());
     let raw = serde_json::to_vec(&original).unwrap();
     let public = observation(&original).unwrap();
@@ -60,18 +57,15 @@ fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority
     let restored: SourceObservation = serde_json::from_slice(&raw).unwrap();
     assert_eq!(restored.snapshot_acquisition_context(), Some(&context));
     assert_eq!(serde_json::to_vec(&original).unwrap(), raw, "curation cannot alter retained originals");
-    let pending = SourceObservation::PagedSnapshotAcquisition {
-        snapshot: PagedSnapshotDescription {
+    let pending = SourceObservation::paged_acquisition(
+        PagedSnapshotDescription {
             dataset: SnapshotDataset::Settings,
             observed_from: context.observed_from.clone(),
             sources: vec!["pg_settings".into()],
         },
-        execution: Box::new(context),
-        settings_context: Some(NativeSettingsContext {
-            format: NativeSettingsFormat::PostgresSettings,
-            version: "180006".into(),
-        }),
-    };
+        Box::new(context),
+        Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+    );
     assert!(observation(&pending).is_err());
     assert!(pending.snapshot_acquisition_context().is_none());
 }

@@ -24,7 +24,7 @@ impl SavedVariants {
         let mut owner = OwnedCaptures::from_pool(probe.pool.clone(), port).unwrap();
         let capture = owner
             .capture_with_cancellation(
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::RetainedPlans },
+                CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
                 cancellation,
             )
             .await

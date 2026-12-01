@@ -25,7 +25,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
     .unwrap();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: Default::default(),
     };
     let source = provider.telemetry_source(&request).unwrap();
@@ -33,7 +33,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
     for dataset in [SnapshotDataset::MissingIndexes, SnapshotDataset::TaskSpace] {
         let unsupported = CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset },
+            selection: CollectionSelection::plain_snapshot(dataset),
             ..request.clone()
         };
         assert_eq!(provider.telemetry_source(&unsupported).err().unwrap().code, ErrorCode::Unsupported);
@@ -60,7 +60,7 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
     ] {
         let request = CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset },
+            selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget { page_rows: 2, ..Default::default() },
         };
         let mut source = provider.telemetry_source(&request).unwrap();
@@ -159,7 +159,7 @@ async fn capture_source(
 async fn operational_sources_keep_sampling_and_retained_history_distinct_and_healthy_activity_avoids_locks() {
     let provider = crate::YugabyteProvider::new(&spec()).unwrap();
     let (completed, records, _) =
-        capture_source(&provider, CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational }).await;
+        capture_source(&provider, CollectionSelection::plain_snapshot(SnapshotDataset::Operational)).await;
     assert!(
         records
             .iter()
@@ -174,7 +174,7 @@ async fn operational_sources_keep_sampling_and_retained_history_distinct_and_hea
         "{:?}",
         completed.observation
     );
-    let (activity, rows, metrics) = capture_source(&provider, CollectionSelection::Activity).await;
+    let (activity, rows, metrics) = capture_source(&provider, CollectionSelection::plain_activity()).await;
     assert!(activity.observation.covers_request());
     assert!(rows.iter().all(|row| matches!(row, TelemetryRecord::Activity(_))));
     assert_eq!(
@@ -202,7 +202,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     // Describe freezes metadata only. Always release fixture transactions before inspecting its result.
@@ -256,7 +256,7 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
         .await
         .unwrap();
     let (description, records, _) =
-        capture_source(&provider, CollectionSelection::Snapshot { dataset: SnapshotDataset::RetainedPlans }).await;
+        capture_source(&provider, CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans)).await;
     assert!(description.observation.covers_request());
     assert!(!records.is_empty());
     for record in records {
@@ -274,7 +274,7 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
     let provider = crate::YugabyteProvider::new(&restricted).unwrap();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::RetainedPlans },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
         budget: Default::default(),
     };
     let mut source = provider.telemetry_source(&request).unwrap();

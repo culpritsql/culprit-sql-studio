@@ -100,7 +100,9 @@ pub(crate) fn safety_source(
     profile: &culprit_core::telemetry::SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
     use crate::activity::{ActivityReader, IdentityDetail, ReadOptions};
-    use culprit_core::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
+    use culprit_core::telemetry::{
+        FocusedRecipeKind, RecipeSelector, SnapshotDataset, SourceReadQuestion, TelemetryCollection,
+    };
     use culprit_read::{GuardedTelemetrySource, SourceProfileGuard};
     match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity)
@@ -112,11 +114,13 @@ pub(crate) fn safety_source(
             | SnapshotDataset::MemoryFailures
             | SnapshotDataset::WaitCounters,
         )) => profile_source(pool, request, host, port, profile),
-        RecipeSelector::FocusedBlocking => blocking::profile_source(pool, request, host, port, profile),
+        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
+            blocking::profile_source(pool, request, host, port, profile)
+        }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)) => {
             readable_secondary_recovery::profile_source(pool, request, host, port, profile)
         }
-        RecipeSelector::WorkerStarvation => {
+        RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation) => {
             if worker_starvation::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -125,7 +129,7 @@ pub(crate) fn safety_source(
             let inner = worker_starvation::WorkerStarvationSource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::FocusedCompilationAdmission => {
+        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission) => {
             if compiler_admission::focused_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -135,7 +139,7 @@ pub(crate) fn safety_source(
             let inner = compiler_admission::CompilerAdmissionSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::FocusedRequestMemory
+        RecipeSelector::Focused(FocusedRecipeKind::RequestMemory)
         | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory)) => {
             if request_memory::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
@@ -146,10 +150,12 @@ pub(crate) fn safety_source(
             let inner = request_memory::MemorySource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::FocusedPageWait
-        | RecipeSelector::FocusedPageTaskHolders
-        | RecipeSelector::FocusedPageWaitWriters
-        | RecipeSelector::PageWaitTasks => {
+        RecipeSelector::Focused(
+            FocusedRecipeKind::PageWait
+            | FocusedRecipeKind::PageTaskHolders
+            | FocusedRecipeKind::PageWaitWriters
+            | FocusedRecipeKind::PageWaitTasks,
+        ) => {
             let bounded = page_waits::bounded_request(request)?;
             if bounded.budget != request.budget {
                 return Err(crate::read::invalid_data());
@@ -175,7 +181,7 @@ pub(crate) fn safety_source(
             )?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::CurrentRequestWork => {
+        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
             if current_request_work::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -193,7 +199,7 @@ pub(crate) fn safety_source(
             let inner = current_execution_profile::CurrentExecutionProfileSource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::CacheEntryMemory => {
+        RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory) => {
             if cache_entry_memory::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }

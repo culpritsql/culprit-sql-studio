@@ -284,12 +284,12 @@ async fn captured_fixture(
 ) -> CollectionManifest {
     let collection = source.observation.collection();
     let selection = match collection {
-        TelemetryCollection::Snapshot(dataset) => CollectionSelection::Snapshot { dataset },
+        TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
         TelemetryCollection::QueryHistory => CollectionSelection::QueryHistory {
             from: source.query_history().unwrap().interval.from.clone(),
             until: source.query_history().unwrap().interval.until.clone(),
         },
-        TelemetryCollection::Activity => CollectionSelection::Activity,
+        TelemetryCollection::Activity => CollectionSelection::plain_activity(),
         _ => panic!("this fixture uses existing catalog/history/activity readers only"),
     };
     let request =

@@ -34,7 +34,7 @@ impl SharedInvestigation {
             &mut files,
             CollectionRequest {
                 subject: CollectionSubject::Database,
-                selection: CollectionSelection::Activity,
+                selection: CollectionSelection::plain_activity(),
                 budget: Default::default(),
             },
             fixture.investigation.baseline_source.clone(),
@@ -77,7 +77,7 @@ impl SharedInvestigation {
             &mut files,
             CollectionRequest {
                 subject: fixture.investigation.intent.subject(),
-                selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
                 budget: Default::default(),
             },
             fixture.owner_source,
@@ -151,8 +151,8 @@ impl SharedInvestigation {
             partition: self.intent.qualification.scope().partition().clone(),
             source: "fixture-focused-shared".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: result.observed_from.clone(),
                     observed_until: result.observed_until.clone(),
@@ -163,10 +163,10 @@ impl SharedInvestigation {
                         false,
                     )],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                     result: Box::new(result),
                 }),
-            },
+            ),
         };
         seal(
             &mut self.files,
@@ -413,11 +413,11 @@ fn zero_or_unknown_shared_native_owners_do_not_become_positive_admission_referen
     let model = shared_investigation_fixture();
     let request = CollectionRequest {
         subject: model.investigation.intent.subject(),
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: Default::default(),
     };
     let mut empty = model.owner_source.clone();
-    let SourceObservation::Snapshot(snapshot) = &mut empty.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut empty.observation else { unreachable!() };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::collected(empty.source.clone(), 0);
     let capture = seal(&mut fixture.files, request.clone(), empty, vec![], None);
@@ -426,7 +426,7 @@ fn zero_or_unknown_shared_native_owners_do_not_become_positive_admission_referen
 
     let mut unknown = model.owner_source;
     unknown.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-    let SourceObservation::Snapshot(snapshot) = &mut unknown.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut unknown.observation else { unreachable!() };
     snapshot.sources[0] = StateSourceCoverage::observed(unknown.source.clone(), 1, false);
     assert!(unknown.partition_is_consistent());
     let capture = seal(&mut fixture.files, request, unknown, vec![model.owner_record.record], None);
@@ -449,7 +449,7 @@ fn a_shared_page_snapshot_is_retained_without_becoming_an_operational_owner_bind
     let CollectionTarget::Shared(resource) = &source.target else { unreachable!() };
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: resource.clone() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
         budget: Default::default(),
     };
     let capture = seal(&mut fixture.files, request, source.clone(), rows, None);

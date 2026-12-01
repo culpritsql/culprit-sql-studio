@@ -578,7 +578,7 @@ mod tests {
             let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
             let request = CollectionRequest {
                 subject: CollectionSubject::Database,
-                selection: CollectionSelection::Activity,
+                selection: CollectionSelection::plain_activity(),
                 budget: recipe.budget,
             };
             let observed = active.clone();

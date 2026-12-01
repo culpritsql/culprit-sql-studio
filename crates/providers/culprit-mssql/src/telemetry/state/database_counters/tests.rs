@@ -10,7 +10,7 @@ use culprit_core::SourceState;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::DatabasePerformanceCounters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::DatabasePerformanceCounters),
         budget: CollectionBudget::default(),
     }
 }

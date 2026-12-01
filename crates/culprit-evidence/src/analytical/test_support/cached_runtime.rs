@@ -51,7 +51,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                 target: manifest.source.target,
                 source: "statement-runtime-cache".into(),
                 continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::Snapshot(StateSnapshotDescription {
+                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                     dataset: SnapshotDataset::CachedRuntime,
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),

@@ -414,7 +414,7 @@ impl Fixture {
             manifest
                 .description
                 .as_ref()
-                .is_some_and(|source| matches!(source.observation, SourceObservation::PagedSnapshot(_)))
+                .is_some_and(|source| matches!(source.observation, SourceObservation::PagedSnapshot { .. }))
         );
         assert!(manifest.files.iter().all(|file| file.rows <= request.budget.max_snapshot_rows));
         let metrics = manifest.read_metrics.as_ref().unwrap();
@@ -479,7 +479,7 @@ impl Fixture {
 pub(super) fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Replication },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
         budget: budget(),
     }
 }

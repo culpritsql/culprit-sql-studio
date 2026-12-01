@@ -15,12 +15,13 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: match registration.route {
-            Route::MaintenanceProgress => CollectionSelection::MaintenanceProgress {
-                focus: Box::new(crate::progress::test_support::original_focus()),
-            },
+            Route::MaintenanceProgress => CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::MaintenanceProgress,
+                Box::new(crate::progress::test_support::original_focus()),
+            ),
             _ => match registration.route.collection() {
-                TelemetryCollection::Activity => CollectionSelection::Activity,
-                TelemetryCollection::Snapshot(dataset) => CollectionSelection::Snapshot { dataset },
+                TelemetryCollection::Activity => CollectionSelection::plain_activity(),
+                TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
                 _ => panic!("the catalog contains only implemented current sources"),
             },
         },
@@ -69,7 +70,7 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
     ] {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset },
+            selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget::default(),
         };
         assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
@@ -90,7 +91,9 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         assert!(!registration.accepts(&request));
         assert_eq!(open(connector.clone(), &request).err().unwrap().code, ErrorCode::Unsupported);
     }
-    assert!(declarations().iter().all(|recipe| recipe.selector != RecipeSelector::FocusedPageWait));
+    assert!(
+        declarations().iter().all(|recipe| recipe.selector != RecipeSelector::Focused(FocusedRecipeKind::PageWait))
+    );
 }
 
 #[test]
@@ -150,7 +153,7 @@ fn maintenance_progress_requires_an_original_focus_before_any_native_constructor
     let connector = connector();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::MaintenanceProgress },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MaintenanceProgress),
         budget: CollectionBudget::default(),
     };
     assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));

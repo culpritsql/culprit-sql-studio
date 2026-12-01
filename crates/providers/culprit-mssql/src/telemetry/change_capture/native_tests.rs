@@ -41,7 +41,7 @@ async fn owned_change_feed_native_source_keeps_available_populations_independent
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
     let mut captures = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port)?;
     let capture = captures
-        .capture_with_cancellation(CollectionSelection::Snapshot { dataset: SnapshotDataset::ChangeFeed }, cancellation)
+        .capture_with_cancellation(CollectionSelection::plain_snapshot(SnapshotDataset::ChangeFeed), cancellation)
         .await?;
     let source = capture.source()?;
     let header = source.observation.snapshot().ok_or_else(invalid_data)?;

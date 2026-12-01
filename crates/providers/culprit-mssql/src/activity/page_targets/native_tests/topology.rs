@@ -298,7 +298,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
     }
     require_shapes(&targets)?;
     let mut outbox = OwnedCaptures::new(fixture)?;
-    let quiet = outbox.capture(CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets }).await?;
+    let quiet = outbox.capture(CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets)).await?;
     require_readable_capture(&quiet)?;
     let original = quiet.source()?.observation.snapshot().ok_or_else(|| invalid("original page snapshot missing"))?;
     if !quiet.records.is_empty() || original.records != 0 {

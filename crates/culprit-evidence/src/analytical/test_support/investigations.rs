@@ -38,7 +38,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
             native: NativeIdentity::new("7:1:4144"),
         }],
     });
-    let SourceObservation::Activity(frame) = &mut baseline_source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut baseline_source.observation else { unreachable!() };
     frame.native_rows = 1;
     frame.observations = 1;
     frame.coverage = StateSourceCoverage::collected(baseline_source.source.clone(), 1);
@@ -70,7 +70,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
         target: baseline_source.target.clone(),
         source: "fixture-native-cost".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -113,7 +113,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
     let component = ComponentVersion::package("fixture-native-reader", "1.0.0", Some("fixture-native-reader-build"));
     let receipt = RecipeCostReceipt {
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::FocusedPageWait,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWait),
         recipe_id: "fixture.page-wait-focus".into(),
         recipe_version: 1,
         scope: RecipeCostScope::Activity(episode.scope.clone()),
@@ -157,7 +157,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::FocusedPageWait,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWait),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),

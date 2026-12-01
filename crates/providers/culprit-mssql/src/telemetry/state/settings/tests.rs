@@ -31,7 +31,7 @@ impl NativeRead for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget::default(),
     }
 }
@@ -339,7 +339,7 @@ async fn final_database_process_socket_role_and_clock_change_withdraw_completion
 async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_remains_azure_only() {
     for dataset in [SnapshotDataset::Operational, SnapshotDataset::PlanCacheSummary] {
         let mut request = request();
-        request.selection = CollectionSelection::Snapshot { dataset };
+        request.selection = CollectionSelection::plain_snapshot(dataset);
         let authority = subject::DatabaseAuthority::for_source(dataset, &request.subject).unwrap();
         let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])];
         let (expected, queries) = if dataset == SnapshotDataset::Operational {
@@ -501,7 +501,7 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
     let RecipeAdmission::BuiltinSafety(settings_policy) = settings_recipe.admission else { panic!() };
     let settings_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: settings_recipe.budget.clone(),
     };
     let settings_admission = SourceProfileAdmission::for_builtin(
@@ -539,7 +539,7 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
     let RecipeAdmission::BuiltinSafety(waits_policy) = waits_recipe.admission else { panic!() };
     let waits_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::WaitCounters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters),
         budget: waits_recipe.budget.clone(),
     };
     let waits_admission = SourceProfileAdmission::for_builtin(

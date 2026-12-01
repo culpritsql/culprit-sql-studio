@@ -45,7 +45,7 @@ pub(crate) fn source(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
-    if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs }) {
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
         return Err(invalid_data());
     }
     if !match &request.subject {
@@ -101,18 +101,16 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
         partition: read.context.partition.clone(),
         source: MSSQL_AGENT_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: read.context.observed_from.clone(),
                 observed_until: read.context.observed_until.clone(),
                 records: read.observations.len() as u32,
                 sources: read.sources.clone(),
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope {
-                metadata: Box::new(read.metadata.clone()),
-            }),
-        },
+            culprit_core::facts::MssqlFact::MssqlAgentJobsScope { metadata: Box::new(read.metadata.clone()) },
+        ),
     }
 }
 

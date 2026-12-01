@@ -79,7 +79,7 @@ pub(crate) fn source(
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs }) {
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
         return Err(native::invalid());
     }
     let mut request = request.clone();
@@ -109,18 +109,16 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
             partition: captured.context.partition,
             source: TIMESCALE_JOBS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::Jobs,
                     observed_from: captured.context.observed_from,
                     observed_until: captured.context.observed_until,
                     records: captured.observations.len() as u32,
                     sources: captured.sources,
                 },
-                scope: culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
-                ),
-            },
+                culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
+            ),
         };
         if !description.matches_request(request) {
             return Err(CollectionStop::SourceChanged.error());

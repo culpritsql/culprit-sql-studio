@@ -75,7 +75,7 @@ pub(crate) fn capture(
             target: identity.database.clone().into(),
             source: source_name(dataset).into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+            observation: SourceObservation::paged(PagedSnapshotDescription {
                 dataset,
                 observed_from: start,
                 sources: vec![source_name(dataset).into()],

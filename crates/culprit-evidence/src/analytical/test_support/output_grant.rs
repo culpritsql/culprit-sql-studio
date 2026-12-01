@@ -36,7 +36,7 @@ pub fn output_grant_original() -> OutputGrantOriginal {
     let old = request_memory_investigation_fixture();
     let mut source = old.baseline_source;
     source.source = culprit_core::source_id::SESSIONS.into();
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     native.coverage.source = source.source.clone();
     let TelemetryRecord::Activity(mut actor) = old.baseline_record.record else { unreachable!() };
     actor.elapsed_ms = Some("1".into());
@@ -90,7 +90,12 @@ pub fn output_grant_result(
         true,
     );
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { unreachable!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+    )) = &mut row.body
+    else {
+        unreachable!()
+    };
     grant.observed_at = "2020-01-01T12:00:03Z".into();
     let mut actor = request.original.clone();
     actor.statement =
@@ -127,10 +132,10 @@ pub fn output_grant_result(
         actor.statement_identity = Some(NativeIdentity::new("other-current-statement"));
         actor.wait = None;
         let key = peer.key().unwrap();
-        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        rows.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             peer.source.clone(),
             key,
-            culprit_core::ObservationBody::ExecutionGrant(Box::new(peer)),
+            culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(peer)).into(),
         )));
     }
     if case == OutputGrantCase::Missing {
@@ -149,8 +154,8 @@ pub fn output_grant_result(
         partition: SourcePartition::Target,
         source: name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestMemory,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
@@ -161,9 +166,10 @@ pub fn output_grant_result(
                     case != OutputGrantCase::Partial,
                 )],
             },
-            focus_key: focus.key().unwrap(),
-            execution: Box::new(context),
-        },
+            focus.question,
+            focus.key().unwrap(),
+            Box::new(context),
+        ),
     };
     assert!(source.partition_is_consistent());
     assert!(rows.iter().all(TelemetryRecord::is_valid));

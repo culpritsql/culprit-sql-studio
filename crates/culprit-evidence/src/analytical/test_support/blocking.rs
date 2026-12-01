@@ -128,7 +128,6 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
     let result = ActivityBlockingFocusResult {
-        maintenance_progress: None,
         focus,
         membership,
         binding: match case {
@@ -158,8 +157,8 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         partition: partition(),
         source: SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedBlocking {
-            snapshot: ActivitySnapshotDescription {
+        observation: SourceObservation::focused_blocking(
+            ActivitySnapshotDescription {
                 epoch: Some(EPOCH.into()),
                 database_writable: Some(true),
                 observed_from: "2020-01-01T12:00:01Z".into(),
@@ -171,12 +170,13 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
                 observations: rows.len() as u32,
                 coverage,
             },
-            result: Box::new(result),
-        },
+            Box::new(result),
+            None,
+        ),
     };
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
-    let SourceObservation::FocusedBlocking { result, .. } = &source.observation else { unreachable!() };
+    let (_, result) = source.observation.focused_blocking_result().unwrap();
     assert!(result.accepts_frame(&frame), "{case:?}");
     (source, rows.into_iter().map(TelemetryRecord::from).collect())
 }
@@ -187,7 +187,7 @@ fn original_source() -> CollectionDescription {
         partition: partition(),
         source: "pg_stat_activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some(EPOCH.into()),
             database_writable: Some(true),
             observed_from: "2020-01-01T12:00:00Z".into(),
@@ -259,6 +259,6 @@ pub fn assert_blocking_capture(
         })
         .collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(source, &activity, true).unwrap();
-    let SourceObservation::FocusedBlocking { result, .. } = &source.observation else { panic!("focused closure") };
+    let (_, result) = source.observation.focused_blocking_result().expect("focused closure");
     assert!(result.accepts_frame(&frame));
 }

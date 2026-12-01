@@ -29,7 +29,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     focus.original.scope = ActivityScopeBasis::RequestDatabase;
     let mut parent = fixture.baseline_source;
     parent.source = culprit_core::source_id::SESSIONS.into();
-    let SourceObservation::Activity(header) = &mut parent.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, .. } = &mut parent.observation else { panic!() };
     header.observed_from = PARENT_AT.into();
     header.observed_until = PARENT_AT.into();
     header.at = PARENT_AT.into();
@@ -95,32 +95,31 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
         FocusedRequestBinding::Matched
     };
     let records = if membership == FocusedRequestMembership::Observed {
-        let point = CurrentRequestWorkObservation {
+        let point = MssqlCurrentRequestWorkObservation {
             observed_at: FROM.into(),
             actor: focus.original.key.clone(),
             database: focus.target.database().unwrap().database.clone(),
             scope: ActivityScopeBasis::RequestDatabase,
             statement_identity: focus.statement_identity.clone(),
             statement: focus.original.statement.clone(),
-            native: CurrentRequestWorkNative::Mssql {
-                work: Box::new(MssqlCurrentRequestWork {
-                    native_database_id: 7,
-                    checked_until: "2020-01-01T12:00:01.6Z".into(),
-                    elapsed_ms: Some(if matches!(case, MssqlWorkCase::NegativeTime) { -1 } else { 60000 }),
-                    cpu_ms: Some(3200),
-                    reads: Some("9007199254740993".into()),
-                    writes: Some("0".into()),
-                    logical_reads: None,
-                    rows_returned: Some("42".into()),
-                    request_plan: Some(plan_token),
-                    current_plan,
-                }),
-            },
+            work: Box::new(MssqlCurrentRequestWork {
+                native_database_id: 7,
+                checked_until: "2020-01-01T12:00:01.6Z".into(),
+                elapsed_ms: Some(if matches!(case, MssqlWorkCase::NegativeTime) { -1 } else { 60000 }),
+                cpu_ms: Some(3200),
+                reads: Some("9007199254740993".into()),
+                writes: Some("0".into()),
+                logical_reads: None,
+                rows_returned: Some("42".into()),
+                request_plan: Some(plan_token),
+                current_plan,
+            }),
         };
-        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+        let key = point.key().unwrap();
+        vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK,
-            point.key().unwrap(),
-            culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)),
+            key,
+            culprit_core::facts::MssqlFact::CurrentRequestWork(Box::new(point)).into(),
         ))]
     } else {
         vec![]
@@ -130,9 +129,9 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
         partition: focus.partition.clone(),
         source: culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::CurrentRequestWork {
-            profile: CurrentRequestWorkProfile::MssqlRequest,
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::current_request_work(
+            CurrentRequestWorkProfile::MssqlRequest,
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
@@ -143,17 +142,17 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
                     !matches!(case, MssqlWorkCase::Partial | MssqlWorkCase::NotObserved | MssqlWorkCase::Changed),
                 )],
             },
-            result: Box::new(FocusedRequestResult {
+            Box::new(FocusedRequestResult {
                 focus: Some(Box::new(focus.clone())),
                 database_writable: focus.database_writable,
                 binding,
                 membership,
             }),
-        },
+        ),
     };
     assert!(source.matches_request(&CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CurrentRequestWork { focus: Box::new(focus) },
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, Box::new(focus)),
         budget: CollectionBudget::default()
     }));
     for record in &records {
@@ -185,11 +184,11 @@ pub fn mssql_current_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
 pub fn mssql_current_work_tamper_cases() -> Vec<(&'static str, serde_json::Value)> {
     use serde_json::json;
     vec![
-        ("/native/work/reads", json!("9007199254740992")),
-        ("/native/work/native_database_id", json!(8)),
-        ("/native/work/checked_until", json!("2020-01-01T12:00:00Z")),
-        ("/native/work/current_plan/context/identity/plan_generation", json!("5")),
-        ("/native/work/current_plan/context/identity/created_without_offset", json!("2020-01-01T11:59:00.007")),
+        ("/work/reads", json!("9007199254740992")),
+        ("/work/native_database_id", json!(8)),
+        ("/work/checked_until", json!("2020-01-01T12:00:00Z")),
+        ("/work/current_plan/context/identity/plan_generation", json!("5")),
+        ("/work/current_plan/context/identity/created_without_offset", json!("2020-01-01T11:59:00.007")),
         ("/actor/request/generation", json!("2020-01-01T11:59:01.0030000")),
     ]
 }

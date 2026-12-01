@@ -1,7 +1,7 @@
 use super::*;
 fn selected() -> CollectionRequest {
     let mut r = request();
-    r.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::ChangeFeed };
+    r.selection = CollectionSelection::plain_snapshot(SnapshotDataset::ChangeFeed);
     r
 }
 fn native_replies() -> Vec<ReadResult<Vec<Rec>>> {

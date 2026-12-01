@@ -105,13 +105,10 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
     snapshot.sources = vec![StateSourceCoverage::observed(page.source.clone(), 1, false)];
     original.page_source.source = page.source.clone();
     // Explicit evidence in this synthetic ORIGINAL page read, not a role borrowed from a later holder.
-    original.page_source.observation = SourceObservation::EngineSnapshot {
+    original.page_source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-            database_writable: Some(true),
-            original_activity: None,
-        }),
-    };
+        culprit_core::facts::MssqlFact::PageWaitTargetsScope { database_writable: Some(true), original_activity: None },
+    );
     assert!(
         NativeReadContext::from_snapshot(&original.page_source)
             .unwrap()
@@ -175,24 +172,26 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
         partition: original.page_source.partition.clone(),
         source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageTaskHolders,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: 1,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+            culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                 focus: Box::new(focus),
                 database_writable: Some(true),
-            }),
-        },
+            },
+        ),
     };
     let context = NativeReadContext::from_snapshot(&source).unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                focus, ..
+            })),
         ..
     } = &source.observation
     else {

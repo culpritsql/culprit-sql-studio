@@ -14,10 +14,11 @@ pub(super) async fn authenticate(store: &dyn RecoveryRead, intent: &DiagnosticIn
     // Guard the native family before opening its body. This helper cannot recurse through another SourceRead.
     if !matches!(
         advertised.source.observation,
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(
+        SourceObservation::Snapshot {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. }
-            ),
+            )),
             ..
         }
     ) {
@@ -31,12 +32,13 @@ pub(super) async fn authenticate(store: &dyn RecoveryRead, intent: &DiagnosticIn
     }
     let rows = input_body(store, range.manifest()).await?;
     let input = RecoveredDiagnosticInput { range, rows };
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result,
                 ..
-            }),
+            })),
         ..
     } = &input.range.manifest().source.observation
     else {

@@ -8,7 +8,7 @@ use culprit_core::{ConnectionSpec, Engine, SourceState};
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: instances::resource() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::GroupReplication },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::GroupReplication),
         budget: CollectionBudget { page_rows: 1, ..budget() },
     }
 }

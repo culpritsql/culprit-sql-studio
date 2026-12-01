@@ -31,7 +31,7 @@ impl NativeRead for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Tuning },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Tuning),
         budget: CollectionBudget::default(),
     }
 }
@@ -109,7 +109,13 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
     let forced = records
         .iter()
         .find_map(|record| match record {
-            TelemetryRecord::Tuning(TuningObservation { fact: TuningFact::ForcedPlan(forced), .. }) => Some(forced),
+            TelemetryRecord::Tuning(TuningObservation {
+                fact:
+                    TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(forced),
+                    )),
+                ..
+            }) => Some(forced),
             _ => None,
         })
         .unwrap();
@@ -135,12 +141,15 @@ async fn completed_permission_failures_preserve_independent_tuning_facts() {
     assert_eq!(coverage[1].state, SourceState::Unavailable);
     assert_eq!(coverage[1].error_code, Some(ErrorCode::PermissionDenied));
     assert!(!coverage[1].complete_scope);
-    assert!(
-        drain(&mut source).await.iter().any(|row| matches!(
-            row,
-            TelemetryRecord::Tuning(TuningObservation { fact: TuningFact::ForcedPlan(_), .. })
-        ))
-    );
+    assert!(drain(&mut source).await.iter().any(|row| matches!(
+        row,
+        TelemetryRecord::Tuning(TuningObservation {
+            fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(_),
+            )),
+            ..
+        })
+    )));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -241,7 +250,7 @@ async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory()
 #[tokio::test]
 async fn selected_boxed_tuning_does_not_admit_azure_only_plan_cache_or_shared_tuning() {
     let mut wrong = request();
-    wrong.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::PlanCacheSummary };
+    wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::PlanCacheSummary);
     assert!(matches!(
         subject::DatabaseAuthority::for_source(SnapshotDataset::PlanCacheSummary, &wrong.subject).unwrap(),
         subject::DatabaseAuthority::AzureOnly
@@ -316,7 +325,15 @@ async fn unknown_replica_attribution_remains_a_partial_positive_fact() {
         .unwrap();
     assert_eq!(forced.state, SourceState::Partial);
     assert!(!forced.complete_scope);
-    assert!(drain(&mut source).await.iter().any(|row|matches!(row,TelemetryRecord::Tuning(TuningObservation{fact:TuningFact::ForcedPlan(forced),..}) if forced.plan_scope==QueryStoreScope::Unknown)));
+    assert!(drain(&mut source).await.iter().any(|row| matches!(
+        row,
+        TelemetryRecord::Tuning(TuningObservation {
+            fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(forced),
+            )),
+            ..
+        }) if forced.plan_scope == QueryStoreScope::Unknown
+    )));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

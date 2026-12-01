@@ -28,10 +28,7 @@ async fn read(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> 
 }
 
 fn parent(fixture: &LocalCaptureFixture) -> DiagnosticCaptureRef {
-    let SourceObservation::FocusedBlocking { result, .. } = &fixture.manifest.description.as_ref().unwrap().observation
-    else {
-        panic!()
-    };
+    let (_, result) = fixture.manifest.description.as_ref().unwrap().observation.focused_blocking_result().unwrap();
     result.focus.parent.capture_ref()
 }
 fn parent_directory(fixture: &LocalCaptureFixture) -> PathBuf {
@@ -150,7 +147,11 @@ async fn exact_capture_binding_refuses_other_authenticated_generations_and_conne
     let fixture = LocalCaptureFixture::activity(source, rows).await;
     let original = read(&fixture, CompletedCaptureBudget::default()).await.unwrap();
     let (mut source, rows) = blocking_evidence(BlockingCase::Matched);
-    let SourceObservation::FocusedBlocking { result, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
     result.focus.original.key.session.generation = "2020-01-01T10:59:42Z".into();
     // This is a separately captured original with a valid new generation, not a rewritten sealed body.
     result.focus.parent.native_key = NativeRecordIdentity::Activity(result.focus.original.key.clone());

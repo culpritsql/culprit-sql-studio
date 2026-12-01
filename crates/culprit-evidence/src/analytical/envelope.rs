@@ -126,8 +126,7 @@ pub fn capture_context(manifest: &RangeManifest, manifest_digest: &str) -> Resul
     }
     use culprit_core::telemetry::SourceObservationEnvelope as Env;
     match source.observation.envelope() {
-        Env::SampleHistory(history) => context["observed_at"] = json!(history.observed_at),
-        Env::ManagedInstanceResources(history) => context["observed_at"] = json!(history.observed_at),
+        Env::SampleHistory(header) => context["observed_at"] = json!(header.observed_at()),
         Env::EventHistory(history) => context["observed_at"] = json!(history.observed_at),
         Env::Activity(snapshot) => {
             context["observed_at"] = json!(snapshot.at);

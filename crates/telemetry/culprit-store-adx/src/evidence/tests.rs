@@ -169,7 +169,7 @@ async fn native_counter_pages_keep_exact_values_reset_epochs_and_nullable_field_
 #[tokio::test]
 async fn complete_readback_preserves_partial_and_unavailable_native_source_coverage() {
     let (mut source, records) = test_support::native_counter_sets();
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     let source_name = snapshot.sources[0].source.clone();
     snapshot.sources[0] = StateSourceCoverage::observed(source_name, records.len() as u32, false);
     snapshot.sources.push(StateSourceCoverage::unavailable(
@@ -188,7 +188,7 @@ async fn complete_readback_preserves_partial_and_unavailable_native_source_cover
     assert!(result.is_read_complete());
     assert_eq!(result.records().len(), 2);
     assert_eq!(result.source(), &expected_source);
-    let SourceObservation::Snapshot(snapshot) = &result.source().observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &result.source().observation else { panic!() };
     assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);
     assert_eq!(snapshot.sources[1].state, culprit_core::SourceState::Unavailable);
@@ -377,7 +377,7 @@ async fn row_budgets_are_checked_before_querying_and_query_failures_never_become
 async fn verified_large_details_require_recovery_instead_of_silently_dropping_counter_fields() {
     let (mut source, mut records) = test_support::native_counter_sets();
     records.truncate(1);
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 1;
     snapshot.sources[0].records = 1;
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };

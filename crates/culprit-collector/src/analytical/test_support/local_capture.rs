@@ -322,60 +322,86 @@ impl LocalCaptureFixture {
 }
 
 fn selection(source: &CollectionDescription) -> CollectionSelection {
-    match &source.observation {
-        SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-        )) => CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() },
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope { .. }),
-            ..
-        } => CollectionSelection::ResourcePoolSettings,
-        SourceObservation::Activity(_) => CollectionSelection::Activity,
-        SourceObservation::EngineSnapshot {
-            scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope { target, .. }),
-            ..
-        } => CollectionSelection::TableMemory { target: target.clone() },
-        SourceObservation::EngineSnapshot {
-            scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
-                    target,
-                    ..
-                }),
-            ..
-        } => CollectionSelection::FullTextPopulations { target: target.clone() },
-        SourceObservation::EngineSnapshot {
-            scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                    target,
-                    ..
-                }),
-            ..
-        } => CollectionSelection::ColumnstoreRowgroups { target: target.clone() },
-        SourceObservation::FocusedBlocking { result, .. } => {
-            CollectionSelection::FocusedBlocking { focus: Box::new(result.focus.clone()) }
-        }
-        SourceObservation::MetadataLockContext { result, execution, .. } => CollectionSelection::SourceRead {
+    if let Some((_, header, result)) = source.observation.metadata_lock_context() {
+        return CollectionSelection::SourceRead {
             focus: Box::new(SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap()),
             execution: Box::new(
-                SourceReadExecutionScope::from_context(SourceReadQuestion::MetadataLockContext, execution).unwrap(),
+                SourceReadExecutionScope::from_context(SourceReadQuestion::MetadataLockContext, &header.execution)
+                    .unwrap(),
             ),
-        },
-        SourceObservation::FocusedRequestMemory { result, .. } => {
-            CollectionSelection::FocusedRequestMemory { focus: Box::new(result.focus.clone()) }
-        }
+        };
+    }
+    if let Some((_, result)) = source.observation.focused_blocking_result() {
+        return CollectionSelection::focused_blocking(Box::new(result.focus.clone()));
+    }
+    if let Some((_, result)) = source.observation.focused_request_memory_result() {
+        return CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestMemory,
+            Box::new(result.focus.clone()),
+        );
+    }
+    if let Some((_, result)) = source.observation.maintenance_progress_result() {
+        return CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::MaintenanceProgress,
+            result.focus.clone().expect("focused native maintenance fixture"),
+        );
+    }
+    if let Some((_, _, result)) = source.observation.current_request_work_result() {
+        return CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestWork,
+            result.focus.clone().expect("focused native current-work fixture"),
+        );
+    }
+    match &source.observation {
+        SourceObservation::SampleHistory {
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+                )),
+            ..
+        } => CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() },
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                    ..
+                })),
+            ..
+        } => culprit_core::facts::MssqlFact::resource_pool_settings_selection(),
+        SourceObservation::Activity { header: None, scope: None, .. } => CollectionSelection::plain_activity(),
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                    target,
+                    ..
+                })),
+            ..
+        } => culprit_core::facts::MssqlFact::table_memory_selection(target.clone()),
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                    target,
+                    ..
+                })),
+            ..
+        } => culprit_core::facts::MssqlFact::full_text_populations_selection(target.clone()),
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                    target,
+                    ..
+                })),
+            ..
+        } => culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(target.clone()),
         SourceObservation::QueryHistory(history) => CollectionSelection::QueryHistory {
             from: history.interval.from.clone(),
             until: history.interval.until.clone(),
         },
-        SourceObservation::MaintenanceProgress { result, .. } => CollectionSelection::MaintenanceProgress {
-            focus: result.focus.clone().expect("focused native maintenance fixture"),
-        },
-        SourceObservation::CurrentRequestWork { result, .. } => CollectionSelection::CurrentRequestWork {
-            focus: result.focus.clone().expect("focused native current-work fixture"),
-        },
         observation if observation.snapshot().is_some() => {
-            CollectionSelection::Snapshot { dataset: observation.snapshot().unwrap().dataset }
+            CollectionSelection::plain_snapshot(observation.snapshot().unwrap().dataset)
         }
         _ => panic!("local fixture requires an original history, Activity or snapshot read"),
     }
@@ -442,13 +468,27 @@ async fn collect_original_mode(
 /// local ownership fixture, not native execution/cost qualification or a replacement source of actor identity.
 async fn retain_focused_parent(outbox: &mut Outbox, source: &mut CollectionDescription) {
     let focus = match &mut source.observation {
-        SourceObservation::FocusedBlocking { result, .. } => &mut result.focus,
-        SourceObservation::MetadataLockContext { result, .. } => &mut result.request.focus,
-        SourceObservation::FocusedRequestMemory { result, .. } => &mut result.focus,
-        SourceObservation::MaintenanceProgress { result, .. }
-        | SourceObservation::CurrentRequestWork { result, .. } => {
-            result.focus.as_mut().expect("focused fixture retains its original actor")
+        SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+            &mut result.focus
         }
+        SourceObservation::Activity {
+            header: Some(ActivityCaptureHeader::SourceRead(_)),
+            scope:
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(
+                    result,
+                ))),
+            ..
+        } => &mut result.request.focus,
+        SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            scope: None,
+            ..
+        } => &mut result.focus,
+        SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+            scope: None,
+            ..
+        } => result.focus.as_mut().expect("focused fixture retains its original actor"),
         _ => return,
     };
     let original = CollectionDescription {
@@ -456,7 +496,7 @@ async fn retain_focused_parent(outbox: &mut Outbox, source: &mut CollectionDescr
         partition: focus.partition.clone(),
         source: focus.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some(focus.epoch.clone()),
             database_writable: focus.database_writable,
             observed_from: focus.original_observed_at.clone(),
@@ -473,7 +513,7 @@ async fn retain_focused_parent(outbox: &mut Outbox, source: &mut CollectionDescr
         outbox,
         original,
         vec![TelemetryRecord::from(focus.original.clone())],
-        CollectionSelection::Activity,
+        CollectionSelection::plain_activity(),
         SourceShutdown::Quiescent,
     )
     .await;
@@ -494,8 +534,15 @@ async fn retain_focused_parent(outbox: &mut Outbox, source: &mut CollectionDescr
     focus.original = *original;
     focus.statement_identity = focus.original.statement_identity.clone().unwrap();
     assert!(focus.matches_parent(parent_source, &focus.original, &focus.parent));
-    if let SourceObservation::MetadataLockContext { result, focus_key, .. } = &mut source.observation {
-        *focus_key = SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap().key().unwrap();
+    if let SourceObservation::Activity {
+        header: Some(ActivityCaptureHeader::SourceRead(header)),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(result))),
+        ..
+    } = &mut source.observation
+    {
+        header.focus_key =
+            SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap().key().unwrap();
     }
 }
 

@@ -16,7 +16,11 @@ pub(super) fn sql(database_oid: &str, actor: &ActivityKey) -> Result<String> {
     )
 }
 
-pub(super) fn decode(row: &Row, database_oid: &str, expected: &ActivityKey) -> Result<MaintenanceProgressObservation> {
+pub(super) fn decode(
+    row: &Row,
+    database_oid: &str,
+    expected: &ActivityKey,
+) -> Result<PostgresMaintenanceProgressObservation> {
     let command = MaintenanceCommand::from_native(&native::text(row, "command")?).ok_or_else(native::invalid)?;
     if !matches!(
         command,
@@ -33,7 +37,7 @@ pub(super) fn decode(row: &Row, database_oid: &str, expected: &ActivityKey) -> R
         expected,
         command,
         Some(native::text(row, "index_oid")?),
-        MaintenanceProgressWork::PostgreSqlIndexBuild {
+        PostgresMaintenanceWork::IndexBuild {
             progress: Box::new(PostgresIndexBuildProgress {
                 blocks_total: row.unsigned_text("blocks_total")?,
                 blocks_done: row.unsigned_text("blocks_done")?,
@@ -55,7 +59,7 @@ pub(crate) async fn read_wait(
     original: &ActivityRequestFocus,
     actor: &ActivityObservation,
     budget: &CollectionBudget,
-) -> Result<Option<Box<MaintenanceProgressObservation>>> {
+) -> Result<Option<Box<PostgresMaintenanceProgressObservation>>> {
     // Reserve one query for the probe and two for final database and member verification.
     const REQUIRED_QUERIES: u32 = 3;
     if budget.max_queries.saturating_sub(reader.queries()) < REQUIRED_QUERIES

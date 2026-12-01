@@ -101,14 +101,14 @@ impl FleetBackend for Backend {
                         .into(),
                     })
                 }
-                CollectionSelection::Snapshot { dataset } => {
+                CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None } => {
                     let sources = self
                         .state_sources
                         .lock()
                         .unwrap()
                         .clone()
                         .unwrap_or_else(|| vec![StateSourceCoverage::collected("fixture".into(), 0)]);
-                    SourceObservation::Snapshot(StateSnapshotDescription {
+                    SourceObservation::plain_snapshot(StateSnapshotDescription {
                         dataset: *dataset,
                         observed_from: "2026-11-10T12:00:00Z".into(),
                         observed_until: "2026-11-10T12:00:01Z".into(),
@@ -119,7 +119,7 @@ impl FleetBackend for Backend {
                 CollectionSelection::ResourceHistory { from, until } => {
                     let (available_from, available_until) =
                         self.resource_bounds.lock().unwrap().clone().unwrap_or_else(|| (from.clone(), until.clone()));
-                    SourceObservation::RetainedSamples(SampleHistoryDescription {
+                    SourceObservation::retained_samples(SampleHistoryDescription {
                         from: from.clone(),
                         until: until.clone(),
                         observed_at: "2026-11-10T12:00:00Z".into(),

@@ -170,22 +170,20 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: rows.len() as u32,
                 sources,
             },
-            scope: culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
-                metadata: Box::new(metadata),
-            }),
-        },
+            culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(metadata) },
+        ),
     };
     assert!(source.matches_request(&CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: CollectionBudget::default()
     }));
     assert!(TimescaleJobsSnapshot::from_source(&source, rows.clone()).unwrap().is_valid());

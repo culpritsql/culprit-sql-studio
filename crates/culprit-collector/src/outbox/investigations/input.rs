@@ -423,7 +423,9 @@ impl Files {
             return Err(integrity());
         }
         let original = self.diagnostic_input(&activity.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        if original.parent != *activity || !matches!(original.source.observation, SourceObservation::Activity(_)) {
+        if original.parent != *activity
+            || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
+        {
             return Err(integrity());
         }
         let frame = original.activity_frame()?;
@@ -804,12 +806,13 @@ impl Files {
 }
 
 fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()> {
-    if let SourceObservation::EngineSnapshot {
+    if let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity: Some(activity),
                 ..
-            }),
+            })),
         ..
     } = &input.source.observation
     {

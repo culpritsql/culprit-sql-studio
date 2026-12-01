@@ -88,8 +88,8 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> test_support::Reco
         target: intent.qualification.scope().target(),
         source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
@@ -100,10 +100,8 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> test_support::Reco
                     false,
                 )],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
-        },
+            culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+        ),
     };
     let mut recovery = test_support::Recovery::capture("fixture:test", &digest(b"schema"), source, vec![], 3);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(intent).unwrap());

@@ -114,7 +114,7 @@ fn source<D: SnapshotRecipe>(
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: D::DATASET },
+        selection: CollectionSelection::plain_snapshot(D::DATASET),
         budget: bounded_budget(&CollectionBudget::default()),
     };
     StreamedSnapshot::with_io(io, &request, "fixture.invalid".into(), 1433, recipe).unwrap()

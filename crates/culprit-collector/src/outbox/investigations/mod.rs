@@ -140,65 +140,65 @@ pub(crate) fn eligible_source(
         return Ok(matches!(source.target, CollectionTarget::Database(_)));
     }
     Ok(match (&source.observation, &source.target) {
-        (SourceObservation::Activity(_), CollectionTarget::Database(_)) => true,
+        (SourceObservation::Activity { header: None, scope: None, .. }, CollectionTarget::Database(_)) => true,
         // The authenticated intent/Core scope already binds the exact target/member/epoch and supported
         // question. A shared Worker source result must enter the same durable input owner as a DB result.
-        (SourceObservation::SourceRead { .. } | SourceObservation::MetadataLockContext { .. }, _) => {
+        (obs, _) if obs.is_source_read_result() => {
             source.observation.covers_request()
                 && intent.as_ref().is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
         }
         (
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                         original_activity: Some(_),
                         ..
-                    }),
-                ..
-            },
-            CollectionTarget::Database(_),
-        ) => true,
-        (SourceObservation::CurrentRequestWork { result, .. }, CollectionTarget::Database(_)) => {
-            result.focus.as_deref().is_some_and(ActivityRequestFocus::is_current_request_work_focus)
-        }
-        (
-            SourceObservation::EngineSnapshot {
-                scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
-                ..
-            }
-            | SourceObservation::FocusedBlocking { .. }
-            | SourceObservation::EngineSnapshot {
-                scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { .. }),
-                ..
-            }
-            | SourceObservation::EngineSnapshot {
-                scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { .. }),
-                ..
-            }
-            | SourceObservation::FocusedRequestMemory { .. }
-            | SourceObservation::EngineSnapshot {
-                scope:
-                    culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. },
-                    ),
+                    })),
                 ..
             },
             CollectionTarget::Database(_),
         ) => true,
         (
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: Some(_),
+                        result,
+                    })),
+                scope: None,
+                ..
+            },
+            CollectionTarget::Database(_),
+        ) => result.focus.as_deref().is_some_and(ActivityRequestFocus::is_current_request_work_focus),
+        (
+            SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }
+                        | culprit_core::facts::MssqlFact::PageWaitWritersScope { .. }
+                        | culprit_core::facts::MssqlFact::PageTaskHoldersScope { .. }
+                        | culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. },
+                    )),
                 ..
             }
-            | SourceObservation::EngineSnapshot {
+            | SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. }
+            | SourceObservation::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { .. })),
+                scope: None,
+                ..
+            },
+            CollectionTarget::Database(_),
+        ) => true,
+        (
+            SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. },
-                    ),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }
+                        | culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. },
+                    )),
                 ..
             },
             CollectionTarget::Shared(_),
@@ -233,8 +233,11 @@ pub(crate) fn evidence_cache_source(
     }
     if matches!(
         source.observation,
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        SourceObservation::Snapshot {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }
+            )),
             ..
         }
     ) {
@@ -263,10 +266,11 @@ fn controller_target<'a>(
     if !eligible_source(source, investigation)?
         && !matches!(
             source.observation,
-            SourceObservation::EngineSnapshot {
-                scope: culprit_core::facts::EngineFact::Mssql(
+            SourceObservation::Snapshot {
+                header: None,
+                scope: Some(culprit_core::facts::EngineFact::Mssql(
                     culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }
-                ),
+                )),
                 ..
             }
         )
@@ -274,38 +278,48 @@ fn controller_target<'a>(
         return Err(integrity());
     }
     Ok(match &source.observation {
-        SourceObservation::SourceRead { .. } | SourceObservation::MetadataLockContext { .. } => {
-            investigation.ok_or_else(integrity)?.focus.target()
+        obs if obs.is_source_read_result() => investigation.ok_or_else(integrity)?.focus.target(),
+        SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+            &result.focus.target
         }
-        SourceObservation::FocusedBlocking { result, .. } => &result.focus.target,
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result, ..
-                }),
-            ..
-        } => &result.focus.participant.target,
-        SourceObservation::EngineSnapshot {
-            scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                    focus, ..
-                }),
-            ..
-        } => &focus.waiter.participant.target,
-        SourceObservation::EngineSnapshot {
-            scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                    focus, ..
-                }),
-            ..
-        } => &focus.participant.target,
-        SourceObservation::FocusedRequestMemory { result, .. } => &result.focus.target,
-        SourceObservation::EngineSnapshot {
-            scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                     result,
                     ..
-                }),
+                })),
+            ..
+        } => &result.focus.participant.target,
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus,
+                    ..
+                })),
+            ..
+        } => &focus.waiter.participant.target,
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus,
+                    ..
+                })),
+            ..
+        } => &focus.participant.target,
+        SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            scope: None,
+            ..
+        } => &result.focus.target,
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
+                )),
             ..
         } => &result.focus.target,
         _ => &source.target,
@@ -315,8 +329,15 @@ fn controller_target<'a>(
 pub(crate) fn shared_owner_source(source: &CollectionDescription) -> bool {
     matches!(
         (&source.target, &source.partition, &source.observation),
-        (CollectionTarget::Shared(resource), SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }, SourceObservation::Snapshot(StateSnapshotDescription { dataset: SnapshotDataset::Operational, .. }))
-            if member == resource && source.partition.is_qualified()
+        (
+            CollectionTarget::Shared(resource),
+            SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
+            SourceObservation::Snapshot {
+                snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Operational, .. },
+                header: None,
+                scope: None,
+            }
+        ) if member == resource && source.partition.is_qualified()
     )
 }
 

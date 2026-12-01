@@ -18,7 +18,7 @@ async fn fixture(shared: bool, qualified: bool) -> Harness {
     let context = SourceReadExecutionScope::context_from_source(&fixture.backend.activity.source).unwrap();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.recipe_id = fixture.backend.recipe.id.clone();
-    receipt.selector = fixture.backend.recipe.selector;
+    receipt.selector = fixture.backend.recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(SourceReadQuestion::WorkerStarvation, &context).unwrap(),
     );

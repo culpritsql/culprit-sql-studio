@@ -368,7 +368,7 @@ async fn a_turn_admits_only_one_native_call_and_slow_durability_cannot_authorize
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget::default(),
     };
     let admitted = admission::AdmittedBackend::new(&backend, tokio::time::Instant::now());

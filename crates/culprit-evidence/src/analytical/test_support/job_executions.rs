@@ -80,18 +80,19 @@ pub fn job_execution_evidence(case: JobExecutionCase) -> (CollectionDescription,
         refresh_key(record);
     }
     let snapshot = match &mut source.observation {
-        SourceObservation::EngineSnapshot {
-            snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { .. }),
-        }
-        | SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
             scope:
-                culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope { .. }),
-        }
-        | SourceObservation::EngineSnapshot {
-            snapshot,
-            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { .. }),
+                Some(
+                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope {
+                        ..
+                    })
+                    | culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
+                        ..
+                    })
+                    | culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { .. }),
+                ),
+            ..
         } => snapshot,
         _ => unreachable!(),
     };

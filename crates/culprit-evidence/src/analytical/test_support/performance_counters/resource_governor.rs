@@ -57,7 +57,7 @@ pub fn resource_governor_counter_evidence(
         let count = rows.iter().filter(|record| {
             matches!(record, TelemetryRecord::Operational(row) if row.source == culprit_core::source_id::PERFORMANCE_COUNTERS)
         }).count() as u32;
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
         header.records = rows.len() as u32;
         header.sources[0] = StateSourceCoverage::observed(
             culprit_core::source_id::PERFORMANCE_COUNTERS.into(),

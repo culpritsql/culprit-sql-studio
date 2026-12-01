@@ -1,7 +1,6 @@
 //! Individual row admission cannot prove that the original subject and the entire declared peer roster arrived.
 use culprit_core::telemetry::{
-    CollectionDescription, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, NativeIdentity,
-    SourceObservation, canonical_time,
+    CollectionDescription, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, NativeIdentity, canonical_time,
 };
 use std::collections::BTreeSet;
 
@@ -33,8 +32,7 @@ impl GrantReferences {
     }
 
     pub fn complete(&self, source: Option<&CollectionDescription>) -> bool {
-        let Some(SourceObservation::FocusedRequestMemory { result, snapshot }) =
-            source.map(|source| &source.observation)
+        let Some((snapshot, result)) = source.and_then(|source| source.observation.focused_request_memory_result())
         else {
             return true;
         };

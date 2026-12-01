@@ -19,7 +19,9 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
     *epoch = Some("private-memory-native-epoch".into());
     let epoch = fixture.baseline_source.partition.native_epoch().unwrap().to_owned();
     fixture.baseline_source.source = "private-original-memory-native-source".into();
-    let SourceObservation::Activity(frame) = &mut fixture.baseline_source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut fixture.baseline_source.observation else {
+        unreachable!()
+    };
     frame.epoch = Some(epoch);
     frame.database_writable = Some(true);
     frame.coverage.source = fixture.baseline_source.source.clone();
@@ -76,10 +78,10 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
         unreachable!()
     };
     fixture.recipe.id = "fixture.request-memory-focus".into();
-    fixture.recipe.selector = RecipeSelector::FocusedRequestMemory;
+    fixture.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
     let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { unreachable!() };
     receipt.recipe_id = fixture.recipe.id.clone();
-    receipt.selector = fixture.recipe.selector;
+    receipt.selector = fixture.recipe.selector.clone();
     receipt.scope = fixture.episode.scope.clone().into();
     receipt.tested_budget.max_snapshot_rows = (peers + 1).try_into().unwrap();
     receipt.tested_budget.page_rows = receipt.tested_budget.max_snapshot_rows.min(64);
@@ -106,7 +108,12 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
     let (_, mut rows) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { unreachable!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+    )) = &mut row.body
+    else {
+        unreachable!()
+    };
     let at = "2020-01-01T12:00:01Z".to_owned();
     grant.identity = NativeIdentity::new("fixture-request-memory-grant")
         .qualified("request-generation", &focus.original.key.request.as_ref().unwrap().generation);
@@ -130,15 +137,15 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
         partition: focus.partition.clone(),
         source: grant.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedRequestMemory {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::focused_request_memory(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestMemory,
                 observed_from: at.clone(),
                 observed_until: at.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(grant.source.clone(), 1, true)],
             },
-            result: Box::new(ActivityRequestMemoryFocusResult {
+            Box::new(ActivityRequestMemoryFocusResult {
                 focus: focus.clone(),
                 observed_from: at.clone(),
                 observed_until: at,
@@ -148,12 +155,19 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
                 resource: grant.resource.clone(),
                 peers: vec![],
             }),
-        },
+        ),
     };
     for index in 0..peers {
         rows.push(peer(&rows[0], index));
     }
-    let SourceObservation::FocusedRequestMemory { snapshot, result } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
     snapshot.records = rows.len().try_into().unwrap();
     snapshot.sources[0].records = snapshot.records;
     result.peers = rows.iter().skip(1).map(|row| grant_observation(row).identity.clone()).collect();
@@ -167,7 +181,10 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
 
 fn grant_observation(row: &TelemetryRecord) -> &ExecutionGrantObservation {
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
         ..
     }) = row
     else {
@@ -200,9 +217,9 @@ fn peer(original: &TelemetryRecord, index: usize) -> TelemetryRecord {
     request.wait = None;
     grant.statement_relationship = GrantStatementRelationship::Unresolved;
     assert!(grant.is_valid());
-    TelemetryRecord::Operational(culprit_core::Observation::sample(
+    TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         grant.source.clone(),
         grant.key().unwrap(),
-        culprit_core::ObservationBody::ExecutionGrant(Box::new(grant)),
+        culprit_core::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant))),
     ))
 }

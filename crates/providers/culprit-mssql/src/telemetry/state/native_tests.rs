@@ -79,7 +79,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
 
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: identity.clone() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 7, ..Default::default() },
     };
     let mut source = member.telemetry_source(&request).unwrap();
@@ -309,7 +309,13 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
     let factory = Factory(provider(fixture.port, &fixture.database, fixture.password()));
     let mut originals = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port).unwrap();
     let (expired,outcome)=finish_case(tokio::time::Instant::now()+Duration::from_secs(20),&cancellation,async {
-        let captured=originals.capture_with_factory(CollectionSelection::Snapshot{dataset:SnapshotDataset::Settings},&cancellation,&factory).await?;
+        let captured = originals
+            .capture_with_factory(
+                CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
+                &cancellation,
+                &factory,
+            )
+            .await?;
         let source=captured.source()?;let context=NativeReadContext::from_snapshot(source)?;
         assert!(context.has_qualified_local_owner());assert!(source.target.database().unwrap().incarnation.is_none());
         assert_eq!(source.target.database().unwrap().database,fixture.database);
@@ -368,7 +374,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
         async {
             let captured = originals
                 .capture_with_factory(
-                    CollectionSelection::Snapshot { dataset: SnapshotDataset::DatabasePerformanceCounters },
+                    CollectionSelection::plain_snapshot(SnapshotDataset::DatabasePerformanceCounters),
                     &cancellation,
                     &factory,
                 )
@@ -388,8 +394,14 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
             assert_eq!(context.target.database().unwrap().database, fixture.database);
             assert!(context.target.database().unwrap().incarnation.is_none());
             assert_eq!(context.database_writable, Some(true));
-            let SourceObservation::EngineSnapshot { snapshot, scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, .. }) } =
-                &source.observation
+            let SourceObservation::Snapshot {
+                snapshot,
+                scope:
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, .. },
+                    )),
+                ..
+            } = &source.observation
             else {
                 panic!("native selected population header")
             };

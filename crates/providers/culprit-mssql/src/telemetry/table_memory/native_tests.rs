@@ -48,7 +48,12 @@ INSERT dbo.[{table}] VALUES(1,10),(2,20);
         let replacement_sql=format!("DROP TABLE dbo.[{table}]; CREATE TABLE dbo.[{table}](id int NOT NULL PRIMARY KEY NONCLUSTERED,payload int NULL) WITH(MEMORY_OPTIMIZED=ON,DURABILITY=SCHEMA_ONLY); INSERT dbo.[{table}] VALUES(1,10),(2,20); {}",identity_sql(&table));
         let replacement=command_target(&mut command,&cancellation,&replacement_sql).await?;
         if replacement==target{return Err(invalid_data());}
-        let refused=captures.capture_with_cancellation(CollectionSelection::TableMemory{target:Box::new(target.clone())},&cancellation).await;
+        let refused = captures
+            .capture_with_cancellation(
+                culprit_core::facts::MssqlFact::table_memory_selection(Box::new(target.clone())),
+                &cancellation,
+            )
+            .await;
         if !matches!(refused,Err(ref error) if matches!(CollectionStop::from_error(error),CollectionStop::SourceChanged|CollectionStop::SourceUnavailable)){return Err(invalid_data());}
         if fixture.pool.source_shutdown()!=SourceShutdown::Quiescent{return Err(CollectionStop::CancellationUnconfirmed.error());}
         let later=capture(&mut captures,&cancellation,&replacement).await?;
@@ -136,18 +141,21 @@ async fn capture(
     target: &MssqlObjectIdentity,
 ) -> Result<Captured> {
     captures
-        .capture_with_cancellation(CollectionSelection::TableMemory { target: Box::new(target.clone()) }, cancellation)
+        .capture_with_cancellation(
+            culprit_core::facts::MssqlFact::table_memory_selection(Box::new(target.clone())),
+            cancellation,
+        )
         .await
 }
 fn point(capture: &Captured) -> &MssqlTableMemory {
     let source = capture.source().unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
                 metadata,
                 target,
                 ..
-            }),
+            })),
         ..
     } = &source.observation
     else {

@@ -53,7 +53,7 @@ pub(super) fn baseline(
 ) -> CaptureIdentity {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget { page_bytes: 128 * 1024, total_bytes: 4 * 1024 * 1024, ..Default::default() },
     };
     let reservation = files.reserve("fixture", &request).unwrap();
@@ -71,7 +71,7 @@ pub(super) fn baseline(
         .into(),
         source: "activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: None,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             epoch: Some("native-epoch".into()),
@@ -493,7 +493,7 @@ fn offline_diagnostic_authority_does_not_clear_native_debt_or_enable_source_rese
     baseline(&mut files, vec![activity("42")], true, 0);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     let uncertain = files.reserve("fixture", &request).unwrap();

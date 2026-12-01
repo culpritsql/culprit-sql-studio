@@ -97,7 +97,10 @@ impl ObservationReferences {
             }
             TelemetryRecord::Operational(row) => {
                 self.compiler_admission.record(row);
-                if let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body {
+                if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )) = &row.body
+                {
                     self.memory.record(grant);
                 }
                 if let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body {

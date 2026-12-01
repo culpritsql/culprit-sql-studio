@@ -7,7 +7,7 @@ pub(super) const SOURCE: &str = "pg_stat_progress_copy";
 pub(super) const MINIMUM_VERSION: u32 = 140_000;
 
 pub(super) struct Read {
-    pub observation: Option<CurrentRequestWorkObservation>,
+    pub observation: Option<PostgresCopyWorkObservation>,
     pub unavailable: Option<ErrorCode>,
 }
 
@@ -47,13 +47,13 @@ fn decode(
     database: &str,
     actor: &ActivityObservation,
     sql: Option<&str>,
-) -> Result<CurrentRequestWorkObservation> {
+) -> Result<PostgresCopyWorkObservation> {
     let key = selected::actor(row, database_oid, &actor.key)?;
     if actor.database.as_deref() != Some(database) || actor.scope != ActivityScopeBasis::SessionDatabase {
         return Err(CollectionStop::SourceChanged.error());
     }
     let statement_identity = actor.statement_identity.clone().ok_or_else(native::invalid)?;
-    let point = CurrentRequestWorkObservation {
+    let point = PostgresCopyWorkObservation {
         observed_at: canonical_time(&native::text(row, "observed_at")?)?,
         actor: key,
         database: database.into(),
@@ -62,20 +62,17 @@ fn decode(
         statement: sql
             .map(|sql| DefinitionPayload::sql(sql, Engine::Postgres))
             .unwrap_or_else(|| actor.statement.clone()),
-        native: CurrentRequestWorkNative::PostgresCopy {
-            progress: Box::new(PostgresCopyProgress {
-                database_oid: native::text(row, "database_oid")?,
-                relation_oid: native::text(row, "relation_oid")?,
-                command: PostgresCopyCommand::from_native(&native::text(row, "command")?)
-                    .ok_or_else(native::invalid)?,
-                io_type: PostgresCopyIo::from_native(&native::text(row, "type")?).ok_or_else(native::invalid)?,
-                bytes_processed: row.unsigned_text("bytes_processed")?,
-                bytes_total: row.unsigned_text("bytes_total")?,
-                tuples_processed: row.unsigned_text("tuples_processed")?,
-                tuples_excluded: row.unsigned_text("tuples_excluded")?,
-                tuples_skipped: row.unsigned_text("tuples_skipped")?,
-            }),
-        },
+        progress: Box::new(PostgresCopyProgress {
+            database_oid: native::text(row, "database_oid")?,
+            relation_oid: native::text(row, "relation_oid")?,
+            command: PostgresCopyCommand::from_native(&native::text(row, "command")?).ok_or_else(native::invalid)?,
+            io_type: PostgresCopyIo::from_native(&native::text(row, "type")?).ok_or_else(native::invalid)?,
+            bytes_processed: row.unsigned_text("bytes_processed")?,
+            bytes_total: row.unsigned_text("bytes_total")?,
+            tuples_processed: row.unsigned_text("tuples_processed")?,
+            tuples_excluded: row.unsigned_text("tuples_excluded")?,
+            tuples_skipped: row.unsigned_text("tuples_skipped")?,
+        }),
     };
     if !point.is_valid() {
         return Err(native::invalid());

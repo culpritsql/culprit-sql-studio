@@ -25,9 +25,9 @@ fn source(engine: Engine, input: &str, physical: &str, second: u32, rows: u32) -
         observed_until: snapshot.observed_until.clone(),
     };
     let observation = if engine == Engine::Mssql {
-        SourceObservation::Snapshot(snapshot)
+        SourceObservation::plain_snapshot(snapshot)
     } else {
-        SourceObservation::SnapshotAcquisition { snapshot, execution: Box::new(execution), settings_context: None }
+        SourceObservation::snapshot_acquisition(snapshot, execution, None)
     };
     CollectionDescription {
         target,
@@ -87,7 +87,7 @@ fn channel_incident_requires_positive_failure_and_positive_recovery_on_the_same_
     }
     let mut generic = input(0, 1);
     generic.partition = SourcePartition::Target;
-    generic.observation = SourceObservation::Snapshot(generic.observation.snapshot().unwrap().clone());
+    generic.observation = SourceObservation::plain_snapshot(generic.observation.snapshot().unwrap().clone());
     assert!(DiagnosticOriginalCondition::from_record(&generic, &failure[0]).is_none());
 }
 
@@ -186,8 +186,10 @@ fn postgres_failure(database: bool, count: u64, at: &str) -> Captured {
     };
     let mut header = source(Engine::Postgres, collector, relation, 0, 1);
     let snapshot = header.observation.snapshot().unwrap().clone();
-    header.observation =
-        SourceObservation::Snapshot(StateSnapshotDescription { dataset: SnapshotDataset::Operational, ..snapshot });
+    header.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        ..snapshot
+    });
     if database {
         header.partition = SourcePartition::Target;
     } else {

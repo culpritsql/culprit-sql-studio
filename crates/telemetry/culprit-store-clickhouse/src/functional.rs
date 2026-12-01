@@ -290,9 +290,10 @@ async fn shared_resource_scopes(server: &Server, catalog: &SchemaCatalog) {
             assert_eq!(published.len(), 1);
             let coverage: Value = serde_json::from_str(published[0][0].as_str().unwrap()).unwrap();
             assert!(coverage.get("target").is_none());
+            assert_eq!(coverage["observation"]["kind"], "retained-samples");
             assert_eq!(
-                coverage["observation"],
-                serde_json::to_value(&scenario.range.manifest().source.observation).unwrap()
+                coverage["observation"]["data"],
+                serde_json::to_value(scenario.range.manifest().source.observation.sample_history().unwrap()).unwrap()
             );
         }
     }
@@ -430,7 +431,7 @@ async fn complete_current_sets(server: &Server, catalog: &SchemaCatalog) {
             "partial or unavailable activity cannot clear the last qualified complete set"
         );
     }
-    let SourceObservation::Activity(snapshot) = &mut empty_source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut empty_source.observation else { unreachable!() };
     snapshot.epoch = Some("restarted-native-epoch".into());
     let empty =
         Scenario::new(server, Recovery::capture(destination, catalog.digest(), empty_source, empty_records, 403)).await;

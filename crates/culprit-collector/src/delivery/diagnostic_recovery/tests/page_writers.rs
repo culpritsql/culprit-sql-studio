@@ -25,12 +25,13 @@ impl WriterArchive {
         let owner = store.acquire().await.unwrap();
         let mut fixture = page_writer_fixture(PageWriterCase::ReportedBlockingSession);
         let mut focus = match &fixture.source.observation {
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                         focus,
                         ..
-                    }),
+                    })),
                 ..
             } => focus.as_ref().clone(),
             _ => unreachable!(),
@@ -40,7 +41,7 @@ impl WriterArchive {
             root.path(),
             &contract,
             original_capture,
-            request(CollectionSelection::Activity),
+            request(CollectionSelection::plain_activity()),
             None,
             fixture.activity_source.clone(),
             fixture.activity_rows.clone(),
@@ -72,7 +73,7 @@ impl WriterArchive {
             root.path(),
             &contract,
             page_capture,
-            request(CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets }),
+            request(CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets)),
             None,
             fixture.page_source.clone(),
             fixture.page_rows.clone(),
@@ -111,12 +112,13 @@ impl WriterArchive {
             }
         }
         row.key = point.key().unwrap();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                     focus: declared,
                     ..
-                }),
+                })),
             ..
         } = &mut fixture.source.observation
         else {
@@ -130,7 +132,7 @@ impl WriterArchive {
             root.path(),
             &contract,
             native_capture,
-            request(CollectionSelection::PageWaitWriters { focus: Box::new(focus.clone()) }),
+            request(culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(focus.clone()))),
             None,
             fixture.source.clone(),
             fixture.records.clone(),

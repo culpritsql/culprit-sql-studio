@@ -16,7 +16,8 @@ pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     let target = CollectionTarget::Database(server.clone());
     let mut cases = [
         server.into(),
-        DatabaseIdentity::file("private-diagnostic-file", "/private/diagnostics/fixture.sqlite".into()).into(),
+        DatabaseIdentity::file(Engine::Sqlite, "private-diagnostic-file", "/private/diagnostics/fixture.sqlite".into())
+            .into(),
         CollectionTarget::Shared(SharedResourceIdentity {
             engine: Engine::Mssql,
             kind: SharedResourceKind::Instance,
@@ -144,7 +145,7 @@ fn activity_original(
     let (mut baseline, _) = activity_evidence_cases().remove(0);
     baseline.target = target;
     baseline.partition = partition;
-    let SourceObservation::Activity(frame) = &mut baseline.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut baseline.observation else { unreachable!() };
     frame.observations = 1;
     frame.native_rows = 1;
     if matches!(&baseline.partition, SourcePartition::InstanceLocal { .. }) {

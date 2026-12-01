@@ -135,7 +135,7 @@ impl ObservationReader for Reader {
             target: meta.connection.database.clone().into(),
             source: "innodb-latest-deadlock".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::RetainedEvents(EventHistoryDescription {
+            observation: SourceObservation::event_history(EventHistoryDescription {
                 from: from.clone(),
                 until: until.clone(),
                 observed_at: after.connection.at,

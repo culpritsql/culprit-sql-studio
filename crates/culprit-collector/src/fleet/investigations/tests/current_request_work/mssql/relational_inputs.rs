@@ -14,10 +14,10 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
         Some(fence) => {
             let mut fixture = Harness::with_archived_activity(activity, fence).await;
             fixture.backend.recipe.id = "synthetic.current-request-work".into();
-            fixture.backend.recipe.selector = RecipeSelector::CurrentRequestWork;
+            fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
             let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
             receipt.recipe_id = fixture.backend.recipe.id.clone();
-            receipt.selector = RecipeSelector::CurrentRequestWork;
+            receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
             fixture
         }
     };
@@ -26,7 +26,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     retained.selector = SourceReadQuestion::RelationalInputContext.selector();
     let RecipeAdmission::Measured(receipt) = &mut retained.admission else { panic!() };
     receipt.recipe_id = retained.id.clone();
-    receipt.selector = retained.selector;
+    receipt.selector = retained.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             SourceReadQuestion::RelationalInputContext,
@@ -43,7 +43,13 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     let intent = selected_intent(&runtime).await;
     let participant = intent.focus.activity_participant().unwrap();
     let mut source = original.work_source;
-    let SourceObservation::CurrentRequestWork { result, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     result.focus = Some(Box::new(participant.clone()));
     runtime.fixture.backend.current_work = Some(Frame { source, records: vec![original.work_row.record] });
     let job = runtime.take_focus().await;
@@ -103,7 +109,13 @@ async fn capture_retained_answer(runtime: &mut Runtime) -> (DiagnosticCaptureRef
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
     let original = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
     let mut source = original.source;
-    let SourceObservation::SourceRead { focus_key, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, .. })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     *focus_key = focus.key().unwrap();
     let mut records = original.records;
     let TelemetryRecord::ObjectDefinition(definition) = &mut records[0] else { panic!() };
@@ -149,7 +161,7 @@ async fn adverse_current_work_automatically_owes_one_selected_retained_question_
             .diagnostic_input(&observation.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
             .await
             .unwrap();
-        let SourceObservation::CurrentRequestWork { result, .. } = &input.source.observation else { panic!() };
+        let (_, _, result) = input.source.observation.current_request_work_result().unwrap();
         assert_eq!(result.focus.as_ref().unwrap().parent, selected_basis);
     }
     assert_eq!(selected_basis, before.latest);
@@ -169,7 +181,10 @@ async fn adverse_current_work_automatically_owes_one_selected_retained_question_
     assert_eq!(runtime.native_calls(), calls);
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
-    let SourceObservation::Activity(frame) = &mut runtime.fixture.backend.activity.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut runtime.fixture.backend.activity.source.observation
+    else {
+        panic!()
+    };
     frame.at = "2020-01-01T12:00:05Z".into();
     runtime.complete_empty_baseline().await;
     let policies = runtime.policies();

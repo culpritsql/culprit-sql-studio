@@ -158,6 +158,7 @@ impl SnapshotAuthority {
     }
 }
 struct SourceReadRequest {
+    question: SourceReadQuestion,
     focus_key: String,
     execution: SourceReadExecutionScope,
 }
@@ -206,11 +207,19 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> StreamedSnapshot<D, R> {
             return Err(invalid_data());
         }
         let source_read = match &request.selection {
-            CollectionSelection::Snapshot { dataset } if *dataset == D::DATASET => None,
+            CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None }
+                if *dataset == D::DATASET =>
+            {
+                None
+            }
             CollectionSelection::SourceRead { focus, execution }
                 if D::SOURCE_READ == Some(focus.question) && focus.question.dataset() == Some(D::DATASET) =>
             {
-                Some(SourceReadRequest { focus_key: focus.key()?, execution: execution.as_ref().clone() })
+                Some(SourceReadRequest {
+                    question: focus.question,
+                    focus_key: focus.key()?,
+                    execution: execution.as_ref().clone(),
+                })
             }
             _ => return Err(invalid_data()),
         };
@@ -300,13 +309,14 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for Na
         let observation = match &self.source_read {
             Some(expected) => {
                 let SnapshotAuthority::Local(context) = &self.authority else { return Err(invalid_data()) };
-                SourceObservation::PagedSourceRead {
+                SourceObservation::paged_source_read(
                     snapshot,
-                    focus_key: expected.focus_key.clone(),
-                    execution: Box::new(context.completed(context)?),
-                }
+                    expected.question,
+                    expected.focus_key.clone(),
+                    Box::new(context.completed(context)?),
+                )
             }
-            None => SourceObservation::PagedSnapshot(snapshot),
+            None => SourceObservation::paged(snapshot),
         };
         Ok(CollectionDescription {
             partition,

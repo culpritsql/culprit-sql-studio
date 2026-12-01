@@ -54,16 +54,13 @@ struct OwnedSource<R: NativeStreamRead>(Mutex<Option<StreamedSnapshot<QueryCompi
 #[async_trait::async_trait]
 impl<R: NativeStreamRead + 'static> SourceFactory for OwnedSource<R> {
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        assert!(matches!(
-            request.selection,
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::QueryCompilation }
-        ));
+        assert_eq!(request.selection, CollectionSelection::plain_snapshot(SnapshotDataset::QueryCompilation));
         Ok(Box::new(self.0.lock().unwrap().take().unwrap()))
     }
 }
 fn measurement_request() -> CollectionRequest {
     CollectionRequest {
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::QueryCompilation },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::QueryCompilation),
         budget: CollectionBudget { max_queries: 8, ..Default::default() },
         ..request()
     }
@@ -107,7 +104,7 @@ async fn measurement_capture_uses_eight_original_queries_and_real_same_reader_co
     assert!(manifest.investigation.is_none());
     let source = manifest.description.as_ref().unwrap();
     assert_eq!(source.partition, SourcePartition::Target);
-    assert!(matches!(source.observation, SourceObservation::Snapshot(_)));
+    assert!(matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. }));
     assert!(source.observation.execution_context().is_none());
     let metrics = manifest.read_metrics.as_ref().unwrap();
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(

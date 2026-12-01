@@ -114,7 +114,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
                 };
                 row.key = event.key().unwrap();
             }
-            let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
             snapshot.records = rows.len() as u32;
             snapshot.sources[0].records = rows.len() as u32;
         }
@@ -205,7 +205,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
         }
         _ => unreachable!(),
     };
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = rows.len() as u32;
     if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryAmbiguousPool) {
         snapshot.sources[0] =
@@ -340,7 +340,7 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
         partition: SourcePartition::Target,
         source: ysql_operational_source(node),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),

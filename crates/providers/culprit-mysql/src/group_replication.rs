@@ -60,18 +60,16 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             },
             source: MYSQL_GROUP_REPLICATION_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::GroupReplication,
                     observed_from: from.clone(),
                     observed_until: until,
                     records: observed.rows.len() as u32,
                     sources: observed.coverage,
                 },
-                scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope {
-                    metadata: Box::new(context.metadata.clone()),
-                }),
-            },
+                culprit_core::facts::MysqlFact::GroupReplicationScope { metadata: Box::new(context.metadata.clone()) },
+            ),
         };
         group_replication_context(&description)?;
         if observed.rows.iter().any(|row| !matches!(&row.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlGroupReplication(point))) if point.fits_source(&description))) {

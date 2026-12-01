@@ -60,7 +60,14 @@ fn open(
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    let CollectionSelection::CurrentRequestWork { focus } = &request.selection else {
+    let CollectionSelection::Snapshot {
+        dataset: SnapshotDataset::CurrentRequestWork,
+        source: None,
+        focus: Some(SnapshotSelectionFocus::Request(focus)),
+        target: None,
+        partition: None,
+    } = &request.selection
+    else {
         return Err(source_native::invalid());
     };
     validate_selector(focus)?;
@@ -87,7 +94,14 @@ struct Reader<R = ReadSession> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let CollectionSelection::CurrentRequestWork { focus } = &request.selection else {
+        let CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::CurrentRequestWork,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus)),
+            target: None,
+            partition: None,
+        } = &request.selection
+        else {
             return Err(source_native::invalid());
         };
         if let Some(profile) = self.connector.profile() {
@@ -112,17 +126,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
         }
         let snapshot = captured.snapshot;
         let description = description(&snapshot);
-        let records = snapshot
-            .observations
-            .into_iter()
-            .map(|row| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    SOURCE,
-                    row.key()?,
-                    culprit_core::ObservationBody::CurrentRequestWork(Box::new(row)),
-                )))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let records = snapshot.observations.into_iter().map(TelemetryRecord::Operational).collect();
         self.generation = self.io.connection_generation();
         self.verified = Some(description.clone());
         Ok(FrozenObservation { description, records })
@@ -152,17 +156,17 @@ fn description(snapshot: &CurrentRequestWorkSnapshot) -> CollectionDescription {
         partition: snapshot.context.partition.clone(),
         source: SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::CurrentRequestWork {
-            profile: snapshot.profile,
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::current_request_work(
+            snapshot.profile,
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: snapshot.context.observed_from.clone(),
                 observed_until: snapshot.context.observed_until.clone(),
                 records: snapshot.coverage.records,
                 sources: vec![snapshot.coverage.clone()],
             },
-            result: Box::new(snapshot.result.clone()),
-        },
+            Box::new(snapshot.result.clone()),
+        ),
     }
 }
 
@@ -295,9 +299,8 @@ async fn capture_from<R: QueryRead>(
     }
     let mut plan = live::PlanEvidence::default();
     if let Some(current) = &mut point {
-        let work = current.observation.native.mysql().ok_or_else(source_native::invalid)?;
-        let stage = read_stage(reader, &before, work).await?;
-        current.observation.native.mysql_mut().ok_or_else(source_native::invalid)?.stage = stage;
+        let stage = read_stage(reader, &before, &current.observation.work).await?;
+        current.observation.work.stage = stage;
         if let PlanRead::Live { with_plan } = plan_read
             && initial.has_qualified_local_owner()
         {
@@ -352,20 +355,22 @@ async fn capture_from<R: QueryRead>(
     } else if let Some(reason) = unavailable_stage(&after)
         && let Some(point) = &mut point
     {
-        point.observation.native.mysql_mut().ok_or_else(source_native::invalid)?.stage =
-            MysqlStageObservation::Unavailable { reason };
+        point.observation.work.stage = MysqlStageObservation::Unavailable { reason };
     }
     let complete = context.has_qualified_local_owner()
         && membership == FocusedRequestMembership::Observed
         && point.as_ref().is_some_and(|point| {
-            point.observation.native.mysql().is_some_and(|work| {
-                !matches!(work.stage, MysqlStageObservation::Unavailable { .. } | MysqlStageObservation::Unlinked)
-            }) && point.observation.scope == ActivityScopeBasis::RequestDatabase
+            !matches!(
+                point.observation.work.stage,
+                MysqlStageObservation::Unavailable { .. } | MysqlStageObservation::Unlinked
+            ) && point.observation.scope == ActivityScopeBasis::RequestDatabase
         });
     let mut coverage = StateSourceCoverage::observed(SOURCE.into(), u32::from(point.is_some()), complete);
     if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
+    let observations =
+        point.iter().map(|point| point.observation.clone().into_observation(SOURCE)).collect::<Result<Vec<_>>>()?;
     let snapshot = CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: SOURCE.into(),
@@ -377,7 +382,7 @@ async fn capture_from<R: QueryRead>(
             membership,
         },
         coverage,
-        observations: point.iter().map(|point| point.observation.clone()).collect(),
+        observations,
     };
     if !snapshot.is_valid() {
         return Err(source_native::invalid());
@@ -385,7 +390,7 @@ async fn capture_from<R: QueryRead>(
     Ok(Captured { snapshot, point, plan, flavor: before.connection.flavor, running, session: independent_session })
 }
 
-fn same_statement(before: &CurrentRequestWorkObservation, after: &CurrentRequestWorkObservation) -> bool {
+fn same_statement(before: &MysqlCurrentRequestWorkObservation, after: &MysqlCurrentRequestWorkObservation) -> bool {
     before.actor == after.actor
         && before.statement_identity == after.statement_identity
         && before.database == after.database

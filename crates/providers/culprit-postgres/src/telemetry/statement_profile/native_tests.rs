@@ -16,7 +16,7 @@ use std::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementCounters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
         budget: bounded_budget(&CollectionBudget {
             max_snapshot_rows: MAX_NATIVE_ENTRIES,
             page_rows: 20,

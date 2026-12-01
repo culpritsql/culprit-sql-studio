@@ -4,14 +4,14 @@ use culprit_evidence::analytical::test_support::{MssqlWorkCase, mssql_current_wo
 
 fn original_activity() -> Frame {
     let (detail, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-    let SourceObservation::CurrentRequestWork { result, .. } = detail.observation else { panic!() };
-    let focus = result.focus.unwrap();
+    let (_, _, result) = detail.observation.current_request_work_result().unwrap();
+    let focus = result.focus.as_ref().unwrap();
     let source = CollectionDescription {
         target: focus.target.clone(),
         partition: focus.partition.clone(),
         source: focus.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             at: focus.original_observed_at.clone(),
             observed_from: focus.original_observed_at.clone(),
             observed_until: focus.original_observed_at.clone(),
@@ -32,7 +32,13 @@ fn original_activity() -> Frame {
 }
 fn current_frame(focus: &ActivityRequestFocus, case: MssqlWorkCase) -> Frame {
     let (mut source, records) = mssql_current_work_evidence(case);
-    let SourceObservation::CurrentRequestWork { result, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     result.focus = Some(Box::new(focus.clone()));
     Frame { source, records }
 }

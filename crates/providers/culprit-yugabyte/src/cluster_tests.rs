@@ -29,7 +29,7 @@ async fn live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces() {
         for dataset in [SnapshotDataset::Settings, SnapshotDataset::RetainedPlans] {
             let request = CollectionRequest {
                 subject: culprit_core::telemetry::CollectionSubject::Database,
-                selection: CollectionSelection::Snapshot { dataset },
+                selection: CollectionSelection::plain_snapshot(dataset),
                 budget: Default::default(),
             };
             let mut source = provider.telemetry_source(&request).unwrap();

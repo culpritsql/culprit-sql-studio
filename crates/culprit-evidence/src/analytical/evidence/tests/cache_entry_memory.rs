@@ -140,9 +140,13 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
     let capture = test_support::fixture().0.capture;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                focus,
+                ..
+            })),
         ..
     } = &source.observation
     else {
@@ -151,16 +155,18 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         budget: CollectionBudget::default(),
-        selection: CollectionSelection::CacheEntryMemory { focus: focus.clone() },
+        selection: culprit_core::facts::MssqlFact::cache_entry_memory_selection(focus.clone()),
     };
     assert!(source.matches_request(&request));
     for mutation in 0..3 {
         let mut changed = source.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    focus,
+                    ..
+                })),
             ..
         } = &mut changed.observation
         else {
@@ -183,7 +189,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         assert!(ExportedRecord::new(&changed, &capture, records[0].clone()).is_err());
     }
     let bare_request = CollectionRequest {
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::CacheEntryMemory },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CacheEntryMemory),
         ..request
     };
     assert!(bare_request.validate().is_err());
@@ -191,14 +197,16 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let (empty, no_records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Empty);
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), empty, no_records, 270_003);
     let mut manifest = recovery.manifest.clone();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { .. }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { .. })),
     } = &manifest.source.observation
     else {
         panic!()
     };
-    manifest.source.observation = SourceObservation::Snapshot(snapshot.clone());
+    manifest.source.observation = SourceObservation::plain_snapshot(snapshot.clone());
     assert!(!manifest.source.matches_request(&bare_request));
     assert!(manifest.validate().is_err());
 }
@@ -220,9 +228,13 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
     member.namespace = NativeIdentity::new("private-instance-namespace");
     member.native = NativeIdentity::new("private-compute-member");
     *epoch = Some("private-process-generation".into());
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                focus,
+                ..
+            })),
         ..
     } = &mut source.observation
     else {

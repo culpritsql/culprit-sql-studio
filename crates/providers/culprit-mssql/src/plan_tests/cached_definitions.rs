@@ -330,7 +330,12 @@ fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_
     };
     for defect in ["focus", "epoch", "role", "dataset"] {
         let mut source = fixture.source.clone();
-        let SourceObservation::SourceRead { focus_key, execution, snapshot } = &mut source.observation else {
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution, .. })),
+            ..
+        } = &mut source.observation
+        else {
             panic!()
         };
         match defect {

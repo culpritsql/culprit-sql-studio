@@ -9,9 +9,10 @@ fn timestamps(index: u32) -> (String, String) {
 
 pub(super) fn galera(index: u32, queue: u64) -> Frame {
     let (mut source, mut records) = galera_evidence(GaleraCase::Queued);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
     } = &mut source.observation
     else {
         unreachable!()
@@ -34,10 +35,11 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
 
 pub(super) fn group(index: u32, queue: u64) -> Frame {
     let (mut source, mut records) = group_replication_evidence(GroupReplicationCase::Queued);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata }),
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata })),
     } = &mut source.observation
     else {
         unreachable!()

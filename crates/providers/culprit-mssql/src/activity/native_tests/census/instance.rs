@@ -70,7 +70,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
         let subject = CollectionSubject::Shared { resource: native.identity.clone() };
         Box::pin(refuse_stricter_caller(&fixture, &subject, directory, cancellation)).await?;
         let captured =
-            Box::pin(captures.capture_on_subject(CollectionSelection::Activity, subject, cancellation)).await?;
+            Box::pin(captures.capture_on_subject(CollectionSelection::plain_activity(), subject, cancellation)).await?;
         validate_original(&captured, &native, clients.identities())?;
         Box::pin(captures.verify_retained(&captured)).await?;
         save_original(directory, &captured, &native)?;
@@ -149,7 +149,8 @@ async fn refuse_stricter_caller(
 ) -> Result<()> {
     let mut budget = crate::telemetry::activity::bounded_budget(&CollectionBudget::default());
     budget.max_queries = SOURCE_QUERY_LIMIT - 1;
-    let request = CollectionRequest { subject: subject.clone(), selection: CollectionSelection::Activity, budget };
+    let request =
+        CollectionRequest { subject: subject.clone(), selection: CollectionSelection::plain_activity(), budget };
     let mut source = crate::telemetry::source(fixture.pool.clone(), &request, "127.0.0.1".into(), fixture.port)?;
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(source.describe()))).catch_unwind().await;
     let queries = source.query_count();

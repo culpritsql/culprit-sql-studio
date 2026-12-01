@@ -67,7 +67,7 @@ fn qualified_request(files: &mut Files, mut fixture: InvestigationFixture) -> Co
         files,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: CollectionBudget::default(),
         },
         fixture.baseline_source.clone(),
@@ -91,15 +91,17 @@ fn focused_source(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let focus = request.focus().unwrap();
     match &mut source.observation {
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result,
-                    ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
+                )),
             ..
         } => result.focus = focus.clone(),
-        SourceObservation::FocusedRequestMemory { result, .. } => result.focus = focus.clone(),
+        SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            ..
+        } => result.focus = focus.clone(),
         _ => panic!(),
     }
     for record in &mut records {
@@ -108,7 +110,9 @@ fn focused_source(
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
             )) => waiter.request = focus.original.clone(),
-            culprit_core::ObservationBody::ExecutionGrant(grant) => grant.request = Some(focus.original.clone()),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )) => grant.request = Some(focus.original.clone()),
             culprit_core::ObservationBody::CounterSet(_) => (),
             _ => panic!(),
         }
@@ -283,7 +287,14 @@ fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters
     let mut journal = journal_with_quota(&root, OutboxLimits::default().max_bytes);
     let capture = journal.reserve("fixture", &request(), &mut None, None).unwrap();
     let mut request = request_with_size(MAX_REQUEST_BYTES);
-    let CollectionSelection::FocusedCompilationAdmission { focus } = &mut request.selection else { panic!() };
+    let CollectionSelection::Snapshot {
+        dataset: SnapshotDataset::CompilerAdmission,
+        focus: Some(SnapshotSelectionFocus::Request(focus)),
+        ..
+    } = &mut request.selection
+    else {
+        panic!()
+    };
     let DefinitionPayload::Available { text, sha256, .. } = &mut focus.original.statement else { panic!() };
     *text = text.replacen("[value]", "[valúe]", 1);
     *sha256 = digest(text.as_bytes());

@@ -34,7 +34,7 @@ fn task_space_is_explicitly_unsupported_without_connecting_or_starting_a_runtime
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::TaskSpace },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace),
         budget: CollectionBudget::default(),
     };
     assert_eq!(provider.telemetry_source(&request).err().unwrap().code, culprit_core::ErrorCode::Unsupported);
@@ -70,7 +70,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
     let resource = first[0].identity.clone();
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: resource.clone() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
     let factory = Factory(provider);
@@ -145,7 +145,9 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
         CollectionStatus::Complete,
         "an unavailable allocation view must not erase readable instance counters"
     );
-    let SourceObservation::Snapshot(scope) = &partial.description.as_ref().unwrap().observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: scope, .. } = &partial.description.as_ref().unwrap().observation else {
+        panic!()
+    };
     let memory = scope.sources.iter().find(|source| source.source == native::memory::SOURCE_NAME).unwrap();
     assert_eq!(memory.state, culprit_core::SourceState::Unavailable);
     assert_eq!(memory.error_code, Some(ErrorCode::PermissionDenied));
@@ -240,7 +242,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
             &Factory(crate::PostgresProvider::new(&spec()).unwrap()),
             CollectionRequest {
                 subject: culprit_core::telemetry::CollectionSubject::Database,
-                selection: CollectionSelection::Snapshot { dataset },
+                selection: CollectionSelection::plain_snapshot(dataset),
                 budget: CollectionBudget {
                     page_rows: 2,
                     max_snapshot_rows: 10000,
@@ -292,12 +294,16 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                     culprit_core::ObservationBody::CatalogCounters(set) => {
                         assert!(set.is_valid());
                     }
-                    culprit_core::ObservationBody::Retention(holder) => {
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::Retention(holder),
+                    )) => {
                         assert!(holder.is_valid());
                         assert!(!holder.horizons.is_empty());
                         assert_eq!(holder.code_ownership, PayloadUnavailable::NotCollected);
                     }
-                    culprit_core::ObservationBody::RetentionCoverage(coverage) => {
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::RetentionCoverage(coverage),
+                    )) => {
                         assert_eq!(dataset, SnapshotDataset::Cleanup);
                         assert!(coverage.is_valid());
                         assert_eq!(coverage.qualified_horizons, vec![CleanupHorizon::Data, CleanupHorizon::Catalog]);
@@ -364,7 +370,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         &Factory(crate::PostgresProvider::new(&spec()).unwrap()),
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup),
             budget: CollectionBudget::default(),
         },
         &empty_output,
@@ -373,7 +379,10 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
     .await
     .unwrap();
     assert_eq!(empty.status, CollectionStatus::Complete);
-    let SourceObservation::Snapshot(completion) = &empty.description.as_ref().unwrap().observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: completion, .. } = &empty.description.as_ref().unwrap().observation
+    else {
+        panic!()
+    };
     assert!(
         completion
             .sources
@@ -388,7 +397,12 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         .collect::<Vec<_>>();
     assert_eq!(records.len(), 1, "an empty native holder set still carries its qualification metadata");
     let TelemetryRecord::Operational(record) = &records[0].record else { panic!() };
-    let culprit_core::ObservationBody::RetentionCoverage(qualification) = &record.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::RetentionCoverage(qualification),
+    )) = &record.body
+    else {
+        panic!()
+    };
     let restored = RetentionSnapshot {
         holders: vec![],
         coverage: qualification.clone(),
@@ -452,7 +466,7 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
     }
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     };
     let factory = Factory(crate::PostgresProvider::new(&spec()).unwrap());
@@ -588,7 +602,7 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
         &Factory(crate::PostgresProvider::new(&spec()).unwrap()),
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementCounters },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
             budget: CollectionBudget { max_snapshot_rows: 10000, max_pages: 1000, ..Default::default() },
         },
         &output,

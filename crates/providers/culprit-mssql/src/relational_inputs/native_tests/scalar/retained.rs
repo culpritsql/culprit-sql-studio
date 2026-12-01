@@ -25,7 +25,7 @@ impl Original {
         let mut owner = OwnedCaptures::from_pool(probe.pool.clone(), probe.port).unwrap();
         let capture = owner
             .capture_with_cancellation(
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::RetainedPlans },
+                CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
                 probe.cancellation(),
             )
             .await
@@ -33,8 +33,7 @@ impl Original {
         Self::from_capture(owner, capture, run, probe.cancellation().clone())
     }
     async fn capture_owned(mut owner: OwnedCaptures, run: &RecordedRun) -> Self {
-        let capture =
-            owner.capture(CollectionSelection::Snapshot { dataset: SnapshotDataset::RetainedPlans }).await.unwrap();
+        let capture = owner.capture(CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans)).await.unwrap();
         Self::from_capture(owner, capture, run, CollectionCancellation::default())
     }
     fn from_capture(

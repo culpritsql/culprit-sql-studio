@@ -138,7 +138,12 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
             }
         }
     }
-    let SourceObservation::FocusedBlocking { snapshot, result } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity {
+        snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
     snapshot.native_rows = rows.len() as u32;
     snapshot.observations = rows.len() as u32;
     snapshot.coverage.records = rows.len() as u32;
@@ -150,7 +155,7 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
     }
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
-    let SourceObservation::FocusedBlocking { result, .. } = &source.observation else { unreachable!() };
+    let (_, result) = source.observation.focused_blocking_result().unwrap();
     assert!(result.accepts_frame(&frame), "{case:?}");
     (source, rows.into_iter().map(TelemetryRecord::from).collect())
 }

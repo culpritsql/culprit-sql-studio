@@ -13,12 +13,13 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
     let capture = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap();
     test_support::assert_operational_capture(&capture, &source, &records);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result,
-            }),
+            })),
     } = &source.observation
     else {
         panic!()
@@ -71,12 +72,13 @@ pub async fn a_missing_waiter_or_gateway_keeps_the_original_roster_and_an_explic
         assert_eq!(capture.gaps().len(), 1);
         assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
         assert_eq!(capture.gaps()[0].row_ordinal, Some((missing + 1) as u32));
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result,
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result },
+                )),
         } = &capture.source().observation
         else {
             panic!()

@@ -130,10 +130,10 @@ fn capture(files: Vec<FileIoCounters>, state: SourceState) -> (CollectionDescrip
         .into_iter()
         .map(|file| {
             assert!(file.is_valid());
-            TelemetryRecord::Operational(culprit_core::Observation::sample(
+            TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                 source_name,
                 format!("{}:{}", file.native_database_id, file.file_id),
-                culprit_core::ObservationBody::FileIo(Box::new(file)),
+                culprit_core::facts::MssqlFact::FileIo(Box::new(file)).into(),
             ))
         })
         .collect::<Vec<_>>();
@@ -155,7 +155,7 @@ fn capture(files: Vec<FileIoCounters>, state: SourceState) -> (CollectionDescrip
         partition: SourcePartition::Target,
         source: source_name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),

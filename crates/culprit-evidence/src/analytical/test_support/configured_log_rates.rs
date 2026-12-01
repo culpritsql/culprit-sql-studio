@@ -27,10 +27,10 @@ pub fn configured_log_rate_evidence_cases() -> Vec<(CollectionDescription, Vec<T
 fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut records = point
         .map(|point| {
-            TelemetryRecord::Operational(culprit_core::Observation::sample(
+            TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                 CONFIGURED_LOG_RATES_SOURCE,
                 point.key().unwrap(),
-                culprit_core::ObservationBody::ConfiguredLogRateLimits(Box::new(point)),
+                culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(Box::new(point)).into(),
             ))
         })
         .into_iter()
@@ -72,7 +72,7 @@ fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Ve
         partition: SourcePartition::Target,
         source: "operational-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),

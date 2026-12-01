@@ -205,7 +205,7 @@ pub async fn snapshot(
         }
         let (session_memory, coverage) =
             crate::session_memory::collect(connector.clone(), options.collect_session_memory, &probe).await;
-        snapshot.set_session_memory(session_memory);
+        culprit_core::facts::mysql::set_session_memory(&mut snapshot, session_memory);
         coverage.append_to(&mut snapshot);
     } else {
         let mut coverage = Coverage::default();

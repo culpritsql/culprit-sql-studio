@@ -200,10 +200,10 @@ impl Recipe {
                     let source = RetentionCoverage::SOURCE.to_owned();
                     return Ok((
                         source.clone(),
-                        TelemetryRecord::Operational(culprit_core::Observation::sample(
+                        TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                             source,
                             coverage.key()?,
-                            culprit_core::ObservationBody::RetentionCoverage(coverage),
+                            culprit_core::facts::PostgresFact::RetentionCoverage(coverage).into(),
                         )),
                     ));
                 }
@@ -211,10 +211,10 @@ impl Recipe {
                 let source = holder.source.clone();
                 Ok((
                     source.clone(),
-                    TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                         source,
                         holder.key()?,
-                        culprit_core::ObservationBody::Retention(Box::new(holder)),
+                        culprit_core::facts::PostgresFact::Retention(Box::new(holder)).into(),
                     )),
                 ))
             }
@@ -468,15 +468,15 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
                     sources: self.recipe.sources(&meta),
                 };
                 match execution {
-                    Some(execution) => SourceObservation::PagedSnapshotAcquisition {
+                    Some(execution) => SourceObservation::paged_acquisition(
                         snapshot,
-                        execution: Box::new(execution),
-                        settings_context: matches!(self.recipe, Recipe::Settings).then(|| NativeSettingsContext {
+                        Box::new(execution),
+                        matches!(self.recipe, Recipe::Settings).then(|| NativeSettingsContext {
                             format: NativeSettingsFormat::PostgresSettings,
                             version: meta.version.to_string(),
                         }),
-                    },
-                    None => SourceObservation::PagedSnapshot(snapshot),
+                    ),
+                    None => SourceObservation::paged(snapshot),
                 }
             },
         };
@@ -635,8 +635,8 @@ pub(crate) fn safety_source(
     profile: &SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
     match &request.selection {
-        CollectionSelection::Activity => activity::profile_source(connector, request, profile),
-        CollectionSelection::FocusedBlocking { .. } => blocking::profile_source(connector, request, profile),
+        CollectionSelection::Activity { focus: None } => activity::profile_source(connector, request, profile),
+        CollectionSelection::Activity { focus: Some(_) } => blocking::profile_source(connector, request, profile),
         CollectionSelection::SourceRead { focus, .. }
             if focus.question == SourceReadQuestion::ReadableSecondaryRecovery =>
         {
@@ -645,9 +645,13 @@ pub(crate) fn safety_source(
         CollectionSelection::SourceRead { focus, .. } if focus.question == SourceReadQuestion::TransactionMetadata => {
             transaction_metadata::profile_source(connector, request, profile)
         }
-        CollectionSelection::MaintenanceProgress { .. } | CollectionSelection::CurrentRequestWork { .. } => {
-            crate::progress::profile_source(connector, request, profile)
-        }
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(_)),
+            target: None,
+            partition: None,
+        } => crate::progress::profile_source(connector, request, profile),
         _ => Err(CollectionStop::SourceChanged.error()),
     }
 }

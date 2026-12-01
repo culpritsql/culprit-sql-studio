@@ -92,10 +92,20 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
 
 fn selection(request: &CollectionRequest) -> Result<(reader::Mode, &ActivityRequestFocus)> {
     let (mode, focus) = match &request.selection {
-        CollectionSelection::MaintenanceProgress { focus } => (reader::Mode::Retained, focus),
-        CollectionSelection::CurrentRequestWork { focus } if focus.is_current_request_work_focus() => {
-            (reader::Mode::CurrentWork, focus)
-        }
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::MaintenanceProgress,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus)),
+            target: None,
+            partition: None,
+        } => (reader::Mode::Retained, focus),
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::CurrentRequestWork,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus)),
+            target: None,
+            partition: None,
+        } if focus.is_current_request_work_focus() => (reader::Mode::CurrentWork, focus),
         _ => return Err(native::invalid()),
     };
     if focus.target.engine() != Engine::Postgres {
@@ -105,40 +115,25 @@ fn selection(request: &CollectionRequest) -> Result<(reader::Mode, &ActivityRequ
 }
 
 fn export(captured: reader::CapturedProgress) -> Result<FrozenObservation> {
-    let (context, coverage, result, native_source, logical_source, dataset, facts) = match captured {
+    let (context, coverage, result, logical_source, dataset, observations) = match captured {
         reader::CapturedProgress::Maintenance(snapshot) => (
             snapshot.context,
             snapshot.coverage,
             snapshot.result,
-            snapshot.source,
             maintenance::SOURCE,
             SnapshotDataset::MaintenanceProgress,
-            snapshot
-                .observations
-                .into_iter()
-                .map(|point| Ok((point.key()?, culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)))))
-                .collect::<Result<Vec<_>>>()?,
+            snapshot.observations,
         ),
         reader::CapturedProgress::CurrentWork(snapshot) => (
             snapshot.context,
             snapshot.coverage,
             snapshot.result,
-            snapshot.source,
             copy::SOURCE,
             SnapshotDataset::CurrentRequestWork,
-            snapshot
-                .observations
-                .into_iter()
-                .map(|point| Ok((point.key()?, culprit_core::ObservationBody::CurrentRequestWork(Box::new(point)))))
-                .collect::<Result<Vec<_>>>()?,
+            snapshot.observations,
         ),
     };
-    let records = facts
-        .into_iter()
-        .map(|(key, fact)| {
-            TelemetryRecord::Operational(culprit_core::Observation::sample(native_source.clone(), key, fact))
-        })
-        .collect::<Vec<_>>();
+    let records = observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
     let snapshot = StateSnapshotDescription {
         dataset,
         observed_from: context.observed_from,
@@ -147,14 +142,10 @@ fn export(captured: reader::CapturedProgress) -> Result<FrozenObservation> {
         sources: vec![coverage],
     };
     let observation = match dataset {
-        SnapshotDataset::CurrentRequestWork => SourceObservation::CurrentRequestWork {
-            profile: CurrentRequestWorkProfile::PostgresCopy,
-            snapshot,
-            result: Box::new(result),
-        },
-        SnapshotDataset::MaintenanceProgress => {
-            SourceObservation::MaintenanceProgress { snapshot, result: Box::new(result) }
+        SnapshotDataset::CurrentRequestWork => {
+            SourceObservation::current_request_work(CurrentRequestWorkProfile::PostgresCopy, snapshot, Box::new(result))
         }
+        SnapshotDataset::MaintenanceProgress => SourceObservation::maintenance_progress(snapshot, Box::new(result)),
         _ => return Err(native::invalid()),
     };
     let description = CollectionDescription {
@@ -181,7 +172,10 @@ mod tests {
     fn frozen(io: NativeReader) -> Box<dyn TelemetrySource> {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::MaintenanceProgress { focus: Box::new(test_support::original_focus()) },
+            selection: CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::MaintenanceProgress,
+                test_support::original_focus(),
+            ),
             budget: bounded_budget(&CollectionBudget::default()),
         };
         fixture_source(io, &request)
@@ -229,9 +223,7 @@ mod tests {
             let mut source = frozen(test_support::progress_reader(180_000, empty, Some(row)));
             assert_eq!(source.query_count(), 0);
             let description = source.describe().await.unwrap();
-            let SourceObservation::MaintenanceProgress { snapshot, result } = &description.observation else {
-                panic!()
-            };
+            let (snapshot, result) = description.observation.maintenance_progress_result().unwrap();
             assert_eq!(snapshot.sources[0].source, native_source);
             assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
             assert_eq!(result.membership, FocusedRequestMembership::Observed);
@@ -245,7 +237,12 @@ mod tests {
             let exported = ExportedRecord::new(&description, &capture, records[0].clone()).unwrap();
             let TelemetryRecord::Operational(row) = &exported.record else { panic!() };
             assert_eq!(row.source, native_source);
-            let culprit_core::ObservationBody::MaintenanceProgress(point) = &row.body else { panic!() };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+            )) = &row.body
+            else {
+                panic!()
+            };
             assert_eq!(point.actor, test_support::original_focus().original.key);
             assert_eq!(point.statement.as_ref(), Some(&test_support::original_focus().statement_identity));
             let queries = source.query_count();

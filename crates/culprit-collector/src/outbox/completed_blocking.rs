@@ -93,10 +93,8 @@ pub struct CompletedBlocking {
 }
 impl CompletedBlocking {
     fn new(original: CompletedActivity, followup: CompletedActivity, bytes_read: u64) -> Result<Self> {
-        let result = match &followup.source().observation {
-            SourceObservation::FocusedBlocking { result, .. } => result.as_ref(),
-            SourceObservation::MetadataLockContext { result, .. } => &result.request,
-            _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
+        let Some(result) = followup.source().observation.activity_blocking_result() else {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
         };
         if original.capture() == followup.capture()
             || original.capture() != &result.focus.parent.capture_ref()
@@ -118,10 +116,12 @@ impl CompletedBlocking {
             return Err(invalid());
         };
         if !result.focus.matches_parent(original.source(), observation, &result.focus.parent)
-            || !match &followup.source().observation {
-                SourceObservation::FocusedBlocking { result, .. } => result.accepts_frame(&followup.frame()?),
-                SourceObservation::MetadataLockContext { result, .. } => result.accepts_frame(&followup.frame()?),
-                _ => false,
+            || !if let Some((_, result)) = followup.source().observation.focused_blocking_result() {
+                result.accepts_frame(&followup.frame()?)
+            } else if let Some((_, _, result)) = followup.source().observation.metadata_lock_context() {
+                result.accepts_frame(&followup.frame()?)
+            } else {
+                false
             }
         {
             return Err(invalid());
@@ -172,11 +172,10 @@ impl OutboxDelivery {
         let connection = lookup.connection.to_owned();
         self.with_capture_worker(read, worker_guard, move |files, read| {
             let followup = CompletedActivity::from_completed(files.completed_capture(read)?)?;
-            let parent = match &followup.source().observation {
-                SourceObservation::FocusedBlocking { result, .. } => result.focus.parent.capture_ref(),
-                SourceObservation::MetadataLockContext { result, .. } => result.request.focus.parent.capture_ref(),
-                _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
+            let Some(result) = followup.source().observation.activity_blocking_result() else {
+                return Err(DeliveryProblem::UnsupportedSchema.error());
             };
+            let parent = result.focus.parent.capture_ref();
             read.select_activity_reference(&connection, parent)?;
             let original = CompletedActivity::from_completed(files.completed_capture(read)?)?;
             project(CompletedBlocking::new(original, followup, read.bytes_read)?)

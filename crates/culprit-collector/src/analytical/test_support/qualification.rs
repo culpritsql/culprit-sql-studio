@@ -50,7 +50,10 @@ impl QualificationFixture {
             database_writable: true,
         };
         assert!(scope.is_valid());
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         header.dataset = SnapshotDataset::QueryCompilation;
         let receipt = original.intent.qualification.measured().expect("measured fixture").clone();
         Self {
@@ -91,9 +94,9 @@ impl QualificationFixture {
     pub fn request(&self) -> CollectionRequest {
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: match self.recipe.selector {
-                RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::Activity,
-                _ => CollectionSelection::Snapshot { dataset: SnapshotDataset::QueryCompilation },
+            selection: match &self.recipe.selector {
+                RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
+                _ => CollectionSelection::plain_snapshot(SnapshotDataset::QueryCompilation),
             },
             budget: CollectionBudget { max_queries: 8, ..Default::default() },
         }
@@ -135,7 +138,7 @@ impl NativeQualificationSource for QualificationFixture {
             recipe_id: self.recipe.id.clone(),
             recipe_version: self.recipe.version,
             purpose: self.recipe.purpose,
-            selector: self.recipe.selector,
+            selector: self.recipe.selector.clone(),
             scope: RecipeCostScope::NativeRead(self.scope.clone().into()),
             component: self.component.clone(),
             tested_budget: evidence.manifest.request.budget.clone(),

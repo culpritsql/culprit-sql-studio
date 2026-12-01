@@ -185,7 +185,7 @@ pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<Teleme
         frame(2, epoch.clone(), StateSourceCoverage::collected(culprit_core::source_id::SESSIONS.into(), 2));
     source.target = plan_source.target;
     source.partition = plan_source.partition;
-    let SourceObservation::Activity(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.database_writable = Some(true);
     // A different native acquisition interval, not a simultaneous-plan or same-clock assertion.
     snapshot.observed_from = "2020-01-01T11:59:59.1000000Z".into();
@@ -208,7 +208,7 @@ fn frame(native_rows: u32, epoch: Option<String>, coverage: StateSourceCoverage)
         target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None).into(),
         source: culprit_core::source_id::SESSIONS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: None,
             epoch,
             observed_from: "2020-01-01T12:00:00.000000000Z".into(),

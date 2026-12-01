@@ -15,12 +15,12 @@ pub(in crate::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocu
     let fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let mut source = fixture.source;
     let mut records = fixture.records;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                 focus: declared,
                 ..
-            }),
+            })),
         ..
     } = &mut source.observation
     else {
@@ -51,18 +51,18 @@ pub(in crate::fleet::investigations) async fn paired_harness() -> Harness {
         .unwrap()
         .entries
         .into_iter()
-        .find(|entry| matches!(entry.request.selection, CollectionSelection::Activity))
+        .find(|entry| matches!(entry.request.selection, CollectionSelection::Activity { focus: None }))
         .unwrap()
         .capture;
     let original =
         harness.outbox.diagnostic_input(&original.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     let mut page_source = fixture.page_source;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity,
                 ..
-            }),
+            })),
         ..
     } = &mut page_source.observation
     else {
@@ -77,14 +77,14 @@ pub(in crate::fleet::investigations) async fn paired_harness() -> Harness {
     let episode = task_episode(&harness).await;
     let recipe = &mut harness.backend.recipe;
     recipe.id = "fixture.task-holders".into();
-    recipe.selector = RecipeSelector::FocusedPageTaskHolders;
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders);
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector;
+    receipt.selector = recipe.selector.clone();
     receipt.scope = RecipeCostScope::Activity(episode.scope.clone());
     assert!(recipe.is_valid(), "the mock verifier is structural, never native cost qualification");
     let native = &mut harness.backend.activity.source;
-    let SourceObservation::Activity(frame) = &mut native.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut native.observation else { panic!() };
     frame.at = "2020-01-01T12:00:02Z".into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();

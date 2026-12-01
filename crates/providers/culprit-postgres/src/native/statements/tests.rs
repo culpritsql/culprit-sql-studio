@@ -321,7 +321,7 @@ fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_
             partition: SourcePartition::Target,
             source: "postgres-statement-definitions".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementDefinitions,
                 observed_from: metadata.at.clone(),
                 observed_until: "2020-01-02T00:00:01Z".into(),
@@ -461,13 +461,13 @@ fn restricted_disabled_and_culprit_tagged_definitions_preserve_honest_origin_and
         },
         source: "postgres-statement-definitions".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PagedSnapshotAcquisition {
-            snapshot: PagedSnapshotDescription {
+        observation: SourceObservation::paged_acquisition(
+            PagedSnapshotDescription {
                 dataset: SnapshotDataset::StatementDefinitions,
                 observed_from: meta.at.clone(),
                 sources: vec!["pg_stat_statements".into()],
             },
-            execution: Box::new(NativeReadContext {
+            Box::new(NativeReadContext {
                 target: meta.database.clone().into(),
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
@@ -482,8 +482,8 @@ fn restricted_disabled_and_culprit_tagged_definitions_preserve_honest_origin_and
                 observed_until: "2020-01-02T00:00:01Z".into(),
                 database_writable: Some(true),
             }),
-            settings_context: None,
-        },
+            None,
+        ),
     };
     for (raw, expected_origin, expected_unavailable) in [
         ("<insufficient privilege>", StatementOrigin::Unknown, Some(PayloadUnavailable::Restricted)),

@@ -47,7 +47,7 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
     let first_actor = Box::pin(prepare_actor(fixture, cancellation)).await?;
     let first_session = first_actor.1.clone();
     Box::pin(start_actor(fixture, first_actor, cancellation)).await?;
-    let original = capture(&mut captures, CollectionSelection::Activity, cancellation).await?;
+    let original = capture(&mut captures, CollectionSelection::plain_activity(), cancellation).await?;
     let focus = request_focus(&original, &first_session)?;
     let current = capture(&mut captures, selected(&focus), cancellation).await?;
     require_native_positive(&current, &focus)?;
@@ -60,7 +60,7 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
         return Err(invalid("fresh actor login did not establish its own native generation"));
     }
     Box::pin(start_actor(fixture, next_actor, cancellation)).await?;
-    let next_original = capture(&mut captures, CollectionSelection::Activity, cancellation).await?;
+    let next_original = capture(&mut captures, CollectionSelection::plain_activity(), cancellation).await?;
     let next_focus = request_focus(&next_original, &next_session)?;
     let old_lookup = capture(&mut captures, selected(&focus), cancellation).await?;
     require_no_predecessor_work(&old_lookup, &focus)?;
@@ -177,7 +177,7 @@ async fn finish_actor(fixture: &mut Fixture, cancellation: &CollectionCancellati
     Ok(())
 }
 fn selected(focus: &ActivityRequestFocus) -> CollectionSelection {
-    CollectionSelection::CurrentRequestWork { focus: Box::new(focus.clone()) }
+    CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus.clone())
 }
 async fn capture(
     captures: &mut OwnedCaptures,
@@ -225,10 +225,11 @@ fn request_focus(captured: &Captured, session: &NativeActivityIdentity) -> Resul
     Ok(focus)
 }
 fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) -> Result<()> {
-    let SourceObservation::CurrentRequestWork { profile, snapshot, result } = &captured.source()?.observation else {
+    let source = captured.source()?;
+    let Some((profile, snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(invalid("current-work header absent"));
     };
-    if *profile != CurrentRequestWorkProfile::MssqlRequest
+    if profile != CurrentRequestWorkProfile::MssqlRequest
         || snapshot.records != 1
         || captured.records.len() != 1
         || result.focus.as_deref() != Some(focus)
@@ -238,15 +239,16 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
         return Err(invalid("current-work source did not retain its exact original native focus"));
     }
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::CurrentRequestWork(row),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::CurrentRequestWork(row),
+            )),
         ..
     }) = &captured.records[0].record
     else {
         return Err(invalid("current-work row absent"));
     };
-    let CurrentRequestWorkNative::Mssql { work } = &row.native else {
-        return Err(invalid("wrong native request profile"));
-    };
+    let work = &row.work;
     if row.actor != focus.original.key
         || work.elapsed_ms.is_none()
         || work.cpu_ms.is_none()
@@ -261,7 +263,8 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
     Ok(())
 }
 fn require_no_predecessor_work(captured: &Captured, focus: &ActivityRequestFocus) -> Result<()> {
-    let SourceObservation::CurrentRequestWork { snapshot, result, .. } = &captured.source()?.observation else {
+    let source = captured.source()?;
+    let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(invalid("current-work header absent"));
     };
     if result.focus.as_deref() != Some(focus)
@@ -277,27 +280,32 @@ fn require_no_predecessor_work(captured: &Captured, focus: &ActivityRequestFocus
 }
 fn report(captured: &Captured) -> Result<CurrentRequestWorkReport> {
     let source = captured.source()?;
-    let SourceObservation::CurrentRequestWork { profile, snapshot, result } = &source.observation else {
+    let Some((profile, snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(invalid("current-work header absent"));
     };
     let observations = captured
         .records
         .iter()
         .map(|row| match &row.record {
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::CurrentRequestWork(row),
-                ..
-            }) => Ok(row.as_ref().clone()),
+            TelemetryRecord::Operational(
+                obs @ culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::CurrentRequestWork(_),
+                        )),
+                    ..
+                },
+            ) => Ok(obs.clone()),
             _ => Err(invalid("foreign current-work row")),
         })
         .collect::<Result<Vec<_>>>()?;
     culprit_checks::current_request_work::explain(
         &CurrentRequestWorkSnapshot {
-            profile: *profile,
+            profile,
             source: source.source.clone(),
             context: result.read_context(source, snapshot),
             coverage: snapshot.sources[0].clone(),
-            result: result.as_ref().clone(),
+            result: result.clone(),
             observations,
         },
         true,

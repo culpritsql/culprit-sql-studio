@@ -10,8 +10,10 @@ fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&
     header.partition = SourcePartition::Target;
     let previous = header.observation.snapshot().unwrap().clone();
     let at = previous.observed_from.clone();
-    header.observation =
-        SourceObservation::Snapshot(StateSnapshotDescription { dataset: SnapshotDataset::Operational, ..previous });
+    header.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        ..previous
+    });
     let records = ["log_waits", "buffer_pool_wait_free", "lock_timeouts"]
         .into_iter()
         .map(|name| {

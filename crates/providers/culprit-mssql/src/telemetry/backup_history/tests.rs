@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::BackupHistory },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::BackupHistory),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -163,10 +163,14 @@ async fn hyperscale_and_unknown_deployment_never_query_a_false_empty_population(
         }
         let (mut source, trace) = source(rows, &request());
         let description = source.describe().await.unwrap();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                    scope,
+                    ..
+                })),
         } = &description.observation
         else {
             unreachable!()

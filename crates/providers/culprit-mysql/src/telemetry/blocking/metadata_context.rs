@@ -183,15 +183,15 @@ pub(super) fn observation(
     let CollectionSelection::SourceRead { focus, .. } = &request.selection else {
         return Err(native::invalid());
     };
-    Ok(SourceObservation::MetadataLockContext {
+    Ok(culprit_core::facts::mysql::metadata_lock_context_observation(
         snapshot,
-        focus_key: focus.key()?,
-        execution: Box::new(context.clone()),
-        result: Box::new(MetadataLockContextDescription {
+        focus.key()?,
+        Box::new(context.clone()),
+        Box::new(MetadataLockContextDescription {
             request: result,
             cohort: rows.iter().map(|row| row.key.clone()).collect(),
         }),
-    })
+    ))
 }
 #[cfg(test)]
 mod tests;

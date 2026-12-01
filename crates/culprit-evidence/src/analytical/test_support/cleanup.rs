@@ -86,12 +86,12 @@ pub fn cleanup_tamper_cases() -> Vec<(CleanupCase, &'static str, &'static str, s
         (CleanupCase::LocalSnapshotZeroVersions, "counter-sample", "/value/value", json!("1")),
         (
             CleanupCase::TiedRetention,
-            "retention-coverage",
+            "postgres:retention-coverage",
             "/qualified_horizons",
             json!(["data", "catalog", "shared-catalog"]),
         ),
-        (CleanupCase::TiedRetention, "retention", "/horizons/0/transactions_behind", json!("0")),
-        (CleanupCase::TiedRetention, "retention", "/unresolved_session_id", json!("100")),
+        (CleanupCase::TiedRetention, "postgres:retention", "/horizons/0/transactions_behind", json!("0")),
+        (CleanupCase::TiedRetention, "postgres:retention", "/unresolved_session_id", json!("100")),
     ]
 }
 
@@ -206,7 +206,7 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         sources.push(StateSourceCoverage::collected("unrelated-operational".into(), 1));
     }
     manifest.source.source = "retained-native-cleanup-points".into();
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -270,7 +270,7 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
             "reserved_space_kb",
         )),
     )));
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.dataset = SnapshotDataset::Cleanup;
     snapshot.sources.push(StateSourceCoverage::collected(source_id::VERSION_STORE.into(), 1));
     if case == CleanupCase::LocalUnavailableHorizon {
@@ -366,7 +366,12 @@ fn transaction(session: &str, transaction: &str) -> MssqlCleanupTransaction {
 fn retention(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = super::retention_evidence();
     let TelemetryRecord::Operational(first) = &mut rows[1] else { unreachable!() };
-    let culprit_core::ObservationBody::Retention(holder) = &mut first.body else { unreachable!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::Retention(holder),
+    )) = &mut first.body
+    else {
+        unreachable!()
+    };
     holder.horizons[0].native_value = "100000000".into();
     holder.horizons[1].native_value = "50000000".into();
     holder.horizons[1].transactions_behind = Some("250000000".into());
@@ -374,25 +379,30 @@ fn retention(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>)
     tied.identity.id = "second-native-slot".into();
     tied.name = "second-native-slot".into();
     tied.horizons.retain(|horizon| horizon.native_name == "xmin");
-    rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+    rows.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         tied.source.clone(),
         tied.key().unwrap(),
-        culprit_core::ObservationBody::Retention(Box::new(tied)),
+        culprit_core::facts::PostgresFact::Retention(Box::new(tied)).into(),
     )));
     if case == CleanupCase::UnorderedRetention {
         let TelemetryRecord::Operational(row) = &rows[2] else { unreachable!() };
-        let culprit_core::ObservationBody::Retention(holder) = &row.body else { unreachable!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::Retention(holder),
+        )) = &row.body
+        else {
+            unreachable!()
+        };
         let mut unknown = holder.as_ref().clone();
         unknown.identity.id = "unorderable-native-slot".into();
         unknown.name = "unorderable-native-slot".into();
         unknown.horizons[0].transactions_behind = None;
-        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        rows.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             unknown.source.clone(),
             unknown.key().unwrap(),
-            culprit_core::ObservationBody::Retention(Box::new(unknown)),
+            culprit_core::facts::PostgresFact::Retention(Box::new(unknown)).into(),
         )));
     }
-    let SourceObservation::Snapshot(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     native.records = rows.len() as u32;
     native.sources[1] = StateSourceCoverage::observed(
         "pg_replication_slots".into(),
@@ -412,11 +422,16 @@ fn complete_retention_inventory(
     (mut source, mut rows): (CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    let culprit_core::ObservationBody::RetentionCoverage(coverage) = &mut row.body else { unreachable!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::RetentionCoverage(coverage),
+    )) = &mut row.body
+    else {
+        unreachable!()
+    };
     coverage.native_sources =
         vec!["pg_stat_activity".into(), "pg_replication_slots".into(), "pg_prepared_xacts".into()];
     row.key = coverage.key().unwrap();
-    let SourceObservation::Snapshot(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     for name in ["pg_stat_activity", "pg_prepared_xacts"] {
         native.sources.push(StateSourceCoverage::collected(name.into(), 0));
     }

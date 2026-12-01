@@ -36,7 +36,7 @@ fn fixture() -> (CollectionDescription, DiagnosticInvestigationLineage) {
     recipe.subjects = vec![RecipeSubject::Shared(SharedResourceKind::Instance)];
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector;
+    receipt.selector = recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(execution.clone());
     let component = receipt.component.clone();
     assert!(
@@ -81,7 +81,13 @@ fn shared_worker_source_result_reuses_the_input_owner_only_with_exact_original_l
     let CollectionTarget::Shared(member) = &mut changed.target else { panic!() };
     member.native.id = "foreign-worker-member".into();
     let target = changed.target.clone();
-    let SourceObservation::SourceRead { execution, .. } = &mut changed.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { execution, .. })),
+        ..
+    } = &mut changed.observation
+    else {
+        panic!()
+    };
     execution.target = target.clone();
     let CollectionTarget::Shared(member) = target else { panic!() };
     let SourcePartition::InstanceLocal { member: actual, .. } = &mut execution.partition else { panic!() };
@@ -89,7 +95,15 @@ fn shared_worker_source_result_reuses_the_input_owner_only_with_exact_original_l
     assert!(changed.partition_is_consistent());
     assert!(eligible_source(&changed, Some(&lineage)).is_err(), "no current/foreign member rebinding");
     let mut changed = source.clone();
-    let SourceObservation::SourceRead { snapshot, .. } = &mut changed.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, .. })),
+        ..
+    } = &mut changed.observation
+    else {
+        panic!()
+    };
     snapshot.dataset = SnapshotDataset::QueryCompilation;
+    *question = SourceReadQuestion::CompilationHistory;
     assert!(eligible_source(&changed, Some(&lineage)).is_err(), "shared scope supports only its declared question");
 }

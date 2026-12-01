@@ -53,7 +53,7 @@ fn missing_foreign_changed_epoch_role_and_database_row_cannot_borrow_the_instanc
     *original = Some("different-instance-process".into());
     variants.push(epoch);
     let mut role = source.clone();
-    let SourceObservation::Activity(frame) = &mut role.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut role.observation else { unreachable!() };
     frame.database_writable = Some(true);
     variants.push(role);
     for source in variants {

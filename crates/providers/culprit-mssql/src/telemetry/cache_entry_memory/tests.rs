@@ -8,7 +8,7 @@ use crate::{
 fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CacheEntryMemory { focus: Box::new(focus) },
+        selection: culprit_core::facts::MssqlFact::cache_entry_memory_selection(Box::new(focus)),
         budget: CollectionBudget { page_rows: 1, ..CollectionBudget::default() },
     }
 }
@@ -53,10 +53,15 @@ async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_
     let mut source = CacheEntryMemorySource::new(pool.clone(), &requested, "unused.invalid".into(), 1).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let CollectionSelection::CacheEntryMemory { focus } = &mut requested.selection else { panic!() };
+    let CollectionSelection::Snapshot { target: Some(target), .. } = &mut requested.selection else { panic!() };
+    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemorySelection(focus)) =
+        target.as_mut()
+    else {
+        panic!()
+    };
     focus.statements.clear();
     assert!(CacheEntryMemorySource::new(pool.clone(), &requested, "unused.invalid".into(), 1).is_err());
-    requested.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::CacheEntryMemory };
+    requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::CacheEntryMemory);
     assert!(CacheEntryMemorySource::new(pool, &requested, "unused.invalid".into(), 1).is_err());
 }
 
@@ -148,9 +153,13 @@ async fn unknown_original_role_stays_unknown_and_does_not_block_a_new_qualified_
     let mut source =
         CacheEntryMemorySource::with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                focus,
+                ..
+            })),
         ..
     } = &description.observation
     else {

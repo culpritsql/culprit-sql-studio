@@ -10,18 +10,22 @@ pub(super) async fn verify_parents(
     cancellation: &CollectionCancellation,
 ) -> Result<bool> {
     let (page, parent) = match observation {
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus,
+                    ..
+                })),
             ..
         } => (&focus.page, &focus.waiter.participant.parent),
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus,
+                    ..
+                })),
             ..
         } => (&focus.page, &focus.participant.parent),
         _ => return Ok(true),
@@ -46,18 +50,22 @@ pub(super) async fn verify_parents(
     };
     let frame = original.activity_frame()?;
     let matches = match observation {
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus,
+                    ..
+                })),
             ..
         } => focus.matches_page(&source, point, page) && focus.matches_activity_frame(&frame),
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus,
+                    ..
+                })),
             ..
         } => focus.matches_page(&source, point, page) && focus.matches_activity_frame(&frame),
         _ => false,

@@ -30,18 +30,16 @@ fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
         partition: snapshot.context.partition.clone(),
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: snapshot.context.observed_from.clone(),
                 observed_until: snapshot.context.observed_until.clone(),
                 records: snapshot.observations.len() as u32,
                 sources: snapshot.sources.clone(),
             },
-            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope {
-                metadata: Box::new(snapshot.metadata.clone()),
-            }),
-        },
+            culprit_core::facts::MysqlFact::MysqlEventsScope { metadata: Box::new(snapshot.metadata.clone()) },
+        ),
     }
 }
 
@@ -77,7 +75,7 @@ struct Reader<R = ReadSession> {
 pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs }) {
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
         return Err(native::invalid());
     }
     let mut request = request.clone();

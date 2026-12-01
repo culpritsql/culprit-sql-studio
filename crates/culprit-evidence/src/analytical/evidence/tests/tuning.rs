@@ -55,6 +55,6 @@ async fn tuning_payload_previews_require_recovery_and_conflicting_payload_pointe
         decode::Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)
     ));
     values.get_mut("DefinitionPayloads").unwrap()[0]["pointer"] =
-        serde_json::json!("/record/data/fact/data/not-the-script");
+        serde_json::json!("/record/data/fact/data/fact/data/not-the-script");
     assert!(decode::record(&range, batch.stream, &values, &batch.rows[1]).is_err());
 }

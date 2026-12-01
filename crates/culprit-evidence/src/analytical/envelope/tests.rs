@@ -132,15 +132,17 @@ fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_cur
     for cause in ["proof", "id", "role", "generic"] {
         let mut manifest = recovery.manifest.clone();
         if cause == "generic" {
-            manifest.source.observation = SourceObservation::Snapshot(source.observation.snapshot().unwrap().clone());
+            manifest.source.observation =
+                SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
         } else {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesScope {
                         native_database,
                         database_writable,
                         ..
-                    }),
+                    })),
                 ..
             } = &mut manifest.source.observation
             else {

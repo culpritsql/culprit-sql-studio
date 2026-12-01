@@ -126,7 +126,7 @@ fn save_terminal_facts(
 fn request() -> Result<CollectionRequest> {
     let provisional = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
     let recipe =

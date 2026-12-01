@@ -9,9 +9,16 @@ pub(super) async fn authenticate_episode(
 ) -> Result<()> {
     let DiagnosticSignal::PageTaskWait { parent, page, .. } = &episode.signal else { return Err(invalid()) };
     let (original, page_source, point) = originals(store, contract, parent, page).await?;
-    if !matches!(&page_source.observation, SourceObservation::EngineSnapshot { scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. }), .. }
-        if *activity == parent.capture_ref())
-    {
+    if !matches!(
+        &page_source.observation,
+        SourceObservation::Snapshot {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. }
+            )),
+            ..
+        } if *activity == parent.capture_ref()
+    ) {
         return Err(invalid());
     }
     let rows = input_rows(&original)?;
@@ -49,16 +56,20 @@ async fn originals(
 ) -> Result<(RecoveredDiagnosticInput, CollectionDescription, PageWaitObservation)> {
     let original = load_diagnostic_input(store, &range_id_for(contract, &parent.capture)?).await?;
     verify_reference(original.range().manifest(), parent)?;
-    if !matches!(original.range().manifest().source.observation, SourceObservation::Activity(_)) {
+    if !matches!(
+        original.range().manifest().source.observation,
+        SourceObservation::Activity { header: None, scope: None, .. }
+    ) {
         return Err(invalid());
     }
     let recovered = load_diagnostic_evidence(store, page).await?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity,
                 ..
-            }),
+            })),
         ..
     } = &recovered.source().observation
     else {

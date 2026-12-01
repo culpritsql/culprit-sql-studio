@@ -100,8 +100,8 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             partition: SourcePartition::Target,
             source: culprit_core::source_id::CURRENT_EXECUTION_PROFILE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::SourceRead {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::source_read(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::CurrentExecutionProfile,
                     observed_from: context.observed_from.clone(),
                     observed_until: context.observed_until.clone(),
@@ -113,9 +113,10 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
                         false,
                     )],
                 },
-                focus_key: self.focus_key.clone(),
-                execution: Box::new(context),
-            },
+                SourceReadQuestion::CurrentExecutionProfile,
+                self.focus_key.clone(),
+                Box::new(context),
+            ),
         };
         if !description.matches_request(request) {
             return Err(CollectionStop::SourceChanged.error());

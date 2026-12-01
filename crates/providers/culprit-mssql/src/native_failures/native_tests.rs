@@ -99,7 +99,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
             let dir = tempfile::tempdir().unwrap();
             let request = CollectionRequest {
                 subject: CollectionSubject::Shared { resource: instance },
-                selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::NativeFailures },
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures),
                 budget: CollectionBudget::default(),
             };
             let factory = ProviderFactory {

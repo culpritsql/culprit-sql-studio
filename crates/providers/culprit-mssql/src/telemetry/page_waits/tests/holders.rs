@@ -8,7 +8,7 @@ use crate::{
 async fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::PageTaskHolders { focus: Box::new(test_focus().await) },
+        selection: culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(test_focus().await)),
         budget: CollectionBudget::default(),
     }
 }
@@ -46,14 +46,14 @@ async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects
     assert_eq!(source.query_count(), 0);
     let recipe =
         crate::telemetry_recipes().into_iter().find(|row| row.id == "mssql.focused-page-task-holders").unwrap();
-    assert_eq!(recipe.selector, RecipeSelector::FocusedPageTaskHolders);
+    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders));
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
     assert_eq!(recipe.budget.max_queries, 29, "twenty-eight reader queries and one possible session SET batch");
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 5000);
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::PageTaskHolders };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::PageTaskHolders);
     assert!(request.validate().is_err());
     assert!(
         PageWaitSource::new(
@@ -72,13 +72,14 @@ async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verifie
     let mut source = PageWaitSource::from_reader(reader(with_verify()), &request).unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request));
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                 focus,
                 database_writable,
-            }),
+            })),
+        ..
     } = &description.observation
     else {
         panic!("holder source")

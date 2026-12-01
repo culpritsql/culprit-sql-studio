@@ -111,7 +111,11 @@ pub fn transaction_metadata_xmin_result(
         }
     }
     if case == Partial {
-        let SourceObservation::SourceRead { snapshot, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(_)), .. } =
+            &mut source.observation
+        else {
+            panic!()
+        };
         snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 1, false);
     }
     row.key = point.key().unwrap();

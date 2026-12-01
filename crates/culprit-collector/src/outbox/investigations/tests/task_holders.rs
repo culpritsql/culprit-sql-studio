@@ -10,18 +10,20 @@ fn request(
 ) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::PageWaitTasks {
+        selection: culprit_core::facts::MssqlFact::page_wait_tasks_selection(
             activity,
-            original_context: Box::new(original_context),
+            Box::new(original_context),
             original_requests,
-        },
+        ),
         budget: Default::default(),
     }
 }
 fn original(files: &mut Files, missing: Option<&str>) -> DiagnosticInput {
     let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     if let Some(missing) = missing {
-        let SourceObservation::Activity(native) = &mut fixture.activity_source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: native, .. } = &mut fixture.activity_source.observation else {
+            panic!()
+        };
         if missing == "role" {
             native.database_writable = None;
         } else {
@@ -39,7 +41,7 @@ fn original(files: &mut Files, missing: Option<&str>) -> DiagnosticInput {
         files,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: Default::default(),
         },
         fixture.activity_source,
@@ -117,12 +119,12 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
     let input = original(&mut files, None);
     let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity,
                 ..
-            }),
+            })),
         ..
     } = &mut fixture.page_source.observation
     else {
@@ -167,7 +169,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
                 "fixture",
                 &CollectionRequest {
                     subject: CollectionSubject::Database,
-                    selection: CollectionSelection::PageTaskHolders { focus: forged },
+                    selection: culprit_core::facts::MssqlFact::page_task_holders_selection(forged),
                     budget: Default::default()
                 }
             )
@@ -179,7 +181,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
             "fixture",
             &CollectionRequest {
                 subject: CollectionSubject::Database,
-                selection: CollectionSelection::PageTaskHolders { focus },
+                selection: culprit_core::facts::MssqlFact::page_task_holders_selection(focus),
                 budget: Default::default(),
             },
         )
@@ -290,7 +292,7 @@ fn an_oversized_complete_original_roster_is_refused_before_reservation_without_t
             TelemetryRecord::from(actor)
         })
         .collect::<Vec<_>>();
-    let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { panic!() };
     native.observations = rows.len() as u32;
     native.native_rows = rows.len() as u32;
     native.coverage.records = rows.len() as u32;
@@ -298,7 +300,7 @@ fn an_oversized_complete_original_roster_is_refused_before_reservation_without_t
         &mut files,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: Default::default(),
         },
         source,

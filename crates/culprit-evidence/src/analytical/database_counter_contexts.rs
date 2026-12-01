@@ -15,12 +15,13 @@ pub(super) fn restore(details: &mut Value, source: &CollectionDescription) -> Re
         return Ok(());
     }
     database_performance_context(source).map_err(|_| invalid())?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
                 native_database,
                 ..
-            }),
+            })),
         ..
     } = &source.observation
     else {
@@ -82,14 +83,15 @@ mod tests {
                     *epoch = Some("foreign".into());
                 }
                 "proof" => {
-                    let SourceObservation::EngineSnapshot {
+                    let SourceObservation::Snapshot {
+                        header: None,
                         scope:
-                            culprit_core::facts::EngineFact::Mssql(
+                            Some(culprit_core::facts::EngineFact::Mssql(
                                 culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
                                     native_database,
                                     ..
                                 },
-                            ),
+                            )),
                         ..
                     } = &mut source.observation
                     else {
@@ -101,17 +103,19 @@ mod tests {
                 }
                 "injection" => details["identity"] = serde_json::to_value(original.identity).unwrap(),
                 "generic" => {
-                    source.observation = SourceObservation::Snapshot(source.observation.snapshot().unwrap().clone())
+                    source.observation =
+                        SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone())
                 }
                 _ => {
-                    let SourceObservation::EngineSnapshot {
+                    let SourceObservation::Snapshot {
+                        header: None,
                         scope:
-                            culprit_core::facts::EngineFact::Mssql(
+                            Some(culprit_core::facts::EngineFact::Mssql(
                                 culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
                                     database_writable,
                                     ..
                                 },
-                            ),
+                            )),
                         ..
                     } = &mut source.observation
                     else {

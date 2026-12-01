@@ -268,7 +268,7 @@ impl PendingActivityFrame {
             partition,
             source: culprit_core::source_id::SESSIONS.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Activity(activity),
+            observation: SourceObservation::plain_activity(activity),
         };
         if let Some(profile) = profile {
             profile

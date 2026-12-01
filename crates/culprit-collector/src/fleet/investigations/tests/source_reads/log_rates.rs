@@ -9,17 +9,14 @@ pub(in crate::fleet::investigations) fn frame(focus: &SourceReadFocus, execution
     source.target = focus.target.clone();
     source.partition = SourcePartition::Target;
     let snapshot = source.observation.snapshot().unwrap().clone();
-    source.observation = SourceObservation::SourceRead {
-        execution: Box::new(NativeReadContext {
-            target: focus.target.clone(),
-            partition: execution.partition.clone(),
-            database_writable: Some(execution.database_writable),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-        }),
-        focus_key: focus.key().unwrap(),
-        snapshot,
+    let execution = NativeReadContext {
+        target: focus.target.clone(),
+        partition: execution.partition.clone(),
+        database_writable: Some(execution.database_writable),
+        observed_from: snapshot.observed_from.clone(),
+        observed_until: snapshot.observed_until.clone(),
     };
+    source.observation = SourceObservation::source_read(snapshot, focus.question, focus.key().unwrap(), execution);
     Frame { source, records }
 }
 
@@ -39,7 +36,7 @@ async fn fixture(cost_qualified: bool) -> Harness {
     harness.backend.recipe.selector = SourceReadQuestion::HyperscaleLogComponents.selector();
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
     receipt.recipe_id = harness.backend.recipe.id.clone();
-    receipt.selector = harness.backend.recipe.selector;
+    receipt.selector = harness.backend.recipe.selector.clone();
     receipt.tested_budget.max_snapshot_rows = 64;
     receipt.tested_budget.page_rows = 64;
     receipt.scope = RecipeCostScope::NativeRead(

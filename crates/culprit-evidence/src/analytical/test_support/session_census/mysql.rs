@@ -18,7 +18,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
         },
         source: "mysql-current-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: Some(true),
             epoch: Some(digest(b"original-mysql-process-generation")),
             observed_from: if switched { "2020-01-01T12:00:01Z" } else { "2020-01-01T12:00:00Z" }.into(),
@@ -88,7 +88,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
         };
         native.thread_type = Some("BACKGROUND".into());
         native.thread_name = Some("thread/sql/slave_sql".into());
-        let SourceObservation::Activity(header) = &mut source.observation else { unreachable!() };
+        let SourceObservation::Activity { snapshot: header, .. } = &mut source.observation else { unreachable!() };
         header.population = ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers;
         header.coverage = StateSourceCoverage::observed("mysql-current-activity".into(), 2, false);
         header.coverage.stopped = Some(CollectionStop::SourceUnavailable);

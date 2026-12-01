@@ -98,7 +98,11 @@ async fn foreign_member_restart_and_stale_points_are_not_substituted_by_route_na
     let mut fixtures = commit_pipeline_fixture(Case::Exact).originals;
     let original = fixtures.remove(0);
     let mut point = fixtures.remove(0);
-    let SourceObservation::LocalResource { snapshot, .. } = &mut point.source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), .. } =
+        &mut point.source.observation
+    else {
+        panic!()
+    };
     snapshot.observed_from = "2020-01-01T11:50:00Z".into();
     snapshot.observed_until = snapshot.observed_from.clone();
     captured_fixture(&mut outbox, point.source, point.records).await;
@@ -264,7 +268,7 @@ async fn a_route_without_a_qualified_native_database_epoch_retains_no_cross_capt
     for mut fixture in commit_pipeline_fixture(Case::Exact).originals {
         let CollectionTarget::Database(database) = &mut fixture.source.target else { panic!() };
         database.incarnation = None;
-        if let SourceObservation::Activity(header) = &mut fixture.source.observation {
+        if let SourceObservation::Activity { snapshot: header, .. } = &mut fixture.source.observation {
             // A genuine unresolved original can retain its rows with a partial scope; it cannot lend
             // independent points a missing native recovery/process generation through the route name.
             header.epoch = None;
@@ -313,7 +317,13 @@ async fn metadata_point(
     )
     .unwrap();
     let focus = episode.source_read_focus(SourceReadQuestion::TransactionMetadata).unwrap().unwrap();
-    let SourceObservation::SourceRead { focus_key, execution, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution, .. })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     *focus_key = focus.key().unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, execution).unwrap();
     let request = CollectionRequest {

@@ -226,7 +226,7 @@ fn description(context: &NativeReadContext, at: String, records: u32, complete_s
         partition: context.partition.clone(),
         source: source_id::CURRENT_REQUEST_MEMORY.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::CurrentRequestMemory,
             observed_from: at.clone(),
             observed_until: at,

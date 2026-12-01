@@ -94,7 +94,12 @@ fn layout() -> Layout {
 async fn bigint_failures_keep_precision_and_null_or_malformed_values_never_become_zero() {
     let mut reader = FakeRead::new(vec![Ok(vec![forced_row()])]);
     let facts = read_kind(&mut reader, Kind::ForcedPlans, &layout(), 3).await.unwrap().unwrap();
-    let TuningFact::ForcedPlan(value) = &facts[0] else { panic!("forced plan") };
+    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
+    )) = &facts[0]
+    else {
+        panic!("forced plan")
+    };
     assert_eq!(value.failures, "9007199254740993");
     assert_eq!(value.reset, culprit_core::ResetMarker::Unknown);
     for invalid in [
@@ -108,7 +113,12 @@ async fn bigint_failures_keep_precision_and_null_or_malformed_values_never_becom
 async fn recommendation_time_cpu_and_aborted_counts_drive_the_same_app_projection_without_losing_native_evidence() {
     let mut reader = FakeRead::new(vec![Ok(vec![recommendation_row()])]);
     let facts = read_kind(&mut reader, Kind::Recommendations, &layout(), 3).await.unwrap().unwrap();
-    let TuningFact::Recommendation(value) = &facts[0] else { panic!("recommendation") };
+    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTuningRecommendation(value),
+    )) = &facts[0]
+    else {
+        panic!("recommendation")
+    };
     assert_eq!(value.regressed.executions.as_deref(), Some("9007199254740993"));
     assert_eq!(value.regressed.stdev_cpu_us, None);
     assert_eq!(value.valid_since_without_offset.as_deref(), Some("2020-01-01T00:00:00.1533333"));
@@ -165,7 +175,12 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     let mut reader = FakeRead::new(vec![Ok(vec![row.clone(), replace(&row, &[("replica_group_id", Val::Int(2))])])]);
     let facts = read_kind(&mut reader, Kind::Hints, &layout(), 3).await.unwrap().unwrap();
     assert_ne!(facts[0].key(), facts[1].key());
-    let TuningFact::QueryHint(value) = &facts[0] else { panic!("hint") };
+    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value),
+    )) = &facts[0]
+    else {
+        panic!("hint")
+    };
     assert_eq!(value.failures, "9007199254740993");
     assert_eq!(value.native_source, Some(-1), "unknown native enum codes remain facts");
     assert_eq!(value.scope, culprit_core::QueryStoreScope::ReplicaGroup { id: "1".into() });
@@ -179,10 +194,9 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         read_kind(&mut FakeRead::new(vec![Ok(vec![oversized])]), Kind::Hints, &layout(), 3).await.unwrap().unwrap();
     assert!(matches!(
         &facts[0],
-        TuningFact::QueryHint(NativeQueryHint {
-            hint: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
-            ..
-        })
+        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
+        )) if matches!(value.hint, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
     ));
     assert!(hints_sql(&layout()).contains("DATALENGTH(query_hint_text)<=@P2"));
     let null_scope = replace(&row, &[("replica_group_id", Val::Null)]);
@@ -190,7 +204,12 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(&facts[0],TuningFact::QueryHint(value) if value.scope==culprit_core::QueryStoreScope::Unknown));
+    assert!(matches!(
+        &facts[0],
+        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
+        )) if value.scope == culprit_core::QueryStoreScope::Unknown
+    ));
     let mut local_layout = layout();
     local_layout.hint_replica = false;
     local_layout.runtime_replica = false;
@@ -198,13 +217,23 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(&facts[0],TuningFact::QueryHint(value) if value.scope==culprit_core::QueryStoreScope::Local));
+    assert!(matches!(
+        &facts[0],
+        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
+        )) if value.scope == culprit_core::QueryStoreScope::Local
+    ));
     local_layout.metadata_visible = false;
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope])]), Kind::Hints, &local_layout, 3)
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(&facts[0],TuningFact::QueryHint(value) if value.scope==culprit_core::QueryStoreScope::Unknown));
+    assert!(matches!(
+        &facts[0],
+        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
+        )) if value.scope == culprit_core::QueryStoreScope::Unknown
+    ));
 }
 
 #[tokio::test]
@@ -288,7 +317,12 @@ async fn shared_recommendation_interpretation_requires_finite_means_and_exact_na
             .await
             .unwrap()
             .unwrap();
-    let TuningFact::Recommendation(native) = &facts[0] else { panic!("native recommendation") };
+    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTuningRecommendation(native),
+    )) = &facts[0]
+    else {
+        panic!("native recommendation")
+    };
     for (bad, good, expected) in [
         (Some(10.0), Some(2.5), Some(0.75)),
         (Some(10.0), Some(20.0), Some(0.0)),

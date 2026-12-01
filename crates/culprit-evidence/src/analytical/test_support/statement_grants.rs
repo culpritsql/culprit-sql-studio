@@ -105,7 +105,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
         },
         source: source_id::GRANTS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::StatementGrants,
             observed_from: "2020-01-01T06:00:00Z".into(),
             observed_until: "2020-01-01T06:00:01Z".into(),

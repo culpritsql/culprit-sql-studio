@@ -323,7 +323,7 @@ fn source(engine: Engine, dataset: SnapshotDataset, count: usize, state: SourceS
         target,
         source: "object-definition-capture".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset,
             observed_from: OBSERVED_FROM.into(),
             observed_until: OBSERVED_UNTIL.into(),

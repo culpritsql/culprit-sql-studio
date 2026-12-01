@@ -10,47 +10,50 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
         native: NativeIdentity::new("private-current-instance"),
     };
     let target = CollectionTarget::Shared(owner.clone());
+    let history = MssqlManagedInstanceResourceHistory {
+        from: "2020-01-01T06:00:00Z".into(),
+        until: "2020-01-01T06:01:00Z".into(),
+        native_engine_edition: 8,
+        observed_at: "2020-01-01T06:10:00Z".into(),
+        current_reader: Some(Box::new(NativeReadContext {
+            target,
+            partition: SourcePartition::InstanceLocal {
+                member: Some(owner),
+                epoch: Some("private-current-process".into()),
+            },
+            observed_from: "2020-01-01T06:10:00Z".into(),
+            observed_until: "2020-01-01T06:10:00Z".into(),
+            database_writable: None,
+        })),
+        coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
+        native_rows: 1,
+        layout: MssqlManagedInstanceResourceLayout {
+            interval: available,
+            cpu: available,
+            virtual_core_count: available,
+            reserved_storage_mb: available,
+            storage_space_used_mb: available,
+            io_request: available,
+            io_bytes_read: available,
+            io_bytes_written: available,
+            resource_type: available,
+            resource_name: available,
+            sku: available,
+            hardware_generation: MssqlCatalogAvailability::Unsupported,
+        },
+    };
     let source = CollectionDescription {
-        target: target.clone(),
+        target: history.current_reader.as_ref().unwrap().target.clone(),
         source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(Box::new(
-                MssqlManagedInstanceResourceHistory {
-                    from: "2020-01-01T06:00:00Z".into(),
-                    until: "2020-01-01T06:01:00Z".into(),
-                    native_engine_edition: 8,
-                    observed_at: "2020-01-01T06:10:00Z".into(),
-                    current_reader: Some(Box::new(NativeReadContext {
-                        target,
-                        partition: SourcePartition::InstanceLocal {
-                            member: Some(owner),
-                            epoch: Some("private-current-process".into()),
-                        },
-                        observed_from: "2020-01-01T06:10:00Z".into(),
-                        observed_until: "2020-01-01T06:10:00Z".into(),
-                        database_writable: None,
-                    })),
-                    coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
-                    native_rows: 1,
-                    layout: MssqlManagedInstanceResourceLayout {
-                        interval: available,
-                        cpu: available,
-                        virtual_core_count: available,
-                        reserved_storage_mb: available,
-                        storage_space_used_mb: available,
-                        io_request: available,
-                        io_bytes_read: available,
-                        io_bytes_written: available,
-                        resource_type: available,
-                        resource_name: available,
-                        sku: available,
-                        hardware_generation: MssqlCatalogAvailability::Unsupported,
-                    },
-                },
-            )),
-        )),
+        observation: SourceObservation::bounded_samples(
+            history.from.clone(),
+            history.until.clone(),
+            history.observed_at.clone(),
+            history.coverage.clone(),
+            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(Box::new(history)),
+        ),
     };
     let row = TelemetryRecord::ResourceSample(ResourceMeasurement {
         at: "2020-01-01T06:00:15.000000000Z".into(),
@@ -112,9 +115,13 @@ pub fn managed_instance_resource_case(
     case: ManagedInstanceResourceCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = managed_instance_resource_evidence();
-    let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-    )) = &mut source.observation
+    let SourceObservation::SampleHistory {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(mut history),
+            )),
+        ..
+    } = source.observation
     else {
         panic!()
     };
@@ -157,6 +164,13 @@ pub fn managed_instance_resource_case(
             }
         }
     }
+    source.observation = SourceObservation::bounded_samples(
+        history.from.clone(),
+        history.until.clone(),
+        history.observed_at.clone(),
+        history.coverage.clone(),
+        culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+    );
     assert!(source.partition_is_consistent());
     for row in &rows {
         ExportedRecord::new(&source, &fixture().0.capture, row.clone()).unwrap();

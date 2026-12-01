@@ -19,7 +19,7 @@ const SAMPLE_DELAY: Duration = Duration::from_secs(10);
 fn activity() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     }
 }
@@ -86,7 +86,7 @@ async fn sample_while_blocked(
     assert!(!focus.original.conditions(&ActivityPolicy::default()).contains(&ActivityCondition::Blocked));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedBlocking { focus },
+        selection: CollectionSelection::focused_blocking(*focus),
         budget: crate::telemetry::blocking::bounded_budget(&CollectionBudget::default()),
     };
     let focused = capture_reserved(outbox, source, request, cancellation).await;

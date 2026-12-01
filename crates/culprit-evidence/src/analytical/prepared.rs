@@ -2,7 +2,7 @@
 use culprit_core::{Result, telemetry::*};
 use serde_json::{Value, json};
 
-pub const PREPARATION_VERSION: u32 = 65;
+pub const PREPARATION_VERSION: u32 = 66;
 const MAX_PREVIEW_BYTES: usize = 1024;
 const MAX_INLINE_DETAIL_BYTES: usize = 128 * 1024;
 
@@ -106,10 +106,13 @@ fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
 fn operational(input: &mut Value, row: &culprit_core::Observation) -> Result<()> {
     use culprit_core::{
         ObservationBody,
-        facts::{EngineFact, MssqlFact},
+        facts::{EngineFact, MssqlFact, PostgresFact},
     };
-    if let ObservationBody::ReadableSecondaryRecovery(point) = &row.body {
-        super::worker_contexts::project_recovery(input, point)?;
+    if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ReadableSecondaryRecovery(point))) = &row.body {
+        super::worker_contexts::project_mssql_recovery(input, point)?;
+    }
+    if let ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecovery(point))) = &row.body {
+        super::worker_contexts::project_postgres_recovery(input, point)?;
     }
     if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCurrentExecutionProfile(point))) = &row.body {
         super::worker_contexts::project_execution_profile(input, point)?;

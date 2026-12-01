@@ -9,7 +9,7 @@ async fn native_vacuum_horizon() {
     let connection = specification("culprit_smoke", budget.clone()).await;
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup),
         budget,
     };
     let mut captured = capture_parent(&connection, request, &CollectionCancellation::default()).await;
@@ -38,6 +38,11 @@ async fn native_vacuum_horizon() {
         .collect::<Vec<_>>();
     let [point] = points.as_slice() else { panic!("only the confirmed slot should match") };
     let TelemetryRecord::Operational(row) = &point.record else { panic!("expected the native holder") };
-    let culprit_core::ObservationBody::Retention(holder) = &row.body else { panic!("expected the native holder") };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::Retention(holder),
+    )) = &row.body
+    else {
+        panic!("expected the native holder")
+    };
     assert!(holder.transactions_behind(CleanupHorizon::Catalog).unwrap() >= CLEANUP_SLOT_ATTENTION_XIDS);
 }

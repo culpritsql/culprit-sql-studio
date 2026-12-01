@@ -20,7 +20,7 @@ pub(super) trait ResourceScope: Send {
     fn source(&self, context: &Self::Context) -> &'static str;
     fn target(&self, context: &Self::Context) -> CollectionTarget;
     fn observation(&self, _: &Self::Context, inventory: &Inventory) -> Result<SourceObservation> {
-        Ok(SourceObservation::RetainedSamples(inventory.history.clone()))
+        Ok(SourceObservation::retained_samples(inventory.history.clone()))
     }
     fn validate_inventory(&self, _: &Self::Context, _: &Inventory) -> Result<()> {
         Ok(())

@@ -7,10 +7,13 @@ pub(super) use runtime::run as run_runtime;
 pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::BoxFuture<'a, Result<()>> {
     async move {
         let (_captures, original) = *capture(fixture).await?;
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope { .. }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                    ..
+                })),
         } = &original.source()?.observation
         else {
             return Err(crate::read::invalid_data());
@@ -35,18 +38,21 @@ async fn capture(
     let target = fixture.population_target();
     let mut captures = fixture.population_captures()?;
     fixture.begin_population_capture();
-    let original =
-        captures.capture(CollectionSelection::FullTextPopulations { target: Box::new(target.clone()) }).boxed().await?;
+    let original = captures
+        .capture(culprit_core::facts::MssqlFact::full_text_populations_selection(Box::new(target.clone())))
+        .boxed()
+        .await?;
     fixture.population_capture_settled();
     captures.verify_retained(&original).boxed().await?;
     let source = original.source()?;
     let context = full_text_population_context(source)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
                 target: actual,
                 ..
-            }),
+            })),
         ..
     } = &source.observation
     else {

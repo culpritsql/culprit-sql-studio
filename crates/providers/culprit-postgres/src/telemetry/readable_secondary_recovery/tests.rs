@@ -105,7 +105,10 @@ async fn actual_readonly_native_owner_survives_both_endpoints_eof_and_final_guar
     };
     let [
         TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                )),
             ..
         }),
     ] = records.as_slice()
@@ -136,7 +139,10 @@ async fn empty_startup_is_partial_unknown_and_never_a_healthy_or_culprit_verdict
         panic!()
     };
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+            )),
         ..
     }) = &records[0]
     else {
@@ -260,7 +266,10 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
     assert_eq!(records.len(), description.observation.snapshot().unwrap().records as usize);
     let [
         TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                )),
             ..
         }),
     ] = records.as_slice()

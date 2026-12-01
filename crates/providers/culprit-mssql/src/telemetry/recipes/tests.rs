@@ -97,9 +97,20 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
     let from = "2020-01-01T06:00:00Z".to_owned();
     let until = "2020-01-01T07:00:00Z".to_owned();
     match selector {
-        RecipeSelector::ClickHouseInvestigation => panic!("not a SQL Server recipe"),
-        RecipeSelector::ResourcePoolSettings => CollectionSelection::ResourcePoolSettings,
-        RecipeSelector::WorkerStarvation => super::super::worker_starvation::tests::request(false).await.selection,
+        RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution) => panic!("not a SQL Server recipe"),
+        RecipeSelector::Source { collection: TelemetryCollection::Snapshot(SnapshotDataset::Settings), source }
+            if source == MSSQL_POOL_SETTINGS_SOURCE =>
+        {
+            culprit_core::facts::MssqlFact::resource_pool_settings_selection()
+        }
+        RecipeSelector::Source { .. } => panic!("unexpected source selector"),
+        RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation) => {
+            super::super::worker_starvation::tests::request(false).await.selection
+        }
+        RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext) => {
+            panic!("the SQL Server catalog does not declare the MySQL metadata-lock selector")
+        }
+        RecipeSelector::SourceRead(_) => panic!("unexpected source-read selector"),
         RecipeSelector::Collection(TelemetryCollection::QueryHistory) => {
             CollectionSelection::QueryHistory { from, until }
         }
@@ -109,7 +120,7 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
             CollectionSelection::DeadlockHistory { from, until }
         }
-        RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::Activity,
+        RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentExecutionProfile)) => {
             super::super::current_execution_profile::tests::request().await.selection
         }
@@ -117,64 +128,83 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
             let (focus, execution) = crate::activity::readable_secondary_recovery::tests::focus_and_scope().await;
             CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) }
         }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => CollectionSelection::Snapshot { dataset },
-        RecipeSelector::FocusedPageWait => CollectionSelection::FocusedPageWait {
-            focus: Box::new(crate::activity::page_targets::test_focus(
-                &crate::activity::page_targets::tests::page_wait(42, "PAGELATCH_EX", "7:1:4144"),
-            )),
-        },
-        RecipeSelector::PageWaitTasks => {
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
+            CollectionSelection::plain_snapshot(dataset)
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::PageWait) => CollectionSelection::focused_wait_snapshot(
+            SnapshotDataset::PageWaitTargets,
+            Box::new(crate::activity::page_targets::test_focus(&crate::activity::page_targets::tests::page_wait(
+                42,
+                "PAGELATCH_EX",
+                "7:1:4144",
+            ))),
+        ),
+        RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks) => {
             let focus = crate::activity::page_targets::holders::test_focus().await.participant;
-            CollectionSelection::PageWaitTasks {
-                activity: focus.parent.capture_ref(),
-                original_requests: vec![ActivityRequestSelector {
-                    key: focus.original.key.clone(),
-                    statement_identity: focus.statement_identity.clone(),
-                }],
-                original_context: Box::new(NativeReadContext {
+            culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+                focus.parent.capture_ref(),
+                Box::new(NativeReadContext {
                     target: focus.target,
                     partition: focus.partition,
                     observed_from: focus.original_observed_at.clone(),
                     observed_until: focus.original_observed_at,
                     database_writable: focus.database_writable,
                 }),
-            }
+                vec![ActivityRequestSelector {
+                    key: focus.original.key.clone(),
+                    statement_identity: focus.statement_identity.clone(),
+                }],
+            )
         }
-        RecipeSelector::FocusedPageTaskHolders => CollectionSelection::PageTaskHolders {
-            focus: Box::new(crate::activity::page_targets::holders::test_focus().await),
-        },
-        RecipeSelector::FocusedPageWaitWriters => CollectionSelection::PageWaitWriters {
-            focus: Box::new(crate::activity::page_targets::writers::test_focus().await),
-        },
-        RecipeSelector::FocusedRequestMemory => CollectionSelection::FocusedRequestMemory {
-            focus: Box::new(crate::activity::memory::focus::tests::original_focus()),
-        },
-        RecipeSelector::FocusedCompilationAdmission => CollectionSelection::FocusedCompilationAdmission {
-            focus: Box::new(crate::activity::compiler_admission::tests::focus()),
-        },
-        RecipeSelector::FocusedMetadataLocks => {
-            panic!("the SQL Server catalog does not declare the MySQL metadata-lock selector")
+        RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders) => {
+            culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(
+                crate::activity::page_targets::holders::test_focus().await,
+            ))
         }
-        RecipeSelector::MaintenanceProgress => {
+        RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters) => {
+            culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(
+                crate::activity::page_targets::writers::test_focus().await,
+            ))
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::RequestMemory) => CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestMemory,
+            Box::new(crate::activity::memory::focus::tests::original_focus()),
+        ),
+        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission) => {
+            CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::CompilerAdmission,
+                Box::new(crate::activity::compiler_admission::tests::focus()),
+            )
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress) => {
             panic!("the SQL Server catalog does not declare maintenance progress")
         }
-        RecipeSelector::CurrentRequestWork => CollectionSelection::CurrentRequestWork {
-            focus: Box::new(crate::activity::current_request_work::tests::focus().await),
-        },
-        RecipeSelector::FocusedBlocking => {
-            CollectionSelection::FocusedBlocking { focus: Box::new(crate::activity::blocking::tests::focus().await) }
+        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
+            CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::CurrentRequestWork,
+                Box::new(crate::activity::current_request_work::tests::focus().await),
+            )
         }
-        RecipeSelector::TableMemory => {
-            CollectionSelection::TableMemory { target: Box::new(crate::table_memory::tests::selection()) }
+        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
+            CollectionSelection::focused_blocking(Box::new(crate::activity::blocking::tests::focus().await))
         }
-        RecipeSelector::FullTextPopulations => CollectionSelection::FullTextPopulations {
-            target: Box::new(crate::full_text_populations::tests::selection()),
-        },
-        RecipeSelector::ColumnstoreRowgroups => CollectionSelection::ColumnstoreRowgroups {
-            target: Box::new(crate::columnstore_rowgroups::tests::selection()),
-        },
-        RecipeSelector::CacheEntryMemory => {
-            CollectionSelection::CacheEntryMemory { focus: Box::new(crate::cache_entry_memory::tests::focus().await) }
+        RecipeSelector::Focused(FocusedRecipeKind::TableMemory) => {
+            culprit_core::facts::MssqlFact::table_memory_selection(Box::new(crate::table_memory::tests::selection()))
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::FullTextPopulations) => {
+            culprit_core::facts::MssqlFact::full_text_populations_selection(Box::new(
+                crate::full_text_populations::tests::selection(),
+            ))
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::ColumnstoreRowgroups) => {
+            culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(
+                crate::columnstore_rowgroups::tests::selection(),
+            ))
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory) => {
+            culprit_core::facts::MssqlFact::cache_entry_memory_selection(Box::new(
+                crate::cache_entry_memory::tests::focus().await,
+            ))
         }
         RecipeSelector::Collection(
             TelemetryCollection::Diagnostics
@@ -197,26 +227,37 @@ async fn every_declared_recipe_uses_exactly_one_actual_constructor_without_nativ
         assert!(!matches!(descriptor.admission, RecipeAdmission::Measured(_)));
         assert_eq!(descriptor.version, registration.version);
         for &kind in registration.subjects {
-            let mut selection = selection(descriptor.selector).await;
+            let mut selection = selection(descriptor.selector.clone()).await;
             let subject = subject(kind);
-            if let (CollectionSelection::FocusedPageWait { focus }, CollectionSubject::Shared { resource }) =
-                (&mut selection, &subject)
+            if let (
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::PageWaitTargets,
+                    focus: Some(SnapshotSelectionFocus::Wait(focus)),
+                    ..
+                },
+                CollectionSubject::Shared { resource },
+            ) = (&mut selection, &subject)
             {
                 // This constructor-only fixture names an original instance member; no native authority is acquired.
                 let SourcePartition::InstanceLocal { member, .. } = &mut focus.participant_mut().partition else {
                     panic!("a shared follow-up requires the original native member")
                 };
                 *member = Some(resource.clone());
-                selection = CollectionSelection::SharedPageWaitFocus {
-                    focus: focus.clone(),
-                    partition: SourcePartition::InstanceLocal {
+                selection = CollectionSelection::shared_wait_snapshot(
+                    SnapshotDataset::PageWaitTargets,
+                    focus.clone(),
+                    SourcePartition::InstanceLocal {
                         member: Some(resource.clone()),
                         epoch: Some("native-shared-generation".into()),
                     },
-                };
+                );
             }
             if let (
-                CollectionSelection::FocusedCompilationAdmission { focus },
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::CompilerAdmission,
+                    focus: Some(SnapshotSelectionFocus::Request(focus)),
+                    ..
+                },
                 CollectionSubject::Shared { resource },
             ) = (&mut selection, &subject)
             {
@@ -225,15 +266,16 @@ async fn every_declared_recipe_uses_exactly_one_actual_constructor_without_nativ
                     panic!("native member")
                 };
                 *member = Some(resource.clone());
-                selection = CollectionSelection::SharedCompilationAdmissionFocus {
-                    focus: focus.clone(),
-                    partition: SourcePartition::InstanceLocal {
+                selection = CollectionSelection::shared_request_snapshot(
+                    SnapshotDataset::CompilerAdmission,
+                    focus.clone(),
+                    SourcePartition::InstanceLocal {
                         member: Some(resource.clone()),
                         epoch: Some("synthetic-shared-compiler-generation".into()),
                     },
-                };
+                );
             }
-            if descriptor.selector == RecipeSelector::WorkerStarvation {
+            if descriptor.selector == RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation) {
                 selection = super::super::worker_starvation::tests::request_for_subject(&subject).await.selection;
             }
             let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
@@ -262,7 +304,7 @@ async fn every_declared_recipe_uses_exactly_one_actual_constructor_without_nativ
 async fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: selection(RecipeSelector::FocusedPageWait).await,
+        selection: selection(RecipeSelector::Focused(FocusedRecipeKind::PageWait)).await,
         budget: CollectionBudget::default(),
     };
     let selected = REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).collect::<Vec<_>>();
@@ -292,7 +334,7 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
     ] {
         let request = CollectionRequest {
             subject: subject(kind),
-            selection: CollectionSelection::Snapshot { dataset },
+            selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget::default(),
         };
         assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
@@ -304,7 +346,7 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
     // Pool Operational does not authorize native process CPU collection: its request is itself invalid.
     let invalid_pool_cpu = CollectionRequest {
         subject: subject(RecipeSubject::Shared(SharedResourceKind::Pool)),
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::ProcessCpu },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::ProcessCpu),
         budget: CollectionBudget::default(),
     };
     assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&invalid_pool_cpu)));
@@ -331,7 +373,7 @@ fn configured_system_health_declares_bounded_shared_baseline_safety_with_finite_
 fn an_ordinary_writer_snapshot_without_original_selectors_is_rejected_before_a_factory_can_open() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitWriters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitWriters),
         budget: CollectionBudget::default(),
     };
     assert_eq!(CollectionStop::from_error(&request.validate().unwrap_err()), CollectionStop::InvalidPage);
@@ -357,7 +399,7 @@ async fn caller_defaults_do_not_silently_cap_an_explicit_larger_history_capture(
     let recipe = REGISTRATIONS.iter().find(|recipe| recipe.id == "mssql.query-history").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: selection(recipe.selector).await,
+        selection: selection(recipe.selector.clone()).await,
         budget: CollectionBudget::upper_limits(),
     };
     assert!(request.validate().is_ok());
@@ -373,7 +415,7 @@ async fn native_dispatch_enforces_profile_envelopes_and_every_stricter_caller_li
     let recipe = REGISTRATIONS.iter().find(|recipe| recipe.id == "mssql.focused-page-wait").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: selection(recipe.selector).await,
+        selection: selection(recipe.selector.clone()).await,
         budget: CollectionBudget {
             page_rows: 10_000,
             max_snapshot_rows: 100_000,
@@ -437,8 +479,8 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
             let request = CollectionRequest {
                 subject: CollectionSubject::Shared { resource: instance.clone() },
                 selection: match collection {
-                    TelemetryCollection::Activity => CollectionSelection::Activity,
-                    TelemetryCollection::Snapshot(dataset) => CollectionSelection::Snapshot { dataset },
+                    TelemetryCollection::Activity => CollectionSelection::plain_activity(),
+                    TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
                     TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory {
                         from: "2020-01-01T06:00:00Z".into(),
                         until: "2020-01-01T07:00:00Z".into(),
@@ -554,7 +596,7 @@ fn backup_history_is_an_explicit_manual_profile_with_no_baseline_or_cost_approva
 fn selected_columnstore_rowgroups_recipe_requires_native_target_and_stays_manual_unqualified() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.columnstore-rowgroups").unwrap();
     assert_eq!(recipe.version, 3);
-    assert_eq!(recipe.selector, RecipeSelector::ColumnstoreRowgroups);
+    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::ColumnstoreRowgroups));
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.budget.max_snapshot_rows, 128);
@@ -563,16 +605,16 @@ fn selected_columnstore_rowgroups_recipe_requires_native_target_and_stays_manual
     assert_eq!(recipe.budget.total_timeout_ms, 5000);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::ColumnstoreRowgroups {
-            target: Box::new(crate::columnstore_rowgroups::tests::selection()),
-        },
+        selection: culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(
+            crate::columnstore_rowgroups::tests::selection(),
+        )),
         budget: CollectionBudget::default(),
     };
     let source =
         open(Arc::new(Pool::new(tiberius::Config::new(), None)), &request, "original.invalid".into(), 1433).unwrap();
     assert_eq!(source.query_count(), 0);
     let broad = CollectionRequest {
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::ColumnstoreRowgroups },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::ColumnstoreRowgroups),
         ..request
     };
     assert!(open(Arc::new(Pool::new(tiberius::Config::new(), None)), &broad, "original.invalid".into(), 1433).is_err());
@@ -600,7 +642,7 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
     assert_eq!(recipe.budget, super::super::state::local_point_budget(&CollectionBudget::upper_limits()));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::DatabasePerformanceCounters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::DatabasePerformanceCounters),
         budget: CollectionBudget::default(),
     };
     let source =
@@ -624,7 +666,7 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
     assert!(super::super::point::shared_families(SnapshotDataset::SuspectPages).is_err());
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::SuspectPages },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::SuspectPages),
         budget: CollectionBudget::default(),
     };
     let source =
@@ -636,7 +678,7 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
 fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_unqualified() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.table-memory").unwrap();
     assert_eq!(recipe.version, 2);
-    assert_eq!(recipe.selector, RecipeSelector::TableMemory);
+    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::TableMemory));
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
@@ -649,16 +691,16 @@ fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_u
     assert_eq!(recipe.budget.total_timeout_ms, 5000);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::TableMemory { target: Box::new(crate::table_memory::tests::selection()) },
+        selection: culprit_core::facts::MssqlFact::table_memory_selection(Box::new(
+            crate::table_memory::tests::selection(),
+        )),
         budget: CollectionBudget::default(),
     };
     let source =
         open(Arc::new(Pool::new(tiberius::Config::new(), None)), &request, "original.invalid".into(), 1433).unwrap();
     assert_eq!(source.query_count(), 0);
-    let broad = CollectionRequest {
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::TableMemory },
-        ..request
-    };
+    let broad =
+        CollectionRequest { selection: CollectionSelection::plain_snapshot(SnapshotDataset::TableMemory), ..request };
     assert!(open(Arc::new(Pool::new(tiberius::Config::new(), None)), &broad, "original.invalid".into(), 1433).is_err());
 }
 
@@ -666,7 +708,7 @@ fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_u
 fn pool_governance_settings_are_one_closed_investigation_recipe_with_a_total_including_setup() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.resource-pool-settings").unwrap();
     assert_eq!(recipe.subjects, vec![RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)]);
-    assert_eq!(recipe.selector, RecipeSelector::ResourcePoolSettings);
+    assert_eq!(recipe.selector, culprit_core::facts::MssqlFact::resource_pool_settings_selector());
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.budget.max_queries, 9);
@@ -789,7 +831,7 @@ fn boxed_cpu_recipe_is_explicit_shared_instance_only_and_reserves_setup_inside_t
 fn worker_starvation_is_question_only_unqualified_and_preserves_the_setup_in_its_total() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.worker-starvation").unwrap();
     assert_eq!(recipe.version, 1);
-    assert_eq!(recipe.selector, RecipeSelector::WorkerStarvation);
+    assert_eq!(recipe.selector, RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation));
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(
@@ -815,7 +857,7 @@ async fn declared_node_followup_does_not_open_an_ordinary_or_foreign_provider_so
     assert_eq!(source.query_count(), 0);
     drop(source);
 
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     assert!(!REGISTRATIONS.iter().any(|entry| entry.accepts(&request)));
     assert!(
         open(Arc::new(Pool::new(tiberius::Config::new(), None)), &request, "fixture.invalid".into(), 1433).is_err()
@@ -863,7 +905,7 @@ fn durable_catalogs_share_one_truthful_setup_inclusive_envelope_without_cost_app
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
         let caller = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset },
+            selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget { max_queries: 12, statement_timeout_ms: 100, ..CollectionBudget::default() },
         };
         let selected = catalog.bounded_request(&caller);
@@ -877,8 +919,10 @@ fn catalog_baseline_purpose_does_not_reclassify_any_existing_focused_or_source_r
     let focused = declarations
         .iter()
         .filter(|recipe| {
-            matches!(recipe.selector, RecipeSelector::FocusedBlocking | RecipeSelector::CurrentRequestWork)
-                || SourceReadQuestion::ALL.iter().any(|question| question.selector() == recipe.selector)
+            matches!(
+                recipe.selector,
+                RecipeSelector::Focused(FocusedRecipeKind::Blocking | FocusedRecipeKind::CurrentRequestWork)
+            ) || SourceReadQuestion::ALL.iter().any(|question| question.selector() == recipe.selector)
         })
         .collect::<Vec<_>>();
     assert!(!focused.is_empty());
@@ -905,7 +949,7 @@ fn instance_activity_declares_only_closed_native_routes_and_keeps_original_datab
     assert_eq!(instance.budget.max_snapshot_rows, 500);
     let request = CollectionRequest {
         subject: subject(RecipeSubject::Shared(SharedResourceKind::Instance)),
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: instance.budget.clone(),
     };
     assert!(instance.accepts(&request));
@@ -939,7 +983,7 @@ fn instance_waits_are_explicit_unqualified_and_share_the_original_pool_envelope_
     ] {
         let request = CollectionRequest {
             subject: subject(kind),
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::WaitCounters },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::WaitCounters),
             budget: CollectionBudget::default(),
         };
         assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);
@@ -959,7 +1003,7 @@ fn managed_instance_settings_reuses_the_existing_database_recipe_and_never_adds_
     assert_eq!(settings.budget.max_snapshot_rows, 512);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget::default(),
     };
     assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);

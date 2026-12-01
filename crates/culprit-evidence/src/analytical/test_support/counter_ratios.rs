@@ -115,7 +115,7 @@ pub fn counter_ratio_evidence(case: CounterRatioCase) -> (CollectionDescription,
     };
     let source = CollectionDescription {
         source: "native-performance-counters".into(),
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),

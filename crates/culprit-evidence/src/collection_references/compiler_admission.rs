@@ -24,12 +24,12 @@ impl CompilerAdmissionReferences {
         }
     }
     pub fn complete(&self, source: Option<&CollectionDescription>) -> bool {
-        let Some(SourceObservation::EngineSnapshot {
+        let Some(SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result,
-                    ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
+                )),
             ..
         }) = source.map(|source| &source.observation)
         else {

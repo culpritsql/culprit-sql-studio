@@ -51,7 +51,7 @@ fn source_at(source: &mut CollectionDescription, second: u32) {
     let from = format!("2020-01-01T12:00:{second:02}Z");
     let until = format!("2020-01-01T12:00:{:02}Z", second + 1);
     match &mut source.observation {
-        SourceObservation::Snapshot(snapshot) => {
+        SourceObservation::Snapshot { snapshot, .. } => {
             snapshot.observed_from = from;
             snapshot.observed_until = until;
         }
@@ -476,7 +476,7 @@ fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_po
     );
     assert!(crate::outbox::diagnostic_source_eligible(&pool, None).is_ok_and(|eligible| !eligible));
     let mut partial = source.clone();
-    let SourceObservation::Snapshot(snapshot) = &mut partial.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut partial.observation else { unreachable!() };
     snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 2, false);
     let update = observe(&partial, &rows, None, "partial-shared-buffer");
     assert_eq!(update.checkpoint.episodes.len(), 2);
@@ -647,7 +647,7 @@ fn ysql_source(node: &str, input: &str) -> CollectionDescription {
         partition: SourcePartition::Target,
         source: ysql_operational_source(node),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -763,12 +763,13 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
     use culprit_evidence::analytical::test_support::{JobsCase, jobs_evidence};
     let sample = |second: u32, boundary: &str, mat_id: u32, minutes: u32| {
         let (mut source, mut rows) = jobs_evidence(JobsCase::AggregateConfiguration);
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
+                Some(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
                     metadata,
-                }),
+                })),
         } = &mut source.observation
         else {
             panic!()

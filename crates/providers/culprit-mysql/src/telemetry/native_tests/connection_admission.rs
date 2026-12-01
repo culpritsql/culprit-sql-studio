@@ -20,7 +20,7 @@ async fn operational_interval_explains_a_login_refused_at_the_server_connection_
         culprit_collector::outbox::Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
     let before = capture::acquire(&mut outbox, fixture(), request.clone(), "connection-refusals").await;

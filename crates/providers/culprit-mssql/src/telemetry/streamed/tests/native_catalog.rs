@@ -56,7 +56,7 @@ fn source<D: SnapshotRecipe>(
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches: false };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: D::DATASET },
+        selection: CollectionSelection::plain_snapshot(D::DATASET),
         budget,
     };
     StreamedSnapshot::with_io(io, &request, "fixture.invalid".into(), 1433, recipe).unwrap()
@@ -85,7 +85,10 @@ async fn completes<D: SnapshotRecipe>(recipe: D, row: Rec, edition: i64, writabl
     assert_eq!(context.observed_from, canonical_time(FROM).unwrap());
     assert_eq!(context.observed_until, canonical_time(UNTIL).unwrap());
     assert_eq!(context.partition, initial.partition);
-    assert!(matches!(completed.observation, SourceObservation::LocalResource { .. }));
+    assert!(matches!(
+        completed.observation,
+        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, .. }
+    ));
     assert_eq!(source.inner.reader().io.starts, 1);
     assert!(source.query_count() + crate::read::ReadSession::SESSION_SETUP_QUERIES <= 13);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

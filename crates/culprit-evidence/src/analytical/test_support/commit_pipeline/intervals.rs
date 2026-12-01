@@ -111,11 +111,10 @@ pub fn commit_pipeline_interval_fixture(case: CommitPipelineIntervalCase) -> Com
     replace_counters(&mut after, pg18, true, case);
     match case {
         Case::Partial => {
-            let header = after.source.observation.snapshot().unwrap().clone();
-            let mut header = header;
+            let mut header = after.source.observation.snapshot().unwrap().clone();
             header.sources[0].state = culprit_core::SourceState::Partial;
             header.sources[0].complete_scope = false;
-            after.source.observation = SourceObservation::Snapshot(header);
+            after.source.observation = SourceObservation::plain_snapshot(header);
         }
         Case::ForeignMember => {
             if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut after.source.partition {
@@ -139,7 +138,8 @@ pub fn commit_pipeline_interval_fixture(case: CommitPipelineIntervalCase) -> Com
             row.key = key;
         }
         Case::ChangedPrimaryRole => {
-            let SourceObservation::Activity(header) = &mut fixture.originals[0].source.observation else {
+            let SourceObservation::Activity { snapshot: header, .. } = &mut fixture.originals[0].source.observation
+            else {
                 unreachable!()
             };
             header.database_writable = Some(false);
@@ -161,7 +161,9 @@ pub fn commit_pipeline_interval_fixture(case: CommitPipelineIntervalCase) -> Com
         let mut unavailable = duplicate(&after);
         bounds(&mut unavailable, "2020-01-01T12:00:01.5Z", "2020-01-01T12:00:01.6Z");
         unavailable.records.clear();
-        let SourceObservation::Snapshot(header) = &mut unavailable.source.observation else { unreachable!() };
+        let SourceObservation::Snapshot { snapshot: header, .. } = &mut unavailable.source.observation else {
+            unreachable!()
+        };
         header.records = 0;
         header.sources[0] = StateSourceCoverage::unavailable(
             header.sources[0].source.clone(),
@@ -177,7 +179,7 @@ fn duplicate(original: &CommitPipelineOriginalFixture) -> CommitPipelineOriginal
     CommitPipelineOriginalFixture { source: original.source.clone(), records: original.records.clone() }
 }
 fn bounds(original: &mut CommitPipelineOriginalFixture, from: &str, until: &str) {
-    let SourceObservation::Snapshot(header) = &mut original.source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut original.source.observation else { unreachable!() };
     header.observed_from = from.into();
     header.observed_until = until.into();
 }
@@ -276,7 +278,7 @@ fn mssql(case: CommitPipelineIntervalCase) -> CommitPipelineFixture {
     primary.records.truncate(1);
     primary.source.target = source.target.clone();
     primary.source.partition = source.partition.clone();
-    let SourceObservation::Activity(header) = &mut primary.source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: header, .. } = &mut primary.source.observation else { unreachable!() };
     header.epoch = source.partition.native_epoch().map(str::to_owned);
     header.native_rows = 1;
     header.observations = 1;
@@ -292,12 +294,13 @@ fn mssql(case: CommitPipelineIntervalCase) -> CommitPipelineFixture {
     actor.database = Some(source.target.database().unwrap().database.clone());
     let before = CommitPipelineOriginalFixture { source: source.clone(), records: records.clone() };
     let mut after = CommitPipelineOriginalFixture { source, records };
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
                 ..
-            }),
+            })),
+        ..
     } = &mut after.source.observation
     else {
         unreachable!()

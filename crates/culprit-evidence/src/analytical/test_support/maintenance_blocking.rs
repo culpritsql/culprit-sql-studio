@@ -32,11 +32,16 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
         _ => BlockingCase::Matched,
     };
     let (original_closure, original_rows) = blocking_evidence(base);
-    let SourceObservation::FocusedBlocking { snapshot: later, result: closure } = &original_closure.observation else {
+    let SourceObservation::Activity {
+        snapshot: later,
+        header: Some(ActivityCaptureHeader::FocusedBlocking { result: closure }),
+        ..
+    } = &original_closure.observation
+    else {
         unreachable!()
     };
     let at = "2020-01-01T12:00:00.5Z";
-    let point = MaintenanceProgressObservation {
+    let point = PostgresMaintenanceProgressObservation {
         observed_at: at.into(),
         actor: closure.focus.original.key.clone(),
         statement: Some(closure.focus.statement_identity.clone()),
@@ -45,7 +50,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
         index_oid: Some("16421".into()),
         command: MaintenanceCommand::CreateIndexConcurrently,
         phase: "waiting for writers before build".into(),
-        work: MaintenanceProgressWork::PostgreSqlIndexBuild {
+        work: PostgresMaintenanceWork::IndexBuild {
             progress: Box::new(PostgresIndexBuildProgress {
                 lockers_total: Some("9007199254740993".into()),
                 lockers_done: Some("0".into()),
@@ -57,11 +62,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
     let maintenance_rows = if case == MaintenanceBlockingCase::ProgressUnavailable {
         vec![]
     } else {
-        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "pg_stat_progress_create_index",
-            point.key().unwrap(),
-            culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)),
-        ))]
+        vec![TelemetryRecord::Operational(point.into_observation("pg_stat_progress_create_index").unwrap())]
     };
     let coverage = if case == MaintenanceBlockingCase::ProgressUnavailable {
         StateSourceCoverage::unavailable(
@@ -77,15 +78,15 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
         partition: original_closure.partition.clone(),
         source: "postgres-maintenance-progress".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MaintenanceProgress {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::maintenance_progress(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: at.into(),
                 observed_until: at.into(),
                 records: maintenance_rows.len() as u32,
                 sources: vec![coverage],
             },
-            result: Box::new(FocusedRequestResult {
+            Box::new(FocusedRequestResult {
                 focus: Some(Box::new(closure.focus.clone())),
                 database_writable: later.database_writable,
                 binding: closure.binding,
@@ -95,7 +96,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
                     FocusedRequestMembership::Observed
                 },
             }),
-        },
+        ),
     };
     let (mut blocking_source, mut blocking_rows) = if case == MaintenanceBlockingCase::MismatchedOriginal {
         blocking_evidence(BlockingCase::UnverifiedOriginal)
@@ -118,9 +119,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
     if case == MaintenanceBlockingCase::ChangedCurrentEpoch {
         let SourcePartition::InstanceLocal { epoch, .. } = &mut blocking_source.partition else { unreachable!() };
         *epoch = Some("different-current-native-process".into());
-        let SourceObservation::FocusedBlocking { snapshot, .. } = &mut blocking_source.observation else {
-            unreachable!()
-        };
+        let SourceObservation::Activity { snapshot, .. } = &mut blocking_source.observation else { unreachable!() };
         snapshot.epoch = epoch.clone();
     }
     assert!(maintenance_source.partition_is_consistent());
@@ -178,7 +177,7 @@ pub fn maintenance_activity_evidence(direction: MaintenanceDirection) -> (Collec
     if waiting {
         records.push(owner.into());
     }
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     native.native_rows = records.len() as u32;
     native.observations = native.native_rows;
     native.coverage = StateSourceCoverage::collected(source.source.clone(), native.native_rows);

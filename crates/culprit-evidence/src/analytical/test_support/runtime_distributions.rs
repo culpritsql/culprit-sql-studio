@@ -108,7 +108,7 @@ fn frame(
             target: culprit_core::DatabaseIdentity::server(engine, "db", "fixture.invalid", 3306, None).into(),
             source: "runtime-populations".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::RuntimeDistributions,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),

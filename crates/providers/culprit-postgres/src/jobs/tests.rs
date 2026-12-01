@@ -3,7 +3,7 @@ use crate::native::jobs::{bounded_budget, test_support};
 fn frozen(io: crate::progress::test_support::Reader) -> FrozenSource<Reader<crate::progress::test_support::Reader>> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: bounded_budget(&CollectionBudget::default()),
     };
     FrozenSource::new(

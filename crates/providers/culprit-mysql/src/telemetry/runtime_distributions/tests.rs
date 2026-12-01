@@ -22,7 +22,7 @@ fn connector() -> Arc<Connector> {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::RuntimeDistributions },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::RuntimeDistributions),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }

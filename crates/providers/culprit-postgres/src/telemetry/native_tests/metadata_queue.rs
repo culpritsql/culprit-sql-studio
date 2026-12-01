@@ -98,7 +98,7 @@ fn assert_exact_native_participants(fixture: &MaintenanceFixture, capture: &supe
         let TelemetryRecord::Activity(point) = &row.record else { unreachable!() };
         assert!(expected.contains(&point.key.session));
     }
-    let SourceObservation::FocusedBlocking { result, .. } = &capture.source().observation else { unreachable!() };
+    let (_, result) = capture.source().observation.focused_blocking_result().unwrap();
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);

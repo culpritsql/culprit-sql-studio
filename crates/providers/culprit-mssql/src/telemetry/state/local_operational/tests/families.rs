@@ -87,7 +87,10 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         let rows = drain(&mut source).await;
         assert_eq!(rows.len(), 8);
         for row in operational(&rows) {
-            if let culprit_core::ObservationBody::FileIo(file) = row.body {
+            if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FileIo(file),
+            )) = row.body
+            {
                 assert_eq!(file.scope, FileScope::Database);
                 assert_eq!(file.reset, ResetMarker::Unknown, "a point cannot manufacture a native interval reset");
             }
@@ -269,7 +272,12 @@ async fn foreign_log_or_file_database_and_shared_io_never_cross_the_local_origin
     source.describe().await.unwrap();
     let rows = drain(&mut source).await;
     let row = operational(&rows).into_iter().find(|row| row.source == culprit_core::source_id::FILE_LATENCY).unwrap();
-    let culprit_core::ObservationBody::FileIo(file) = row.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::FileIo(file),
+    )) = row.body
+    else {
+        panic!()
+    };
     assert_eq!(file.native_database_id, "7");
     assert_eq!(file.database, None);
     assert_eq!(file.native_name, None);

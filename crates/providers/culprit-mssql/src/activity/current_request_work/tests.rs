@@ -84,8 +84,9 @@ async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, 
     let (source, _) = culprit_evidence::analytical::test_support::mssql_current_work_evidence(
         culprit_evidence::analytical::test_support::MssqlWorkCase::Observed,
     );
-    let SourceObservation::CurrentRequestWork { result, .. } = source.observation else { panic!() };
-    let mut focus = *result.focus.unwrap();
+    let (_, _, result) = source.observation.current_request_work_result().unwrap();
+    let focus = result.focus.clone().unwrap();
+    let mut focus = *focus;
     focus.database_writable = owner.activity.writable;
     focus.target = owner.activity.database.clone().into();
     focus.partition = owner.source_partition().unwrap();
@@ -105,7 +106,7 @@ async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, 
         partition: focus.partition.clone(),
         source: focus.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             at: focus.original_observed_at.clone(),
             observed_from: focus.original_observed_at.clone(),
             observed_until: focus.original_observed_at.clone(),
@@ -212,9 +213,17 @@ async fn capture(
     let result = reader.capture_current_request_work(focus).await;
     (result, reader)
 }
+fn work_point(snapshot: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObservation {
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+    )) = &snapshot.observations[0].body
+    else {
+        panic!()
+    };
+    point
+}
 fn work(snapshot: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWork {
-    let CurrentRequestWorkNative::Mssql { work } = &snapshot.observations[0].native else { panic!() };
-    work
+    &work_point(snapshot).work
 }
 
 #[tokio::test]
@@ -337,7 +346,7 @@ async fn independent_cache_change_or_successful_unavailability_preserves_request
         let snapshot = result.unwrap();
         assert_eq!(work(&snapshot).reads.as_deref(), Some("9007199254740993"));
         if defect == "payload-unavailable" {
-            assert!(!snapshot.observations[0].statement.is_available());
+            assert!(!work_point(&snapshot).statement.is_available());
             assert!(matches!(
                 &work(&snapshot).current_plan,
                 MssqlCurrentRequestPlan::Observed { plan, .. } if !plan.is_available()

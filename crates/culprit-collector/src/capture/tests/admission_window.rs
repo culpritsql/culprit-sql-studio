@@ -98,7 +98,7 @@ impl TelemetrySource for PendingSource {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 10_000, ..Default::default() },
     }
 }

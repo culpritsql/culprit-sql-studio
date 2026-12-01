@@ -17,7 +17,7 @@ const FINAL: &str = "2020-01-01T06:02:02Z";
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Replication },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     }
 }
@@ -151,9 +151,11 @@ async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or
     row.source = "another-native-family".into();
     assert!(ExportedRecord::new(&description, &capture, wrong_source).is_err());
     let mut wrong_dataset = description.clone();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope { .. }),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope { .. })),
+        ..
     } = &mut wrong_dataset.observation
     else {
         panic!()
@@ -338,13 +340,13 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
         ReplicationSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     assert_eq!(source.query_count(), 0);
     let original = source.describe().await.unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
                 scope,
                 database_writable,
                 ..
-            }),
+            })),
         ..
     } = &original.observation
     else {

@@ -52,7 +52,7 @@ pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                 target: culprit_core::DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into(),
                 source: "statement-counter-capture".into(),
                 continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::Snapshot(StateSnapshotDescription {
+                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                     dataset: SnapshotDataset::StatementCounters,
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),
@@ -114,7 +114,7 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
             source: "mysql-statement-counters".into(),
             partition: SourcePartition::Target,
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementCounters,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
@@ -207,7 +207,7 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
             },
             source: source_name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementCounters,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),

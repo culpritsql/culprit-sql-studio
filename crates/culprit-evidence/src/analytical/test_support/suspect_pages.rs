@@ -23,13 +23,14 @@ impl SuspectPageHistoryCase {
 }
 pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, _) = database_performance_counter_evidence(DatabasePerformanceCounterCase::Exact);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         mut snapshot,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
                 native_database,
                 database_writable,
-            }),
+            })),
+        ..
     } = source.observation
     else {
         unreachable!()
@@ -85,13 +86,10 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
         )
     }];
     source.source = "suspect-page-history-state".into();
-    source.observation = SourceObservation::EngineSnapshot {
+    source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesScope {
-            native_database,
-            database_writable,
-        }),
-    };
+        culprit_core::facts::MssqlFact::SuspectPagesScope { native_database, database_writable },
+    );
     assert!(source.partition_is_consistent());
     (source, rows)
 }

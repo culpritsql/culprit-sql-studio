@@ -37,22 +37,17 @@ fn evidence(
     let at = "2020-01-01T12:00:01Z";
     let mut records = Vec::new();
     if membership == FocusedRequestMembership::Observed {
-        let point = MaintenanceProgressObservation {
-            observed_at: at.into(),
-            actor: focus.original.key.clone(),
-            statement: Some(focus.statement_identity.clone()),
-            database_oid: "16384".into(),
-            relation_oid: "16420".into(),
-            index_oid: Some("0".into()),
-            command: MaintenanceCommand::CreateIndexConcurrently,
-            phase: match engine {
-                Engine::Postgres => "building index: scanning table",
-                Engine::Yugabyte => "backfilling",
-                _ => unreachable!("fixture engines are explicit"),
-            }
-            .into(),
-            work: match engine {
-                Engine::Postgres => MaintenanceProgressWork::PostgreSqlIndexBuild {
+        let obs = match engine {
+            Engine::Postgres => PostgresMaintenanceProgressObservation {
+                observed_at: at.into(),
+                actor: focus.original.key.clone(),
+                statement: Some(focus.statement_identity.clone()),
+                database_oid: "16384".into(),
+                relation_oid: "16420".into(),
+                index_oid: Some("0".into()),
+                command: MaintenanceCommand::CreateIndexConcurrently,
+                phase: "building index: scanning table".into(),
+                work: PostgresMaintenanceWork::IndexBuild {
                     progress: Box::new(PostgresIndexBuildProgress {
                         blocks_total: Some("9007199254740993".into()),
                         blocks_done: Some("0".into()),
@@ -60,20 +55,28 @@ fn evidence(
                         ..Default::default()
                     }),
                 },
-                Engine::Yugabyte => MaintenanceProgressWork::YsqlIndexBuild {
-                    progress: Box::new(YsqlIndexBuildProgress {
-                        tuples_done: Some("9007199254740993".into()),
-                        tuples_total_estimate: Some("42".into()),
-                    }),
-                },
-                _ => unreachable!("fixture engines are explicit"),
-            },
+            }
+            .into_observation("pg_stat_progress_create_index")
+            .unwrap(),
+            Engine::Yugabyte => YsqlMaintenanceProgressObservation {
+                observed_at: at.into(),
+                actor: focus.original.key.clone(),
+                statement: Some(focus.statement_identity.clone()),
+                database_oid: "16384".into(),
+                relation_oid: "16420".into(),
+                index_oid: Some("0".into()),
+                command: MaintenanceCommand::CreateIndexConcurrently,
+                phase: "backfilling".into(),
+                progress: Box::new(YsqlIndexBuildProgress {
+                    tuples_done: Some("9007199254740993".into()),
+                    tuples_total_estimate: Some("42".into()),
+                }),
+            }
+            .into_observation("pg_stat_progress_create_index")
+            .unwrap(),
+            _ => unreachable!("fixture engines are explicit"),
         };
-        records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "pg_stat_progress_create_index",
-            point.key().unwrap(),
-            culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)),
-        )));
+        records.push(TelemetryRecord::Operational(obs));
     }
     let coverage = if membership == FocusedRequestMembership::Unavailable {
         StateSourceCoverage::unavailable(
@@ -89,25 +92,25 @@ fn evidence(
         partition: original.partition,
         source: "pg_stat_progress_create_index".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MaintenanceProgress {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::maintenance_progress(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: at.into(),
                 observed_until: at.into(),
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            result: Box::new(FocusedRequestResult {
+            Box::new(FocusedRequestResult {
                 focus: Some(Box::new(focus.clone())),
                 database_writable: role(engine),
                 binding,
                 membership,
             }),
-        },
+        ),
     };
     assert!(source.matches_request(&CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::MaintenanceProgress { focus: Box::new(focus) },
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::MaintenanceProgress, Box::new(focus)),
         budget: CollectionBudget::default(),
     }));
     (source, records)
@@ -127,7 +130,7 @@ fn original_source(engine: Engine) -> CollectionDescription {
         },
         source: "pg_stat_activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("private-maintenance-process-epoch".into()),
             database_writable: role(engine),
             observed_from: "2020-01-01T12:00:00Z".into(),

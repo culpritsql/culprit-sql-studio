@@ -81,14 +81,14 @@ pub fn readable_secondary_original(engine: Engine) -> ReadableSecondaryOriginal 
         (old.source, *actor)
     } else {
         let (source, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-        let SourceObservation::CurrentRequestWork { result, .. } = source.observation else { panic!() };
-        let focus = result.focus.unwrap();
+        let Some((_, _, result)) = source.observation.current_request_work_result() else { panic!() };
+        let focus = result.focus.clone().unwrap();
         let source = CollectionDescription {
             target: focus.target.clone(),
             partition: focus.partition.clone(),
             source: focus.source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Activity(ActivitySnapshotDescription {
+            observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
                 epoch: Some(focus.epoch),
                 database_writable: Some(false),
                 observed_from: "2020-01-01T12:00:00Z".into(),
@@ -103,7 +103,7 @@ pub fn readable_secondary_original(engine: Engine) -> ReadableSecondaryOriginal 
         };
         (source, focus.original)
     };
-    let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { panic!() };
     native.database_writable = Some(false);
     if engine == Engine::Postgres {
         let epoch = postgres_activity_epoch("16384", STARTED, 180000);
@@ -318,33 +318,46 @@ pub fn readable_secondary_result(
         observed_from: "2020-01-01T12:00:02Z".into(),
         observed_until: "2020-01-01T12:00:06Z".into(),
     };
-    let point = ReadableSecondaryRecoveryPoint {
-        context,
-        focus: Box::new(original.clone()),
-        observed_at: "2020-01-01T12:00:02.5Z".into(),
-        checked_until: "2020-01-01T12:00:05Z".into(),
-        binding: FocusedRequestBinding::Matched,
-        membership: FocusedRequestMembership::Observed,
-        request_end: if matches!(case, ReadableSecondaryCase::PostgresEnded | ReadableSecondaryCase::MssqlEnded) {
-            BlockingRequestState::Missing
-        } else {
-            BlockingRequestState::SameStatement
-        },
-        native: if case.engine() == Engine::Postgres {
-            ReadableSecondaryRecoveryNative::Postgres {
-                before: Some(Box::new(postgres_endpoint(original, false, case))),
-                after: Some(Box::new(postgres_endpoint(original, true, case))),
-            }
-        } else {
-            ReadableSecondaryRecoveryNative::Mssql {
-                before: Some(Box::new(mssql_endpoint(original, false, case))),
-                after: Some(Box::new(mssql_endpoint(original, true, case))),
-            }
-        },
+    let request_end = if matches!(case, ReadableSecondaryCase::PostgresEnded | ReadableSecondaryCase::MssqlEnded) {
+        BlockingRequestState::Missing
+    } else {
+        BlockingRequestState::SameStatement
     };
-    let (mut source, record) = point.into_source_read(focus).unwrap();
+    let (mut source, record) = if case.engine() == Engine::Postgres {
+        PostgresReadableSecondaryRecoveryPoint {
+            context,
+            focus: Box::new(original.clone()),
+            observed_at: "2020-01-01T12:00:02.5Z".into(),
+            checked_until: "2020-01-01T12:00:05Z".into(),
+            binding: FocusedRequestBinding::Matched,
+            membership: FocusedRequestMembership::Observed,
+            request_end,
+            before: Some(Box::new(postgres_endpoint(original, false, case))),
+            after: Some(Box::new(postgres_endpoint(original, true, case))),
+        }
+        .into_source_read(focus)
+        .unwrap()
+    } else {
+        MssqlReadableSecondaryRecoveryPoint {
+            context,
+            focus: Box::new(original.clone()),
+            observed_at: "2020-01-01T12:00:02.5Z".into(),
+            checked_until: "2020-01-01T12:00:05Z".into(),
+            binding: FocusedRequestBinding::Matched,
+            membership: FocusedRequestMembership::Observed,
+            request_end,
+            before: Some(Box::new(mssql_endpoint(original, false, case))),
+            after: Some(Box::new(mssql_endpoint(original, true, case))),
+        }
+        .into_source_read(focus)
+        .unwrap()
+    };
     if case == ReadableSecondaryCase::Unavailable {
-        let SourceObservation::SourceRead { snapshot, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None } =
+            &mut source.observation
+        else {
+            panic!()
+        };
         snapshot.records = 0;
         snapshot.sources = vec![StateSourceCoverage::unavailable(
             culprit_core::source_id::READABLE_SECONDARY_RECOVERY.into(),
@@ -361,7 +374,7 @@ pub fn readable_secondary_evidence(case: ReadableSecondaryCase) -> (CollectionDe
 }
 pub fn readable_secondary_answer(
     case: ReadableSecondaryCase,
-) -> (ReadableSecondaryRecoveryAnswer, Option<ReadableSecondaryRecoveryPoint>) {
+) -> (ReadableSecondaryRecoveryAnswer, Option<culprit_core::Observation>) {
     let original = readable_secondary_original(case.engine());
     let (source, rows) = readable_secondary_result(&original.focus, &original.execution, case);
     let capture = CaptureIdentity {
@@ -389,14 +402,8 @@ pub fn readable_secondary_answer(
     )
     .unwrap();
     let point = exports.first().map(|row| {
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
-            ..
-        }) = &row.record
-        else {
-            panic!()
-        };
-        point.as_ref().clone()
+        let TelemetryRecord::Operational(obs) = &row.record else { panic!() };
+        obs.clone()
     });
     (answer, point)
 }

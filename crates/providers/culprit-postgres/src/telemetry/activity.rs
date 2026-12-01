@@ -42,7 +42,7 @@ pub(crate) fn fixture_source(
 pub(super) fn source(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.collection() != TelemetryCollection::Activity {
+    if request.selection != CollectionSelection::plain_activity() {
         return Err(native::invalid());
     }
     let mut request = request.clone();
@@ -63,7 +63,7 @@ pub(crate) fn profile_source(
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != CollectionSelection::Activity || bounded_budget(&request.budget) != request.budget {
+    if request.selection != CollectionSelection::plain_activity() || bounded_budget(&request.budget) != request.budget {
         return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }
     let profile = culprit_read::SourceProfileGuard::new(request, admission)?;
@@ -175,7 +175,7 @@ async fn capture_with_profile<R: crate::read::QueryRead>(
         target: context.target,
         source: source.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: context.database_writable,
             epoch: Some(before.activity_epoch()),
             observed_from: context.observed_from,

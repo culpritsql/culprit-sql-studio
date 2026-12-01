@@ -8,7 +8,7 @@ const EXTREMA: &str = "2026-11-15T09:00:00.000002Z";
 fn counter_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementCounters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
         budget: statement_profile::bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
 }
@@ -369,7 +369,7 @@ async fn retirement_between_buffered_record_pages_withholds_remaining_rows_and_f
 async fn explicit_definitions_reader_binds_the_same_held_owner_and_native_entry_identity_while_staying_unqualified() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementDefinitions },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementDefinitions),
         budget: statement_profile::definitions_budget(&CollectionBudget::default()),
     };
     let (mut reader, _) = reader(&request, true).await;

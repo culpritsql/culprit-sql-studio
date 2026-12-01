@@ -26,7 +26,7 @@ async fn fixture() -> Harness {
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
     receipt.recipe_version = recipe.version;
-    receipt.selector = recipe.selector;
+    receipt.selector = recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(SourceReadQuestion::TransactionMetadata, &context).unwrap(),
     );
@@ -145,7 +145,10 @@ async fn recovery_retires_only_the_unstarted_second_question_and_retains_initial
     let nominated = episode(&runtime).await;
     let second = nominated.source_reads.latest(SourceReadQuestion::TransactionMetadata).unwrap().focus.clone();
     assert!(nominated.source_reads.get_focus(&second).unwrap().needs_admission());
-    let SourceObservation::Activity(frame) = &mut runtime.fixture.backend.activity.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut runtime.fixture.backend.activity.source.observation
+    else {
+        panic!()
+    };
     frame.at = "2020-01-01T12:02:00Z".into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();

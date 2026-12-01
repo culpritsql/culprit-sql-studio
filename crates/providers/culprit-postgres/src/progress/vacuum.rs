@@ -31,14 +31,18 @@ pub(super) fn sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Resu
     )
 }
 
-pub(super) fn decode(row: &Row, database_oid: &str, actor: &ActivityKey) -> Result<MaintenanceProgressObservation> {
+pub(super) fn decode(
+    row: &Row,
+    database_oid: &str,
+    actor: &ActivityKey,
+) -> Result<PostgresMaintenanceProgressObservation> {
     selected::observation(
         row,
         database_oid,
         actor,
         MaintenanceCommand::Vacuum,
         None,
-        MaintenanceProgressWork::PostgreSqlVacuum {
+        PostgresMaintenanceWork::Vacuum {
             progress: Box::new(PostgresVacuumProgress {
                 heap_blks_total: row.unsigned_text("heap_blks_total")?,
                 heap_blks_scanned: row.unsigned_text("heap_blks_scanned")?,

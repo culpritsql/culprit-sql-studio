@@ -9,7 +9,7 @@ async fn progress_context_exposes_native_coverage_and_binding_without_republishi
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let published = super::super::super::input(&catalog, &range).unwrap();
         let public = &published["source"]["observation"];
-        let SourceObservation::MaintenanceProgress { result, snapshot } = &source.observation else { panic!() };
+        let Some((snapshot, result)) = source.observation.maintenance_progress_result() else { panic!() };
         assert_eq!(public["kind"], "maintenance-progress-context");
         let focus_key = result.focus.as_ref().unwrap().key().unwrap();
         assert_eq!(public["data"]["focus_key"], focus_key);

@@ -37,7 +37,7 @@ pub(super) fn qualify_questions(
                     continue;
                 }
                 if let Some(selector) = episode.signal.recorded_execution_selector()
-                    && episode.scope.recorded_execution_selector() == Some(selector)
+                    && episode.scope.recorded_execution_selector().as_ref() == Some(&selector)
                     && let Some(recipe) = recipes.iter().find(|recipe| {
                         recipe.purpose == RecipePurpose::Investigation
                             && recipe.selector == selector
@@ -53,12 +53,20 @@ pub(super) fn qualify_questions(
     }
     if matches!(
         input.source.observation,
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(
+        SourceObservation::Snapshot {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. }
-            ),
+            )),
             ..
-        } | SourceObservation::CurrentRequestWork { .. }
+        } | SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                profile: Some(_),
+                ..
+            })),
+            scope: None,
+            ..
+        }
     ) {
         return source_read::qualify(input, assignment, update);
     }
@@ -71,8 +79,11 @@ pub(super) fn qualify_questions(
     };
     if matches!(
         input.source.observation,
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+        SourceObservation::Snapshot {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }
+            )),
             ..
         }
     ) {
@@ -80,17 +91,18 @@ pub(super) fn qualify_questions(
     }
     if matches!(
         input.source.observation,
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+        SourceObservation::Snapshot {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity: Some(_),
                 ..
-            }),
+            })),
             ..
         }
     ) {
         return qualify_task_questions(input, assignment, recipes, update);
     }
-    if !matches!(input.source.observation, SourceObservation::Activity(_)) {
+    if !matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
         return Ok(());
     }
     let mut rows = BTreeMap::new();
@@ -117,7 +129,8 @@ pub(super) fn qualify_questions(
         }
         let population =
             matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
-                && long_running_question(recipes, &assignment.subject) == Some(RecipeSelector::PageWaitTasks);
+                && long_running_question(recipes, &assignment.subject)
+                    == Some(RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks));
         if population && episode.first.capture_ref() != input.parent {
             // This input can update symptom/lifecycle facts. It cannot replace the first frame's question or
             // erase its pending authority because a later point has different token visibility.
@@ -171,7 +184,12 @@ pub(crate) fn long_running_question(
     recipes: &[RecipeDescriptor],
     subject: &CollectionSubject,
 ) -> Option<RecipeSelector> {
-    [RecipeSelector::CurrentRequestWork, RecipeSelector::PageWaitTasks].into_iter().find(|selector| {
+    [
+        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+        RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
+    ]
+    .into_iter()
+    .find(|selector| {
         recipes.iter().any(|recipe| {
             recipe.purpose == RecipePurpose::Investigation
                 && recipe.selector == *selector
@@ -215,9 +233,13 @@ fn qualify_writer_question(
     recipes: &[RecipeDescriptor],
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result,
+                ..
+            })),
         ..
     } = &input.source.observation
     else {
@@ -230,7 +252,7 @@ fn qualify_writer_question(
     }
     let recipe = recipes.iter().find(|recipe| {
         recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == RecipeSelector::FocusedPageWaitWriters
+            && recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters)
             && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
     });
     for episode in &mut update.checkpoint.episodes {
@@ -292,7 +314,7 @@ fn qualify_task_questions(
 ) -> Result<()> {
     let recipe = recipes.iter().find(|recipe| {
         recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == RecipeSelector::FocusedPageTaskHolders
+            && recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders)
             && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
     });
     for episode in &mut update.checkpoint.episodes {

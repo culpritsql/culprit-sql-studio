@@ -267,7 +267,7 @@ async fn functional_contract_and_canonical_sets() {
             "partial or unavailable activity cannot clear the last qualified complete set"
         );
     }
-    let SourceObservation::Activity(snapshot) = &mut empty_source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut empty_source.observation else { unreachable!() };
     snapshot.epoch = Some("restarted-native-epoch".into());
     let empty = Scenario::new(
         Recovery::capture("adx:test", catalog.digest(), empty_source, empty_records, 403),

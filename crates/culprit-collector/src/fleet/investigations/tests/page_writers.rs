@@ -30,9 +30,9 @@ pub(in crate::fleet::investigations) fn mapped_frame(focus: &ActivityWaitFocus) 
     snapshot.observed_until = page.observed_until.clone();
     source.target = focus.participant.target.clone();
     source.partition = focus.participant.partition.clone();
-    source.observation = SourceObservation::EngineSnapshot {
+    source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
                 focus: focus.clone(),
                 observed_from: page.observed_from.clone(),
@@ -42,7 +42,7 @@ pub(in crate::fleet::investigations) fn mapped_frame(focus: &ActivityWaitFocus) 
                 wait: PageWaitRelation::OriginalObserved,
             }),
         }),
-    };
+    );
     Frame { source, records }
 }
 
@@ -107,13 +107,14 @@ pub(in crate::fleet::investigations) fn focused_frame(focus: &PageWaitWriterFocu
             candidate
         })
         .collect();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                 focus: declared,
                 database_writable,
-            }),
+            })),
+        ..
     } = &mut source.observation
     else {
         panic!()
@@ -149,10 +150,10 @@ pub(in crate::fleet::investigations) async fn fixture() -> Harness {
     harness.backend.focus_resolution = Some(PageWaitResolution::ObservedAtBothBounds);
     let mut writer = harness.backend.recipe.clone();
     writer.id = "fixture.page-wait-writers".into();
-    writer.selector = RecipeSelector::FocusedPageWaitWriters;
+    writer.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
     let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
     receipt.recipe_id = writer.id.clone();
-    receipt.selector = writer.selector;
+    receipt.selector = writer.selector.clone();
     // A different authenticated experiment receipt makes selection of the second-stage authority observable.
     let cost = investigation_fixture();
     let mut source = cost.source;
@@ -248,7 +249,7 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
         id: "fixture.shared-page-writers-unavailable".into(),
         version: 1,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::FocusedPageWaitWriters,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters),
         subjects: vec![RecipeSubject::Shared(SharedResourceKind::Instance)],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,

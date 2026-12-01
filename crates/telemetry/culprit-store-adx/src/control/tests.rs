@@ -146,7 +146,11 @@ async fn shared_resource_publication_retains_coverage_but_keeps_native_identity_
             assert_eq!(row["ResourceKind"], serde_json::to_value(kind).unwrap());
             let coverage: Value = serde_json::from_str(row["SourceDescription"].as_str().unwrap()).unwrap();
             assert!(coverage.get("target").is_none());
-            assert_eq!(coverage["observation"], serde_json::to_value(&range.manifest().source.observation).unwrap());
+            assert_eq!(coverage["observation"]["kind"], "retained-samples");
+            assert_eq!(
+                coverage["observation"]["data"],
+                serde_json::to_value(range.manifest().source.observation.sample_history().unwrap()).unwrap()
+            );
             returned(catalog.publication(), &row)
         };
         query.replies.lock().unwrap().push_back(Reply::Rows(vec![values]));

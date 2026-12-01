@@ -43,9 +43,10 @@ impl Harness {
     fn failed_before_authentication(&mut self) -> DiagnosticInvestigationEvent {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::FocusedPageWait {
-                focus: Box::new(self.intent.focus.page_wait().unwrap().clone()),
-            },
+            selection: CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::PageWaitTargets,
+                self.intent.focus.page_wait().unwrap().clone(),
+            ),
             budget: self.intent.budget.clone(),
         };
         let owner = DiagnosticInvestigationLineage::from_intent(&self.intent).unwrap();
@@ -72,9 +73,10 @@ impl Harness {
     fn captured(&mut self) -> DiagnosticInvestigationEvent {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::FocusedPageWait {
-                focus: Box::new(self.intent.focus.page_wait().unwrap().clone()),
-            },
+            selection: CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::PageWaitTargets,
+                self.intent.focus.page_wait().unwrap().clone(),
+            ),
             budget: self.intent.budget.clone(),
         };
         let owner = DiagnosticInvestigationLineage::from_intent(&self.intent).unwrap();
@@ -86,15 +88,15 @@ impl Harness {
             target: self.intent.focus.target().clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: "2026-11-14T08:00:02Z".into(),
                     observed_until: "2026-11-14T08:00:03Z".into(),
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source, 0, false)],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                     result: Box::new(ActivityWaitFocusResult {
                         focus: self.intent.focus.page_wait().unwrap().clone(),
                         observed_from: "2026-11-14T08:00:02Z".into(),
@@ -104,7 +106,7 @@ impl Harness {
                         wait: PageWaitRelation::Unqualified,
                     }),
                 }),
-            },
+            ),
         };
         let mut writer =
             ObservationFiles::create(&reservation.directory, request, identity.clone(), Some(owner.clone())).unwrap();
@@ -400,9 +402,10 @@ fn allocation_only_attempts_still_require_the_exact_native_focus_and_admitted_bu
         let mut harness = Harness::new();
         let mut request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::FocusedPageWait {
-                focus: Box::new(harness.intent.focus.page_wait().unwrap().clone()),
-            },
+            selection: CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::PageWaitTargets,
+                harness.intent.focus.page_wait().unwrap().clone(),
+            ),
             budget: harness.intent.budget.clone(),
         };
         if changed == "focus" {
@@ -410,7 +413,8 @@ fn allocation_only_attempts_still_require_the_exact_native_focus_and_admitted_bu
             row.wait.as_mut().unwrap().identified_resources[0].native = NativeIdentity::new("5:1:43");
             let other = baseline(&mut harness.files, vec![row], true, 10);
             let input = harness.files.diagnostic_input(&other.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-            request.selection = CollectionSelection::FocusedPageWait { focus: Box::new(focus(&input)) };
+            request.selection =
+                CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, focus(&input));
         } else {
             request.budget.max_queries += 1;
         }

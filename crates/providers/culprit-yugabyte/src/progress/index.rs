@@ -35,7 +35,7 @@ pub(super) async fn read(
     database: u32,
     node: &str,
     actor: &ActivityKey,
-) -> Result<Option<MaintenanceProgressObservation>> {
+) -> Result<Option<YsqlMaintenanceProgressObservation>> {
     let rows = reader.query(&sql(database, node, actor)?, 2).await?;
     if rows.len() > 1 {
         return Err(native::invalid());
@@ -43,7 +43,7 @@ pub(super) async fn read(
     rows.first().map(|row| decode(row, database, node, actor)).transpose()
 }
 
-fn decode(row: &Row, database: u32, node: &str, expected: &ActivityKey) -> Result<MaintenanceProgressObservation> {
+fn decode(row: &Row, database: u32, node: &str, expected: &ActivityKey) -> Result<YsqlMaintenanceProgressObservation> {
     let pid = native::text(row, "pid")?;
     let backend = native::text(row, "backend_start")?;
     let request = native::text(row, "query_start")?;
@@ -55,7 +55,7 @@ fn decode(row: &Row, database: u32, node: &str, expected: &ActivityKey) -> Resul
     if &actor != expected || native::text(row, "database_oid")? != database.to_string() {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let point = MaintenanceProgressObservation {
+    let point = YsqlMaintenanceProgressObservation {
         observed_at: canonical_time(&native::text(row, "observed_at")?)?,
         actor,
         statement: Some(
@@ -67,7 +67,7 @@ fn decode(row: &Row, database: u32, node: &str, expected: &ActivityKey) -> Resul
         index_oid: Some(native::text(row, "index_oid")?),
         command: MaintenanceCommand::from_native(&native::text(row, "command")?).ok_or_else(native::invalid)?,
         phase: native::text(row, "phase")?,
-        work: MaintenanceProgressWork::YsqlIndexBuild { progress: Box::new(work(row)?) },
+        progress: Box::new(work(row)?),
     };
     if !point.is_valid() {
         return Err(native::invalid());

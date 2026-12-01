@@ -40,8 +40,13 @@ impl<R: NativeRead> CompilerAdmissionSource<R> {
         request.validate()?;
         if !matches!(
             request.selection,
-            CollectionSelection::FocusedCompilationAdmission { .. }
-                | CollectionSelection::SharedCompilationAdmissionFocus { .. }
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CompilerAdmission,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(_)),
+                target: None,
+                ..
+            }
         ) {
             return Err(invalid_data());
         }
@@ -76,20 +81,16 @@ impl<R: NativeRead> culprit_read::ObservationReader for CompilerObservationReade
             partition: captured.context.partition.clone(),
             source: crate::sources::COMPILATION_GATEWAYS.name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::CompilerAdmission,
                     observed_from: captured.context.observed_from,
                     observed_until: captured.context.observed_until,
                     records: count,
                     sources: vec![coverage],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                        result: Box::new(captured.result),
-                    },
-                ),
-            },
+                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result: Box::new(captured.result) },
+            ),
         };
         self.owner = Some(captured.owner);
         Ok(culprit_read::FrozenObservation {

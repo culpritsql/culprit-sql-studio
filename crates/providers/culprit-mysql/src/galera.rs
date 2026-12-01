@@ -109,18 +109,16 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             },
             source: MARIADB_GALERA_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::Galera,
                     observed_from: from,
                     observed_until: until.clone(),
                     records: records.len() as u32,
                     sources: vec![coverage],
                 },
-                scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope {
-                    metadata: Box::new(context.metadata.clone()),
-                }),
-            },
+                culprit_core::facts::MysqlFact::GaleraScope { metadata: Box::new(context.metadata.clone()) },
+            ),
         };
         galera_context(&description)?;
         if records.iter().any(|row| !matches!(row, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MariadbGalera(point))), .. }) if point.fits_source(&description))) {

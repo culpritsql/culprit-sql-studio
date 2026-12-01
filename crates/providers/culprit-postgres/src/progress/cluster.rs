@@ -17,7 +17,11 @@ pub(super) fn sql(database_oid: &str, actor: &ActivityKey) -> Result<String> {
     )
 }
 
-pub(super) fn decode(row: &Row, database_oid: &str, actor: &ActivityKey) -> Result<MaintenanceProgressObservation> {
+pub(super) fn decode(
+    row: &Row,
+    database_oid: &str,
+    actor: &ActivityKey,
+) -> Result<PostgresMaintenanceProgressObservation> {
     let command = match native::text(row, "command")?.as_str() {
         "CLUSTER" => MaintenanceCommand::Cluster,
         "VACUUM FULL" => MaintenanceCommand::VacuumFull,
@@ -29,7 +33,7 @@ pub(super) fn decode(row: &Row, database_oid: &str, actor: &ActivityKey) -> Resu
         actor,
         command,
         Some(native::text(row, "index_oid")?),
-        MaintenanceProgressWork::PostgreSqlCluster {
+        PostgresMaintenanceWork::Cluster {
             progress: Box::new(PostgresClusterProgress {
                 heap_tuples_scanned: row.unsigned_text("heap_tuples_scanned")?,
                 heap_tuples_written: row.unsigned_text("heap_tuples_written")?,

@@ -45,7 +45,7 @@ pub struct MetadataLockOriginal {
 pub fn metadata_lock_original() -> MetadataLockOriginal {
     let (mut source, _) = session_census_evidence(SessionCensusCase::MysqlShared);
     let actor = actor(701, false);
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     native.population = ActivityPopulation::DefaultDatabaseConnections;
     native.native_rows = 1;
     native.observations = 1;
@@ -173,8 +173,8 @@ pub fn metadata_lock_context_result(
         partition: context.partition.clone(),
         source: name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MetadataLockContext {
-            snapshot: ActivitySnapshotDescription {
+        observation: culprit_core::facts::MysqlFact::metadata_lock_context_observation(
+            ActivitySnapshotDescription {
                 epoch: context.partition.native_epoch().map(str::to_owned),
                 database_writable: context.database_writable,
                 observed_from: context.observed_from.clone(),
@@ -186,11 +186,10 @@ pub fn metadata_lock_context_result(
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed(name.into(), rows.len() as u32, false),
             },
-            focus_key: focus.key().unwrap(),
-            execution: Box::new(context),
-            result: Box::new(MetadataLockContextDescription {
+            focus.key().unwrap(),
+            Box::new(context),
+            Box::new(MetadataLockContextDescription {
                 request: ActivityBlockingFocusResult {
-                    maintenance_progress: None,
                     focus: original.clone(),
                     binding: if case == EndedRequest {
                         FocusedRequestBinding::ParticipantMissing
@@ -220,12 +219,12 @@ pub fn metadata_lock_context_result(
                 },
                 cohort: rows.iter().map(|row| row.key.clone()).collect(),
             }),
-        },
+        ),
     };
     assert!(source.partition_is_consistent(), "{case:?}");
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
-    let SourceObservation::MetadataLockContext { result, .. } = &source.observation else { unreachable!() };
+    let (_, _, result) = source.observation.metadata_lock_context().unwrap();
     assert!(result.accepts_frame(&frame), "{case:?}");
     (source, rows.into_iter().map(TelemetryRecord::from).collect())
 }
@@ -316,7 +315,7 @@ pub fn assert_metadata_lock_context_capture(
     assert!(capture.is_read_complete());
     let actual = capture.records().iter().map(|row| row.row().record.clone()).collect::<Vec<_>>();
     assert_eq!(&actual, records);
-    let SourceObservation::MetadataLockContext { result, .. } = &capture.source().observation else { panic!() };
+    let (_, _, result) = capture.source().observation.metadata_lock_context().unwrap();
     let rows = actual
         .iter()
         .map(|record| match record {

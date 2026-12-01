@@ -9,7 +9,7 @@ pub(super) fn request() -> CollectionRequest {
                 native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
             },
         },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: bounded_budget(&CollectionBudget::upper_limits()),
     }
 }

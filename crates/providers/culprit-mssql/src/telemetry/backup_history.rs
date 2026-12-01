@@ -45,7 +45,7 @@ impl<R: NativeRead> BackupHistorySource<R> {
     fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         request.validate()?;
         request.subject.require_database()?;
-        if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::BackupHistory }) {
+        if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::BackupHistory) {
             return Err(invalid_data());
         }
         let mut request = request.clone();
@@ -127,19 +127,19 @@ impl<R: NativeRead> culprit_read::ObservationReader for BackupHistoryReader<R> {
             partition: context.partition,
             source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::BackupHistory,
                     observed_from: context.observed_from,
                     observed_until: context.observed_until,
                     records: records.len() as u32,
                     sources: vec![coverage],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                culprit_core::facts::MssqlFact::BackupHistoryScope {
                     scope: Box::new(before.scope.clone()),
                     database_writable: authority.writable()?,
-                }),
-            },
+                },
+            ),
         };
         backup_history_context(&description)?;
         self.original = Some((authority, before));

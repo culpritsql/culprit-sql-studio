@@ -115,7 +115,7 @@ async fn ordinary_temp_allocation(
     let cleanup_report = report(&cleanup)?;
     assert!(cleanup_report.entries.iter().all(|entry| entry.mechanisms.is_empty()));
     let task_capture = captures
-        .capture_with_cancellation(CollectionSelection::Snapshot { dataset: SnapshotDataset::TaskSpace }, cancellation)
+        .capture_with_cancellation(CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace), cancellation)
         .await?;
     fixture.retain_stage("later-task-population", &task_capture);
     assert_eq!(task_capture.manifest.status, CollectionStatus::Complete);

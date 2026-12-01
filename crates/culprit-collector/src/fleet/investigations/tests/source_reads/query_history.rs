@@ -43,7 +43,7 @@ async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations
     .unwrap();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.recipe_id = fixture.backend.recipe.id.clone();
-    receipt.selector = fixture.backend.recipe.selector;
+    receipt.selector = fixture.backend.recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(execution);
     fixture
 }

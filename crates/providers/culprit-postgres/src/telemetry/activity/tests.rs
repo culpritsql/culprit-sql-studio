@@ -90,7 +90,7 @@ fn participant(
 fn request(limit: u32) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget { max_snapshot_rows: limit, ..Default::default() },
     }
 }

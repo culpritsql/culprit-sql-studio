@@ -47,7 +47,20 @@ impl<R: NativeRead> RowgroupSource<R> {
     fn from_reader(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         request.validate()?;
         request.subject.require_database()?;
-        let CollectionSelection::ColumnstoreRowgroups { target } = &request.selection else {
+        let CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::ColumnstoreRowgroups,
+            source: None,
+            focus: None,
+            target: Some(target),
+            partition: None,
+        } = &request.selection
+        else {
+            return Err(invalid_data());
+        };
+        let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsSelection(
+            target,
+        )) = target.as_ref()
+        else {
             return Err(invalid_data());
         };
         let target = target.as_ref().clone();
@@ -125,22 +138,20 @@ impl<R: NativeRead> culprit_read::ObservationReader for RowgroupReader<R> {
             partition: context.partition,
             source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::ColumnstoreRowgroups,
                     observed_from: context.observed_from,
                     observed_until: context.observed_until,
                     records: records.len() as u32,
                     sources: vec![coverage],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                        target: Box::new(self.target.clone()),
-                        index_type: selected.index_type,
-                        database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                    },
-                ),
-            },
+                culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                    target: Box::new(self.target.clone()),
+                    index_type: selected.index_type,
+                    database_writable: context.database_writable.ok_or_else(invalid_data)?,
+                },
+            ),
         };
         json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),

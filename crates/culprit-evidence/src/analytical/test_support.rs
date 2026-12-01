@@ -368,7 +368,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
         .into(),
         source: "resources".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::RetainedSamples(SampleHistoryDescription {
+        observation: SourceObservation::retained_samples(SampleHistoryDescription {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:01:00Z".into(),
             observed_at: "2020-01-01T06:02:00Z".into(),
@@ -454,7 +454,11 @@ pub fn pool_history() -> (CollectionDescription, TelemetryRecord) {
     let CollectionTarget::Shared(resource) = &mut source.target else { unreachable!() };
     resource.engine = culprit_core::Engine::Mssql;
     source.source = culprit_core::source_id::POOL_RESOURCES.into();
-    let SourceObservation::RetainedSamples(history) = &mut source.observation else { unreachable!() };
+    let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
     history.nominal_period_ms = None;
     let TelemetryRecord::ResourceSample(sample) = &mut record else { unreachable!() };
     sample.replica_id = None;
@@ -548,7 +552,9 @@ impl Recovery {
             batch.rows.clear();
             self.objects.insert(batch.object.clone(), vec![]);
         }
-        if let SourceObservation::RetainedSamples(history) = &mut self.manifest.source.observation {
+        if let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
+            &mut self.manifest.source.observation
+        {
             history.expected_samples = 0;
         }
     }
@@ -746,7 +752,7 @@ pub fn cumulative_queries(destination: &str, schema: &str) -> Recovery {
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!("database fixture") };
     database.engine = culprit_core::Engine::Postgres;
     manifest.source.source = "statement-counters-fixture".into();
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::StatementCounters,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -793,7 +799,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
     let (mut manifest, _) = fixture();
     let source = culprit_core::source_id::QUERY_COMPILATION;
     manifest.source.source = "query-compilation-fixture".into();
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::QueryCompilation,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -928,7 +934,7 @@ pub fn native_counter_sets() -> (CollectionDescription, Vec<TelemetryRecord>) {
             ))
         })
         .collect::<Vec<_>>();
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -978,7 +984,7 @@ pub fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecord>) {
             ],
         }),
     )));
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = records.len() as u32;
     snapshot.sources.extend([
         StateSourceCoverage::collected("native-performance-counters".into(), 1),
@@ -1028,7 +1034,7 @@ pub fn activity_with_wait_resource(
     kind: culprit_core::WaitResourceKind,
 ) -> Recovery {
     let (mut source, _) = activity_evidence_cases().remove(0);
-    let SourceObservation::Activity(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.native_rows = 1;
     snapshot.observations = 1;
     snapshot.coverage = StateSourceCoverage::collected(source.source.clone(), 1);
@@ -1058,7 +1064,7 @@ pub fn activity_with_wait_resource(
 pub fn waits(destination: &str, schema: &str, sequence: u64, empty: bool, complete: bool) -> Recovery {
     let (mut manifest, _) = fixture();
     manifest.source.source = "wait-counters".into();
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::WaitCounters,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),

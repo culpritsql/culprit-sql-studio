@@ -234,7 +234,7 @@ fn capture(
         partition: SourcePartition::Target,
         source: "native-operational-outcome-fixture".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-02T12:00:00Z".into(),
             observed_until: "2020-01-02T12:00:01Z".into(),

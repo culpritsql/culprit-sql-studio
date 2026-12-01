@@ -10,7 +10,7 @@ use crate::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -64,9 +64,10 @@ async fn unavailable_task_visibility_keeps_frozen_coordinator_rows_and_empty_sco
 fn focused_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedPageWait {
-            focus: Box::new(crate::activity::page_targets::test_focus(&page_wait(42, "PAGELATCH_EX", "7:1:4144"))),
-        },
+        selection: CollectionSelection::focused_wait_snapshot(
+            SnapshotDataset::PageWaitTargets,
+            Box::new(crate::activity::page_targets::test_focus(&page_wait(42, "PAGELATCH_EX", "7:1:4144"))),
+        ),
         budget: CollectionBudget::default(),
     }
 }
@@ -103,9 +104,11 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
     .unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request));
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
+        ..
     } = &description.observation
     else {
         panic!("focused result")
@@ -113,7 +116,10 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
     assert_eq!(snapshot.records, 0);
     assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
     assert_eq!(result.request, PageWaitRequestState::Missing);
-    let CollectionSelection::FocusedPageWait { focus } = &request.selection else { panic!() };
+    let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } = &request.selection
+    else {
+        panic!()
+    };
     assert_eq!(result.focus, **focus);
     assert_eq!(source.query_count(), 3);
     assert!(matches!(source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap(),
@@ -175,7 +181,7 @@ async fn a_retired_focused_native_request_cannot_authorize_any_later_sql_or_publ
 #[test]
 fn unsupported_session_allocations_are_rejected_by_public_dispatch_before_native_work() {
     let mut request = request();
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::SessionMemory };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::SessionMemory);
     let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
     let error = crate::telemetry::source(pool, &request, "fixture.invalid".into(), 1433).err().unwrap();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
@@ -361,13 +367,14 @@ async fn original_page_source_retains_only_the_already_read_native_database_role
         let description = source.describe().await.unwrap_or_else(|error| {
             panic!("empty native role {expected:?}, queries {}: {error:?}", source.query_count())
         });
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                     database_writable,
                     ..
-                }),
+                })),
+            ..
         } = &description.observation
         else {
             panic!("native page role header")
@@ -399,11 +406,11 @@ async fn original_mapped_page_body_and_its_native_role_share_the_existing_final_
     let description = source.describe().await.unwrap();
     assert!(matches!(
         description.observation,
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+        SourceObservation::Snapshot {
+            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 database_writable: Some(true),
                 ..
-            }),
+            })),
             ..
         }
     ));
@@ -429,38 +436,54 @@ async fn original_mapped_page_body_and_its_native_role_share_the_existing_final_
 
 #[tokio::test]
 async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_without_more_native_calls() {
-    let CollectionSelection::FocusedPageWait { focus } = focused_request().selection else { panic!() };
+    let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } =
+        focused_request().selection
+    else {
+        panic!()
+    };
     let activity = focus.participant.parent.capture_ref();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::PageWaitTasks {
-            activity: activity.clone(),
-            original_requests: vec![ActivityRequestSelector {
-                key: focus.participant.original.key.clone(),
-                statement_identity: focus.participant.statement_identity.clone(),
-            }],
-            original_context: Box::new(NativeReadContext {
+        selection: culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+            activity.clone(),
+            Box::new(NativeReadContext {
                 target: focus.participant.target.clone(),
                 partition: focus.participant.partition.clone(),
                 observed_from: focus.participant.original_observed_at.clone(),
                 observed_until: focus.participant.original_observed_at.clone(),
                 database_writable: focus.participant.database_writable,
             }),
-        },
+            vec![ActivityRequestSelector {
+                key: focus.participant.original.key.clone(),
+                statement_identity: focus.participant.statement_identity.clone(),
+            }],
+        ),
         budget: CollectionBudget::default(),
     };
     let mut source =
         PageWaitSource::from_reader(reader((0..4).map(|_| Ok(vec![context()])).collect()), &request).unwrap();
     assert_eq!(source.query_count(), 0);
     let description = source.describe().await.unwrap();
-    assert!(
-        matches!(&description.observation, SourceObservation::EngineSnapshot { scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(original), .. }), .. } if original == &activity)
-    );
+    assert!(matches!(
+        &description.observation,
+        SourceObservation::Snapshot {
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWaitTargetsScope { original_activity: Some(original), .. }
+            )),
+            ..
+        } if original == &activity
+    ));
     assert!(description.matches_request(&request));
     assert!(matches!(description.observation.range().unwrap(), TelemetryRange::Focused { .. }));
     assert!(!description.matches_request(&super::tests::request()));
     let mut other = request.clone();
-    let CollectionSelection::PageWaitTasks { activity, .. } = &mut other.selection else { panic!() };
+    let CollectionSelection::Snapshot { target: Some(target), .. } = &mut other.selection else { panic!() };
+    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTasksSelection {
+        activity, ..
+    }) = target.as_mut()
+    else {
+        panic!()
+    };
     activity.manifest_sha256 = digest(b"different-original-capture");
     assert!(!description.matches_request(&other));
     assert_eq!(source.query_count(), 3);
@@ -474,8 +497,10 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let recipe =
-        crate::telemetry_recipes().into_iter().find(|recipe| recipe.selector == RecipeSelector::PageWaitTasks).unwrap();
+    let recipe = crate::telemetry_recipes()
+        .into_iter()
+        .find(|recipe| recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks))
+        .unwrap();
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);

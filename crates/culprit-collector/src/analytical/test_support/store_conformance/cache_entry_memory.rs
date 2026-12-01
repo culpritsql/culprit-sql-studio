@@ -22,11 +22,13 @@ pub async fn selected_cache_objects_round_trip_once_with_exact_statements_counts
         test_support::assert_cache_entry_memory_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    focus,
+                    ..
+                })),
             ..
         } = &source.observation
         else {

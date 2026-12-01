@@ -49,7 +49,7 @@ fn capture(
 ) -> impl std::future::Future<Output = Box<super::capture::Capture>> {
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: context.instance.resource.clone() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Galera },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Galera),
         budget: crate::galera::budget(),
     };
     super::capture::original(provider, request, "owned-galera-node")

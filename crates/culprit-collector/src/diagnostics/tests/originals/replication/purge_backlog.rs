@@ -6,7 +6,7 @@ fn history_length(second: u32, length: u64, limit: Option<u64>, instance: &str, 
     let snapshot = header.observation.snapshot().unwrap().clone();
     let at = snapshot.observed_from.clone();
     header.partition = SourcePartition::Target;
-    header.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    header.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
         sources: vec![StateSourceCoverage::observed(source_name.into(), 1, complete)],
         ..snapshot

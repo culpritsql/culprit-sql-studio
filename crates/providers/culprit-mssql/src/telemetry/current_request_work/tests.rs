@@ -9,7 +9,10 @@ use std::sync::atomic::Ordering;
 async fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CurrentRequestWork { focus: Box::new(native::focus().await) },
+        selection: CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestWork,
+            Box::new(native::focus().await),
+        ),
         budget: CollectionBudget { max_queries: 11, ..Default::default() },
     }
 }
@@ -26,8 +29,10 @@ async fn drain(source: &mut Source<Io>) -> Vec<TelemetryRecord> {
 async fn actual_frozen_source_pages_and_finish_reuse_the_same_held_native_reader_on_writable_and_readable_roles() {
     for writable in [true, false] {
         let mut request = request().await;
-        request.selection =
-            CollectionSelection::CurrentRequestWork { focus: Box::new(native::focus_for_role(writable).await) };
+        request.selection = CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestWork,
+            Box::new(native::focus_for_role(writable).await),
+        );
         let mut replies = native::replies();
         for rows in replies.iter_mut().flatten() {
             for row in rows {
@@ -99,7 +104,11 @@ async fn cancellation_failure_and_unconfirmed_close_keep_the_original_owner_and_
 async fn unknown_original_scope_or_role_refuses_before_reader_work_and_declared_recipe_stays_unqualified() {
     for unknown in ["role", "scope"] {
         let mut request = request().await;
-        let CollectionSelection::CurrentRequestWork { focus } = &mut request.selection else { panic!() };
+        let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
+            &mut request.selection
+        else {
+            panic!()
+        };
         if unknown == "role" {
             focus.database_writable = None;
         } else {

@@ -107,7 +107,7 @@ pub fn transaction_metadata_original_at(
         },
         source: "postgres-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("transaction-metadata-process".into()),
             database_writable: Some(true),
             observed_from: at.into(),
@@ -233,7 +233,10 @@ pub fn transaction_metadata_result_at(
         .into_iter()
         .filter_map(|record| match record {
             TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::Retention(holder),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::Retention(holder),
+                    )),
                 ..
             }) => Some(*holder),
             _ => None,
@@ -325,17 +328,18 @@ pub fn transaction_metadata_result_at(
         partition: SourcePartition::Target,
         source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::TransactionMetadata,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            focus_key: focus.key().unwrap(),
-            execution: Box::new(context),
-        },
+            focus.question,
+            focus.key().unwrap(),
+            Box::new(context),
+        ),
     };
     assert!(source.partition_is_consistent());
     assert!(records.iter().all(TelemetryRecord::is_valid));
@@ -458,7 +462,12 @@ pub fn transaction_metadata_slru_pair(
         if case == Partial { TransactionMetadataCase::Partial } else { TransactionMetadataCase::Overflow },
     );
     let (later, current) = transaction_metadata_result(focus, execution, TransactionMetadataCase::Overflow);
-    let SourceObservation::SourceRead { snapshot, execution, .. } = &mut earlier.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+        &mut earlier.observation
+    else {
+        unreachable!()
+    };
+    let execution = &mut header.execution;
     let (from, at, until) = match case {
         Overlapping => ("2020-01-01T12:00:01Z", "2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z"),
         LatePoint => ("2020-01-01T12:00:05Z", "2020-01-01T12:00:06Z", "2020-01-01T12:00:07Z"),

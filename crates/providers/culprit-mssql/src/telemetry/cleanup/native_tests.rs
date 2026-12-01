@@ -268,7 +268,7 @@ async fn batch(client: &mut MsClient, sql: &str) -> culprit_core::Result<()> {
 }
 async fn capture(captures: &mut OwnedCaptures, cancel: &CollectionCancellation) -> culprit_core::Result<Captured> {
     let captured = captures
-        .capture_with_cancellation(CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup }, cancel)
+        .capture_with_cancellation(CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup), cancel)
         .await?;
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     assert_eq!(captured.manifest.source_queries, 11);

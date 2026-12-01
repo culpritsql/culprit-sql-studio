@@ -11,7 +11,7 @@ fn request_in_context(context: NativeReadContext) -> CollectionRequest {
     let (mut source, mut records) = worker_starvation_basis(shared);
     source.target = context.target.clone();
     source.partition = context.partition.clone();
-    if let SourceObservation::Activity(header) = &mut source.observation {
+    if let SourceObservation::Activity { snapshot: header, .. } = &mut source.observation {
         header.at = context.observed_from.clone();
         header.observed_from = context.observed_from.clone();
         header.observed_until = context.observed_until.clone();
@@ -21,7 +21,7 @@ fn request_in_context(context: NativeReadContext) -> CollectionRequest {
         // rebound. Its declared request-database label must match the independently read FakeRead owner.
         let TelemetryRecord::Activity(actor) = &mut records[0] else { panic!() };
         actor.database = context.target.database().map(|database| database.database.clone());
-    } else if let SourceObservation::Snapshot(header) = &mut source.observation {
+    } else if let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation {
         header.observed_from = context.observed_from.clone();
         header.observed_until = context.observed_until.clone();
     } else {
@@ -80,7 +80,7 @@ async fn drain(source: &mut WorkerStarvationSource<FakeRead>) -> Vec<TelemetryRe
 #[tokio::test]
 async fn one_setup_is_inside_fourteen_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
     let request = request(false).await;
-    assert!(RecipeSelector::WorkerStarvation.matches(&request));
+    assert!(RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation).matches(&request));
     assert!(
         !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::WorkerStarvation)).matches(&request)
     );
@@ -161,7 +161,7 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     request.budget = CollectionBudget::default();
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::WorkerStarvation };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::WorkerStarvation);
     assert!(WorkerStarvationSource::new(pool.clone(), &request, "fixture.invalid".into(), 1433).is_err());
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     let caller = CollectionBudget {

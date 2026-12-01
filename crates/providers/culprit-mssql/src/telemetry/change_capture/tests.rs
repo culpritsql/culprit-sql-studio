@@ -49,7 +49,7 @@ impl NativeRead for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Cdc },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cdc),
         budget: CollectionBudget::default(),
     }
 }

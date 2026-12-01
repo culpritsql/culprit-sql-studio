@@ -38,7 +38,7 @@ pub(crate) async fn request_and_metadata() -> (ActivityRequestFocus, Metadata) {
         partition: context.partition,
         source: "pg_stat_activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some(metadata.activity_epoch()),
             database_writable: Some(false),
             observed_from: AT.into(),

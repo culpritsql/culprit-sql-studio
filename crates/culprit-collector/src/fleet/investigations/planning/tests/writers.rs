@@ -36,7 +36,7 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
             &harness.inventory.targets[0],
             &forged,
             harness.bindings.get("target").unwrap(),
-            EpisodeQuestion::Primary(RecipeSelector::FocusedPageWaitWriters),
+            EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters)),
         )
         .await;
     assert!(result.is_err());
@@ -70,7 +70,7 @@ async fn unavailable_archived_page_evidence_withholds_the_optional_stage_without
                 &harness.inventory.targets[0],
                 &episode,
                 harness.bindings.get("target").unwrap(),
-                EpisodeQuestion::Primary(RecipeSelector::FocusedPageWaitWriters),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters)),
             )
             .await
             .unwrap()
@@ -90,9 +90,9 @@ async fn no_writer_recipe_or_wrong_cost_selector_can_borrow_the_mapping_approval
             "missing" => backend.additional_recipes.clear(),
             "unqualified" => writer.admission = RecipeAdmission::Unqualified,
             "selector" => {
-                writer.selector = RecipeSelector::FocusedCompilationAdmission;
+                writer.selector = RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission);
                 let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
-                receipt.selector = writer.selector;
+                receipt.selector = writer.selector.clone();
             }
             "cost" => {
                 let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };

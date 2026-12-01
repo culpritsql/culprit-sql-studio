@@ -146,10 +146,10 @@ fn file_bytes(pages: i64) -> Result<String> {
 pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<culprit_core::Observation> {
     rows.into_iter()
         .map(|row| {
-            culprit_core::Observation::sample(
+            culprit_core::Observation::engine_sample(
                 culprit_core::source_id::FILE_LATENCY,
                 format!("{}:{}", row.native_database_id, row.file_id),
-                culprit_core::ObservationBody::FileIo(Box::new(row)),
+                culprit_core::facts::MssqlFact::FileIo(Box::new(row)).into(),
             )
         })
         .collect()

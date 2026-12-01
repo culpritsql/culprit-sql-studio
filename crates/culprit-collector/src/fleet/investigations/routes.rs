@@ -62,7 +62,7 @@ impl RouteBinding {
                     if member == resource);
         }
         if scope.recorded_execution_selector().is_some() {
-            return matches!(self.source.observation, SourceObservation::Snapshot(_))
+            return matches!(self.source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
                 && DiagnosticScope::from_source(&self.source).is_ok_and(|current| current == *scope);
         }
         if matches!(&scope.population, DiagnosticPopulation::Source { .. }) {
@@ -120,7 +120,7 @@ impl RouteBindings {
     /// Activity keeps its native frame authority. Source-only questions additionally need a known acquisition
     /// role; retained logical history must qualify that acquisition independently of its historical population.
     fn recorded_baseline(source: &CollectionDescription) -> bool {
-        matches!(source.observation, SourceObservation::Snapshot(_))
+        matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
             && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.recorded_execution_selector().is_some())
     }
     pub fn accepts_source(source: &CollectionDescription) -> bool {

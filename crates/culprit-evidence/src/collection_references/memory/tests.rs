@@ -31,13 +31,16 @@ fn native_source_and_point_are_not_replaced_by_equal_resource_or_grant_identifie
         .iter()
         .map(|record| match record {
             TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )),
                 ..
             }) => grant.as_ref(),
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    let SourceObservation::FocusedRequestMemory { result, .. } = &source.observation else { panic!() };
+    let (_, result) = source.observation.focused_request_memory_result().unwrap();
     let subject = grants.iter().find(|row| result.is_subject(row)).unwrap();
     let peer = grants.iter().find(|row| result.is_peer(row)).unwrap();
     for changed in ["source", "point"] {

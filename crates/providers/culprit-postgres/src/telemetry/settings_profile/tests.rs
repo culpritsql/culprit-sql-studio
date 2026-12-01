@@ -87,7 +87,7 @@ impl SnapshotIo for Read {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
 }

@@ -128,7 +128,7 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
         partition: SourcePartition::Target,
         source: "operational-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -197,7 +197,7 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
     source.partition =
         SourcePartition::InstanceLocal { member: Some(owner), epoch: Some(digest(b"original-tempdb-process")) };
     source.source = "shared-operational-state".into();
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = rows.len() as u32;
     snapshot.sources = vec![
         StateSourceCoverage::collected(culprit_core::source_id::TEMP_CAPACITY.into(), 1),

@@ -41,14 +41,17 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
         owned_case::require_active(cancellation)?;
         eprintln!("owned native catalog phase: {dataset:?}");
         let captured =
-            captures.capture_with_cancellation(CollectionSelection::Snapshot { dataset }, cancellation).await?;
+            captures.capture_with_cancellation(CollectionSelection::plain_snapshot(dataset), cancellation).await?;
         let source = captured.source()?;
         let context = NativeReadContext::from_snapshot(source)?;
         assert_eq!(captured.manifest.status, CollectionStatus::Complete, "{dataset:?}");
         assert!(context.has_qualified_local_owner(), "{dataset:?}");
         assert_eq!(context.database_writable, Some(true), "{dataset:?}");
         assert!(source.target.database().is_some_and(|database| database.incarnation.is_none()));
-        assert!(matches!(source.observation, SourceObservation::LocalResource { .. }));
+        assert!(matches!(
+            source.observation,
+            SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, .. }
+        ));
         assert!(captured.manifest.source_queries <= READER_QUERY_CAP, "{dataset:?}");
         let metrics = captured.manifest.read_metrics.as_ref().expect("native owner settlement metrics");
         assert!(!metrics.has_unconfirmed_work(), "{dataset:?}");

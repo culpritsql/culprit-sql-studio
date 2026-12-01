@@ -52,18 +52,14 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
     owned_case::require_active(cancellation)?;
     let work = fixture.start_holder_workload().await?;
     owned_case::require_active(cancellation)?;
-    let original = Box::new(captures.capture_with_cancellation(CollectionSelection::Activity, cancellation).await?);
+    let original =
+        Box::new(captures.capture_with_cancellation(CollectionSelection::plain_activity(), cancellation).await?);
     let focus = select_original(&original)?;
     captures.verify_retained(&original).await?;
     let current = Box::new(
-        captures
-            .capture_with_cancellation(
-                CollectionSelection::FocusedBlocking { focus: Box::new(focus.clone()) },
-                cancellation,
-            )
-            .await?,
+        captures.capture_with_cancellation(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?,
     );
-    let SourceObservation::FocusedBlocking { result, .. } = &current.source()?.observation else {
+    let Some((_, result)) = current.source()?.observation.focused_blocking_result() else {
         return Err(invalid());
     };
     if result.binding != FocusedRequestBinding::Matched
@@ -91,14 +87,9 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
     }
     owned_case::require_active(cancellation)?;
     let ended = Box::new(
-        captures
-            .capture_with_cancellation(
-                CollectionSelection::FocusedBlocking { focus: Box::new(focus.clone()) },
-                cancellation,
-            )
-            .await?,
+        captures.capture_with_cancellation(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?,
     );
-    let SourceObservation::FocusedBlocking { result: last, .. } = &ended.source()?.observation else {
+    let Some((_, last)) = ended.source()?.observation.focused_blocking_result() else {
         return Err(invalid());
     };
     if !matches!(last.binding, FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged)

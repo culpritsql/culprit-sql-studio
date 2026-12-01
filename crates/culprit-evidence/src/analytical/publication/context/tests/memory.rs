@@ -12,7 +12,7 @@ async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_i
     let published = super::super::super::input(&catalog, &range).unwrap();
     let public = &published["source"]["observation"];
     assert_eq!(public["kind"], "focused-request-memory-context");
-    let SourceObservation::FocusedRequestMemory { result, .. } = &source.observation else { panic!() };
+    let Some((_, result)) = source.observation.focused_request_memory_result() else { panic!() };
     assert_eq!(public["data"]["focus_key"], result.focus.key().unwrap());
     assert_eq!(public["data"]["membership"], "observed");
     assert_eq!(public["data"]["source"], "matched");
@@ -42,7 +42,12 @@ async fn a_different_structurally_valid_memory_question_cannot_borrow_the_sealed
     let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
     let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records, 240_000);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
-    let SourceObservation::FocusedRequestMemory { result, .. } = &mut recovery.manifest.source.observation else {
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+        scope: None,
+        ..
+    } = &mut recovery.manifest.source.observation
+    else {
         panic!()
     };
     result.focus.parent.payload_sha256 = digest(b"another valid original payload digest");

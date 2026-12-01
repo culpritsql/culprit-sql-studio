@@ -29,7 +29,7 @@ impl<R: NativeRead> ActivityReader<R> {
         &mut self,
         focus: &SourceReadFocus,
         execution: &SourceReadExecutionScope,
-    ) -> Result<ReadableSecondaryRecoveryPoint> {
+    ) -> Result<MssqlReadableSecondaryRecoveryPoint> {
         self.capture_readable_secondary_recovery_with_profile(focus, execution, None).await
     }
     pub(crate) async fn capture_readable_secondary_recovery_with_profile(
@@ -37,7 +37,7 @@ impl<R: NativeRead> ActivityReader<R> {
         focus: &SourceReadFocus,
         execution: &SourceReadExecutionScope,
         profile: Option<&culprit_read::SourceProfileGuard>,
-    ) -> Result<ReadableSecondaryRecoveryPoint> {
+    ) -> Result<MssqlReadableSecondaryRecoveryPoint> {
         if self.observed {
             return Err(invalid_data());
         }
@@ -99,7 +99,7 @@ impl<R: NativeRead> ActivityReader<R> {
                 Some(RequestState::Unverified) => return Err(CollectionStop::SourceUnavailable.error()),
                 None => BlockingRequestState::NotRead,
             };
-        let point = ReadableSecondaryRecoveryPoint {
+        let point = MssqlReadableSecondaryRecoveryPoint {
             context,
             focus: Box::new(original.clone()),
             observed_at: first.at.clone(),
@@ -107,7 +107,8 @@ impl<R: NativeRead> ActivityReader<R> {
             binding,
             membership,
             request_end,
-            native: ReadableSecondaryRecoveryNative::Mssql { before: left, after: right },
+            before: left,
+            after: right,
         };
         if !point.is_valid() {
             return Err(invalid_data());

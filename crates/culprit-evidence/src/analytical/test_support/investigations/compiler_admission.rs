@@ -44,10 +44,10 @@ pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
         panic!("compiler question")
     };
     fixture.recipe.id = "fixture.compiler-admission-focus".into();
-    fixture.recipe.selector = RecipeSelector::FocusedCompilationAdmission;
+    fixture.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission);
     let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { panic!("synthetic approval") };
     receipt.recipe_id = fixture.recipe.id.clone();
-    receipt.selector = fixture.recipe.selector;
+    receipt.selector = fixture.recipe.selector.clone();
     receipt.scope = fixture.episode.scope.clone().into();
     receipt.tested_budget.max_snapshot_rows = 64;
     receipt.tested_budget.page_rows = 64;
@@ -125,8 +125,8 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         partition: focus.partition.clone(),
         source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 observed_from: at.into(),
                 observed_until: at.into(),
@@ -136,19 +136,17 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
                     records.len() as u32,
                 )],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result: Box::new(ActivityCompilationAdmissionFocusResult {
-                        focus: focus.clone(),
-                        observed_from: at.into(),
-                        observed_until: at.into(),
-                        source: FocusSourceState::Matched,
-                        membership: CompilationAdmissionMembership::Observed,
-                        gateways,
-                    }),
-                },
-            ),
-        },
+            culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result: Box::new(ActivityCompilationAdmissionFocusResult {
+                    focus: focus.clone(),
+                    observed_from: at.into(),
+                    observed_until: at.into(),
+                    source: FocusSourceState::Matched,
+                    membership: CompilationAdmissionMembership::Observed,
+                    gateways,
+                }),
+            },
+        ),
     };
     assert!(source.matches_request(&CollectionRequest {
         subject: fixture.intent.subject(),

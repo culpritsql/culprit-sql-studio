@@ -10,7 +10,7 @@ pub(crate) enum CensusScope {
 impl CensusScope {
     pub(crate) fn from_request(request: &CollectionRequest) -> Result<Self> {
         request.validate()?;
-        if request.selection != CollectionSelection::Activity {
+        if request.selection != CollectionSelection::plain_activity() {
             return Err(crate::read::invalid_data());
         }
         match &request.subject {

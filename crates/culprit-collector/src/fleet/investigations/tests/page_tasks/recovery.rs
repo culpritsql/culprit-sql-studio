@@ -182,7 +182,7 @@ async fn a_new_incident_first_capture_can_progress_after_the_earlier_population_
         .unwrap();
     runtime.reconcile().await;
     let source = &mut runtime.fixture.backend.activity.source;
-    let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { panic!() };
     let at = chrono::DateTime::parse_from_rfc3339(&native.observed_until).unwrap() + chrono::Duration::seconds(20);
     native.observed_from = at.to_rfc3339();
     native.at = native.observed_from.clone();

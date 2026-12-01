@@ -40,7 +40,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             target: CollectionTarget::Shared(snapshot.resource),
             source: "mysql-session-memory".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::SessionMemory,
                 observed_from: snapshot.observed_from,
                 observed_until: snapshot.observed_until,
@@ -52,10 +52,10 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             .observations
             .into_iter()
             .map(|observation| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                     sources::SESSION_MEMORY.name,
                     observation.key()?,
-                    culprit_core::ObservationBody::SessionMemory(Box::new(observation)),
+                    culprit_core::facts::MysqlFact::SessionMemory(Box::new(observation)).into(),
                 )))
             })
             .collect::<Result<_>>()?;

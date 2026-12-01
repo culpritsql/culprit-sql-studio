@@ -71,7 +71,9 @@ pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![fixture::authority("2020-01-01T06:00:01Z", Some("READ_ONLY"))]),
     ]
 }
-async fn capture(replies: Vec<ReadResult<Vec<Rec>>>) -> (Result<ReadableSecondaryRecoveryPoint>, ActivityReader<Io>) {
+async fn capture(
+    replies: Vec<ReadResult<Vec<Rec>>>,
+) -> (Result<MssqlReadableSecondaryRecoveryPoint>, ActivityReader<Io>) {
     let (focus, scope) = focus_and_scope().await;
     let mut reader = ActivityReader::new(
         fixture::io(replies),

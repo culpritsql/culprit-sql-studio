@@ -46,7 +46,7 @@ fn focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> {
     request.validate()?;
     request.subject.require_database()?;
     let focus = match &request.selection {
-        CollectionSelection::FocusedBlocking { focus } => focus.as_ref(),
+        CollectionSelection::Activity { focus: Some(focus) } => focus.as_ref(),
         CollectionSelection::SourceRead { focus, .. } => focus.metadata_lock_request().ok_or_else(native::invalid)?,
         _ => return Err(native::invalid()),
     };
@@ -109,7 +109,7 @@ pub(super) fn metadata_profile_source(
     admission: &SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
     if metadata_budget(&request.budget) != request.budget
-        || admission.selector() != RecipeSelector::FocusedMetadataLocks
+        || admission.selector() != RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext)
     {
         return Err(native::invalid());
     }
@@ -333,7 +333,6 @@ fn freeze(
         coverage,
     };
     let result = ActivityBlockingFocusResult {
-        maintenance_progress: None,
         focus: focus.clone(),
         binding: observed.binding,
         membership: observed.membership,
@@ -346,7 +345,7 @@ fn freeze(
         },
     };
     let observation = match detail {
-        Detail::Blocking => SourceObservation::FocusedBlocking { snapshot, result: Box::new(result) },
+        Detail::Blocking => SourceObservation::focused_blocking(snapshot, Box::new(result), None),
         Detail::MetadataLocks => {
             metadata_context::observation(request, &context, snapshot, result, &observed.frame.rows)?
         }
@@ -368,10 +367,12 @@ fn freeze(
         .map(|row| ActivityFrameRow { observation: row, reference: None })
         .collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&description, &rows, true)?;
-    let accepted = match &description.observation {
-        SourceObservation::FocusedBlocking { result, .. } => result.accepts_frame(&frame),
-        SourceObservation::MetadataLockContext { result, .. } => result.accepts_frame(&frame),
-        _ => false,
+    let accepted = if let Some((_, result)) = description.observation.focused_blocking_result() {
+        result.accepts_frame(&frame)
+    } else if let Some((_, _, result)) = description.observation.metadata_lock_context() {
+        result.accepts_frame(&frame)
+    } else {
+        false
     };
     if !accepted {
         return Err(native::invalid());

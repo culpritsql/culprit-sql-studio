@@ -32,7 +32,7 @@ pub(crate) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     }
 }
 pub(super) fn selected(request: &CollectionRequest) -> bool {
-    request.selection == (CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational })
+    request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Operational)
         && matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine == culprit_core::Engine::Mssql && resource.kind == SharedResourceKind::Pool)
 }
 pub(crate) struct Read {
@@ -89,18 +89,16 @@ pub(crate) async fn read(
         partition: SourcePartition::Target,
         source: MSSQL_POOL_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: before.current.point.observed_at.clone(),
                 observed_until: after.current.point.observed_at.clone(),
                 records: observations.len().try_into().map_err(|_| invalid_data())?,
                 sources,
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
-                authority: Box::new(authority),
-            }),
-        },
+            culprit_core::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
+        ),
     };
     let read = MssqlPoolOperationalRead { source, observations };
     if !read.is_valid() {

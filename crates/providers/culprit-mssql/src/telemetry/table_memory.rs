@@ -53,7 +53,21 @@ impl<R: NativeRead> TableMemorySource<R> {
     fn from_reader(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         request.validate()?;
         request.subject.require_database()?;
-        let CollectionSelection::TableMemory { target } = &request.selection else { return Err(invalid_data()) };
+        let CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::TableMemory,
+            source: None,
+            focus: None,
+            target: Some(target),
+            partition: None,
+        } = &request.selection
+        else {
+            return Err(invalid_data());
+        };
+        let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemorySelection(target)) =
+            target.as_ref()
+        else {
+            return Err(invalid_data());
+        };
         let mut bounded = request.clone();
         bounded.budget = bounded_budget(&request.budget);
         bounded.budget.validate()?;
@@ -151,20 +165,20 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
             partition: context.partition,
             source: MSSQL_TABLE_MEMORY_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::TableMemory,
                     observed_from: context.observed_from,
                     observed_until: context.observed_until,
                     records: records.len() as u32,
                     sources: vec![outcome],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                culprit_core::facts::MssqlFact::TableMemoryScope {
                     target: Box::new(self.target.clone()),
                     metadata: Box::new(selected.metadata.clone()),
                     database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                }),
-            },
+                },
+            ),
         };
         json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),

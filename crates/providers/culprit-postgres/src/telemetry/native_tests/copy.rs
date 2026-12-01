@@ -11,7 +11,10 @@ use fixture::{COPY_BYTES, COPY_ROWS, Fixture};
 fn request(original: &retained_activity::Original) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::CurrentRequestWork { focus: Box::new(original.focus.clone()) },
+        selection: CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestWork,
+            original.focus.clone(),
+        ),
         budget: crate::progress::current_work_budget(&CollectionBudget::default()),
     }
 }
@@ -28,21 +31,24 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
             assert_eq!(original.focus.original.scope, ActivityScopeBasis::SessionDatabase);
             let point = owned_fixture::capture(&fixture.specification, request(&original), &fixture.cancellation).await;
             let source = point.source();
-            let SourceObservation::CurrentRequestWork { profile, snapshot, result } = &source.observation else {
-                panic!()
-            };
-            assert_eq!(*profile, CurrentRequestWorkProfile::PostgresCopy);
+            let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+            assert_eq!(profile, CurrentRequestWorkProfile::PostgresCopy);
             assert_eq!(result.binding, FocusedRequestBinding::Matched);
             assert_eq!(result.membership, FocusedRequestMembership::Observed);
             assert_eq!(result.focus.as_deref(), Some(&original.focus));
             assert_eq!(snapshot.records, 1);
             assert_eq!(point.records.len(), 1);
             let TelemetryRecord::Operational(row) = &point.records[0].record else { panic!() };
-            let culprit_core::ObservationBody::CurrentRequestWork(work) = &row.body else { panic!() };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::CurrentRequestWork(work),
+            )) = &row.body
+            else {
+                panic!()
+            };
             assert_eq!(work.actor, original.focus.original.key);
             assert_eq!(work.statement_identity, original.focus.statement_identity);
             assert!(work.fits_source_scope(source));
-            let CurrentRequestWorkNative::PostgresCopy { progress } = &work.native else { panic!() };
+            let progress = &work.progress;
             assert_eq!(progress.command, PostgresCopyCommand::From);
             assert_eq!(progress.io_type, PostgresCopyIo::Pipe);
             assert_eq!(progress.relation_oid, fixture.relation_oid);
@@ -66,11 +72,8 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
             fixture.release_and_complete().await;
             let absent =
                 owned_fixture::capture(&fixture.specification, request(&original), &fixture.cancellation).await;
-            let SourceObservation::CurrentRequestWork { profile, snapshot, result } = &absent.source().observation
-            else {
-                panic!()
-            };
-            assert_eq!(*profile, CurrentRequestWorkProfile::PostgresCopy);
+            let (profile, snapshot, result) = absent.source().observation.current_request_work_result().unwrap();
+            assert_eq!(profile, CurrentRequestWorkProfile::PostgresCopy);
             assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
             // release_and_complete closes this actor and verifies its original native backend has exited.
             // A later request cannot replace that missing participant.

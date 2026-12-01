@@ -130,7 +130,7 @@ fn capture(
         native: NativeIdentity::new("fixture-native-instance").qualified("native_endpoint", "fixture.invalid:5432"),
     });
     manifest.source.source = "native-diagnostic-capture".into();
-    manifest.source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::NativeFailures,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),

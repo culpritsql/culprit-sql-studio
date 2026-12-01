@@ -138,7 +138,7 @@ impl TelemetrySink for Transfers {
 pub(super) fn quiet_activity(root: &Path) -> PreparedRange {
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
     let capture = CaptureIdentity {
@@ -157,7 +157,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange {
         .into(),
         source: "activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: None,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             epoch: Some("native-epoch".into()),

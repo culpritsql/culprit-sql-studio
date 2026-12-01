@@ -40,7 +40,7 @@ pub(crate) fn policy(
     selector: RecipeSelector,
     budget: &CollectionBudget,
 ) -> Option<BuiltinRecipeSafety> {
-    let purpose = match (recipe_id, selector) {
+    let purpose = match (recipe_id, &selector) {
         ("mssql.activity", RecipeSelector::Collection(TelemetryCollection::Activity)) => RecipePurpose::Baseline,
         (
             "mssql.deadlock-history" | "mssql.system-health-deadlocks",
@@ -60,8 +60,8 @@ pub(crate) fn policy(
             "mssql.wait-counters" | "mssql.instance-wait-counters",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::WaitCounters)),
         ) => RecipePurpose::Baseline,
-        ("mssql.blocking", RecipeSelector::FocusedBlocking)
-        | ("mssql.cache-entry-memory", RecipeSelector::CacheEntryMemory)
+        ("mssql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking))
+        | ("mssql.cache-entry-memory", RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory))
         | (
             "mssql.current-execution-profile",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentExecutionProfile)),
@@ -70,24 +70,27 @@ pub(crate) fn policy(
             "mssql.readable-secondary-recovery",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)),
         )
-        | ("mssql.worker-starvation", RecipeSelector::WorkerStarvation)
-        | ("mssql.focused-compiler-admission", RecipeSelector::FocusedCompilationAdmission)
-        | ("mssql.focused-shared-compiler-admission", RecipeSelector::FocusedCompilationAdmission)
-        | ("mssql.focused-request-memory", RecipeSelector::FocusedRequestMemory)
+        | ("mssql.worker-starvation", RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation))
+        | ("mssql.focused-compiler-admission", RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission))
+        | (
+            "mssql.focused-shared-compiler-admission",
+            RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
+        )
+        | ("mssql.focused-request-memory", RecipeSelector::Focused(FocusedRecipeKind::RequestMemory))
         | (
             "mssql.current-request-memory",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory)),
         )
-        | ("mssql.focused-page-wait", RecipeSelector::FocusedPageWait)
-        | ("mssql.focused-shared-tempdb-page-wait", RecipeSelector::FocusedPageWait)
-        | ("mssql.focused-page-task-holders", RecipeSelector::FocusedPageTaskHolders)
-        | ("mssql.focused-page-wait-writers", RecipeSelector::FocusedPageWaitWriters)
-        | ("mssql.page-wait-tasks", RecipeSelector::PageWaitTasks)
+        | ("mssql.focused-page-wait", RecipeSelector::Focused(FocusedRecipeKind::PageWait))
+        | ("mssql.focused-shared-tempdb-page-wait", RecipeSelector::Focused(FocusedRecipeKind::PageWait))
+        | ("mssql.focused-page-task-holders", RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders))
+        | ("mssql.focused-page-wait-writers", RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters))
+        | ("mssql.page-wait-tasks", RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks))
         | (
             "mssql.hyperscale-log-components",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::HyperscaleLogComponents)),
         )
-        | ("mssql.current-request-work", RecipeSelector::CurrentRequestWork)
+        | ("mssql.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork))
         | (
             "mssql.retained-plans",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)),
@@ -184,8 +187,8 @@ fn template_fingerprint() -> String {
         include_str!("../../../culprit-core/src/telemetry/observation.rs"),
         include_str!("../../../culprit-core/src/telemetry/source_partition.rs"),
         include_str!("../../../culprit-core/src/telemetry/native_read_context.rs"),
-        include_str!("../../../culprit-core/src/telemetry/cache_entry_memory.rs"),
-        include_str!("../../../culprit-core/src/telemetry/current_execution_profile.rs"),
+        include_str!("../../../culprit-core/src/telemetry/mssql/cache_entry_memory.rs"),
+        include_str!("../../../culprit-core/src/telemetry/mssql/current_execution_profile.rs"),
         include_str!("../../../culprit-core/src/telemetry/readable_secondary_recovery.rs"),
     ];
     let mut bytes = Vec::new();
@@ -286,7 +289,9 @@ mod tests {
                     "template" => changed.templates_sha256 = digest(b"not-the-reader"),
                     "component" => changed.component.version.as_mut().unwrap().push_str("-foreign"),
                     "budget" => changed.budget.max_queries += 1,
-                    "selector" => changed.selector = RecipeSelector::FocusedMetadataLocks,
+                    "selector" => {
+                        changed.selector = RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext)
+                    }
                     "version" => changed.version += 1,
                     "recipe" => changed.recipe_id = "mssql.page-wait-targets".into(),
                     _ => unreachable!(),

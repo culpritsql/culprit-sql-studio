@@ -42,13 +42,15 @@ async fn two_windows_open_one_regression_and_offline_replay_authenticates_all_th
 async fn partial_capture_digest_recreation_and_missing_read_owner_break_window_continuity() {
     let mut history = sealed_history::SealedHistory::new().await;
     let mut partial = digest_frame(3, 27, 27, 0, BIRTH);
-    let SourceObservation::SnapshotAcquisition { snapshot, .. } = &mut partial.source.observation else {
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::Acquisition { .. }), .. } =
+        &mut partial.source.observation
+    else {
         unreachable!()
     };
     snapshot.sources = vec![StateSourceCoverage::observed(MYSQL_DIGEST_SOURCE.into(), 1, false)];
     let mut raw = digest_frame(15, 150, 900, 110, BIRTH);
     raw.source.partition = SourcePartition::Target;
-    raw.source.observation = SourceObservation::Snapshot(raw.source.observation.snapshot().unwrap().clone());
+    raw.source.observation = SourceObservation::plain_snapshot(raw.source.observation.snapshot().unwrap().clone());
     let newer_birth = "1577836801000000";
     for frame in [
         digest_frame(0, 3, 3, 0, BIRTH),

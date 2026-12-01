@@ -17,7 +17,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
         },
         source: "pg_stat_activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: Some(true),
             epoch: Some(epoch),
             observed_from: "2020-01-01T12:00:00Z".into(),

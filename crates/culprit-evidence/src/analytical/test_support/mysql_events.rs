@@ -91,15 +91,15 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
         },
         source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: "2026-11-20T12:00:00Z".into(),
                 observed_until: "2026-11-20T12:00:02Z".into(),
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope {
+            culprit_core::facts::MysqlFact::MysqlEventsScope {
                 metadata: Box::new(MysqlEventsMetadata {
                     scheduler_setting: Some(if matches!(case, MysqlEventsCase::Enabled) {
                         MysqlEventSchedulerSetting::On
@@ -116,8 +116,8 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
                     session_time_zone: Some("+00:00".into()),
                     database_writable: true,
                 }),
-            }),
-        },
+            },
+        ),
     };
     let rows = records
         .iter()

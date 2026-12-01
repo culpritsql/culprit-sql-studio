@@ -12,7 +12,7 @@ fn source(second: u32, count: u32, complete: bool) -> CollectionDescription {
         partition: SourcePartition::InstanceLocal { member: Some(identity), epoch: Some(digest(b"native start")) },
         source: MARIADB_THREAD_POOL_GROUPS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: format!("2020-01-01T12:00:{second:02}Z"),
             observed_until: format!("2020-01-01T12:00:{:02}Z", second + 1),

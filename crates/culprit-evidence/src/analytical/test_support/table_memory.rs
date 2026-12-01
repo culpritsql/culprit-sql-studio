@@ -112,20 +112,20 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
         },
         source: MSSQL_TABLE_MEMORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::TableMemory,
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+            culprit_core::facts::MssqlFact::TableMemoryScope {
                 target: Box::new(target),
                 metadata: Box::new(metadata),
                 database_writable: case != TableMemoryCase::ReadOnly,
-            }),
-        },
+            },
+        ),
     };
     assert!(source.partition_is_consistent());
     for record in &records {

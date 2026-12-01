@@ -21,7 +21,7 @@ pub fn current_execution_profile_basis() -> (CollectionDescription, Vec<Telemetr
 }
 fn basis_with_exchange_wait(native: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-    let SourceObservation::CurrentRequestWork { result, .. } = &source.observation else { panic!() };
+    let Some((_, _, result)) = source.observation.current_request_work_result() else { panic!() };
     let request = result.focus.as_ref().unwrap();
     let mut original = request.original.clone();
     original.elapsed_ms = Some("120000".into());
@@ -38,7 +38,7 @@ fn basis_with_exchange_wait(native: Option<&str>) -> (CollectionDescription, Vec
         partition: request.partition.clone(),
         source: request.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             at: request.original_observed_at.clone(),
             observed_from: request.original_observed_at.clone(),
             observed_until: request.original_observed_at.clone(),
@@ -57,16 +57,29 @@ pub fn current_execution_profile_work(request: &ActivityRequestFocus) -> (Collec
     let (mut source, mut records) = mssql_current_work_evidence(MssqlWorkCase::Observed);
     source.target = request.target.clone();
     source.partition = request.partition.clone();
-    let SourceObservation::CurrentRequestWork { result, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header:
+            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile: Some(_), result })),
+        scope: None,
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     result.focus = Some(Box::new(request.clone()));
     result.database_writable = request.database_writable;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let culprit_core::ObservationBody::CurrentRequestWork(point) = &mut row.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     point.actor = request.original.key.clone();
     point.database = request.original.database.clone().unwrap();
     point.statement_identity = request.statement_identity.clone();
     point.statement = request.original.statement.clone();
-    let CurrentRequestWorkNative::Mssql { work } = &mut point.native else { panic!() };
+    let work = &mut point.work;
     if let MssqlCurrentRequestPlan::Observed { context, .. } = &mut work.current_plan {
         // Controlled native cache fields follow the original selected statement before any canonical parent exists.
         context.identity.sql_handle = format!("0x{}", request.statement_identity.id);
@@ -145,8 +158,13 @@ pub fn current_execution_profile_result(
     };
     let (_, mut work_rows) = current_execution_profile_work(request);
     let TelemetryRecord::Operational(row) = work_rows.remove(0) else { panic!() };
-    let culprit_core::ObservationBody::CurrentRequestWork(row) = row.body else { panic!() };
-    let CurrentRequestWorkNative::Mssql { mut work } = row.native else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::CurrentRequestWork(row),
+    )) = row.body
+    else {
+        panic!()
+    };
+    let mut work = row.work;
     work.checked_until = "2020-01-01T12:00:03.8Z".into();
     let MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context: cache, plan } =
         &mut work.current_plan
@@ -266,8 +284,8 @@ pub fn current_execution_profile_result(
         partition: SourcePartition::Target,
         source: culprit_core::source_id::CURRENT_EXECUTION_PROFILE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentExecutionProfile,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
@@ -278,9 +296,10 @@ pub fn current_execution_profile_result(
                     false,
                 )],
             },
-            execution: Box::new(context),
-            focus_key: focus.key().unwrap(),
-        },
+            focus.question,
+            focus.key().unwrap(),
+            Box::new(context),
+        ),
     };
     assert!(point.fits_source(&source));
     let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(

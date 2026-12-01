@@ -6,7 +6,7 @@ use mysql_async::Value;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: rows::resource() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Galera },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Galera),
         budget: budget(),
     }
 }

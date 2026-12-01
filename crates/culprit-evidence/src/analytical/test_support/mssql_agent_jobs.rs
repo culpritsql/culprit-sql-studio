@@ -163,18 +163,16 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
         partition,
         source: MSSQL_AGENT_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: rows.len() as u32,
                 sources,
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope {
-                metadata: Box::new(metadata),
-            }),
-        },
+            culprit_core::facts::MssqlFact::MssqlAgentJobsScope { metadata: Box::new(metadata) },
+        ),
     };
     assert!(source.partition_is_consistent());
     assert!(

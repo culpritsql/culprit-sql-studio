@@ -91,20 +91,20 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
         partition: context.partition,
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::ColumnstoreRowgroups,
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+            culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
                 target: Box::new(target),
                 index_type: if case == ColumnstoreRowgroupCase::Nonclustered { 6 } else { 5 },
                 database_writable: context.database_writable.unwrap(),
-            }),
-        },
+            },
+        ),
     };
     assert!(source.partition_is_consistent());
     (source, records)

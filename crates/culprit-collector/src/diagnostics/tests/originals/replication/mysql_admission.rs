@@ -25,7 +25,7 @@ fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
         .collect();
     let mut header = source(Engine::Mysql, "mysql-global-status", SOURCE, second, records.len() as u32);
     header.partition = SourcePartition::Target;
-    header.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    header.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
         ..header.observation.snapshot().unwrap().clone()
     });

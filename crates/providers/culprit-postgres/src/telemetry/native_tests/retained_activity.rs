@@ -26,7 +26,7 @@ impl Original {
                 specification,
                 CollectionRequest {
                     subject: CollectionSubject::Database,
-                    selection: CollectionSelection::Activity,
+                    selection: CollectionSelection::plain_activity(),
                     budget: CollectionBudget::default(),
                 },
                 cancellation,
@@ -52,7 +52,7 @@ impl Original {
                 specification,
                 CollectionRequest {
                     subject: CollectionSubject::Database,
-                    selection: CollectionSelection::FocusedBlocking { focus: Box::new(self.focus.clone()) },
+                    selection: CollectionSelection::focused_blocking(self.focus.clone()),
                     budget: crate::telemetry::blocking::bounded_budget(&budget),
                 },
                 cancellation,
@@ -70,7 +70,7 @@ pub(super) async fn original(
         specification,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: CollectionBudget::default(),
         },
         cancellation,

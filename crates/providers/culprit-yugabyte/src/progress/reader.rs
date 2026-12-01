@@ -40,7 +40,7 @@ pub(super) async fn capture(
     if first.as_ref().is_some_and(|row| matches_actor(row, focus)) {
         match index::read(reader, before.probe.oid, node, &focus.original.key).await {
             Ok(Some(point)) => {
-                observations.push(point);
+                observations.push(point.into_observation(index::SOURCE)?);
                 membership = FocusedRequestMembership::Observed;
             }
             Ok(None) => {}

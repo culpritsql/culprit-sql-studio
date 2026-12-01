@@ -197,8 +197,8 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
     }
     let rows = vec![victim, gate, holder];
     source.source = "mssql-blocking".into();
-    source.observation = SourceObservation::FocusedBlocking {
-        snapshot: ActivitySnapshotDescription {
+    source.observation = SourceObservation::focused_blocking(
+        ActivitySnapshotDescription {
             epoch: Some(focus.epoch.clone()),
             database_writable: Some(true),
             observed_from: "2020-01-01T12:00:01Z".into(),
@@ -210,8 +210,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
             observations: 3,
             coverage: StateSourceCoverage::observed("mssql-blocking".into(), 3, false),
         },
-        result: Box::new(ActivityBlockingFocusResult {
-            maintenance_progress: None,
+        Box::new(ActivityBlockingFocusResult {
             focus,
             binding: FocusedRequestBinding::Matched,
             membership: FocusedRequestMembership::Observed,
@@ -227,10 +226,11 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
                 max_participants: MAX_BLOCKING_PARTICIPANTS,
             },
         }),
-    };
+        None,
+    );
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
-    let SourceObservation::FocusedBlocking { result, .. } = &source.observation else { unreachable!() };
+    let (_, result) = source.observation.focused_blocking_result().unwrap();
     assert!(result.accepts_frame(&frame), "{case:?}");
     (source, rows.into_iter().map(TelemetryRecord::from).collect())
 }
@@ -248,7 +248,7 @@ fn parent_source() -> CollectionDescription {
         },
         source: culprit_core::source_id::SESSIONS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("controlled-native-db-recovery-and-process".into()),
             database_writable: Some(true),
             observed_from: "2020-01-01T12:00:00Z".into(),

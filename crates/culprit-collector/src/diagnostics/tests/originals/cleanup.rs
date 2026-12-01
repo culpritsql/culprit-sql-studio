@@ -45,20 +45,20 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
         native_sources: NATIVE.map(str::to_owned).to_vec(),
         qualified_horizons: if primary { vec![CleanupHorizon::Data, CleanupHorizon::Catalog] } else { vec![] },
     };
-    let mut rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+    let mut rows = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
-        culprit_core::ObservationBody::RetentionCoverage(coverage),
+        culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::RetentionCoverage(coverage)),
     ))];
     let mut sources = vec![StateSourceCoverage::collected(RetentionCoverage::SOURCE.into(), 1)];
     sources.extend(NATIVE.map(|name| {
         StateSourceCoverage::collected(name.into(), holders.iter().filter(|h| h.source == name).count() as u32)
     }));
     rows.extend(holders.into_iter().map(|h| {
-        TelemetryRecord::Operational(culprit_core::Observation::sample(
+        TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             h.source.clone(),
             h.key().unwrap(),
-            culprit_core::ObservationBody::Retention(Box::new(h)),
+            culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::Retention(Box::new(h))),
         ))
     }));
     (
@@ -73,7 +73,7 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
             )),
             partition: SourcePartition::Target,
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Cleanup,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
@@ -138,7 +138,7 @@ fn partial_visibility_unknown_order_and_below_threshold_holders_do_not_establish
         assert!(observe(&source, &rows, None, "unqualified-cleanup").revisions.is_empty());
     }
     let (mut source, rows) = frame(vec![visible()], true);
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.sources[1] = StateSourceCoverage::observed(NATIVE[0].into(), 1, false);
     assert!(observe(&source, &rows, None, "partial-cleanup").revisions.is_empty());
 }

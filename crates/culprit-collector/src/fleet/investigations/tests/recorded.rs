@@ -20,7 +20,7 @@ async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolic
         id: "fixture.recorded-execution".into(),
         version: 1,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::ClickHouseInvestigation,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
@@ -31,7 +31,7 @@ async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolic
         recipe_id: recipe.id.clone(),
         recipe_version: 1,
         purpose: recipe.purpose,
-        selector: recipe.selector,
+        selector: recipe.selector.clone(),
         component: harness.backend.component.clone(),
         templates_sha256: digest(b"exact-reader"),
         budget: recipe.budget.clone(),
@@ -56,7 +56,17 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
     let job = runtime.take_focus().await;
     let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
     assert_eq!(intent.focus.parent(), &parent);
-    let CollectionSelection::ClickHouseInvestigation { focus } = intent.selection().unwrap() else { panic!() };
+    let CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational, target: Some(target), .. } =
+        intent.selection().unwrap()
+    else {
+        panic!()
+    };
+    let culprit_core::facts::EngineFact::Clickhouse(
+        culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
+    ) = *target
+    else {
+        panic!()
+    };
     assert_eq!(focus.table.as_deref(), Some("orders"));
     assert_eq!(focus.request.query_id, "failed-insert");
     let outcome = runtime.execute(&job).await.outcome;
@@ -149,18 +159,18 @@ pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame
         profile: failure.profile.clone(),
     });
     let mut source = original.source.clone();
-    source.observation = SourceObservation::EngineSnapshot {
-        snapshot: StateSnapshotDescription {
+    source.observation = SourceObservation::engine_snapshot(
+        StateSnapshotDescription {
             observed_from: "2025-01-01T12:02:00Z".into(),
             observed_until: "2025-01-01T12:02:01Z".into(),
             dataset: SnapshotDataset::Operational,
             records: 1,
             sources: vec![StateSourceCoverage::collected(point.source_name().into(), 1)],
         },
-        scope: culprit_core::facts::EngineFact::Clickhouse(
+        culprit_core::facts::EngineFact::Clickhouse(
             culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) },
         ),
-    };
+    );
     Frame {
         source,
         records: vec![TelemetryRecord::Operational(culprit_core::Observation::sample(

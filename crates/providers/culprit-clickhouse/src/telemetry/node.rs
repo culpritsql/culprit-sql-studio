@@ -62,7 +62,7 @@ impl Reader {
                 partition,
                 source: CLICKHOUSE_NODE_SOURCE.into(),
                 continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::Snapshot(StateSnapshotDescription {
+                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                     dataset: SnapshotDataset::Operational,
                     observed_from: instant(started),
                     observed_until: instant(after.clock()?),

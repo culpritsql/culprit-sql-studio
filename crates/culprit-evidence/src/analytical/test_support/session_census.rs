@@ -69,7 +69,7 @@ pub fn session_census_evidence(case: SessionCensusCase) -> (CollectionDescriptio
                 unreachable!()
             };
             native.backend_type = Some("parallel worker".into());
-            let SourceObservation::Activity(header) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Activity { snapshot: header, .. } = &mut source.observation else { unreachable!() };
             header.population = ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers;
         }
         return (source, rows);
@@ -176,7 +176,7 @@ pub fn session_census_evidence(case: SessionCensusCase) -> (CollectionDescriptio
         | SessionCensusCase::MysqlSwitched
         | SessionCensusCase::MysqlWorker => unreachable!(),
     }
-    let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, .. } = &mut read.source.observation else { panic!() };
     header.observations = read.observations.len() as u32;
     header.native_rows = header.observations;
     header.coverage = StateSourceCoverage::collected(culprit_core::source_id::SESSIONS.into(), header.observations);

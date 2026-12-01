@@ -26,7 +26,7 @@ async fn a_pinned_read_view_grows_undo_history_past_the_configured_purge_lag_tar
 
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
     let dir = tempfile::tempdir().unwrap();

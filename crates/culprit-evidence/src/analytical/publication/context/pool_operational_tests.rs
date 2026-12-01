@@ -4,10 +4,13 @@ use crate::analytical::test_support::{PoolWaitCounterCase, pool_wait_counter_evi
 fn public_pool_coverage_keeps_dataset_and_gaps_without_minting_native_member_or_process_authority() {
     let (mut source, _) = pool_wait_counter_evidence(PoolWaitCounterCase::GeneralPurpose);
     source.source = MSSQL_POOL_OPERATIONAL_SOURCE.into();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope { authority }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
+                authority,
+            })),
     } = &mut source.observation
     else {
         panic!()

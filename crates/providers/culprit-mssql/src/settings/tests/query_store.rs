@@ -23,7 +23,7 @@ pub(crate) fn assert_row_contract(context: &NativeReadContext, values: &[Setting
         target: context.target.clone(),
         partition: context.partition.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Settings,
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),

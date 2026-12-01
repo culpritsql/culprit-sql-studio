@@ -184,12 +184,13 @@ async fn every_unavailable_focus_keeps_its_actual_typed_issue_with_one_shared_di
     let unsupported = RetainedScenario::from_capture(captured);
     let missing_identity = RetainedScenario::new().await;
     let mut changed_source = RetainedScenario::new().await;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 database_writable,
                 ..
-            }),
+            })),
         ..
     } = &mut changed_source.page_source.observation
     else {

@@ -55,7 +55,7 @@ fn sequence() -> Rec {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     }
 }
@@ -145,7 +145,7 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
         replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
         let request = CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::MissingIndexes },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::MissingIndexes),
             budget: Default::default(),
         };
         let mut source =
@@ -326,7 +326,7 @@ fn point_source(dataset: SnapshotDataset, reply: crate::read::ReadResult<Vec<Rec
         Ok(vec![identity()]),
     ];
     let mut request = request();
-    request.selection = CollectionSelection::Snapshot { dataset };
+    request.selection = CollectionSelection::plain_snapshot(dataset);
     StateSource::with_io(FakeRead::new(replies), &request, "fixture.invalid".into(), 1433).unwrap()
 }
 
@@ -437,7 +437,12 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
     assert!(!coverage.complete_scope);
     assert_eq!(coverage.records, 1);
     let TelemetryRecord::Operational(row) = &source.rows[0] else { panic!("operational") };
-    let culprit_core::ObservationBody::Queue(sample) = &row.body else { panic!("queue") };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::Queue(sample),
+    )) = &row.body
+    else {
+        panic!("queue")
+    };
     assert_eq!(sample.count, "0");
     assert_eq!(sample.unattributed_count, "1");
 }
@@ -459,7 +464,7 @@ async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_
     replies.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget { page_rows: 32, ..Default::default() },
     };
     let mut source = StateSource::with_io(FakeRead::new(replies), &request, "fixture.invalid".into(), 1433).unwrap();
@@ -515,7 +520,7 @@ async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_
 async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapshot_budget() {
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() },
     };
     let mut source = StateSource::with_io(
@@ -581,7 +586,7 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
 async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individual_coverage() {
     use crate::query_store::tuning::native::tests::{forced_row, layout_row, option_row};
     let mut request = request();
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Tuning };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Tuning);
     let replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -628,7 +633,7 @@ async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individu
 #[tokio::test]
 async fn failed_tuning_layout_never_retries_metadata_or_runs_unusable_source_or_pressure_queries() {
     let mut request = request();
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Tuning };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Tuning);
     let replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -718,10 +723,8 @@ async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_
 
 #[tokio::test]
 async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verification_queries() {
-    let request = CollectionRequest {
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Tuning },
-        ..request()
-    };
+    let request =
+        CollectionRequest { selection: CollectionSelection::plain_snapshot(SnapshotDataset::Tuning), ..request() };
     for error in terminal_failures() {
         let mut source = StateSource::with_io(
             FakeRead::new(vec![
@@ -749,7 +752,7 @@ async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verificat
 #[tokio::test]
 async fn terminal_optional_index_associations_stop_before_the_final_clock_and_identity_queries() {
     let request = CollectionRequest {
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::MissingIndexes },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MissingIndexes),
         ..request()
     };
     for error in terminal_failures() {

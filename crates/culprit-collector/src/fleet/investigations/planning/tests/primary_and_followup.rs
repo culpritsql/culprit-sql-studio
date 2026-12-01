@@ -23,8 +23,8 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
         assert_eq!(
             possible_questions(&episode),
             vec![
-                EpisodeQuestion::Primary(RecipeSelector::CurrentRequestWork),
-                EpisodeQuestion::Primary(RecipeSelector::PageWaitTasks),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)),
                 EpisodeQuestion::Followup(stage),
             ]
         );
@@ -34,7 +34,7 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
         else {
             panic!("one existing native primary question is still eligible")
         };
-        assert_eq!(primary.selector(), RecipeSelector::CurrentRequestWork);
+        assert_eq!(primary.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
         assert!(episode.needs_question(&primary));
         let terminal = episode
             .transition_source_read(
@@ -45,8 +45,8 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
         assert_eq!(
             possible_questions(&terminal),
             vec![
-                EpisodeQuestion::Primary(RecipeSelector::CurrentRequestWork),
-                EpisodeQuestion::Primary(RecipeSelector::PageWaitTasks),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)),
             ]
         );
         assert!(terminal.has_owed_question());

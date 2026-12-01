@@ -28,15 +28,24 @@ impl LocalCaptureFixture {
         let mut derived = outbox.commit_diagnostics(input.clone(), update).await.unwrap();
         if resolved {
             let mut empty = input.source.clone();
-            let SourceObservation::Activity(frame) = &mut empty.observation else { unreachable!() };
+            let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty.observation
+            else {
+                unreachable!()
+            };
             frame.at = "2020-01-01T12:00:02Z".into();
             frame.observed_from = frame.at.clone();
             frame.observed_until = frame.at.clone();
             frame.native_rows = 0;
             frame.observations = 0;
             frame.coverage = StateSourceCoverage::observed(empty.source.clone(), 0, true);
-            let (_, manifest) =
-                collect_original(outbox, empty, vec![], CollectionSelection::Activity, SourceShutdown::Quiescent).await;
+            let (_, manifest) = collect_original(
+                outbox,
+                empty,
+                vec![],
+                CollectionSelection::plain_activity(),
+                SourceShutdown::Quiescent,
+            )
+            .await;
             let input =
                 outbox.diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
             let before = input.checkpoint.as_ref().unwrap().episodes[0].clone();

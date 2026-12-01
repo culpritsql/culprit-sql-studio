@@ -39,7 +39,9 @@ pub(crate) async fn resolve_original_activity(
         outbox.cache_diagnostic_evidence(connection, recovered).await?;
     }
     let original = outbox.diagnostic_input(&reference.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
-    if original.parent != *reference || !matches!(original.source.observation, SourceObservation::Activity(_)) {
+    if original.parent != *reference
+        || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
+    {
         return Err(DeliveryProblem::Integrity.error());
     }
     original.activity_frame()?;
@@ -51,12 +53,13 @@ pub(super) fn analyze(
     original: &DiagnosticInput,
     analyzed_at: &str,
 ) -> Result<DiagnosticUpdate> {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity: Some(activity),
                 ..
-            }),
+            })),
         ..
     } = &input.source.observation
     else {

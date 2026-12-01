@@ -305,11 +305,8 @@ pub(crate) fn validate_guarded_definition(
 ) -> Result<()> {
     let observed_at = canonical_time(observed_at)?;
     validate_guarded_entry(&definition.identity, &observed_at, meta)?;
-    if let Some(header) = match &source.observation {
-        SourceObservation::PagedSnapshot(header)
-        | SourceObservation::PagedSnapshotAcquisition { snapshot: header, .. } => Some(header),
-        _ => None,
-    } && ObservationBounds::new(&header.observed_from, &observed_at).is_none()
+    if let SourceObservation::PagedSnapshot { snapshot: header, .. } = &source.observation
+        && ObservationBounds::new(&header.observed_from, &observed_at).is_none()
     {
         return Err(invalid());
     }

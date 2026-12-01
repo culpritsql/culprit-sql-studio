@@ -56,7 +56,7 @@ impl HeldBlocker {
         let captured = AssertUnwindSafe(async {
             // No polling or repeated source capture: this signal only schedules the one native observation.
             tokio::time::timeout(SUBMISSION_TIMEOUT, submitting.notified()).await.unwrap();
-            let capture = owner.capture(CollectionSelection::Activity).await.unwrap();
+            let capture = owner.capture(CollectionSelection::plain_activity()).await.unwrap();
             require_original_blocking(&capture, waiter, &self.actor, statement);
             capture
         })
@@ -163,7 +163,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     eprintln!("owned scalar blocking phase=original-plan-retained");
     assert_eq!(blocked.source().unwrap().target, retained.capture.source().unwrap().target);
     assert_eq!(blocked.source().unwrap().partition, retained.capture.source().unwrap().partition);
-    let recovered = retained.owner.capture(CollectionSelection::Activity).await.unwrap();
+    let recovered = retained.owner.capture(CollectionSelection::plain_activity()).await.unwrap();
     recovered
         .with_activity_frame(|frame| {
             let actor = actor_identity(&actor);

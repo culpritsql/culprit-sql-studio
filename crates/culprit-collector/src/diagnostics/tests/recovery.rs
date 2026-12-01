@@ -381,7 +381,7 @@ impl ArchivedCost {
         counters.identity.id = "second-native-cost-observation".into();
         observation.key = counters.key().unwrap();
         let mut source = proof.source;
-        let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
         snapshot.records = 2;
         snapshot.sources = vec![StateSourceCoverage::collected(source.source.clone(), 2)];
         let frame = Frame { source, records: vec![first, second] };

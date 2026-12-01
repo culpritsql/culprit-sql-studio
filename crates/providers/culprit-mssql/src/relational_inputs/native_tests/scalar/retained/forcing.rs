@@ -38,7 +38,7 @@ struct Episode {
 async fn capture_tuning(owner: &mut OwnedCaptures, factory: &Factory) -> Captured {
     let capture = owner
         .capture_with_factory(
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::Tuning },
+            CollectionSelection::plain_snapshot(SnapshotDataset::Tuning),
             &CollectionCancellation::default(),
             factory,
         )
@@ -67,7 +67,13 @@ fn forcing<'a>(capture: &'a Captured, plan: &NativePlanIdentity) -> &'a NativeFo
         .records
         .iter()
         .filter_map(|row| match &row.record {
-            TelemetryRecord::Tuning(TuningObservation { fact: TuningFact::ForcedPlan(value), .. }) => Some(value),
+            TelemetryRecord::Tuning(TuningObservation {
+                fact:
+                    TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
+                    )),
+                ..
+            }) => Some(value),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -109,7 +115,12 @@ fn require_unforced(capture: &Captured, original_scope: &QueryStoreScope) {
     assert_eq!(coverage.records, 0);
     assert!(!capture.records.iter().any(|row| matches!(
         &row.record,
-        TelemetryRecord::Tuning(TuningObservation { fact: TuningFact::ForcedPlan(_), .. })
+        TelemetryRecord::Tuning(TuningObservation {
+            fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(_)
+            )),
+            ..
+        })
     )));
 }
 

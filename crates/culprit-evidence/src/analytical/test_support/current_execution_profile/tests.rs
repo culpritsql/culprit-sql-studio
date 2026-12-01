@@ -47,7 +47,16 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
             }
             "report" => fixture.episode.report = None,
             _ => {
-                let SourceObservation::CurrentRequestWork { result, .. } = &mut fixture.work_source.observation else {
+                let SourceObservation::Snapshot {
+                    snapshot,
+                    header:
+                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                            profile: Some(_),
+                            result,
+                        })),
+                    scope: None,
+                } = &mut fixture.work_source.observation
+                else {
                     panic!()
                 };
                 let request = result.focus.as_mut().unwrap();
@@ -58,11 +67,6 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
                         request.original.key.request.as_mut().unwrap().generation = "2020-01-01T11:59:01.0030000".into()
                     }
                     _ => {
-                        let SourceObservation::CurrentRequestWork { snapshot, .. } =
-                            &mut fixture.work_source.observation
-                        else {
-                            panic!()
-                        };
                         snapshot.sources[0] = StateSourceCoverage::observed(
                             culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
                             1,
@@ -91,12 +95,26 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
         let mut row = fixture.row.clone();
         match defect {
             "scope" => {
-                let SourceObservation::SourceRead { execution, .. } = &mut source.observation else { panic!() };
-                let SourcePartition::InstanceLocal { epoch, .. } = &mut execution.partition else { panic!() };
+                let SourceObservation::Snapshot {
+                    header: Some(SnapshotCaptureHeader::SourceRead(header)),
+                    scope: None,
+                    ..
+                } = &mut source.observation
+                else {
+                    panic!()
+                };
+                let SourcePartition::InstanceLocal { epoch, .. } = &mut header.execution.partition else { panic!() };
                 *epoch = Some("foreign-process".into());
             }
             "clock" => {
-                let SourceObservation::SourceRead { snapshot, .. } = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot {
+                    snapshot,
+                    header: Some(SnapshotCaptureHeader::SourceRead(_)),
+                    scope: None,
+                } = &mut source.observation
+                else {
+                    panic!()
+                };
                 snapshot.observed_from = "2020-01-01T11:59:59Z".into();
             }
             "ordinal" => reference.row_ordinal = 1,
@@ -165,7 +183,7 @@ fn curated_profile_keeps_exact_counters_and_payload_locations_without_exposing_n
 fn later_authenticated_request_parent_enrolls_without_rebinding_first_or_recursing_stage_validation() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let mut earlier_source = fixture.basis_source.clone();
-    let SourceObservation::Activity(header) = &mut earlier_source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, .. } = &mut earlier_source.observation else { panic!() };
     header.at = "2020-01-01T11:59:59Z".into();
     header.observed_from = header.at.clone();
     header.observed_until = header.at.clone();

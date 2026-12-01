@@ -144,7 +144,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             },
             source: MARIADB_THREAD_POOL_GROUPS.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: from,
                 observed_until: until,

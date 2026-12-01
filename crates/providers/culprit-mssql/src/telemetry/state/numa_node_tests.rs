@@ -36,7 +36,7 @@ impl NativeRead for OriginalRead {
 }
 fn request(total: u32) -> CollectionRequest {
     let mut request = super::shared_tests::request();
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::NumaNodes };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::NumaNodes);
     request.budget.max_queries = total;
     request
 }

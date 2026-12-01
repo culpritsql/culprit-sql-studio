@@ -14,53 +14,57 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
     for scope in scopes {
         records.push(TelemetryRecord::Tuning(TuningObservation {
             source: source_id::FORCED_PLANS.into(),
-            fact: TuningFact::ForcedPlan(NativeForcedPlan {
-                plan_scope: scope.clone(),
-                query_id: "3".into(),
-                plan_id: "9".into(),
-                failures: "9007199254740993".into(),
-                last_failure_reason: None,
-                last_execution_at: Some("2020-01-01T06:00:00Z".into()),
-                forcing: Some("MANUAL".into()),
-                reset: culprit_core::ResetMarker::Unknown,
-            }),
+            fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
+                    plan_scope: scope.clone(),
+                    query_id: "3".into(),
+                    plan_id: "9".into(),
+                    failures: "9007199254740993".into(),
+                    last_failure_reason: None,
+                    last_execution_at: Some("2020-01-01T06:00:00Z".into()),
+                    forcing: Some("MANUAL".into()),
+                    reset: culprit_core::ResetMarker::Unknown,
+                })),
+            )),
         }));
         records.push(TelemetryRecord::Tuning(TuningObservation {
             source: source_id::TUNING_RECOMMENDATIONS.into(),
-            fact: TuningFact::Recommendation(Box::new(NativeTuningRecommendation {
-                plan_scope: scope,
-                name: "PR_native".into(),
-                kind: "FORCE_LAST_GOOD_PLAN".into(),
-                reason: None,
-                state: Some("Active".into()),
-                state_reason: None,
-                score: Some(90),
-                query_id: Some("3".into()),
-                regressed: TuningPlanStatistics {
-                    plan_id: Some("9".into()),
-                    executions: Some("9007199254740993".into()),
-                    aborted: None,
-                    avg_cpu_us: Some(10.5),
-                    stdev_cpu_us: None,
-                },
-                recommended: TuningPlanStatistics {
-                    plan_id: Some("8".into()),
-                    executions: Some("2".into()),
-                    aborted: Some("0".into()),
-                    avg_cpu_us: Some(2.5),
-                    stdev_cpu_us: Some(0.0),
-                },
-                script: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                index: None,
-                valid_since_without_offset: None,
-                last_refresh_without_offset: None,
-                applied_without_offset: None,
-                valid_since_utc_estimate: None,
-                applied_utc_estimate: None,
-                last_execution_at: Some("2020-01-01T06:00:00Z".into()),
-                is_executable: None,
-                is_revertable: None,
-            })),
+            fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTuningRecommendation(Box::new(NativeTuningRecommendation {
+                    plan_scope: scope,
+                    name: "PR_native".into(),
+                    kind: "FORCE_LAST_GOOD_PLAN".into(),
+                    reason: None,
+                    state: Some("Active".into()),
+                    state_reason: None,
+                    score: Some(90),
+                    query_id: Some("3".into()),
+                    regressed: TuningPlanStatistics {
+                        plan_id: Some("9".into()),
+                        executions: Some("9007199254740993".into()),
+                        aborted: None,
+                        avg_cpu_us: Some(10.5),
+                        stdev_cpu_us: None,
+                    },
+                    recommended: TuningPlanStatistics {
+                        plan_id: Some("8".into()),
+                        executions: Some("2".into()),
+                        aborted: Some("0".into()),
+                        avg_cpu_us: Some(2.5),
+                        stdev_cpu_us: Some(0.0),
+                    },
+                    script: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                    index: None,
+                    valid_since_without_offset: None,
+                    last_refresh_without_offset: None,
+                    applied_without_offset: None,
+                    valid_since_utc_estimate: None,
+                    applied_utc_estimate: None,
+                    last_execution_at: Some("2020-01-01T06:00:00Z".into()),
+                    is_executable: None,
+                    is_revertable: None,
+                })),
+            )),
         }));
     }
     let source = CollectionDescription {
@@ -68,7 +72,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
         target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "fixture", "fixture.invalid", 1433, None).into(),
         source: "native-tuning-scope-fixture".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Tuning,
             observed_from: "2020-01-01T06:00:00Z".into(),
             observed_until: "2020-01-01T06:00:01Z".into(),
@@ -86,11 +90,13 @@ pub fn assert_tuning_scope_projection(row: &ExportedRecord, logical: &Map<String
     let TelemetryRecord::Tuning(observation) = &row.record else { panic!("tuning observation") };
     let fact = serde_json::to_value(&observation.fact).unwrap();
     assert_eq!(logical["NativeSource"], observation.source);
-    assert_eq!(logical["FactKind"], fact["kind"]);
+    let expected_kind =
+        format!("{}:{}", fact["data"]["engine"].as_str().unwrap(), fact["data"]["fact"]["kind"].as_str().unwrap());
+    assert_eq!(logical["FactKind"], expected_kind);
     assert_eq!(logical["FactKey"], observation.fact.key());
-    let mut expected_details = fact["data"].clone();
+    let mut expected_details = fact["data"]["fact"]["data"].clone();
     for field in row.record.definition_payloads() {
-        let pointer = field.pointer.strip_prefix("/record/data/fact/data").expect("native tuning payload");
+        let pointer = field.pointer.strip_prefix("/record/data/fact/data/fact/data").expect("native tuning payload");
         let reference = logical["Details"].pointer(pointer).expect("projected native payload reference");
         assert_eq!(reference["pointer"], field.pointer.as_ref());
         // These fixtures retain unavailable payloads. Preparation adds their exact recovery pointer without
@@ -109,8 +115,12 @@ pub fn change_tuning_plan_scope(row: &mut ExportedRecord) {
     let TelemetryRecord::Tuning(observation) = &mut row.record else { panic!("tuning observation") };
     let scope = QueryStoreScope::ReplicaGroup { id: "99".into() };
     match &mut observation.fact {
-        TuningFact::ForcedPlan(value) => value.plan_scope = scope,
-        TuningFact::Recommendation(value) => value.plan_scope = scope,
+        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
+        )) => value.plan_scope = scope,
+        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningRecommendation(value),
+        )) => value.plan_scope = scope,
         _ => panic!("scoped native plan fact"),
     }
 }
@@ -157,14 +167,20 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
         for record in &mut records {
             let TelemetryRecord::Tuning(row) = record else { unreachable!() };
             match &mut row.fact {
-                TuningFact::ForcedPlan(value) => {
+                TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
+                )) => {
                     value.plan_scope = QueryStoreScope::Local;
                     value.failures = "0".into();
                     value.last_failure_reason = None;
                     value.last_execution_at = None;
                 }
-                TuningFact::Recommendation(value) => value.plan_scope = QueryStoreScope::Local,
-                TuningFact::QueryHint(value) => value.scope = QueryStoreScope::Local,
+                TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlTuningRecommendation(value),
+                )) => value.plan_scope = QueryStoreScope::Local,
+                TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value),
+                )) => value.scope = QueryStoreScope::Local,
                 _ => {}
             }
         }
@@ -174,7 +190,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
             culprit_core::SourceState::Collected,
         );
         source.source = "tuning-state".into();
-        let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
         snapshot.observed_from = "2020-01-01T11:59:00Z".into();
         snapshot.observed_until = "2020-01-01T11:59:01Z".into();
         snapshot.sources = [
@@ -203,47 +219,61 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     let (mut source, original) = tuning_scope_evidence();
     let mut records = original[..2].to_vec();
     let TelemetryRecord::Tuning(forced) = &mut records[0] else { unreachable!() };
-    let TuningFact::ForcedPlan(value) = &mut forced.fact else { unreachable!() };
+    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
+    )) = &mut forced.fact
+    else {
+        unreachable!()
+    };
     value.last_failure_reason = Some("NO_PLAN".into());
     let TelemetryRecord::Tuning(recommendation) = &mut records[1] else { unreachable!() };
-    let TuningFact::Recommendation(value) = &mut recommendation.fact else { unreachable!() };
+    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlTuningRecommendation(value),
+    )) = &mut recommendation.fact
+    else {
+        unreachable!()
+    };
     value.regressed.aborted = Some("9007199254740993".into());
     value.recommended.aborted = Some("9007199254740992".into());
     value.script = DefinitionPayload::sql("EXEC sys.sp_query_store_force_plan @query_id=3, @plan_id=8", Engine::Mssql);
     records.push(TelemetryRecord::Tuning(TuningObservation {
         source: source_id::TUNING_OPTIONS.into(),
-        fact: TuningFact::AutomaticOption(culprit_core::AutomaticTuningOption {
-            name: "FORCE_LAST_GOOD_PLAN".into(),
-            desired: "ON".into(),
-            actual: "OFF".into(),
-            reason: Some("DISABLED".into()),
-        }),
+        fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningAutomaticOption(culprit_core::AutomaticTuningOption {
+                name: "FORCE_LAST_GOOD_PLAN".into(),
+                desired: "ON".into(),
+                actual: "OFF".into(),
+                reason: Some("DISABLED".into()),
+            }),
+        )),
     }));
     records.push(TelemetryRecord::Tuning(TuningObservation {
         source: source_id::QUERY_HINTS.into(),
-        fact: TuningFact::QueryHint(NativeQueryHint {
-            query_id: "3".into(),
-            hint_id: "1".into(),
-            scope: QueryStoreScope::ReplicaGroup { id: "7".into() },
-            hint: DefinitionPayload::sql("OPTION(MAXDOP 1)", Engine::Mssql),
-            failures: "0".into(),
-            last_failure_reason: None,
-            native_source: Some(0),
-            native_source_name: Some("USER".into()),
-            reset: culprit_core::ResetMarker::Unknown,
-        }),
+        fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
+                query_id: "3".into(),
+                hint_id: "1".into(),
+                scope: QueryStoreScope::ReplicaGroup { id: "7".into() },
+                hint: DefinitionPayload::sql("OPTION(MAXDOP 1)", Engine::Mssql),
+                failures: "0".into(),
+                last_failure_reason: None,
+                native_source: Some(0),
+                native_source_name: Some("USER".into()),
+                reset: culprit_core::ResetMarker::Unknown,
+            })),
+        )),
     }));
     match case {
         TuningCase::UnavailableDefinitions => {
             for record in &mut records {
                 if let TelemetryRecord::Tuning(row) = record {
                     match &mut row.fact {
-                        TuningFact::Recommendation(value) => {
-                            value.script = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
-                        }
-                        TuningFact::QueryHint(value) => {
-                            value.hint = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
-                        }
+                        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlTuningRecommendation(value),
+                        )) => value.script = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
+                        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value),
+                        )) => value.hint = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
                         _ => {}
                     }
                 }
@@ -251,7 +281,12 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
         }
         TuningCase::LargeDefinition => {
             let TelemetryRecord::Tuning(row) = &mut records[1] else { unreachable!() };
-            let TuningFact::Recommendation(value) = &mut row.fact else { unreachable!() };
+            let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlTuningRecommendation(value),
+            )) = &mut row.fact
+            else {
+                unreachable!()
+            };
             let script = format!(
                 "SELECT {} FROM dbo.fixture",
                 (0..400).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",")
@@ -261,7 +296,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
         TuningCase::Empty | TuningCase::UnavailableSource => records.clear(),
         _ => {}
     }
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = records.len() as u32;
     snapshot.sources =
         [source_id::FORCED_PLANS, source_id::TUNING_RECOMMENDATIONS, source_id::TUNING_OPTIONS, source_id::QUERY_HINTS]

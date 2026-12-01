@@ -19,7 +19,7 @@ pub(crate) fn policy(
     selector: RecipeSelector,
     budget: &CollectionBudget,
 ) -> Option<BuiltinRecipeSafety> {
-    let purpose = match (recipe_id, selector) {
+    let purpose = match (recipe_id, &selector) {
         ("postgres.activity", RecipeSelector::Collection(TelemetryCollection::Activity)) => RecipePurpose::Baseline,
         ("postgres.settings", RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))) => {
             RecipePurpose::Baseline
@@ -28,7 +28,7 @@ pub(crate) fn policy(
             "postgres.statement-counters",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters)),
         ) => RecipePurpose::Baseline,
-        ("postgres.blocking", RecipeSelector::FocusedBlocking)
+        ("postgres.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking))
         | (
             "postgres.readable-secondary-recovery",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)),
@@ -37,8 +37,10 @@ pub(crate) fn policy(
             "postgres.transaction-metadata",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::TransactionMetadata)),
         )
-        | ("postgres.maintenance-progress", RecipeSelector::MaintenanceProgress)
-        | ("postgres.current-request-work", RecipeSelector::CurrentRequestWork) => RecipePurpose::Investigation,
+        | ("postgres.maintenance-progress", RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress))
+        | ("postgres.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)) => {
+            RecipePurpose::Investigation
+        }
         _ => return None,
     };
     Some(BuiltinRecipeSafety {
@@ -102,7 +104,7 @@ fn template_fingerprint() -> String {
         include_str!("progress/index.rs"),
         include_str!("progress/selected.rs"),
         include_str!("progress/reader.rs"),
-        include_str!("../../../culprit-core/src/telemetry/maintenance_progress/wait.rs"),
+        include_str!("../../../culprit-core/src/telemetry/maintenance_progress/postgres/wait.rs"),
         include_str!("native/readable_secondary_recovery.rs"),
         include_str!("native/readable_secondary_recovery/sql.rs"),
         include_str!("native/replication/sql.rs"),
@@ -162,7 +164,7 @@ mod tests {
                     "template" => changed.templates_sha256 = digest(b"not-the-reader"),
                     "component" => changed.component.version.as_mut().unwrap().push_str("-foreign"),
                     "budget" => changed.budget.max_queries += 1,
-                    "selector" => changed.selector = RecipeSelector::PageWaitTasks,
+                    "selector" => changed.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
                     "version" => changed.version += 1,
                     "recipe" => changed.recipe_id = "postgres.timescale-jobs".into(),
                     _ => unreachable!(),

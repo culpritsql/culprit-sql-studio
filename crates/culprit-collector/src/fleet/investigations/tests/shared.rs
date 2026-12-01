@@ -53,7 +53,15 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
         intent.focus.activity_participant().unwrap().partition.native_epoch()
     );
     assert_eq!(intent.qualification.scope().target(), owner_source.target);
-    assert!(matches!(intent.selection().unwrap(), CollectionSelection::SharedPageWaitFocus { .. }));
+    assert!(matches!(
+        intent.selection().unwrap(),
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::PageWaitTargets,
+            focus: Some(SnapshotSelectionFocus::Wait(_)),
+            partition: Some(_),
+            ..
+        }
+    ));
     let original = runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap();
     let checkpoints_before =
         runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
@@ -221,7 +229,7 @@ async fn unknown_or_empty_shared_owner_never_supplies_fresh_native_authority() {
     for unknown in [true, false] {
         let mut fixture = Harness::shared().await;
         let shared = fixture.backend.shared.as_mut().unwrap();
-        let SourceObservation::Snapshot(snapshot) = &mut shared.source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot, .. } = &mut shared.source.observation else { panic!() };
         if unknown {
             shared.source.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
             snapshot.sources[0] = StateSourceCoverage::observed(shared.source.source.clone(), 1, false);
@@ -264,13 +272,13 @@ async fn different_shared_instance_epoch_source_or_old_observation_cannot_borrow
             }
             Mismatch::Source => {
                 shared.source.source = "another-native-owner-source".into();
-                let SourceObservation::Snapshot(snapshot) = &mut shared.source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot, .. } = &mut shared.source.observation else { panic!() };
                 snapshot.sources[0].source = shared.source.source.clone();
                 let TelemetryRecord::Operational(row) = &mut shared.records[0] else { panic!() };
                 row.source = shared.source.source.clone().into();
             }
             Mismatch::OldObservation => {
-                let SourceObservation::Snapshot(snapshot) = &mut shared.source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot, .. } = &mut shared.source.observation else { panic!() };
                 snapshot.observed_from = "2019-12-31T23:59:59Z".into();
                 snapshot.observed_until = "2020-01-01T12:00:00Z".into();
             }
@@ -311,7 +319,7 @@ async fn shared_receipt_cannot_exceed_the_selected_baseline_budget() {
 async fn recovered_database_symptom_still_owes_shared_question_without_reassigning_the_original() {
     let mut runtime = shared_runtime().await;
     let mut recovered = runtime.fixture.backend.activity.clone();
-    let SourceObservation::Activity(frame) = &mut recovered.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
     frame.observed_from = "2020-01-01T12:00:00.100Z".into();
     frame.at = "2020-01-01T12:00:00.200Z".into();
     frame.observed_until = "2020-01-01T12:00:00.300Z".into();

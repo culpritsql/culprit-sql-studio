@@ -68,7 +68,7 @@ pub fn common_performance_counter_evidence(
     sample.properties.insert(PERFORMANCE_COUNTER_ROWS_PROPERTY.into(), sample.counters.len().to_string());
     Engine::Mssql.spec().performance_counters().unwrap().validate(sample).unwrap();
     let header = match &mut source.observation {
-        SourceObservation::Snapshot(header) => header,
+        SourceObservation::Snapshot { snapshot: header, .. } => header,
         _ => panic!(),
     };
     if case == CommonPerformanceCounterCase::NativePartial {

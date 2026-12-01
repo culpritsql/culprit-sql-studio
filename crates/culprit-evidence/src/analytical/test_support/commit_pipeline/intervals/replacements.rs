@@ -60,7 +60,9 @@ fn apply(original: &mut CommitPipelineOriginalFixture, change: &Change) {
         Change::UnknownOwner { empty } => {
             *member = None;
             *epoch = None;
-            let SourceObservation::Snapshot(header) = &mut original.source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot: header, .. } = &mut original.source.observation else {
+                unreachable!()
+            };
             header.sources[0].state = culprit_core::SourceState::Partial;
             header.sources[0].complete_scope = false;
             if *empty {

@@ -136,7 +136,7 @@ fn assert_shared_callers(report: &SessionCensusReport, identities: &[NativeActiv
     assert!(report.limitations.contains(&culprit_core::t!("view.session_census.limit.client")));
 }
 fn assert_binding(capture: &owned_fixture::Captured, expected: FocusedRequestBinding) {
-    let SourceObservation::FocusedBlocking { result, .. } = &capture.source().observation else { unreachable!() };
+    let (_, result) = capture.source().observation.focused_blocking_result().unwrap();
     assert_eq!(result.binding, expected);
     let report = blocking_report(capture);
     assert_eq!(report.binding, expected);

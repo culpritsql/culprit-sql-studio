@@ -84,7 +84,7 @@ async fn original_at(at: &str) -> (CollectionDescription, ActivityObservation) {
         partition: context.partition.clone(),
         source: "postgres-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: context.partition.native_epoch().map(str::to_owned),
             database_writable: context.database_writable,
             observed_from: context.observed_from.clone(),
@@ -323,7 +323,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
     assert!(output <= 128, "actual native point output: {output}");
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::TransactionMetadata },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::TransactionMetadata),
         budget: CollectionBudget::default(),
     };
     let mut io = scripted();

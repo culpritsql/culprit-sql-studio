@@ -35,8 +35,12 @@ async fn native_tuning_points_keep_unknown_plan_scopes_partial_including_empty_r
                 for record in records.values {
                     let TelemetryRecord::Tuning(observation) = record else { panic!("tuning fact") };
                     let scope = match &observation.fact {
-                        TuningFact::Recommendation(value) => &value.plan_scope,
-                        TuningFact::ForcedPlan(value) => &value.plan_scope,
+                        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlTuningRecommendation(value),
+                        )) => &value.plan_scope,
+                        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
+                        )) => &value.plan_scope,
                         _ => panic!("native plan fact"),
                     };
                     assert_eq!(*scope, if partitioned { QueryStoreScope::Unknown } else { QueryStoreScope::Local });

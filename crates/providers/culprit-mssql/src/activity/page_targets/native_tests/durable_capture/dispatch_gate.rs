@@ -46,7 +46,21 @@ impl SourceFactory for GateFactory {
             .map_err(|_| invalid("owned task dispatch gate was poisoned"))?
             .take()
             .ok_or_else(|| invalid("owned task source was opened more than once"))?;
-        let CollectionSelection::PageWaitTasks { original_requests, .. } = &request.selection else {
+        let CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::PageWaitTargets,
+            source: None,
+            focus: None,
+            target: Some(target),
+            partition: None,
+        } = &request.selection
+        else {
+            return Err(invalid("owned task dispatch gate received another collection"));
+        };
+        let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTasksSelection {
+            original_requests,
+            ..
+        }) = target.as_ref()
+        else {
             return Err(invalid("owned task dispatch gate received another collection"));
         };
         let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };

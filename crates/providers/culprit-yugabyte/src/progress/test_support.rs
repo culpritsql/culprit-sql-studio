@@ -115,7 +115,7 @@ pub(crate) fn original_source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: format!("ysql-activity-{NODE}"),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("original-ysql-epoch".into()),
             database_writable: None,
             observed_from: "2026-11-15T09:59:59Z".into(),

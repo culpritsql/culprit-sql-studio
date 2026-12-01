@@ -85,7 +85,7 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
             target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None).into(),
             source: "index-state".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Indexes,
                 observed_from: "2026-11-20T12:00:00Z".into(),
                 observed_until: "2026-11-20T12:00:01Z".into(),

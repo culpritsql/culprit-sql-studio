@@ -107,7 +107,7 @@ async fn capture<R: culprit_pgwire::NoticeRead>(
         target: before.database.clone().into(),
         source,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: None,
             epoch: Some(before.activity_epoch().ok_or_else(native::invalid)?),
             observed_from: canonical_time(&before.probe.now)?,

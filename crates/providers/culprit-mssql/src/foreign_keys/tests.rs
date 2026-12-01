@@ -102,7 +102,7 @@ fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in
         .into(),
         source: "foreign-key-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::ForeignKeys,
             observed_from: "2026-11-10T08:00:00Z".into(),
             observed_until: "2026-11-10T08:00:01Z".into(),

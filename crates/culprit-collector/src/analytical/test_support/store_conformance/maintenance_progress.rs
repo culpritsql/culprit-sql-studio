@@ -15,27 +15,36 @@ pub async fn native_maintenance_progress_preserves_original_actor_scope_role_pha
         let capture =
             fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.unwrap();
         test_support::assert_operational_capture(&capture, &source, &records);
-        let SourceObservation::MaintenanceProgress { result, snapshot } = &capture.source().observation else {
-            panic!("native maintenance source");
-        };
+        let (snapshot, result) =
+            capture.source().observation.maintenance_progress_result().expect("native maintenance source");
         assert_eq!(snapshot.dataset, SnapshotDataset::MaintenanceProgress);
         assert!(result.focus.is_some());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
         for row in capture.records() {
-            let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::MaintenanceProgress(point),
-                ..
-            }) = &row.row().record
-            else {
-                panic!("native maintenance point")
+            let (actor, command, index_ref, encoded) = match &row.row().record {
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                        )),
+                    ..
+                }) => (&point.actor, point.command, point.index_reference(), serde_json::to_string(point).unwrap()),
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(
+                            culprit_core::facts::YugabyteFact::MaintenanceProgress(point),
+                        )),
+                    ..
+                }) => (&point.actor, point.command, point.index_reference(), serde_json::to_string(point).unwrap()),
+                _ => panic!("native maintenance point"),
             };
-            assert_eq!(&point.actor, result.expected_actor().unwrap());
-            if point.command == MaintenanceCommand::Cluster {
-                assert_eq!(point.index_reference().unwrap().id, "16422");
+            assert_eq!(actor, result.expected_actor().unwrap());
+            if command == MaintenanceCommand::Cluster {
+                assert_eq!(index_ref.unwrap().id, "16422");
             } else {
-                assert!(point.index_reference().is_none(), "native zero or missing index remains unresolved");
+                assert!(index_ref.is_none(), "native zero or missing index remains unresolved");
             }
-            assert!(!serde_json::to_string(point).unwrap().contains("completed_at"));
+            assert!(!encoded.contains("completed_at"));
         }
     }
 }
@@ -54,9 +63,8 @@ pub async fn an_archive_gap_keeps_the_original_positive_progress_and_native_memb
     assert_eq!(capture.source(), &source);
     assert_eq!(capture.gaps().len(), 1);
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
-    let SourceObservation::MaintenanceProgress { result, snapshot } = &capture.source().observation else {
-        panic!("native maintenance source");
-    };
+    let (snapshot, result) =
+        capture.source().observation.maintenance_progress_result().expect("native maintenance source");
     assert_eq!(snapshot.records, 1);
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);

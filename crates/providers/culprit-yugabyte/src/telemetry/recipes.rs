@@ -19,7 +19,7 @@ impl Route {
     }
     fn selector(self) -> RecipeSelector {
         match self {
-            Self::MaintenanceProgress => RecipeSelector::MaintenanceProgress,
+            Self::MaintenanceProgress => RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress),
             _ => RecipeSelector::Collection(self.collection()),
         }
     }

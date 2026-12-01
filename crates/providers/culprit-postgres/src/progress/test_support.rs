@@ -219,7 +219,7 @@ pub(crate) fn original_source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: "pg_stat_activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("original-source-epoch".into()),
             database_writable: Some(true),
             observed_from: "2026-11-15T09:59:59Z".into(),

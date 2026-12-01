@@ -226,28 +226,50 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
             collector_finished_at: &value.observed_until,
         },
         SourceObservation::QueryHistory(value) => PublicObservation::QueryHistory(value),
-        SourceObservation::RetainedSamples(value) => PublicObservation::RetainedSamples(value),
-        SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlReadableResources(value),
-        )) => PublicObservation::MssqlReadableResourcesContext {
+        SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(value), scope: None } => {
+            PublicObservation::RetainedSamples(value)
+        }
+        SourceObservation::SampleHistory {
+            header: SampleHistoryHeader::Retained(retained),
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReadableResources(value))),
+        } if retained == &value.history => PublicObservation::MssqlReadableResourcesContext {
             history: &value.history,
             observed_role: value.observed_role,
             limitations: value.limitations(),
         },
-        SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-        )) => PublicObservation::MssqlManagedInstanceResources {
-            from: &history.from,
-            until: &history.until,
-            observed_at: &history.observed_at,
-            native_engine_edition: history.native_engine_edition,
-            coverage: &history.coverage,
-            native_rows: history.native_rows,
-            layout: &history.layout,
-        },
-        SourceObservation::RetainedEvents(value) => PublicObservation::RetainedEvents(value),
-        SourceObservation::Activity(value) => PublicObservation::Activity(value),
-        SourceObservation::FocusedBlocking { snapshot, result } => PublicObservation::FocusedBlockingContext {
+        SourceObservation::SampleHistory {
+            header: SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage },
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+                )),
+        } if from == &history.from
+            && until == &history.until
+            && observed_at == &history.observed_at
+            && coverage == &history.coverage =>
+        {
+            PublicObservation::MssqlManagedInstanceResources {
+                from: &history.from,
+                until: &history.until,
+                observed_at: &history.observed_at,
+                native_engine_edition: history.native_engine_edition,
+                coverage: &history.coverage,
+                native_rows: history.native_rows,
+                layout: &history.layout,
+            }
+        }
+        SourceObservation::EventHistory { history, scope: None } => PublicObservation::RetainedEvents(history),
+        SourceObservation::Activity { snapshot, header: None, scope: None } => PublicObservation::Activity(snapshot),
+        SourceObservation::Activity {
+            snapshot,
+            header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+            scope:
+                None
+                | Some(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::BlockingMaintenanceProgress(_),
+                )),
+        } => PublicObservation::FocusedBlockingContext {
             snapshot,
             focus_key: result.focus.key()?,
             binding: result.binding,
@@ -255,240 +277,302 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
             request_end: result.request_end,
             closure: &result.closure,
         },
-        SourceObservation::MetadataLockContext { snapshot, focus_key, execution, result } => {
-            PublicObservation::MetadataLockContext {
-                snapshot,
-                focus_key,
-                execution_key: SourceReadExecutionScope::from_context(
-                    SourceReadQuestion::MetadataLockContext,
+        SourceObservation::Activity {
+            snapshot,
+            header:
+                Some(ActivityCaptureHeader::SourceRead(SourceReadHeader {
+                    question: SourceReadQuestion::MetadataLockContext,
+                    focus_key,
                     execution,
-                )?
-                .key()?,
-                binding: result.request.binding,
-                membership: result.request.membership,
-                request_end: result.request.request_end,
-                cohort_rows: result.cohort.len() as u32,
-            }
-        }
-        SourceObservation::Snapshot(value) => PublicObservation::Snapshot(value),
-        SourceObservation::SnapshotAcquisition { snapshot, execution, settings_context } => {
-            PublicObservation::SnapshotAcquisitionContext {
-                snapshot,
-                settings_context: settings_context.as_ref(),
-                acquisition_key: digest(
-                    &serde_json::to_vec(execution).map_err(|_| DeliveryProblem::Integrity.error())?,
-                ),
-                database_writable: execution.database_writable.ok_or_else(|| DeliveryProblem::Integrity.error())?,
-            }
-        }
-        SourceObservation::LocalResource { snapshot, database_writable } => {
-            PublicObservation::LocalResourceContext(LocalPointContext::new(snapshot, *database_writable))
-        }
-        SourceObservation::SourceRead { snapshot, focus_key, execution } => PublicObservation::SourceReadContext {
+                })),
+            scope:
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(
+                    result,
+                ))),
+        } => PublicObservation::MetadataLockContext {
             snapshot,
             focus_key,
-            execution_key: SourceReadExecutionScope::from_context(
-                SourceReadQuestion::for_dataset(snapshot.dataset)
-                    .ok_or_else(|| culprit_core::telemetry::CollectionStop::InvalidPage.error())?,
-                execution,
-            )?
-            .key()?,
+            execution_key: SourceReadExecutionScope::from_context(SourceReadQuestion::MetadataLockContext, execution)?
+                .key()?,
+            binding: result.request.binding,
+            membership: result.request.membership,
+            request_end: result.request.request_end,
+            cohort_rows: result.cohort.len() as u32,
         },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot { snapshot, header: None, scope: None } => PublicObservation::Snapshot(snapshot),
+        SourceObservation::Snapshot {
             snapshot,
+            header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context }),
+            scope: None,
+        } => PublicObservation::SnapshotAcquisitionContext {
+            snapshot,
+            settings_context: settings_context.as_ref(),
+            acquisition_key: digest(&serde_json::to_vec(execution).map_err(|_| DeliveryProblem::Integrity.error())?),
+            database_writable: execution.database_writable.ok_or_else(|| DeliveryProblem::Integrity.error())?,
+        },
+        SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+            scope: None,
+        } => PublicObservation::LocalResourceContext(LocalPointContext::new(snapshot, *database_writable)),
+        SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, focus_key, execution })),
+            scope: None,
+        } => {
+            let expected_question = SourceReadQuestion::for_dataset(snapshot.dataset)
+                .ok_or_else(|| culprit_core::telemetry::CollectionStop::InvalidPage.error())?;
+            if *question != expected_question {
+                return Err(DeliveryProblem::Integrity.error());
+            }
+            PublicObservation::SourceReadContext {
+                snapshot,
+                focus_key,
+                execution_key: SourceReadExecutionScope::from_context(*question, execution)?.key()?,
+            }
+        }
+        SourceObservation::Snapshot {
+            snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                     database_writable,
                     original_activity,
-                }),
+                })),
         } => PublicObservation::PageWaitTargetsContext {
             snapshot,
             database_writable: *database_writable,
             original_activity_key: original_activity.as_ref().map(DiagnosticCaptureRef::key).transpose()?,
         },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
+                Some(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
                     metadata,
-                }),
+                })),
         } => PublicObservation::Jobs { snapshot, metadata },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { metadata }),
-        } => PublicObservation::MysqlEvents { snapshot, metadata },
-        SourceObservation::EngineSnapshot {
-            snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
-                    database_writable,
-                    ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { metadata })),
+        } => PublicObservation::MysqlEvents { snapshot, metadata },
+        SourceObservation::Snapshot {
+            snapshot,
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { database_writable, .. },
+                )),
         } => {
             PublicObservation::DatabasePerformanceCountersContext(LocalPointContext::new(snapshot, *database_writable))
         }
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesScope {
                     database_writable,
                     ..
-                }),
+                })),
         } => PublicObservation::SuspectPagesContext(LocalPointContext::new(snapshot, *database_writable)),
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
                     scope,
                     database_writable,
-                }),
+                })),
         } => PublicObservation::BackupHistory { snapshot, scope, database_writable: *database_writable },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { metadata }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope {
+                    metadata,
+                })),
         } => PublicObservation::MssqlAgentJobs { snapshot, metadata },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope { .. }),
-        } => PublicObservation::MssqlPoolCurrentContext { snapshot },
-        SourceObservation::EngineSnapshot {
-            snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope { .. }),
-        } => PublicObservation::MssqlPoolSettingsContext { snapshot },
-        SourceObservation::EngineSnapshot {
-            snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
+                    ..
+                })),
+        } => PublicObservation::MssqlPoolCurrentContext { snapshot },
+        SourceObservation::Snapshot {
+            snapshot,
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                    ..
+                })),
+        } => PublicObservation::MssqlPoolSettingsContext { snapshot },
+        SourceObservation::Snapshot {
+            snapshot,
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReplicationScope {
                     database_writable,
                     ..
-                }),
+                })),
         } => PublicObservation::MssqlReplicationContext { snapshot, database_writable: *database_writable },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata }),
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope {
+                    metadata,
+                })),
         } => PublicObservation::GroupReplicationContext {
             snapshot,
             plugin_status: metadata.plugin_status.as_deref(),
             members_layout: metadata.members_layout,
             statistics_layout: metadata.statistics_layout,
         },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
         } => PublicObservation::GaleraContext { snapshot, metadata },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Clickhouse(
+                Some(culprit_core::facts::EngineFact::Clickhouse(
                     culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
-                ),
+                )),
         } => PublicObservation::ClickHouseInvestigation { snapshot, focus_key: focus.key()? },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
                     target,
                     metadata,
                     database_writable,
-                }),
+                })),
         } => PublicObservation::TableMemoryContext {
             snapshot,
             target_key: target.key()?,
             metadata,
             database_writable: *database_writable,
         },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
                     target,
                     index_type,
                     database_writable,
-                }),
+                })),
         } => PublicObservation::ColumnstoreRowgroupsContext {
             snapshot,
             target_key: target.key()?,
             index_type: *index_type,
             database_writable: *database_writable,
         },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
                     target,
                     metadata,
                     database_writable,
-                }),
+                })),
         } => PublicObservation::FullTextPopulationsContext {
             snapshot,
             metadata,
             target_key: target.key()?,
             database_writable: *database_writable,
         },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    focus,
+                })),
         } => PublicObservation::CacheEntryMemoryContext { snapshot, focus_key: focus.key()? },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                     focus,
                     database_writable,
-                }),
+                })),
         } => PublicObservation::PageWaitWritersContext {
             snapshot,
             focus_key: focus.key()?,
             database_writable: *database_writable,
         },
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                     focus,
                     database_writable,
-                }),
+                })),
         } => PublicObservation::PageTaskHoldersContext {
             snapshot,
             focus_key: focus.key()?,
             database_writable: *database_writable,
         },
-        SourceObservation::FocusedRequestMemory { snapshot, result } => {
-            PublicObservation::FocusedRequestMemoryContext {
-                snapshot,
-                focus_key: result.focus.key()?,
-                source: result.source,
-                membership: result.membership,
-            }
-        }
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            scope: None,
+        } => PublicObservation::FocusedRequestMemoryContext {
+            snapshot,
+            focus_key: result.focus.key()?,
+            source: result.source,
+            membership: result.membership,
+        },
+        SourceObservation::Snapshot {
+            snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result,
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result },
+                )),
         } => PublicObservation::FocusedCompilationAdmissionContext {
             snapshot,
             focus_key: result.focus.key()?,
             source: result.source,
             membership: result.membership,
         },
-        SourceObservation::MaintenanceProgress { snapshot, result } => {
-            PublicObservation::MaintenanceProgressContext(FocusedRequestContext::new(snapshot, result)?)
-        }
-        SourceObservation::CurrentRequestWork { profile, snapshot, result } => {
-            PublicObservation::CurrentRequestWorkContext {
-                profile: *profile,
-                context: FocusedRequestContext::new(snapshot, result)?,
-            }
-        }
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
             snapshot,
+            header:
+                Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile: None, result })),
+            scope: None,
+        } => PublicObservation::MaintenanceProgressContext(FocusedRequestContext::new(snapshot, result)?),
+        SourceObservation::Snapshot {
+            snapshot,
+            header:
+                Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                    profile: Some(profile),
+                    result,
+                })),
+            scope: None,
+        } => PublicObservation::CurrentRequestWorkContext {
+            profile: *profile,
+            context: FocusedRequestContext::new(snapshot, result)?,
+        },
+        SourceObservation::Snapshot {
+            snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                })),
         } => PublicObservation::FocusedPageWaitContext {
             snapshot,
             result: Box::new(FocusResult {
@@ -512,11 +596,11 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
         SourceObservation::Diagnostics(value) => {
             PublicObservation::DiagnosticContext(super::super::investigations::diagnostic_context(value)?)
         }
-        SourceObservation::PagedSnapshot(_)
-        | SourceObservation::PagedSnapshotAcquisition { .. }
-        | SourceObservation::PagedSourceRead { .. }
-        | SourceObservation::EngineSnapshot { .. }
-        | SourceObservation::EngineSamples(_) => {
+        SourceObservation::PagedSnapshot { .. }
+        | SourceObservation::Snapshot { .. }
+        | SourceObservation::Activity { .. }
+        | SourceObservation::SampleHistory { .. }
+        | SourceObservation::EventHistory { .. } => {
             return Err(DeliveryProblem::Integrity.error());
         }
     };
@@ -607,14 +691,15 @@ mod table_memory_tests {
     fn public_selected_table_context_keeps_exact_target_digest_not_private_member_epoch_proof() {
         for case in TableMemoryCase::ALL {
             let (source, _) = table_memory_evidence(case);
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
                 snapshot,
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
                         target,
                         metadata,
                         database_writable,
-                    }),
+                    })),
             } = &source.observation
             else {
                 panic!()
@@ -745,17 +830,19 @@ mod readable_resource_tests {
         let mut database =
             culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "shop", "fixture.invalid", 1433, None);
         database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
-        let native = SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
+        let history = SampleHistoryDescription {
+            from: "2020-01-01T06:00:00Z".into(),
+            until: "2020-01-01T06:01:00Z".into(),
+            observed_at: "2020-01-01T06:02:00Z".into(),
+            available_from: None,
+            available_until: None,
+            expected_samples: 0,
+            nominal_period_ms: Some(15000),
+        };
+        let native = SourceObservation::engine_retained_samples(
+            history.clone(),
             culprit_core::facts::MssqlFact::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
-                history: SampleHistoryDescription {
-                    from: "2020-01-01T06:00:00Z".into(),
-                    until: "2020-01-01T06:01:00Z".into(),
-                    observed_at: "2020-01-01T06:02:00Z".into(),
-                    available_from: None,
-                    available_until: None,
-                    expected_samples: 0,
-                    nominal_period_ms: Some(15000),
-                },
+                history,
                 current_reader: Box::new(NativeReadContext {
                     target: database.into(),
                     partition: SourcePartition::InstanceLocal { member: None, epoch: Some("a".repeat(64)) },
@@ -765,7 +852,7 @@ mod readable_resource_tests {
                 }),
                 observed_role: None,
             })),
-        ));
+        );
         let public = observation(&native).unwrap();
         assert_eq!(public["kind"], "mssql-readable-resources-context");
         assert!(public["data"]["observed_role"].is_null());

@@ -114,7 +114,7 @@ impl Runtime {
 
     pub(super) async fn complete_empty_baseline(&mut self) {
         let activity = &mut self.fixture.backend.activity;
-        let SourceObservation::Activity(frame) = &mut activity.source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, .. } = &mut activity.source.observation else { panic!() };
         let at = chrono::DateTime::parse_from_rfc3339(&frame.at).unwrap() + chrono::Duration::seconds(1);
         frame.at = at.to_rfc3339();
         frame.observed_from = frame.at.clone();
@@ -271,10 +271,13 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let result = runtime.execute(&job).await;
     assert_eq!(runtime.native_calls(), [2; 5], "both real capture owners must close their source");
     assert_eq!(result.event.status, CollectionStatus::Complete);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: focused }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result: focused,
+            })),
+        ..
     } = &result.source.as_ref().unwrap().observation
     else {
         panic!()
@@ -358,8 +361,10 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
         reopened.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     assert!(matches!(
         restored.source.observation,
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+        SourceObservation::Snapshot {
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }
+            )),
             ..
         }
     ));

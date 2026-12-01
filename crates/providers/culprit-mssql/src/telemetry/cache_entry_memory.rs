@@ -35,17 +35,36 @@ impl CacheEntryMemorySource {
     }
 }
 
+fn selection_focus(selection: &CollectionSelection) -> Result<&CacheEntryMemoryFocus> {
+    let CollectionSelection::Snapshot {
+        dataset: SnapshotDataset::CacheEntryMemory,
+        source: None,
+        focus: None,
+        target: Some(target),
+        partition: None,
+    } = selection
+    else {
+        return Err(invalid_data());
+    };
+    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemorySelection(focus)) =
+        target.as_ref()
+    else {
+        return Err(invalid_data());
+    };
+    Ok(focus)
+}
+
 fn bounded_request(request: &CollectionRequest) -> Result<CollectionRequest> {
     request.validate()?;
     request.subject.require_database()?;
-    let CollectionSelection::CacheEntryMemory { focus } = &request.selection else { return Err(invalid_data()) };
+    let focus = selection_focus(&request.selection)?;
     if !focus.is_valid() {
         return Err(invalid_data());
     }
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     request.budget.validate()?;
-    let CollectionSelection::CacheEntryMemory { focus } = &request.selection else { return Err(invalid_data()) };
+    let focus = selection_focus(&request.selection)?;
     cache_entry_memory::validate(focus, &request.budget)?;
     Ok(request)
 }
@@ -53,12 +72,12 @@ fn bounded_request(request: &CollectionRequest) -> Result<CollectionRequest> {
 impl<R: NativeRead> CacheEntryMemorySource<R> {
     pub(super) fn with_io(reader: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         let request = bounded_request(request)?;
-        let CollectionSelection::CacheEntryMemory { focus } = &request.selection else { return Err(invalid_data()) };
+        let focus = selection_focus(&request.selection)?;
         let reader = EntryReader {
             reader,
             host,
             port,
-            focus: focus.as_ref().clone(),
+            focus: focus.clone(),
             budget: request.budget.clone(),
             before: None,
             point: None,
@@ -111,8 +130,8 @@ impl<R: NativeRead> culprit_read::ObservationReader for EntryReader<R> {
             partition: before.source_partition()?,
             source: sources::CACHE_ENTRY_MEMORY.name.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::CacheEntryMemory,
                     observed_from: point.at.clone(),
                     observed_until: point.at.clone(),
@@ -123,10 +142,8 @@ impl<R: NativeRead> culprit_read::ObservationReader for EntryReader<R> {
                         false,
                     )],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
-                    focus: Box::new(self.focus.clone()),
-                }),
-            },
+                culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus: Box::new(self.focus.clone()) },
+            ),
         };
         self.point = Some(point);
         self.before = Some(before);

@@ -87,8 +87,8 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             partition: SourcePartition::Target,
             source: culprit_core::source_id::WORKER_QUEUE.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::SourceRead {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::source_read(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::WorkerStarvation,
                     observed_from: context.observed_from.clone(),
                     observed_until: context.observed_until.clone(),
@@ -99,9 +99,10 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
                         complete,
                     )],
                 },
-                focus_key: self.focus_key.clone(),
-                execution: Box::new(context),
-            },
+                SourceReadQuestion::WorkerStarvation,
+                self.focus_key.clone(),
+                Box::new(context),
+            ),
         };
         self.owner = Some(capture.owner);
         Ok(culprit_read::FrozenObservation {

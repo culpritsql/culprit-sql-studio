@@ -27,7 +27,7 @@ impl WriterInvestigation {
         let fixture = page_writer_fixture(PageWriterCase::ReportedBlockingSession);
         let original = seal(
             &mut files,
-            request(CollectionSelection::Activity),
+            request(CollectionSelection::plain_activity()),
             fixture.activity_source,
             fixture.activity_rows,
             None,
@@ -77,9 +77,9 @@ impl WriterInvestigation {
         };
         snapshot.observed_from = page_row.observed_from.clone();
         snapshot.observed_until = page_row.observed_until.clone();
-        page_source.observation = SourceObservation::EngineSnapshot {
+        page_source.observation = SourceObservation::engine_snapshot(
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(ActivityWaitFocusResult {
                     focus: original_focus.clone(),
                     observed_from: page_row.observed_from.clone(),
@@ -89,8 +89,11 @@ impl WriterInvestigation {
                     wait: PageWaitRelation::OriginalObserved,
                 }),
             }),
-        };
-        let page_request = request(CollectionSelection::FocusedPageWait { focus: Box::new(original_focus.clone()) });
+        );
+        let page_request = request(CollectionSelection::focused_wait_snapshot(
+            SnapshotDataset::PageWaitTargets,
+            original_focus.clone(),
+        ));
         assert!(
             page_source.matches_request(&page_request),
             "the focused native result and header retain the same read bounds"
@@ -98,12 +101,12 @@ impl WriterInvestigation {
         let page = seal(&mut files, page_request, page_source, fixture.page_rows, None);
         let page_input = files.diagnostic_input(&page.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         let mut focus = match &fixture.source.observation {
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                         focus,
                         ..
-                    }),
+                    })),
                 ..
             } => focus.as_ref().clone(),
             _ => unreachable!(),
@@ -175,10 +178,10 @@ impl WriterInvestigation {
             .unwrap();
         let mut recipe = investigation_fixture().recipe;
         recipe.id = "fixture.page-wait-writers".into();
-        recipe.selector = RecipeSelector::FocusedPageWaitWriters;
+        recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
         let RecipeAdmission::Measured(cost) = &mut recipe.admission else { unreachable!() };
         cost.recipe_id = recipe.id.clone();
-        cost.selector = recipe.selector;
+        cost.selector = recipe.selector.clone();
         cost.scope = RecipeCostScope::Activity(episode.scope.clone());
         let component = cost.component.clone();
         let intent = DiagnosticInvestigationIntent::new(
@@ -190,12 +193,12 @@ impl WriterInvestigation {
         )
         .unwrap();
         let mut source = fixture.source;
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                     focus: declared,
                     ..
-                }),
+                })),
             ..
         } = &mut source.observation
         else {
@@ -335,7 +338,10 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
         assert!(
             fixture
                 .files
-                .reserve("fixture", &request(CollectionSelection::PageWaitWriters { focus: Box::new(focus) }))
+                .reserve(
+                    "fixture",
+                    &request(culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(focus))),
+                )
                 .is_err(),
             "{field}"
         );

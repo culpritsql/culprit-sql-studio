@@ -131,7 +131,7 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
             ));
         }
     }
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     let file_rows = rows
         .iter()
         .filter(

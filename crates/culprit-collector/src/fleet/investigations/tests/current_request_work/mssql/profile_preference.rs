@@ -20,7 +20,7 @@ fn followup_recipe(harness: &Harness, question: SourceReadQuestion, id: &str) ->
     recipe.selector = question.selector();
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector;
+    receipt.selector = recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             question,
@@ -37,10 +37,10 @@ async fn prepared(route: ProfileRoute, fence: Option<&Fence>) -> Runtime {
         Some(fence) => {
             let mut harness = Harness::with_archived_activity(Frame { source, records }, fence).await;
             harness.backend.recipe.id = "synthetic.current-request-work".into();
-            harness.backend.recipe.selector = RecipeSelector::CurrentRequestWork;
+            harness.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
             let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
             receipt.recipe_id = harness.backend.recipe.id.clone();
-            receipt.selector = RecipeSelector::CurrentRequestWork;
+            receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
             harness
         }
         None => fixture_for(Frame { source, records }).await,
@@ -135,23 +135,24 @@ fn retained_empty(focus: &SourceReadFocus, execution: &SourceReadExecutionScope)
             target: focus.target.clone(),
             partition: SourcePartition::Target,
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::SourceRead {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::source_read(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::RetainedPlans,
                     observed_from: "2020-01-01T12:00:05Z".into(),
                     observed_until: "2020-01-01T12:00:06Z".into(),
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source.into(), 0, false)],
                 },
-                focus_key: focus.key().unwrap(),
-                execution: Box::new(NativeReadContext {
+                focus.question,
+                focus.key().unwrap(),
+                NativeReadContext {
                     target: focus.target.clone(),
                     partition: execution.partition().clone(),
                     observed_from: "2020-01-01T12:00:05Z".into(),
                     observed_until: "2020-01-01T12:00:06Z".into(),
                     database_writable: execution.database_writable(),
-                }),
-            },
+                },
+            ),
         },
         records: vec![],
     }
@@ -395,7 +396,8 @@ async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retain
     runtime.finish(Outcome::FocusedComplete { result: capture }).await;
     analyze(&mut runtime).await;
     runtime.reconcile().await;
-    let SourceObservation::Activity(header) = &mut runtime.fixture.backend.activity.source.observation else {
+    let SourceObservation::Activity { snapshot: header, .. } = &mut runtime.fixture.backend.activity.source.observation
+    else {
         panic!()
     };
     header.at = "2020-01-01T12:00:07Z".into();

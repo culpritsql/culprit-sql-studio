@@ -99,7 +99,7 @@ fn empty_range(
         .into(),
         source: "resources".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::RetainedSamples(SampleHistoryDescription {
+        observation: SourceObservation::retained_samples(SampleHistoryDescription {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:01:00Z".into(),
             observed_at: "2020-01-01T06:02:00Z".into(),

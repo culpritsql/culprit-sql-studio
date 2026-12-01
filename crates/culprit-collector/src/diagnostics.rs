@@ -142,10 +142,7 @@ async fn analyze_input(
     let Some(input) = Box::pin(original_history::reconcile(outbox, input, recovery, cancellation)).await? else {
         return Ok(false);
     };
-    if matches!(
-        input.source.observation,
-        SourceObservation::SourceRead { .. } | SourceObservation::MetadataLockContext { .. }
-    ) {
+    if input.source.observation.is_source_read_result() {
         let Some(original) = source_reads::parents(outbox, &input, recovery, cancellation).await? else {
             return Ok(false);
         };
@@ -163,12 +160,13 @@ async fn analyze_input(
     if !writers::verify_parents(outbox, &input.connection, &input.source.observation, recovery, cancellation).await? {
         return Ok(false);
     }
-    let original = if let SourceObservation::EngineSnapshot {
+    let original = if let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity: Some(activity),
                 ..
-            }),
+            })),
         ..
     } = &input.source.observation
     {
@@ -209,9 +207,13 @@ async fn attach_page_contexts(
     input: &DiagnosticInput,
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result,
+                ..
+            })),
         ..
     } = &input.source.observation
     else {
@@ -383,7 +385,7 @@ async fn read_recovery<T>(
 fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) -> Result<DiagnosticUpdate> {
     let intent = input.investigation_intent()?;
     let (revisions, checkpoint) = match &input.source.observation {
-        SourceObservation::Activity(_) => {
+        SourceObservation::Activity { header: None, scope: None, .. } => {
             let rows = input
                 .rows
                 .iter()
@@ -404,7 +406,7 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::FocusedBlocking { .. } => {
+        SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. } => {
             let rows = input
                 .rows
                 .iter()
@@ -434,8 +436,12 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    ..
+                })),
             ..
         } => {
             let rows = input
@@ -466,11 +472,12 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             };
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { .. },
+                )),
             ..
         } => {
             let rows = input
@@ -494,8 +501,12 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { .. }),
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    ..
+                })),
             ..
         } => {
             let rows = input
@@ -519,8 +530,12 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::EngineSnapshot {
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { .. }),
+        SourceObservation::Snapshot {
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    ..
+                })),
             ..
         } => {
             let rows = input
@@ -549,13 +564,20 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             )?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::FocusedRequestMemory { .. } => {
+        SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { .. })),
+            scope: None,
+            ..
+        } => {
             let rows = input
                 .rows
                 .iter()
                 .map(|row| match &row.row.record {
                     TelemetryRecord::Operational(culprit_core::Observation {
-                        body: culprit_core::ObservationBody::ExecutionGrant(observation),
+                        body:
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::ExecutionGrant(observation),
+                            )),
                         ..
                     }) => Ok(DiagnosticMemoryRow { reference: &row.reference, observation }),
                     _ => Err(CollectionStop::InvalidPage.error()),
@@ -566,7 +588,12 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 analyze_diagnostic_memory(&input.source, &input.parent, &rows, previous, analyzed_at, intent.as_ref())?;
             (update.revisions, update.checkpoint)
         }
-        SourceObservation::CurrentRequestWork { .. } => {
+        SourceObservation::Snapshot {
+            header:
+                Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile: Some(_), .. })),
+            scope: None,
+            ..
+        } => {
             let rows = input
                 .rows
                 .iter()
@@ -618,7 +645,8 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             &input.checkpoint,
             &input.original_history,
             &input.historical_episodes,
-            matches!(input.source.observation, SourceObservation::Activity(_)).then_some(policy),
+            matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
+                .then_some(policy),
         ))
         .map_err(|_| CollectionStop::InvalidPage.error())?,
     );

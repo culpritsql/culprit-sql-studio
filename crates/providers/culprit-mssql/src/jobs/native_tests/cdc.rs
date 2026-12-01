@@ -289,8 +289,7 @@ impl Fixture {
                 return Err(CollectionStop::Cancelled.error());
             }
             let captured = Box::pin(
-                captures
-                    .capture_with_cancellation(CollectionSelection::Snapshot { dataset: SnapshotDataset::Cdc }, cancel),
+                captures.capture_with_cancellation(CollectionSelection::plain_snapshot(SnapshotDataset::Cdc), cancel),
             )
             .await?;
             self.stages.push(json!({"stage":stage,"manifest":captured.manifest,"records":captured.records}));

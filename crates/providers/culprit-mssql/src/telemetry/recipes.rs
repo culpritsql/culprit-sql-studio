@@ -55,9 +55,9 @@ impl Registration {
             id: self.id.into(),
             version: self.version,
             purpose: self.purpose,
-            selector: self.selector,
+            selector: self.selector.clone(),
             subjects: self.subjects.to_vec(),
-            admission: crate::builtin_safety::policy(self.id, self.version, self.selector, &budget)
+            admission: crate::builtin_safety::policy(self.id, self.version, self.selector.clone(), &budget)
                 .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
                 .unwrap_or(RecipeAdmission::Unqualified),
             budget,
@@ -122,9 +122,13 @@ const REGISTRATIONS: &[Registration] = &[
     .version(3)
     .on_editions(&[2, 3, 4, 5, 8])
     .bounded(current_execution_profile::bounded_budget),
-    Registration::database("mssql.worker-starvation", RecipeSelector::WorkerStarvation, |pool, request, host, port| {
-        Ok(Box::new(worker_starvation::WorkerStarvationSource::new(pool, request, host, port)?))
-    })
+    Registration::database(
+        "mssql.worker-starvation",
+        RecipeSelector::SourceRead(SourceReadQuestion::WorkerStarvation),
+        |pool, request, host, port| {
+            Ok(Box::new(worker_starvation::WorkerStarvationSource::new(pool, request, host, port)?))
+        },
+    )
     .shared(&[
         RecipeSubject::Database,
         RecipeSubject::Shared(SharedResourceKind::Instance),
@@ -218,7 +222,7 @@ const REGISTRATIONS: &[Registration] = &[
     .on_editions(crate::instance::SUPPORTED_EDITIONS)
     .bounded(activity::bounded_budget)
     .baseline(),
-    Registration::database("mssql.blocking", RecipeSelector::FocusedBlocking, blocking::source)
+    Registration::database("mssql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking), blocking::source)
         .on_editions(&[3])
         .bounded(blocking::bounded_budget)
         .version(3),
@@ -229,9 +233,11 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(page_waits::bounded_budget)
     .version(4),
-    Registration::database("mssql.page-wait-tasks", RecipeSelector::PageWaitTasks, |pool, request, host, port| {
-        Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?))
-    })
+    Registration::database(
+        "mssql.page-wait-tasks",
+        RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
+        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+    )
     .bounded(page_waits::bounded_budget)
     .version(5),
     Registration::database(
@@ -242,28 +248,30 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(page_waits::bounded_budget)
     .version(5),
-    Registration::database("mssql.focused-page-wait", RecipeSelector::FocusedPageWait, |pool, request, host, port| {
-        Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?))
-    })
+    Registration::database(
+        "mssql.focused-page-wait",
+        RecipeSelector::Focused(FocusedRecipeKind::PageWait),
+        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+    )
     .bounded(page_waits::focused_budget)
     .version(4),
     Registration::database(
         "mssql.focused-page-task-holders",
-        RecipeSelector::FocusedPageTaskHolders,
+        RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .bounded(page_waits::holder_budget)
     .version(4),
     Registration::database(
         "mssql.focused-page-wait-writers",
-        RecipeSelector::FocusedPageWaitWriters,
+        RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .bounded(page_waits::writer_budget)
     .version(5),
     Registration::database(
         "mssql.focused-shared-tempdb-page-wait",
-        RecipeSelector::FocusedPageWait,
+        RecipeSelector::Focused(FocusedRecipeKind::PageWait),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
@@ -271,7 +279,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(5),
     Registration::database(
         "mssql.focused-compiler-admission",
-        RecipeSelector::FocusedCompilationAdmission,
+        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
         |pool, request, host, port| {
             Ok(Box::new(compiler_admission::CompilerAdmissionSource::new(pool, request, host, port)?))
         },
@@ -280,7 +288,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(4),
     Registration::database(
         "mssql.focused-shared-compiler-admission",
-        RecipeSelector::FocusedCompilationAdmission,
+        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
         |pool, request, host, port| {
             Ok(Box::new(compiler_admission::CompilerAdmissionSource::new(pool, request, host, port)?))
         },
@@ -297,21 +305,21 @@ const REGISTRATIONS: &[Registration] = &[
     .version(7),
     Registration::database(
         "mssql.current-request-work",
-        RecipeSelector::CurrentRequestWork,
+        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         |pool, request, host, port| Ok(Box::new(current_request_work::Source::new(pool, request, host, port)?)),
     )
     .bounded(current_request_work::bounded_budget)
     .version(2),
     Registration::database(
         "mssql.focused-request-memory",
-        RecipeSelector::FocusedRequestMemory,
+        RecipeSelector::Focused(FocusedRecipeKind::RequestMemory),
         |pool, request, host, port| Ok(Box::new(request_memory::MemorySource::new(pool, request, host, port)?)),
     )
     .bounded(request_memory::bounded_budget)
     .version(7),
     Registration::database(
         "mssql.cache-entry-memory",
-        RecipeSelector::CacheEntryMemory,
+        RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory),
         |pool, request, host, port| {
             Ok(Box::new(cache_entry_memory::CacheEntryMemorySource::new(pool, request, host, port)?))
         },
@@ -334,14 +342,16 @@ const REGISTRATIONS: &[Registration] = &[
     .on_editions(&[2, 3, 4, 5, 8])
     .baseline()
     .version(5),
-    Registration::database("mssql.table-memory", RecipeSelector::TableMemory, |pool, request, host, port| {
-        Ok(Box::new(table_memory::TableMemorySource::new(pool, request, host, port)?))
-    })
+    Registration::database(
+        "mssql.table-memory",
+        RecipeSelector::Focused(FocusedRecipeKind::TableMemory),
+        |pool, request, host, port| Ok(Box::new(table_memory::TableMemorySource::new(pool, request, host, port)?)),
+    )
     .bounded(table_memory::bounded_budget)
     .version(2),
     Registration::database(
         "mssql.columnstore-rowgroups",
-        RecipeSelector::ColumnstoreRowgroups,
+        RecipeSelector::Focused(FocusedRecipeKind::ColumnstoreRowgroups),
         |pool, request, host, port| {
             Ok(Box::new(columnstore_rowgroups::RowgroupSource::new(pool, request, host, port)?))
         },
@@ -350,7 +360,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(3),
     Registration::database(
         "mssql.full-text-populations",
-        RecipeSelector::FullTextPopulations,
+        RecipeSelector::Focused(FocusedRecipeKind::FullTextPopulations),
         |pool, request, host, port| {
             Ok(Box::new(full_text_populations::FullTextPopulationSource::new(pool, request, host, port)?))
         },
@@ -457,7 +467,7 @@ const REGISTRATIONS: &[Registration] = &[
     state!("mssql.settings", Settings).bounded(state::settings_budget).baseline().version(8),
     Registration::database(
         "mssql.resource-pool-settings",
-        RecipeSelector::ResourcePoolSettings,
+        culprit_core::facts::MssqlFact::resource_pool_settings_selector(),
         |pool, request, host, port| Ok(Box::new(state::StateSource::new(pool, request, host, port)?)),
     )
     .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)])
@@ -549,9 +559,9 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
         if registration.subjects.iter().any(|kind| kind.accepts(&subject))
             && (registration.editions.is_empty() || registration.editions.contains(&edition))
         {
-            let collection = match registration.selector {
-                RecipeSelector::Collection(collection) => collection,
-                RecipeSelector::ResourcePoolSettings => TelemetryCollection::Snapshot(SnapshotDataset::Settings),
+            let collection = match &registration.selector {
+                RecipeSelector::Collection(collection) => *collection,
+                RecipeSelector::Source { collection, .. } => *collection,
                 _ => continue,
             };
             if !collections.contains(&collection) {

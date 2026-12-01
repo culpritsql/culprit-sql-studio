@@ -29,7 +29,7 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
         partition: authority.source_partition().unwrap(),
         source: culprit_core::source_id::SESSIONS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: context.writable,
             epoch: context.epoch.clone(),
             at: context.at.clone(),

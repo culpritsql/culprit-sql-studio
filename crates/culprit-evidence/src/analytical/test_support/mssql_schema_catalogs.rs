@@ -184,7 +184,7 @@ fn frame(
         (MssqlSchemaCatalogCase::PartialForeignKeys, SnapshotDataset::ForeignKeys)
             | (MssqlSchemaCatalogCase::UnknownTriggerEvents, SnapshotDataset::Triggers)
     );
-    source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset,
         observed_from: "2020-01-01T10:00:00Z".into(),
         observed_until: "2020-01-01T10:00:01Z".into(),

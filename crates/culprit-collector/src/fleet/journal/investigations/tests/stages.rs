@@ -357,7 +357,7 @@ async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_acros
     recipe.selector = original.focus.question.selector();
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector;
+    receipt.selector = recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(execution.clone());
     let component = receipt.component.clone();
     let intent = DiagnosticInvestigationIntent::new_source_read(

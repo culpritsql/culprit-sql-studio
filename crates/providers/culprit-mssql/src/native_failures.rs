@@ -329,7 +329,7 @@ pub(crate) fn source(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
-    if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::NativeFailures }) {
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures) {
         return Err(invalid_data());
     }
     match &request.subject {
@@ -383,7 +383,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
                     target: target_resource,
                     source: MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE.into(),
                     continuity: SourceContinuity::Unverified,
-                    observation: SourceObservation::Snapshot(StateSnapshotDescription {
+                    observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                         dataset: SnapshotDataset::NativeFailures,
                         observed_from: at,
                         observed_until: target.observed_at().to_owned(),
@@ -572,7 +572,7 @@ WHERE s.name=@P1 AND c.event_session_id=@P2 AND {generation_matches}
         target: CollectionTarget::Database(database.identity(host, port)),
         source: MSSQL_DATABASE_EVENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::NativeFailures,
             observed_from: observed_from.clone(),
             observed_until: observed_until.clone(),

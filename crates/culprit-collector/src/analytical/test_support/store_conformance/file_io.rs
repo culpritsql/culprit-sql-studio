@@ -5,7 +5,10 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 fn counters(record: &TelemetryRecord) -> &FileIoCounters {
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::FileIo(file),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FileIo(file),
+            )),
         ..
     }) = record
     else {

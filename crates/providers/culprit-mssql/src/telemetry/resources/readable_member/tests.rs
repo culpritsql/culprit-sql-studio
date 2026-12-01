@@ -84,9 +84,13 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
         assert_eq!(description.source, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE);
         assert_eq!(description.partition, SourcePartition::Target);
         assert_eq!(description.continuity, SourceContinuity::Unverified);
-        let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlReadableResources(history),
-        )) = &description.observation
+        let SourceObservation::SampleHistory {
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReadableResources(
+                    history,
+                ))),
+            ..
+        } = &description.observation
         else {
             panic!()
         };
@@ -143,9 +147,11 @@ async fn non_hyperscale_readers_keep_current_member_unknown_and_never_turn_pid_o
     }
     let mut source = scripted_source(data);
     let description = source.describe().await.unwrap();
-    let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlReadableResources(history),
-    )) = &description.observation
+    let SourceObservation::SampleHistory {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReadableResources(history))),
+        ..
+    } = &description.observation
     else {
         panic!()
     };

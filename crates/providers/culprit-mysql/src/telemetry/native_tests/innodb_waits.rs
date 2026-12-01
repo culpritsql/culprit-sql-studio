@@ -79,7 +79,7 @@ async fn two_scheduled_metric_reads_explain_a_real_innodb_lock_timeout() {
     }
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
     let directory = tempfile::tempdir().unwrap();

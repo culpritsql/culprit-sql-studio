@@ -11,7 +11,10 @@ use crate::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedRequestMemory { focus: Box::new(original_focus()) },
+        selection: CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestMemory,
+            Box::new(original_focus()),
+        ),
         budget: crate::request_memory::bounded_budget(&CollectionBudget::default()),
     }
 }
@@ -29,7 +32,7 @@ async fn focused_memory_exports_exact_native_participation_once_with_the_origina
     let mut source = source(false);
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()));
-    let SourceObservation::FocusedRequestMemory { result, snapshot } = &description.observation else { panic!() };
+    let Some((snapshot, result)) = description.observation.focused_request_memory_result() else { panic!() };
     assert_eq!(result.focus, original_focus());
     assert_eq!(snapshot.records, 1);
     assert_eq!(result.membership, RequestMemoryMembership::Observed);
@@ -47,7 +50,10 @@ async fn focused_memory_exports_exact_native_participation_once_with_the_origina
     )
     .unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
         ..
     }) = row.record
     else {
@@ -80,10 +86,10 @@ async fn a_bare_snapshot_or_another_native_question_cannot_substitute_for_the_fo
     let mut source = source(false);
     let mut description = source.describe().await.unwrap();
     let mut manual = request();
-    manual.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestMemory };
+    manual.selection = CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestMemory);
     assert!(!description.matches_request(&manual));
-    let SourceObservation::FocusedRequestMemory { snapshot, .. } = description.observation else { panic!() };
-    description.observation = SourceObservation::Snapshot(snapshot);
+    let SourceObservation::Snapshot { snapshot, .. } = description.observation else { panic!() };
+    description.observation = SourceObservation::plain_snapshot(snapshot);
     assert!(!description.matches_request(&request()));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

@@ -46,7 +46,7 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
     harness.backend.recipe.selector = SourceReadQuestion::TemporarySpaceContributors.selector();
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
     receipt.recipe_id = harness.backend.recipe.id.clone();
-    receipt.selector = harness.backend.recipe.selector;
+    receipt.selector = harness.backend.recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
         SourceReadExecutionScope::from_context(
             SourceReadQuestion::TemporarySpaceContributors,
@@ -166,7 +166,9 @@ async fn recover(runtime: &mut Runtime) {
         }
     }
     let snapshot = match &mut activity.source.observation {
-        SourceObservation::LocalResource { snapshot, .. } => snapshot,
+        SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), .. } => {
+            snapshot
+        }
         _ => panic!(),
     };
     snapshot.observed_from = "2020-01-01T12:00:20Z".into();

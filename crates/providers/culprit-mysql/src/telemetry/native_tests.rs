@@ -91,7 +91,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
 
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::RuntimeDistributions },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::RuntimeDistributions),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     };
     let mut source = provider.telemetry_source(&request).unwrap();
@@ -271,7 +271,7 @@ async fn capture(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset },
+        selection: CollectionSelection::plain_snapshot(dataset),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     };
     let (description, records, _) = capture_requested(provider, &request).await;
@@ -372,7 +372,7 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     }
 }
@@ -380,7 +380,7 @@ fn request() -> CollectionRequest {
 async fn activity(provider: &crate::MysqlProvider) -> (CollectionDescription, Vec<TelemetryRecord>, ReadWorkMetrics) {
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
     let mut source = provider.telemetry_source(&request).unwrap();
@@ -414,7 +414,7 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
     let provider = fixture();
     let (first, rows, metrics) = activity(&provider).await;
     assert!(rows.is_empty());
-    let SourceObservation::Activity(frame) = &first.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, .. } = &first.observation else { panic!() };
     assert_eq!(frame.population, ActivityPopulation::DefaultDatabaseConnections);
     assert!(frame.coverage.complete_scope);
     for metric in metrics.templates {
@@ -543,7 +543,7 @@ async fn latest_deadlock_buffer_keeps_stable_native_evidence_without_claiming_fu
     for _ in 0..2 {
         let mut source = provider.telemetry_source(&request).unwrap();
         let description = source.describe().await.unwrap();
-        let SourceObservation::RetainedEvents(history) = &description.observation else { panic!() };
+        let SourceObservation::EventHistory { history, .. } = &description.observation else { panic!() };
         assert!(!history.history_complete && history.retained_from.is_none());
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
@@ -618,7 +618,7 @@ fn construction_declares_only_real_support_without_a_runtime_or_database_probe()
     for dataset in [SnapshotDataset::PlanCacheSummary, SnapshotDataset::TaskSpace] {
         let unsupported = CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset },
+            selection: CollectionSelection::plain_snapshot(dataset),
             ..request()
         };
         assert_eq!(provider.telemetry_source(&unsupported).err().unwrap().code, ErrorCode::Unsupported);
@@ -693,7 +693,7 @@ async fn disabled_activity_instrumentation_is_unknown_and_never_a_complete_empty
         .unwrap();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     let mut source = provider.telemetry_source(&request).unwrap();
@@ -846,12 +846,14 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     );
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: context.instance.resource },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::NativeFailures },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures),
         budget: CollectionBudget { page_rows: error_log::MAX_ROWS as u32, ..Default::default() },
     };
     let (description, records, queries) = capture_requested(&provider, &request).await;
     assert!(queries <= crate::native_failures::budget().max_queries);
-    let SourceObservation::Snapshot(native) = description.observation else { panic!("native snapshot") };
+    let SourceObservation::Snapshot { snapshot: native, .. } = description.observation else {
+        panic!("native snapshot")
+    };
     assert!(!records.is_empty());
     assert!(records.len() <= error_log::MAX_ROWS);
     assert_eq!(
@@ -880,7 +882,9 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
         ..request.clone()
     };
     let (description, records, _) = capture_requested(&provider, &limited_request).await;
-    let SourceObservation::Snapshot(native) = description.observation else { panic!("bounded snapshot") };
+    let SourceObservation::Snapshot { snapshot: native, .. } = description.observation else {
+        panic!("bounded snapshot")
+    };
     assert_eq!(native.sources[0].state, culprit_core::SourceState::Partial);
     assert_eq!(records.len(), 1);
 
@@ -1025,14 +1029,19 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
 
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: captured.snapshot.resource },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::SessionMemory },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::SessionMemory),
         budget: crate::session_memory::budget(),
     };
     let (description, records, queries) = capture_requested(&provider, &request).await;
     assert!(description.matches_request(&request));
     assert!(queries <= request.budget.max_queries);
     assert!(records.iter().all(|record| matches!(record,
-        TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::SessionMemory(row), .. })
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                culprit_core::facts::MysqlFact::SessionMemory(row)
+            )),
+            ..
+        })
         if row.is_valid() && row.source == crate::sources::SESSION_MEMORY.name)));
     assert_eq!(provider.connector.source_shutdown(), SourceShutdown::Quiescent);
 }

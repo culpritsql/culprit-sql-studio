@@ -41,7 +41,10 @@ fn original(qualified: bool) -> Frame {
         culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into();
     frame.source.partition = if qualified { local_partition() } else { SourcePartition::Target };
     frame.source.source = "pg_stat_activity".into();
-    let SourceObservation::Activity(native) = &mut frame.source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut frame.source.observation
+    else {
+        unreachable!()
+    };
     native.epoch = Some("native-process".into());
     native.database_writable = Some(true);
     native.coverage.source = frame.source.source.clone();
@@ -97,7 +100,6 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
         generation: Some(owner.key.session.generation.clone()),
     }];
     let result = ActivityBlockingFocusResult {
-        maintenance_progress: None,
         binding: if focus.partition == SourcePartition::Target {
             FocusedRequestBinding::UnverifiedOriginalScope
         } else {
@@ -119,8 +121,8 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
             partition: local_partition(),
             source: "postgres-blocking".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::FocusedBlocking {
-                snapshot: ActivitySnapshotDescription {
+            observation: SourceObservation::focused_blocking(
+                ActivitySnapshotDescription {
                     epoch: Some("native-process".into()),
                     database_writable: Some(true),
                     observed_from: clock(10),
@@ -132,8 +134,9 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
                     observations: 2,
                     coverage: StateSourceCoverage::observed("postgres-blocking".into(), 2, false),
                 },
-                result: Box::new(result),
-            },
+                result,
+                None,
+            ),
         },
         records: vec![waiter.into(), owner.into()],
     }
@@ -147,7 +150,7 @@ fn policies() -> DiagnosticPolicies {
                 id: "postgres.blocking".into(),
                 version: 1,
                 purpose: RecipePurpose::Investigation,
-                selector: RecipeSelector::FocusedBlocking,
+                selector: RecipeSelector::Focused(FocusedRecipeKind::Blocking),
                 subjects: vec![RecipeSubject::Database],
                 budget: CollectionBudget::default(),
                 admission: RecipeAdmission::Unqualified,

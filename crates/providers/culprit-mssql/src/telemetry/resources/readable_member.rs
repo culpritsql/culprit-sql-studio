@@ -64,7 +64,7 @@ pub(super) async fn recheck(
 }
 pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> Result<SourceObservation> {
     match context {
-        DatabaseContext::Primary { .. } => Ok(SourceObservation::RetainedSamples(inventory.history.clone())),
+        DatabaseContext::Primary { .. } => Ok(SourceObservation::retained_samples(inventory.history.clone())),
         DatabaseContext::Readable(context) => {
             let history = MssqlReadableResourceHistory {
                 history: inventory.history.clone(),
@@ -74,9 +74,7 @@ pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> R
             if !history.is_valid() {
                 return Err(decode::malformed());
             }
-            Ok(SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlReadableResources(Box::new(history)),
-            )))
+            Ok(history.into_observation())
         }
     }
 }

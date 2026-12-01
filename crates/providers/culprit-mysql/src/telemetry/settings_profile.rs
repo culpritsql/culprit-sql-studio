@@ -26,7 +26,7 @@ pub(super) fn source(
     admission: &SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
-    if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings })
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings)
         || bounded_budget(&request.budget) != request.budget
     {
         return Err(native::invalid());

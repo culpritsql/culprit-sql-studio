@@ -165,7 +165,7 @@ async fn capture_original(
     let target = CollectionTarget::Shared(owner.identity.clone());
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: owner.identity },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: collection_budget(&caller),
     };
     let temporary = tempfile::tempdir().map_err(|_| invalid_data())?;

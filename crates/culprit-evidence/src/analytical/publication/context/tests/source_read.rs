@@ -18,11 +18,12 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
         sources: vec![StateSourceCoverage::observed(culprit_core::source_id::QUERY_COMPILATION.into(), 0, false)],
     };
     let focus_key = digest(b"private-original-and-gateway-proof");
-    let observation = SourceObservation::SourceRead {
-        snapshot: snapshot.clone(),
-        focus_key: focus_key.clone(),
-        execution: Box::new(execution),
-    };
+    let observation = SourceObservation::source_read(
+        snapshot.clone(),
+        SourceReadQuestion::CompilationHistory,
+        focus_key.clone(),
+        Box::new(execution),
+    );
     let public = super::super::observation(&observation).unwrap();
     assert_eq!(public["kind"], "source-read-context");
     assert_eq!(public["data"]["snapshot"], serde_json::to_value(snapshot).unwrap());

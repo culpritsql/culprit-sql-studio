@@ -33,16 +33,16 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
                 let source = crate::progress::test_support::original_source();
                 let mut original = crate::progress::test_support::original_focus().original;
                 original.waiting_on_lock = Some(true);
-                CollectionSelection::FocusedBlocking {
-                    focus: Box::new(crate::progress::test_support::focus_from(&source, original)),
-                }
+                CollectionSelection::focused_blocking(crate::progress::test_support::focus_from(&source, original))
             }
-            Route::MaintenanceProgress => CollectionSelection::MaintenanceProgress {
-                focus: Box::new(crate::progress::test_support::original_focus()),
-            },
-            Route::CurrentRequestWork => CollectionSelection::CurrentRequestWork {
-                focus: Box::new(crate::progress::test_support::original_focus()),
-            },
+            Route::MaintenanceProgress => CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::MaintenanceProgress,
+                crate::progress::test_support::original_focus(),
+            ),
+            Route::CurrentRequestWork => CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::CurrentRequestWork,
+                crate::progress::test_support::original_focus(),
+            ),
             Route::ReadableSecondaryRecovery => {
                 let original =
                     culprit_evidence::analytical::test_support::readable_secondary_original(Engine::Postgres);
@@ -61,8 +61,8 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
                 }
             }
             _ => match registration.route.collection() {
-                TelemetryCollection::Activity => CollectionSelection::Activity,
-                TelemetryCollection::Snapshot(dataset) => CollectionSelection::Snapshot { dataset },
+                TelemetryCollection::Activity => CollectionSelection::plain_activity(),
+                TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
                 _ => panic!("the catalog contains only implemented current sources"),
             },
         },
@@ -117,7 +117,7 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
     ] {
         let request = CollectionRequest {
             subject: subject(kind),
-            selection: CollectionSelection::Snapshot { dataset },
+            selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget::default(),
         };
         assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
@@ -129,11 +129,13 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
     resource.engine = Engine::Yugabyte;
     let request = CollectionRequest {
         subject: wrong_engine,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
     assert_eq!(open(connector, &request, &Default::default()).err().unwrap().code, ErrorCode::Unsupported);
-    assert!(declarations().iter().all(|recipe| recipe.selector != RecipeSelector::FocusedPageWait));
+    assert!(
+        declarations().iter().all(|recipe| recipe.selector != RecipeSelector::Focused(FocusedRecipeKind::PageWait))
+    );
 }
 
 #[test]
@@ -280,7 +282,7 @@ fn maintenance_progress_requires_an_original_focus_before_any_native_constructor
     let connector = connector();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::MaintenanceProgress },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MaintenanceProgress),
         budget: CollectionBudget::default(),
     };
     assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
@@ -293,12 +295,16 @@ fn maintenance_progress_requires_an_original_focus_before_any_native_constructor
 fn current_work_cannot_construct_an_unfocused_foreign_or_changed_native_event() {
     let registration = REGISTRATIONS.iter().find(|entry| matches!(entry.route, Route::CurrentRequestWork)).unwrap();
     let mut request = request(registration, CollectionBudget::default());
-    let CollectionSelection::CurrentRequestWork { focus } = &mut request.selection else { panic!() };
+    let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
+        &mut request.selection
+    else {
+        panic!()
+    };
     focus.original.key.request.as_mut().unwrap().generation = "2026-11-15T09:00:01Z".into();
     assert!(open(connector(), &request, &Default::default()).is_err());
     request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::CurrentRequestWork },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestWork),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_err());

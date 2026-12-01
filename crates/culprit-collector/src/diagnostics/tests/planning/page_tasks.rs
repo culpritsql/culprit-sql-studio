@@ -5,7 +5,7 @@ use culprit_evidence::analytical::test_support::page_task_holder_fixture;
 fn population_recipe() -> RecipeDescriptor {
     RecipeDescriptor {
         id: "fixture.paired-task-population".into(),
-        selector: RecipeSelector::PageWaitTasks,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
         ..recipe()
     }
 }
@@ -13,7 +13,9 @@ fn population_recipe() -> RecipeDescriptor {
 fn frame(second: u32, token: bool) -> Frame {
     let fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let mut source = fixture.activity_source;
-    let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     native.at = clock(second);
     native.observed_from = clock(second);
     native.observed_until = clock(second + 1);

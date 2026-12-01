@@ -74,8 +74,8 @@ fn focused_source() -> CollectionDescription {
         target: baseline.target,
         source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
@@ -86,10 +86,8 @@ fn focused_source() -> CollectionDescription {
                     false,
                 )],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
-        },
+            culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+        ),
     }
 }
 
@@ -106,9 +104,13 @@ async fn public_focus_context_keeps_exact_work_identity_without_private_target_o
         serde_json::from_value::<SourceObservation>(public.clone()).is_err(),
         "public projection is a separate declared shape"
     );
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result,
+                ..
+            })),
         ..
     } = &source.observation
     else {
@@ -177,9 +179,13 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
 #[test]
 fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sql() {
     let mut source = focused_source();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result,
+                ..
+            })),
         ..
     } = &mut source.observation
     else {

@@ -12,7 +12,7 @@ fn point(from: &str, until: &str, count: &str, last: &str) -> (CollectionDescrip
     let (mut source, mut rows) = query_compilation_evidence();
     let CollectionTarget::Database(database) = &mut source.target else { panic!("synthetic native database") };
     database.incarnation = Some("synthetic-query-store-logical-database".into());
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!("compilation snapshot") };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("compilation snapshot") };
     snapshot.observed_from = from.into();
     snapshot.observed_until = until.into();
     let TelemetryRecord::Operational(culprit_core::Observation {

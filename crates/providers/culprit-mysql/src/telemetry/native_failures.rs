@@ -40,7 +40,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             target: CollectionTarget::Shared(captured.context.instance.resource.clone()),
             source: "mysql-error-log".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::NativeFailures,
                 observed_from: captured.observed_from,
                 observed_until: captured.observed_until,

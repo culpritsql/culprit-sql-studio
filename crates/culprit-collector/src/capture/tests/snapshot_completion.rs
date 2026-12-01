@@ -45,7 +45,7 @@ impl SnapshotReader for Reader {
         self.called("describe");
         let mut source = self.script.source.clone();
         let snapshot = source.observation.snapshot().unwrap();
-        source.observation = SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+        source.observation = SourceObservation::paged(PagedSnapshotDescription {
             dataset: snapshot.dataset,
             observed_from: snapshot.observed_from.clone(),
             sources: snapshot.sources.iter().map(|scope| scope.source.clone()).collect(),
@@ -115,7 +115,7 @@ impl SnapshotReader for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementCounters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 8, ..Default::default() },
     }
 }

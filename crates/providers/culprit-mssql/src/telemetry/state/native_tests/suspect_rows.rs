@@ -127,7 +127,7 @@ fn capture<'a>(
 ) -> LocalBoxFuture<'a, Result<Box<Captured>>> {
     Box::pin(async move {
         Box::pin(originals.capture_with_factory(
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::SuspectPages },
+            CollectionSelection::plain_snapshot(SnapshotDataset::SuspectPages),
             cancellation,
             factory,
         ))

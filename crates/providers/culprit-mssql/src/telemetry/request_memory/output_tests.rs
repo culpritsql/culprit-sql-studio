@@ -20,7 +20,7 @@ fn output_request() -> CollectionRequest {
         partition: native.partition.clone(),
         source: native.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: native.database_writable,
             epoch: Some(native.epoch.clone()),
             at: native.original_observed_at.clone(),
@@ -70,7 +70,12 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request));
     assert_eq!(description.partition, SourcePartition::Target);
-    let SourceObservation::SourceRead { execution, snapshot, .. } = &description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+        &description.observation
+    else {
+        panic!()
+    };
+    let execution = &header.execution;
     assert!(execution.has_qualified_local_owner());
     assert_eq!(snapshot.records, 1);
     assert_eq!(source.query_count(), 5);
@@ -86,7 +91,10 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
     )
     .unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
         ..
     }) = &exported.record
     else {

@@ -141,9 +141,13 @@ pub(crate) fn safety_source(
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
             settings_profile::source(connector, request, profile)
         }
-        RecipeSelector::FocusedBlocking => blocking::profile_source(connector, request, profile),
-        RecipeSelector::FocusedMetadataLocks => blocking::metadata_profile_source(connector, request, profile),
-        RecipeSelector::CurrentRequestWork => crate::progress::profile_source(connector, request, profile),
+        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => blocking::profile_source(connector, request, profile),
+        RecipeSelector::SourceRead(SourceReadQuestion::MetadataLockContext) => {
+            blocking::metadata_profile_source(connector, request, profile)
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
+            crate::progress::profile_source(connector, request, profile)
+        }
         _ => Err(native::invalid()),
     }
 }
@@ -185,7 +189,7 @@ fn snapshot_source(
 }
 
 fn shared_instance(request: &CollectionRequest, dataset: SnapshotDataset) -> Result<&SharedResourceIdentity> {
-    if request.collection() == TelemetryCollection::Snapshot(dataset)
+    if request.selection == CollectionSelection::plain_snapshot(dataset)
         && let CollectionSubject::Shared { resource } = &request.subject
         && resource.engine == culprit_core::Engine::Mysql
         && resource.kind == SharedResourceKind::Instance
@@ -319,15 +323,15 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
                     sources: self.declared.iter().map(|recipe| recipe.source().into()).collect(),
                 };
                 match execution {
-                    Some(execution) => SourceObservation::PagedSnapshotAcquisition {
+                    Some(execution) => SourceObservation::paged_acquisition(
                         snapshot,
-                        execution: Box::new(execution),
-                        settings_context: acquired.then(|| NativeSettingsContext {
+                        Box::new(execution),
+                        acquired.then(|| NativeSettingsContext {
                             format: meta.connection.flavor.settings_format(),
                             version: meta.connection.version.clone(),
                         }),
-                    },
-                    None => SourceObservation::PagedSnapshot(snapshot),
+                    ),
+                    None => SourceObservation::paged(snapshot),
                 }
             },
         };

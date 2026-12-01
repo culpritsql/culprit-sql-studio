@@ -15,7 +15,7 @@ pub(super) fn request() -> CollectionRequest {
                 native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
             },
         },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     }
 }

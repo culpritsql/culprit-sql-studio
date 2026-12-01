@@ -60,7 +60,7 @@ pub(super) fn profile_source(
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup }) {
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup) {
         return Err(invalid_data());
     }
     if bounded_budget(&request.budget) != request.budget {
@@ -89,7 +89,7 @@ impl<R: NativeRead> CleanupSource<R> {
     ) -> Result<Self> {
         request.validate()?;
         request.subject.require_database()?;
-        if request.selection != (CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup }) {
+        if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup) {
             return Err(invalid_data());
         }
         let mut request = request.clone();
@@ -150,13 +150,10 @@ impl<R: NativeRead> culprit_read::ObservationReader for CleanupReader<R> {
         let (partition, observation) = if context.is_qualified() {
             (
                 context.source_partition()?,
-                SourceObservation::LocalResource {
-                    snapshot,
-                    database_writable: context.activity.writable.ok_or_else(invalid_data)?,
-                },
+                SourceObservation::local_resource(snapshot, context.activity.writable.ok_or_else(invalid_data)?),
             )
         } else {
-            (SourcePartition::Target, SourceObservation::Snapshot(snapshot))
+            (SourcePartition::Target, SourceObservation::plain_snapshot(snapshot))
         };
         let description = CollectionDescription {
             target: context.activity.database.clone().into(),
