@@ -26,11 +26,7 @@ pub const SIZES: Source =
 pub const SETTINGS: Source =
     Source { name: source_id::SETTINGS, reads: culprit_core::key!("provider.sqlite.source.settings"), delivers: &[] };
 /// The application's own log of its statements (Rails, Django, EF Core, Ecto, JSON lines), read by `culprit-querylog`.
-pub const QUERY_LOG: Source = Source {
-    name: source_id::QUERY_LOG,
-    reads: culprit_core::key!("provider.sqlite.source.query_log"),
-    delivers: &[Capability::QueryLog],
-};
+pub const QUERY_LOG: Source = Source::QUERY_LOG;
 
 /// Every source above, for listings (`culprit sources`).
 pub const ALL: &[Source] = &[CATALOG, PLANNER_STATISTICS, SIZES, SETTINGS, QUERY_LOG, WAL_FILE];

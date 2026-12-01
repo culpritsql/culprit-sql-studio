@@ -11,16 +11,10 @@ use std::time::{Duration, Instant};
 
 use culprit_core::i18n::{Message, MessageValue};
 use culprit_core::{
-    Capability, CollectorNote, Error, ErrorCode, Provider, Result, Snapshot, SnapshotOptions, message, t,
+    Capability, CollectorNote, Error, ErrorCode, Provider, Result, Snapshot, SnapshotOptions, Source, message, t,
 };
 use culprit_querylog::{Aggregator, Reader};
 
-/// Shared source descriptor, independent of which database provider supplied the catalog.
-const QUERY_LOG_SOURCE: culprit_core::Source = culprit_core::Source {
-    name: "query log",
-    reads: culprit_core::key!("engine.query_log.source.reads"),
-    delivers: &[Capability::QueryLog],
-};
 /// Lines read to tell the log's format.
 const SAMPLE_LINES: usize = 5_000;
 /// At most this much of a file is read to tell whether it's a query log, however long its lines.
@@ -117,7 +111,7 @@ pub async fn attach(
         .unwrap_or_else(|| message!("engine.query_log.the_log"));
     if snapshot.workload.is_some() {
         let mut coverage = culprit_core::Coverage::default();
-        coverage.not_applicable(&QUERY_LOG_SOURCE, t!("engine.query_log.has_history"));
+        coverage.not_applicable(&Source::QUERY_LOG, t!("engine.query_log.has_history"));
         coverage.append_to(snapshot);
         let said = message!("engine.query_log.not_read", engine = snapshot.server.name(), log = &name);
         snapshot.notes.push(note(said));
@@ -130,7 +124,7 @@ pub async fn attach(
         .map_err(|e| Error::internal(t!("engine.query_log.stopped", why = e.to_string())))
         .and_then(|result| result);
     let mut coverage = culprit_core::Coverage::default();
-    let Some((format, mut aggregator, limitation)) = coverage.read(&QUERY_LOG_SOURCE, read) else {
+    let Some((format, mut aggregator, limitation)) = coverage.read(&Source::QUERY_LOG, read) else {
         coverage.append_to(snapshot);
         return Ok(());
     };
@@ -217,9 +211,9 @@ pub async fn attach(
             count = MessageValue::Count(elsewhere as f64)
         )));
     }
-    coverage.completed(&QUERY_LOG_SOURCE, workload.queries.len() + snapshot.log_failures().count());
+    coverage.completed(&Source::QUERY_LOG, workload.queries.len() + snapshot.log_failures().count());
     if let Some(reason) = limitation {
-        coverage.partial(&QUERY_LOG_SOURCE, reason);
+        coverage.partial(&Source::QUERY_LOG, reason);
     }
     coverage.append_to(snapshot);
     snapshot.workload = Some(workload);
@@ -227,7 +221,7 @@ pub async fn attach(
 }
 
 fn note(message: Message) -> CollectorNote {
-    CollectorNote::recorded("query log", message)
+    CollectorNote::recorded(Source::QUERY_LOG.name, message)
 }
 
 /// The file, line by line: its format told from the first lines, every statement fingerprinted. A line that isn't
@@ -404,7 +398,18 @@ mod tests {
         assert_eq!(snapshot.workload.as_ref().unwrap().total_executions, 1.0);
         let mut snapshot = provider.snapshot("test", &options).await.unwrap();
         attach(&provider, &mut snapshot, &root.join("missing.log"), &options, false).await.unwrap();
-        assert_eq!(snapshot.source_outcome("query log").unwrap().state, culprit_core::SourceState::Unavailable);
+        let listed = culprit_sqlite::sources::QUERY_LOG;
+        let outcome = snapshot.source_outcome(listed.name).unwrap();
+        assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
+        let lock = snapshot.server.missing.iter().find(|lock| lock.capability == Capability::QueryLog).unwrap();
+        assert_eq!(
+            lock.reason.message(),
+            message!(
+                "model.source.reading_failed",
+                reads = Message::catalog(listed.reads, &[]),
+                error = outcome.reason.as_ref().unwrap().message()
+            )
+        );
         assert!(snapshot.workload.is_none());
         std::fs::remove_dir_all(root).unwrap();
     }

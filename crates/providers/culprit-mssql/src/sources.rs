@@ -454,6 +454,16 @@ pub const REPLICATION: Source = Source {
     reads: culprit_core::key!("provider.mssql.source.replication"),
     delivers: &[],
 };
+pub const AVAILABILITY_GROUP_STATE: Source = Source {
+    name: source_id::MSSQL_AVAILABILITY_GROUP_STATE,
+    reads: culprit_core::key!("provider.mssql.source.availability_group_state"),
+    delivers: &[],
+};
+pub const GEO_REPLICATION_LINKS: Source = Source {
+    name: source_id::MSSQL_GEO_REPLICATION_LINKS,
+    reads: culprit_core::key!("provider.mssql.source.geo_replication_links"),
+    delivers: &[],
+};
 
 pub const SCHEMA: &[Source] = &[TABLES, INDEXES, COLUMNS, FOREIGN_KEYS, STATISTICS, CONSTRAINTS, MISSING_INDEXES];
 pub const WORKLOAD: &[Source] = &[QUERY_STORE, QUERY_WAITS, PLAN_CACHE];
@@ -526,6 +536,8 @@ pub const ALL: &[Source] = &[
     PAGE_WAIT_TARGETS,
     TASK_SPACE,
     REPLICATION,
+    AVAILABILITY_GROUP_STATE,
+    GEO_REPLICATION_LINKS,
     LOG_CAPACITY,
     FILE_CAPACITY,
     TEMP_CAPACITY,
@@ -554,6 +566,8 @@ pub const ALL: &[Source] = &[
     SCHEDULERS,
     CPU_NODES,
     MEMORY_NODES,
+    CPU_POOLS,
+    CPU_HISTORY,
     FORWARDED_FETCHES,
     QUERY_FAMILIES,
     PLAN_CACHE_USE,

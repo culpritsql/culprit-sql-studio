@@ -1,5 +1,6 @@
 //! A positive native verdict may produce a finding and an archived incident. Queue size alone is context.
 use super::*;
+use crate::source_id;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -45,15 +46,15 @@ pub enum ClickHouseIncident {
     ReadWriteLockWait,
 }
 pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
-    "system.query_log.exceptions",
-    "system.mutations",
-    "system.query_views_log",
-    "system.query_log.distributed-regressions",
+    source_id::CLICKHOUSE_FAILURES,
+    source_id::CLICKHOUSE_MUTATIONS,
+    source_id::CLICKHOUSE_VIEW_EVENTS,
+    source_id::CLICKHOUSE_DISTRIBUTED_REGRESSIONS,
     CLICKHOUSE_PRESSURE_SOURCE,
-    "system.replicas",
-    "system.replication_queue",
-    "system.distribution_queue",
-    "system.asynchronous_insert_log",
+    source_id::CLICKHOUSE_REPLICAS,
+    source_id::CLICKHOUSE_REPLICATION_QUEUE,
+    source_id::CLICKHOUSE_DISTRIBUTION_QUEUE,
+    source_id::CLICKHOUSE_ASYNC_INSERTS,
 ];
 const REPLICA_DELAY_SECONDS: u64 = 300;
 impl ClickHouseObservation {

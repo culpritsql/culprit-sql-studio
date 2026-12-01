@@ -405,25 +405,23 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
 #[test]
 fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
     use culprit_core::{same_source, source_id};
+    for (key, id) in source_id::exported_catalog() {
+        assert!(source_id::ALL.contains(&id), "UI source {key} has no canonical ID {id}");
+    }
     for (i, a) in source_id::ALL.iter().enumerate() {
         for b in &source_id::ALL[i + 1..] {
             assert!(!same_source(a, b), "duplicate canonical source id: {a} vs {b}");
         }
     }
-    let provider_sources: &[&[culprit_core::Source]] = &[
-        #[cfg(feature = "postgres")]
-        culprit_postgres::sources::ALL,
-        #[cfg(feature = "yugabyte")]
-        culprit_yugabyte::sources::ALL,
-        #[cfg(feature = "mysql")]
-        culprit_mysql::sources::ALL,
-        #[cfg(feature = "mssql")]
-        culprit_mssql::sources::ALL,
-        #[cfg(feature = "sqlite")]
-        culprit_sqlite::sources::ALL,
-    ];
-    for list in provider_sources {
-        for source in *list {
+    for engine in Engine::ALL {
+        let sources = culprit_engine::registry::sources(engine);
+        if sources.is_empty() {
+            assert!(
+                matches!(culprit_engine::registry::registration(engine), Err(error) if error.code == ErrorCode::Unsupported),
+                "{engine:?} has a registered provider without source declarations"
+            );
+        }
+        for source in sources {
             assert!(
                 source_id::ALL.iter().any(|canonical| same_source(canonical, source.name)),
                 "provider source {:?} is missing from culprit_core::source_id::ALL",
@@ -431,4 +429,123 @@ fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
             );
         }
     }
+}
+
+#[test]
+fn generated_ui_source_maps_only_contain_canonical_ids() {
+    let generated = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/gen");
+    let mut maps = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(generated).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+        if name == "source-ids.json" || name.ends_with("-sources.json") {
+            let sources: std::collections::BTreeMap<String, String> =
+                serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
+            assert!(!sources.is_empty(), "{name} has no sources");
+            for (key, id) in sources {
+                assert!(culprit_core::source_id::ALL.contains(&id.as_str()), "{name}: {key} has no canonical ID {id}");
+            }
+            maps.insert(name);
+        }
+    }
+    for expected in ["source-ids.json", "clickhouse-observation-sources.json"] {
+        assert!(maps.contains(expected), "missing generated UI source map {expected}");
+    }
+}
+
+#[test]
+fn each_provider_source_has_its_own_description_key() {
+    for engine in Engine::ALL {
+        let mut keys = std::collections::BTreeSet::new();
+        for source in culprit_engine::registry::sources(engine) {
+            assert!(keys.insert(source.reads), "{engine:?} reuses {} for {}", source.reads, source.name);
+        }
+    }
+}
+
+#[tokio::test]
+async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
+    use crate::plugin::{CloudPostureStub, Replay};
+    use culprit_core::{POSTURE_SOURCE, SourceState};
+    for (fail, state) in [(false, SourceState::Collected), (true, SourceState::Unavailable)] {
+        let home = tempfile::tempdir().unwrap();
+        let replay = culprit_engine::ProviderRegistration::new(
+            Arc::new(|_, _| Ok(Box::new(Replay))),
+            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
+        )
+        .unwrap();
+        let ws = Workspace::open_in(home.path())
+            .with_provider(Engine::Postgres, replay)
+            .with_posture_provider(Arc::new(CloudPostureStub { fail }));
+        ws.add_connection(NewConnection {
+            name: "cloud".into(),
+            input: "postgres://reader@orders.posture.invalid/demo".into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+            ws.scan("cloud", &SnapshotOptions::default(), operation).await
+        })
+        .await
+        .unwrap();
+        let snapshot = &report.snapshot;
+        assert_eq!(snapshot.source_outcome(POSTURE_SOURCE).unwrap().state, state);
+        for outcome in &snapshot.sources {
+            let id = outcome.source.as_str();
+            assert!(
+                culprit_core::source_id::ALL.contains(&id)
+                    || culprit_engine::registry::sources(snapshot.server.engine).iter().any(|source| source.name == id),
+                "unregistered scan outcome: {id}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "mssql")]
+#[test]
+fn sql_server_lists_the_native_cpu_sources() {
+    let sources = culprit_engine::registry::sources(Engine::Mssql);
+    for source in [culprit_mssql::sources::CPU_POOLS, culprit_mssql::sources::CPU_HISTORY] {
+        assert!(sources.contains(&source), "missing {}", source.name);
+    }
+}
+
+#[cfg(feature = "mysql")]
+#[test]
+fn mysql_lists_the_native_galera_source() {
+    assert!(culprit_engine::registry::sources(Engine::Mysql).contains(&culprit_mysql::sources::GALERA));
+}
+
+#[cfg(feature = "mssql")]
+#[test]
+fn sql_server_lists_the_native_replication_families() {
+    let sources = culprit_engine::registry::sources(Engine::Mssql);
+    for id in ["availability-group-state", "geo-replication-links"] {
+        assert!(sources.iter().any(|source| source.name == id), "missing SQL Server listing for {id}");
+    }
+}
+
+#[cfg(feature = "mssql")]
+#[test]
+fn native_request_memory_and_the_unsupported_request_share_an_id_but_describe_their_own_reads() {
+    let unsupported = culprit_core::Source::CURRENT_REQUEST_MEMORY;
+    let native = culprit_engine::registry::sources(Engine::Mssql)
+        .iter()
+        .find(|source| source.name == unsupported.name)
+        .expect("SQL Server lists its native request memory read");
+    assert_eq!(native.reads, culprit_core::key!("provider.mssql.source.current_request_memory"));
+    assert_eq!(unsupported.reads, culprit_core::key!("provider.request_memory.details"));
+}
+
+#[cfg(feature = "clickhouse")]
+#[test]
+fn denied_clickhouse_table_statistics_name_the_native_table() {
+    let mut coverage = culprit_core::Coverage::default();
+    coverage.source_failed(&culprit_clickhouse::sources::TABLES, &Error::new(ErrorCode::PermissionDenied, "denied"));
+    let (_, missing, _) = coverage.finish();
+    let [lock] = missing.as_slice() else { panic!("expected one locked capability") };
+    assert_eq!(lock.capability, culprit_core::Capability::TableStats);
+    assert_eq!(lock.reason.text(), "This login lacks the permission to read table statistics (system.tables).");
 }

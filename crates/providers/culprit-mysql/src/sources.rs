@@ -149,6 +149,7 @@ pub const SIGNAL_READS: &[Source] = &[
 /// Every source above, for listings (`culprit sources`).
 pub const ALL: &[Source] = &[
     GROUP_REPLICATION,
+    GALERA,
     SCHEDULED_EVENTS,
     CURRENT_REQUEST_WORK,
     SESSION_MEMORY,

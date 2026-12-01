@@ -160,7 +160,7 @@ impl Check for Marker {
 }
 
 /// Stands in for any engine implementation an embedder brings: here it replays a recorded snapshot.
-struct Replay;
+pub(super) struct Replay;
 
 #[async_trait]
 impl Provider for Replay {
@@ -759,8 +759,8 @@ async fn query_log_plan_continuation_remains_explicitly_unscoped_without_native_
     recorded_request(true).await;
 }
 
-struct CloudPostureStub {
-    fail: bool,
+pub(super) struct CloudPostureStub {
+    pub(super) fail: bool,
 }
 
 #[async_trait]

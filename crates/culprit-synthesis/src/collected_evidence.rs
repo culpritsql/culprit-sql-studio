@@ -25,6 +25,8 @@ pub use catalog_findings::{
 };
 pub use operational::{RetainedOperationalAnalysis, analyze_operational_original, supports_operational};
 pub use settings::{RetainedSettingsAnalysis, analyze_settings_original, settings_read};
+#[cfg(test)]
+mod tests;
 mod window;
 pub use window::analyze_window;
 pub use window::analyze_window_with;
@@ -293,7 +295,7 @@ fn snapshot(
     let have_plans =
         workload.as_ref().is_some_and(|workload| workload.queries.iter().any(|query| query.plan.is_some()));
     let reason = culprit_core::message!("engine.collected_analysis.not_captured");
-    let mut sources = source_id::ALL
+    let mut sources = source_id::ARCHIVE_PLACEHOLDERS
         .iter()
         .map(|source| SourceOutcome {
             source: (*source).into(),

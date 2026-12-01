@@ -5,7 +5,7 @@ use serde::Deserialize;
 mod witness;
 use witness::Clocks;
 
-const SOURCE: &str = "system.processes";
+const SOURCE: &str = crate::sources::LIVE.name;
 const SQL: &str = include_str!("../sql/current_work.sql");
 
 pub(super) fn recipe(purpose: RecipePurpose) -> RecipeDescriptor {

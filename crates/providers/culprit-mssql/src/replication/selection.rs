@@ -2,8 +2,10 @@
 use super::*;
 use culprit_core::{Error, ErrorCode, telemetry::*};
 
-const AVAILABILITY_SOURCE: &str = "availability-group-state";
-const GEO_SOURCE: &str = "geo-replication-links";
+enum FamilySource {
+    Scan(&'static culprit_core::Source),
+    TelemetryOnly(&'static str),
+}
 
 pub(crate) struct SelectedRead {
     pub parts: Vec<Part>,
@@ -19,15 +21,30 @@ impl Part {
     pub(super) fn observed(selection: Selection, facts: Vec<ReplicationFact>) -> Self {
         Self::Observed { selection, complete: scope_complete(selection, &facts), facts, limited: false }
     }
+
+    pub(super) fn record_scan_failure(&self, coverage: &mut Coverage) {
+        if let Self::Unavailable { selection, error } = self
+            && let FamilySource::Scan(source) = selection.family_source()
+        {
+            coverage.source_failed(source, error);
+        }
+    }
 }
 
 impl Selection {
-    pub(crate) fn source(self) -> &'static str {
+    fn family_source(self) -> FamilySource {
         match self {
-            Self::AvailabilityGroup => AVAILABILITY_SOURCE,
-            Self::GeoLinks => GEO_SOURCE,
-            Self::Hyperscale => MSSQL_HYPERSCALE_REPLICAS_SOURCE,
-            Self::AzureLocalState => MSSQL_AZURE_REPLICA_STATE_SOURCE,
+            Self::AvailabilityGroup => FamilySource::Scan(&crate::sources::AVAILABILITY_GROUP_STATE),
+            Self::GeoLinks => FamilySource::Scan(&crate::sources::GEO_REPLICATION_LINKS),
+            Self::Hyperscale => FamilySource::TelemetryOnly(MSSQL_HYPERSCALE_REPLICAS_SOURCE),
+            Self::AzureLocalState => FamilySource::TelemetryOnly(MSSQL_AZURE_REPLICA_STATE_SOURCE),
+        }
+    }
+
+    pub(crate) fn source(self) -> &'static str {
+        match self.family_source() {
+            FamilySource::Scan(source) => source.name,
+            FamilySource::TelemetryOnly(id) => id,
         }
     }
 }

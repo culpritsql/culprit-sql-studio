@@ -60,6 +60,28 @@ pub mod source_id {
     pub const DOCDB_TERMINATIONS: &str = "docdb-terminations";
     pub const DOCDB_NODE_RESOURCES: &str = "docdb-node-resources";
 
+    pub const CLICKHOUSE_TIMELINE: &str = "system.query_log.timeline";
+    pub const CLICKHOUSE_QUERY_FAMILIES: &str = "system.query_log.families";
+    pub const CLICKHOUSE_LIVE: &str = "system.processes";
+    pub const CLICKHOUSE_VIEW_EVENTS: &str = "system.query_views_log";
+    pub const CLICKHOUSE_WORKER_EXECUTIONS: &str = "system.query_log.workers";
+    pub const CLICKHOUSE_DISTRIBUTED_REGRESSIONS: &str = "system.query_log.distributed-regressions";
+    pub const CLICKHOUSE_FAILURES: &str = "system.query_log.exceptions";
+    pub const CLICKHOUSE_PARTS: &str = "system.parts";
+    pub const CLICKHOUSE_MERGES: &str = "system.merges";
+    pub const CLICKHOUSE_MUTATIONS: &str = "system.mutations";
+    pub const CLICKHOUSE_REPLICAS: &str = "system.replicas";
+    pub const CLICKHOUSE_REPLICATION_QUEUE: &str = "system.replication_queue";
+    pub const CLICKHOUSE_DISTRIBUTION_QUEUE: &str = "system.distribution_queue";
+    pub const CLICKHOUSE_EXECUTION: &str = "system.query_log.execution";
+    pub const CLICKHOUSE_QUERY_METRICS: &str = "system.query_metric_log";
+    pub const CLICKHOUSE_PART_HISTORY: &str = "system.part_log";
+    pub const CLICKHOUSE_ASYNC_INSERTS: &str = "system.asynchronous_insert_log";
+    pub const CLICKHOUSE_NODE_MINUTES: &str = "system.asynchronous_metric_log";
+    pub const CLICKHOUSE_ACTIVITY_MINUTES: &str = "system.metric_log";
+    pub const CLICKHOUSE_DISK_SPACE: &str = "system.disks";
+    pub const CLICKHOUSE_PART_MINUTES: &str = "system.part_log.minutes";
+
     pub const WORKLOAD: &str = "workload";
     pub const QUERY_STORE: &str = "query_store";
     pub const QUERY_WAITS: &str = "query_waits";
@@ -131,6 +153,8 @@ pub mod source_id {
     pub const CONNECTIONS: &str = "connections";
     pub const LOGINS: &str = "logins";
     pub const REPLICATION: &str = "replication";
+    pub const MSSQL_AVAILABILITY_GROUP_STATE: &str = "availability-group-state";
+    pub const MSSQL_GEO_REPLICATION_LINKS: &str = "geo-replication-links";
     pub const SIGNALS: &str = "signals";
 
     pub const LOG_CAPACITY: &str = "log_capacity";
@@ -192,10 +216,47 @@ pub mod source_id {
             ("MSSQL_CHANGE_FEED_SCANS", crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE),
             ("MSSQL_CHANGE_FEED_ERRORS", crate::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE),
             ("QUERY_STORE", QUERY_STORE),
+            ("MSSQL_CPU_POOLS", crate::telemetry::MSSQL_CPU_POOLS_SOURCE),
+            ("MSSQL_CPU_HISTORY", crate::telemetry::MSSQL_CPU_HISTORY_SOURCE),
+            ("MARIADB_GALERA", crate::telemetry::MARIADB_GALERA_SOURCE),
+            ("CLICKHOUSE_TIMELINE", CLICKHOUSE_TIMELINE),
+            ("CLICKHOUSE_LIVE", CLICKHOUSE_LIVE),
+            ("CLICKHOUSE_VIEW_EVENTS", CLICKHOUSE_VIEW_EVENTS),
+            ("CLICKHOUSE_WORKER_EXECUTIONS", CLICKHOUSE_WORKER_EXECUTIONS),
+            ("CLICKHOUSE_EXECUTION_PRESSURE", crate::telemetry::CLICKHOUSE_PRESSURE_SOURCE),
+            ("CLICKHOUSE_DISTRIBUTED_REGRESSIONS", CLICKHOUSE_DISTRIBUTED_REGRESSIONS),
+            ("CLICKHOUSE_FAILURES", CLICKHOUSE_FAILURES),
+            ("CLICKHOUSE_PARTS", CLICKHOUSE_PARTS),
+            ("CLICKHOUSE_MERGES", CLICKHOUSE_MERGES),
+            ("CLICKHOUSE_MUTATIONS", CLICKHOUSE_MUTATIONS),
+            ("CLICKHOUSE_REPLICAS", CLICKHOUSE_REPLICAS),
+            ("CLICKHOUSE_REPLICATION_QUEUE", CLICKHOUSE_REPLICATION_QUEUE),
+            ("CLICKHOUSE_DISTRIBUTION_QUEUE", CLICKHOUSE_DISTRIBUTION_QUEUE),
+            ("CLICKHOUSE_EXECUTION", CLICKHOUSE_EXECUTION),
+            ("CLICKHOUSE_QUERY_METRICS", CLICKHOUSE_QUERY_METRICS),
+            ("CLICKHOUSE_PLAN_COMPARISON", crate::telemetry::CLICKHOUSE_PLAN_COMPARISON_SOURCE),
+            ("CLICKHOUSE_PART_RETENTION", crate::telemetry::CLICKHOUSE_PART_RETENTION_SOURCE),
+            ("CLICKHOUSE_PART_HISTORY", CLICKHOUSE_PART_HISTORY),
+            ("CLICKHOUSE_ASYNC_INSERTS", CLICKHOUSE_ASYNC_INSERTS),
+            ("CLICKHOUSE_WORKER_POOL_WINDOW", crate::telemetry::CLICKHOUSE_WORKER_POOL_SOURCE),
+            ("CLICKHOUSE_NODE_MINUTES", CLICKHOUSE_NODE_MINUTES),
+            ("CLICKHOUSE_ACTIVITY_MINUTES", CLICKHOUSE_ACTIVITY_MINUTES),
+            ("CLICKHOUSE_DISK_SPACE", CLICKHOUSE_DISK_SPACE),
+            ("CLICKHOUSE_PART_MINUTES", CLICKHOUSE_PART_MINUTES),
         ])
     }
 
-    pub const ALL: &[&str] = &[
+    macro_rules! source_catalog {
+        (@archive_placeholders $($placeholder:expr,)* @catalog_only $($catalog_only:expr,)*) => {
+            /// Sources whose absence is made explicit in a snapshot synthesized from retained evidence.
+            pub const ARCHIVE_PLACEHOLDERS: &[&str] = &[$($placeholder),*];
+            /// All canonical built-in IDs, including sources whose coverage belongs to a separate native read.
+            pub const ALL: &[&str] = &[$($placeholder,)* $($catalog_only),*];
+        };
+    }
+
+    source_catalog! {
+        @archive_placeholders
         CATALOG,
         TABLES,
         INDEXES,
@@ -332,7 +393,38 @@ pub mod source_id {
         CLUSTER_HEALTH,
         WAL_FILE,
         DEADLOCKS,
-    ];
+        @catalog_only
+        crate::POSTURE_SOURCE,
+        crate::telemetry::CACHED_RUNTIME_READ_SOURCE,
+        MSSQL_AVAILABILITY_GROUP_STATE,
+        MSSQL_GEO_REPLICATION_LINKS,
+        crate::telemetry::MARIADB_GALERA_SOURCE,
+        CLICKHOUSE_TIMELINE,
+        CLICKHOUSE_QUERY_FAMILIES,
+        CLICKHOUSE_LIVE,
+        CLICKHOUSE_VIEW_EVENTS,
+        CLICKHOUSE_WORKER_EXECUTIONS,
+        crate::telemetry::CLICKHOUSE_PRESSURE_SOURCE,
+        CLICKHOUSE_DISTRIBUTED_REGRESSIONS,
+        CLICKHOUSE_FAILURES,
+        CLICKHOUSE_PARTS,
+        CLICKHOUSE_MERGES,
+        CLICKHOUSE_MUTATIONS,
+        CLICKHOUSE_REPLICAS,
+        CLICKHOUSE_REPLICATION_QUEUE,
+        CLICKHOUSE_DISTRIBUTION_QUEUE,
+        CLICKHOUSE_EXECUTION,
+        CLICKHOUSE_QUERY_METRICS,
+        crate::telemetry::CLICKHOUSE_PLAN_COMPARISON_SOURCE,
+        crate::telemetry::CLICKHOUSE_PART_RETENTION_SOURCE,
+        CLICKHOUSE_PART_HISTORY,
+        CLICKHOUSE_ASYNC_INSERTS,
+        crate::telemetry::CLICKHOUSE_WORKER_POOL_SOURCE,
+        CLICKHOUSE_NODE_MINUTES,
+        CLICKHOUSE_ACTIVITY_MINUTES,
+        CLICKHOUSE_DISK_SPACE,
+        CLICKHOUSE_PART_MINUTES,
+    }
 }
 
 pub fn same_source(a: &str, b: &str) -> bool {
@@ -407,6 +499,12 @@ pub struct Source {
 }
 
 impl Source {
+    /// An application's statement log can supply a workload independently of the database driver.
+    pub const QUERY_LOG: Self = Self {
+        name: source_id::QUERY_LOG,
+        reads: crate::key!("engine.query_log.source.reads"),
+        delivers: &[Capability::QueryLog],
+    };
     pub const SHARED_RESOURCE_DETAILS: Self = Self {
         name: source_id::SHARED_RESOURCE_DETAILS,
         reads: crate::key!("provider.shared_resources.details"),

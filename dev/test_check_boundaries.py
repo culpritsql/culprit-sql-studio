@@ -958,6 +958,20 @@ class SemanticBoundaryTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)
 
+    def test_provider_readers_must_use_declared_source_descriptors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / "crates/providers/culprit-example/src"
+            provider.mkdir(parents=True)
+            (provider / "sources.rs").write_text("pub const LISTED: Source = Source { name, reads, delivers };")
+            reader = provider / "reader.rs"
+            reader.write_text("let source = culprit_core::Source {\n name: id, ..LISTED };")
+            with self.assertRaisesRegex(RuntimeError, "ad hoc Source descriptor"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            reader.write_text("coverage.source_failed(&LISTED, error);")
+            with redirect_stdout(StringIO()):
+                BOUNDARIES.verify_semantic_boundaries(root)
+
     def test_check_id_switches_source_literals_fail_open_archive_and_engine_leaks_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

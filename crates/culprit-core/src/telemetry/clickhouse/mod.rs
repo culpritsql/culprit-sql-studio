@@ -1,5 +1,6 @@
 //! Node-local ClickHouse system table records. Source queries omit raw SQL, users and free-form errors.
 use super::*;
+use crate::source_id;
 mod execution_pressure;
 pub use execution_pressure::*;
 mod execution_context;
@@ -226,29 +227,29 @@ macro_rules! observation_sources {
 }
 observation_sources! {
     WorkerPoolWindow => CLICKHOUSE_WORKER_POOL_SOURCE,
-    NodePressure => "system.asynchronous_metric_log",
-    NodeMinute => "system.asynchronous_metric_log",
-    ActivityMinute => "system.metric_log",
-    DiskSpace => "system.disks",
-    PartsMinute => "system.part_log.minutes",
-    Execution => "system.query_log.execution",
-    PartEvent => "system.part_log",
+    NodePressure => source_id::CLICKHOUSE_NODE_MINUTES,
+    NodeMinute => source_id::CLICKHOUSE_NODE_MINUTES,
+    ActivityMinute => source_id::CLICKHOUSE_ACTIVITY_MINUTES,
+    DiskSpace => source_id::CLICKHOUSE_DISK_SPACE,
+    PartsMinute => source_id::CLICKHOUSE_PART_MINUTES,
+    Execution => source_id::CLICKHOUSE_EXECUTION,
+    PartEvent => source_id::CLICKHOUSE_PART_HISTORY,
     PartRetention => CLICKHOUSE_PART_RETENTION_SOURCE,
     PlanComparison => CLICKHOUSE_PLAN_COMPARISON_SOURCE,
-    QueryFamily => "system.query_log.families",
-    Failure => "system.query_log.exceptions",
-    QuerySample => "system.query_metric_log",
-    ViewEvent => "system.query_views_log",
-    DistributedRegression => "system.query_log.distributed-regressions",
+    QueryFamily => source_id::CLICKHOUSE_QUERY_FAMILIES,
+    Failure => source_id::CLICKHOUSE_FAILURES,
+    QuerySample => source_id::CLICKHOUSE_QUERY_METRICS,
+    ViewEvent => source_id::CLICKHOUSE_VIEW_EVENTS,
+    DistributedRegression => source_id::CLICKHOUSE_DISTRIBUTED_REGRESSIONS,
     ExecutionPressure => CLICKHOUSE_PRESSURE_SOURCE,
-    WorkerExecution => "system.query_log.workers",
-    Parts => "system.parts",
-    Merge => "system.merges",
-    Mutation => "system.mutations",
-    Replica => "system.replicas",
-    ReplicationTask => "system.replication_queue",
-    AsyncInsert => "system.asynchronous_insert_log",
-    DistributedQueue => "system.distribution_queue",
+    WorkerExecution => source_id::CLICKHOUSE_WORKER_EXECUTIONS,
+    Parts => source_id::CLICKHOUSE_PARTS,
+    Merge => source_id::CLICKHOUSE_MERGES,
+    Mutation => source_id::CLICKHOUSE_MUTATIONS,
+    Replica => source_id::CLICKHOUSE_REPLICAS,
+    ReplicationTask => source_id::CLICKHOUSE_REPLICATION_QUEUE,
+    AsyncInsert => source_id::CLICKHOUSE_ASYNC_INSERTS,
+    DistributedQueue => source_id::CLICKHOUSE_DISTRIBUTION_QUEUE,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

@@ -8,7 +8,7 @@ impl SnapshotRecipe for CachedRuntime {
     type Layout = cached_runtime::Layout;
     const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::KnownReadableDatabaseCache;
     const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::CachedRuntime);
-    const NAME: &'static str = "statement-runtime-cache";
+    const NAME: &'static str = CACHED_RUNTIME_READ_SOURCE;
     const SOURCE: &'static Source = &crate::sources::PLAN_CACHE;
     async fn layout<R: NativeRead>(&self, reader: &mut R, _budget: &CollectionBudget) -> Result<Option<Self::Layout>> {
         cached_runtime::Layout::read(reader).await.map(Some)

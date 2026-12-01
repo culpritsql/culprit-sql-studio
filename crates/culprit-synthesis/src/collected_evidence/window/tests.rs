@@ -1,16 +1,9 @@
 //! Controlled canonical source/rows are sealed before the existing warehouse proof reader opens them.
 //! These are source-free interpretation controls, not native cost/readiness qualification.
+use super::super::tests::capture_selected;
 use super::super::window_fixture::{case, move_interval, rebind, window};
 use super::*;
-use culprit_evidence::{
-    analytical::{
-        evidence::*,
-        indexes::ProjectionIndexes,
-        test_support::{self, ReadOnlyFixture},
-    },
-    delivery::{object_store::ObjectRecoveryReader, recovery::reopen},
-};
-use std::sync::Arc;
+use culprit_evidence::analytical::{evidence::EvidenceFamily, test_support};
 
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
     capture_selected(
@@ -27,23 +20,6 @@ async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequ
     )
     .await
 }
-async fn capture_selected(
-    source: CollectionDescription,
-    rows: Vec<TelemetryRecord>,
-    sequence: u64,
-    at: &str,
-    families: &[EvidenceFamily],
-) -> EvidenceCapture {
-    let until = (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
-    let fixture = ReadOnlyFixture::capture_at(source, rows, sequence, at, &until).await;
-    let recovery = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
-    let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
-    EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())))
-        .read_capture(&range, families, EvidenceReadBudget::default(), Some(&recovery))
-        .await
-        .unwrap()
-}
-
 async fn standard(hour: u32, sequence: u64) -> EvidenceCapture {
     let (source, rows) = case(hour, Some("controlled-native-database-epoch"));
     capture(source, rows, sequence).await

@@ -172,6 +172,8 @@ SQL Server
   page wait targets         observed page waits and bounded current page/object metadata · adds detail
   task space                current task temporary-space counters and request context · adds detail
   replication               availability replicas and geo-replication links · adds detail
+  availability-group-state  availability group state · adds detail
+  geo-replication-links     geo-replication links · adds detail
   log_capacity              database log space and log reuse reason · adds detail
   file_capacity             data file space and growth limits · adds detail
   temp_capacity             tempdb shared space · adds detail
@@ -200,6 +202,8 @@ SQL Server
   schedulers                native scheduler tasks, worker queues and CPU counters · adds detail
   cpu-node-state            Current SQLOS CPU-node metadata and counters · adds detail
   memory-node-state         Current SQL memory-manager node counters · adds detail
+  mssql-engine-cpu-pools    Current cumulative CPU time for SQL Server engine resource pools · adds detail
+  mssql-process-cpu-history Retained SQL Server scheduler-monitor CPU sample · adds detail
   forwarded_fetches         forwarded fetches · adds detail
   query_families            query families · adds detail
   plan cache use            plan cache use · adds detail
@@ -284,6 +288,7 @@ YugabyteDB
   docdb-index-usage         complete cluster-wide index usage and its reset epochs · Index usage statistics
 MySQL
   mysql-group-replication   Group Replication members, certification and transaction queues · adds detail
+  mariadb-galera            Native MariaDB Galera node status · adds detail
   mysql-scheduled-events    Event Scheduler configuration and visible scheduled-event metadata. · adds detail
   mysql-current-request-work Selected current statement events and their native parent-linked stage: exact temporary-table, row and sort counters, picosecond timers and stage work where recorded. · adds detail
   session memory            instrumented session allocations and native statement-event context from Performance Schema · adds detail
@@ -317,33 +322,33 @@ SQLite
   query log                 the application's query log · Application query log
   wal_file                  WAL sidecar file size (metadata only) · adds detail
 ClickHouse
-  tables                    ClickHouse system table measurements · Table statistics
-  columns                   ClickHouse system table measurements · adds detail
+  tables                    table statistics (system.tables) · Table statistics
+  columns                   column definitions (system.columns) · adds detail
   workload                  ClickHouse query log · ClickHouse query log
-  system.query_log.timeline ClickHouse system table measurements · adds detail
-  system.asynchronous_metric_log ClickHouse system table measurements · adds detail
-  system.metric_log.global-worker-queue ClickHouse system table measurements · adds detail
-  system.metric_log         ClickHouse system table measurements · adds detail
-  system.disks              ClickHouse system table measurements · adds detail
-  system.part_log.minutes   ClickHouse system table measurements · adds detail
+  system.query_log.timeline query counts and durations over time (system.query_log) · adds detail
+  system.asynchronous_metric_log node resource measurements by minute (system.asynchronous_metric_log) · adds detail
+  system.metric_log.global-worker-queue global thread pool queue waits (system.metric_log) · adds detail
+  system.metric_log         node activity by minute (system.metric_log) · adds detail
+  system.disks              local disk capacity and free space (system.disks) · adds detail
+  system.part_log.minutes   data part creation and merges by minute (system.part_log) · adds detail
   system.processes          Active initial queries on this node using the selected default database · Sessions and blocking
-  system.query_views_log    ClickHouse system table measurements · adds detail
-  system.query_log.workers  ClickHouse system table measurements · adds detail
-  system.query_log.distributed-regressions ClickHouse system table measurements · adds detail
-  system.query_log.execution-pressure ClickHouse system table measurements · adds detail
-  system.query_log.exceptions ClickHouse system table measurements · adds detail
-  system.parts              ClickHouse system table measurements · adds detail
-  system.merges             ClickHouse system table measurements · adds detail
-  system.mutations          ClickHouse system table measurements · adds detail
-  system.replicas           ClickHouse system table measurements · adds detail
-  system.replication_queue  ClickHouse system table measurements · adds detail
-  system.distribution_queue ClickHouse system table measurements · adds detail
-  system.asynchronous_insert_log ClickHouse system table measurements · adds detail
-  system.query_log.execution ClickHouse system table measurements · adds detail
-  system.query_metric_log   ClickHouse system table measurements · adds detail
-  system.part_log           ClickHouse system table measurements · adds detail
-  system.parts.removal      ClickHouse system table measurements · adds detail
-  system.query_log.plan-comparison ClickHouse system table measurements · adds detail
+  system.query_views_log    slow or failed materialized view executions (system.query_views_log) · adds detail
+  system.query_log.workers  queries executed by distributed workers (system.query_log) · adds detail
+  system.query_log.distributed-regressions distributed query regressions (system.query_log) · adds detail
+  system.query_log.execution-pressure resource pressure events during query execution (system.query_log) · adds detail
+  system.query_log.exceptions query exceptions (system.query_log) · adds detail
+  system.parts              active data parts by partition (system.parts) · adds detail
+  system.merges             merges in progress (system.merges) · adds detail
+  system.mutations          table mutation status (system.mutations) · adds detail
+  system.replicas           replica status (system.replicas) · adds detail
+  system.replication_queue  queued replication tasks (system.replication_queue) · adds detail
+  system.distribution_queue distributed table send queues (system.distribution_queue) · adds detail
+  system.asynchronous_insert_log asynchronous insert results (system.asynchronous_insert_log) · adds detail
+  system.query_log.execution individual query executions (system.query_log) · adds detail
+  system.query_metric_log   resource samples for individual queries (system.query_metric_log) · adds detail
+  system.part_log           data part event history (system.part_log) · adds detail
+  system.parts.removal      removal status of inactive data parts (system.parts) · adds detail
+  system.query_log.plan-comparison recorded query plans for comparison (system.query_log) · adds detail
 $ culprit --format text deadlocks --file -
 The source returned 1 recorded deadlock graph.
 The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.

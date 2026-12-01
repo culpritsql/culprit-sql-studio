@@ -1181,9 +1181,27 @@ def verify_archive_demo_boundary(path, root):
 UI_SOURCE_LITERAL = re.compile(r"""(["'`])(?:%s)\1""" % alternatives(name.strip('"') for name in FORBIDDEN_SOURCE_LITERALS))
 
 
+SOURCE_DESCRIPTOR_LITERAL = re.compile(r"\bSource\s*\{\s*(?:name|reads|delivers)\s*[:,}]")
+
+
+def verify_declared_source_descriptors(root, rust):
+    """Built-in scan coverage takes its Source descriptors from the provider's source list.
+
+    A reader that builds a descriptor of its own can record an outcome under an id no list declares.
+    Reads every non-test Rust file of each provider crate with comments removed and literals visible.
+    It cannot see a descriptor built by a macro or a function, or one built outside crates/providers.
+    """
+    for provider in sorted((root / "crates/providers").glob("culprit-*")):
+        src = provider / "src"
+        for path in legacy_rust_files(src):
+            if path != src / "sources.rs" and SOURCE_DESCRIPTOR_LITERAL.search(rust_line_source(rust, path)):
+                raise RuntimeError(f"ad hoc Source descriptor in {path.relative_to(root)}; use a declared source")
+
+
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
     verify_dataset_owners(root, rust)
+    verify_declared_source_descriptors(root, rust)
     verify_ceilings(root, rust=rust)
 
     # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.

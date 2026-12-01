@@ -262,6 +262,29 @@ async fn confirmed_scan_preserves_a_failed_native_family_and_the_other_family_wi
 }
 
 #[tokio::test]
+async fn unconfirmed_scan_records_registered_failures_for_both_unavailable_replication_families() {
+    let mut reader = FakeRead::new(vec![Ok(vec![unavailable(229)]), Ok(vec![unavailable(229)])]);
+    reader.shutdown = culprit_core::telemetry::SourceShutdown::Unconfirmed;
+    let mut snapshot = scan_snapshot();
+    collect_from(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
+
+    for id in ["availability-group-state", "geo-replication-links"] {
+        assert_eq!(snapshot.source_outcome(id).unwrap().state, culprit_core::SourceState::Unavailable);
+        assert!(snapshot.notes.iter().any(|note| note.collector == id
+            && note.message.text() == culprit_core::t!("provider.mssql.replication.native_unavailable")));
+    }
+    let unregistered: Vec<_> = snapshot
+        .sources
+        .iter()
+        .map(|outcome| outcome.source.as_str())
+        .filter(|id| {
+            !culprit_core::source_id::ALL.contains(id) && !crate::sources::ALL.iter().any(|source| source.name == *id)
+        })
+        .collect();
+    assert!(unregistered.is_empty(), "unregistered scan outcomes: {unregistered:?}");
+}
+
+#[tokio::test]
 async fn unconfirmed_shutdown_keeps_the_existing_native_family_failure_without_publishing_other_family_facts() {
     let secondary = replace(&availability(), &[("is_local", Val::Int(1))]);
     let mut reader =

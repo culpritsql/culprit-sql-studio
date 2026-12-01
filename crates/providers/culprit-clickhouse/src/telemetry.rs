@@ -9,7 +9,7 @@ use crate::{
     identity::{Identity, instant},
     workload::Window,
 };
-use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, message, telemetry::*};
+use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, message, source_id, telemetry::*};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 
 const HISTORY_MINUTES: u32 = 15;
@@ -168,8 +168,8 @@ impl Reader {
         let remaining = MAX_ROWS_PER_SOURCE.min(row_limit.saturating_sub(out.records.len() as u32));
         self.queries += 1;
         match crate::workload::archive(&self.client, owner, window, remaining).await {
-            Ok(capture) => out.add("system.query_log.families", capture.rows, capture.complete)?,
-            Err(error) => out.unavailable(&self.client, "system.query_log.families", error)?,
+            Ok(capture) => out.add(source_id::CLICKHOUSE_QUERY_FAMILIES, capture.rows, capture.complete)?,
+            Err(error) => out.unavailable(&self.client, source_id::CLICKHOUSE_QUERY_FAMILIES, error)?,
         }
         Ok(out)
     }

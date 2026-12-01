@@ -393,14 +393,7 @@ async fn collect_from<R: NativeRead>(reader: &mut R, edition: i64, grant_hint: &
             Err(error) => coverage.source_failed(&crate::sources::REPLICATION, error),
             Ok(read) => {
                 for part in &read.parts {
-                    if let selection::Part::Unavailable { selection, error } = part {
-                        let source = culprit_core::Source {
-                            name: selection.source(),
-                            reads: crate::sources::REPLICATION.reads,
-                            delivers: &[],
-                        };
-                        coverage.source_failed(&source, error);
-                    }
+                    part.record_scan_failure(&mut coverage);
                 }
             }
         }
