@@ -5,7 +5,7 @@ use culprit_auth::{CredentialResolver, https_origin};
 use culprit_core::{Error, ErrorCode, Result, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    RedactedAlertEvent, SinkDeliveryReceipt, resolve_secret_endpoint,
+    SanitizedAlertEvent, SinkDeliveryReceipt, resolve_secret_endpoint,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
@@ -48,51 +48,38 @@ impl SlackSink {
         Ok(parsed)
     }
 
-    pub fn format_payload(event: &RedactedAlertEvent, channel: Option<&str>) -> Value {
+    pub fn format_payload(event: &SanitizedAlertEvent, channel: Option<&str>) -> Value {
         let prefix = if event.transition.is_resolution() { "RESOLVED" } else { event.severity.label() };
         let header_text = format!("[{}] {}: {}", prefix.to_ascii_uppercase(), event.resource_alias, event.headline);
         let mut fields = vec![
-            json!({ "type": "mrkdwn", "text": format!("*Resource:*\n`{}`", event.resource_alias) }),
-            json!({ "type": "mrkdwn", "text": format!("*Category:*\n`{}`", event.category.slug()) }),
-            json!({ "type": "mrkdwn", "text": format!("*Observed:*\n`{}`", event.observed_at) }),
-            json!({ "type": "mrkdwn", "text": format!("*Correlation:*\n`{}`", event.dedup_key) }),
+            labelled_text("Resource", &event.resource_alias, "`", FIELD_LIMIT),
+            labelled_text("Category", event.category.slug(), "`", FIELD_LIMIT),
+            labelled_text("Observed", &event.observed_at, "`", FIELD_LIMIT),
+            labelled_text("Correlation", &event.dedup_key, "`", FIELD_LIMIT),
         ];
         if let Some(env) = &event.environment {
-            fields.push(json!({ "type": "mrkdwn", "text": format!("*Environment:*\n`{env}`") }));
+            fields.push(labelled_text("Environment", env, "`", FIELD_LIMIT));
         }
         let mut blocks = vec![
-            json!({
-                "type": "header",
-                "text": { "type": "plain_text", "text": truncate_chars(&header_text, 150) }
-            }),
-            json!({
-                "type": "section",
-                "text": { "type": "mrkdwn", "text": event.summary }
-            }),
-            json!({
-                "type": "section",
-                "fields": fields
-            }),
+            json!({ "type": "header", "text": plain_text(&header_text, HEADER_LIMIT) }),
+            json!({ "type": "section", "text": plain_text(&event.summary, TEXT_LIMIT) }),
+            json!({ "type": "section", "fields": fields }),
         ];
         if let Some(query) = &event.culprit_query {
+            let query: String = query.chars().take(1500).collect();
             blocks.push(json!({
                 "type": "section",
-                "text": { "type": "mrkdwn", "text": format!("*Redacted culprit SQL:*\n```{}```", truncate_chars(query, 1500)) }
+                "text": labelled_text("Redacted culprit SQL", &query, "```", TEXT_LIMIT)
             }));
         }
         if let Some(action) = &event.developer_action {
-            blocks.push(json!({
-                "type": "section",
-                "text": { "type": "mrkdwn", "text": format!("*Fix:*\n{action}") }
-            }));
+            blocks.push(json!({ "type": "section", "text": labelled_text("Fix", action, "", TEXT_LIMIT) }));
         }
         if !event.proximity_marks.is_empty() {
+            let marks = event.proximity_marks.join(", ");
             blocks.push(json!({
                 "type": "context",
-                "elements": [{
-                    "type": "mrkdwn",
-                    "text": format!("Nearby timeline marks (proximity, not proof): {}", event.proximity_marks.join(", "))
-                }]
+                "elements": [plain_text(&format!("Nearby timeline marks (proximity, not proof): {marks}"), TEXT_LIMIT)]
             }));
         }
         if let Some(link) = &event.deep_link {
@@ -106,7 +93,9 @@ impl SlackSink {
             }));
         }
         let mut root = json!({
-            "text": header_text,
+            "text": slack_text(&header_text, TEXT_LIMIT),
+            "mrkdwn": false,
+            "parse": "none",
             "blocks": blocks,
         });
         if let Some(ch) = channel {
@@ -116,8 +105,44 @@ impl SlackSink {
     }
 }
 
-fn truncate_chars(value: &str, limit: usize) -> String {
-    value.chars().take(limit).collect()
+const HEADER_LIMIT: usize = 150;
+const FIELD_LIMIT: usize = 2000;
+const TEXT_LIMIT: usize = 3000;
+
+// Keep the existing label and code styling when Slack can represent the value literally.
+fn labelled_text(label: &str, value: &str, code_delimiter: &str, limit: usize) -> Value {
+    if value.contains('`') || (code_delimiter.is_empty() && value.contains(['*', '_', '~', ':', '>'])) {
+        return plain_text(&format!("{label}:\n{value}"), limit);
+    }
+    let prefix = format!("*{label}:*\n");
+    let available = limit.saturating_sub(prefix.chars().count() + 2 * code_delimiter.len());
+    let text = format!("{prefix}{code_delimiter}{}{code_delimiter}", slack_text(value, available));
+    json!({ "type": "mrkdwn", "text": text, "verbatim": true })
+}
+
+fn plain_text(value: &str, limit: usize) -> Value {
+    json!({ "type": "plain_text", "text": slack_text(value, limit), "emoji": false })
+}
+
+// Slack decodes these three entities even in plain text. Keep encoded entities whole at Block Kit limits.
+fn slack_text(value: &str, mut remaining: usize) -> String {
+    let mut text = String::new();
+    for ch in value.chars() {
+        let entity = match ch {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            _ => "",
+        };
+        let Some(left) = remaining.checked_sub(entity.len().max(1)) else { break };
+        remaining = left;
+        if entity.is_empty() {
+            text.push(ch);
+        } else {
+            text.push_str(entity);
+        }
+    }
+    text
 }
 
 #[async_trait]
@@ -133,7 +158,7 @@ impl NotificationSink for SlackSink {
 
     async fn deliver(
         &self,
-        event: &RedactedAlertEvent,
+        event: &SanitizedAlertEvent,
         config: &Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
@@ -170,7 +195,7 @@ impl NotificationSink for SlackSink {
 mod tests {
     use super::*;
     use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
-    use culprit_notify::{AlertCategory, AlertSeverity, AlertTransition, RecordedTransport};
+    use culprit_notify::{AlertCategory, AlertSeverity, AlertTransition, RecordedTransport, RedactedAlertEvent};
     use std::sync::Arc;
 
     struct Creds;
@@ -201,7 +226,7 @@ mod tests {
         );
 
         let event = RedactedAlertEvent {
-            dedup_key: "culprit:incident:abcd".into(),
+            dedup_key: "shop`<!channel>".into(),
             category: AlertCategory::Incident,
             transition: AlertTransition::Triggered,
             severity: AlertSeverity::Critical,
@@ -210,7 +235,7 @@ mod tests {
             database_name: Some("orders".into()),
             environment: Some("production".into()),
             headline: "Blocking chain on dbo.Orders".into(),
-            summary: "8 victim sessions blocked".into(),
+            summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
             culprit_query: Some("UPDATE dbo.Orders SET Status = ? WHERE Id = ?".into()),
             victim_summary: Some("8 victim sessions blocked".into()),
             developer_action: Some("Commit open transaction.".into()),
@@ -218,7 +243,8 @@ mod tests {
             proximity_marks: vec!["deploy v1.2".into()],
             observed_at: "2026-11-25T12:00:00Z".into(),
             deep_link: Some("https://archives.example.com/?resource=orders-prod".into()),
-        };
+        }
+        .sanitized();
         let transport = RecordedTransport::default();
         let receipt = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(receipt.status_code, 200);
@@ -226,6 +252,17 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].url, "https://hooks.slack.com/services/T1/B2/SEC");
         let sent: Value = serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
+        assert_eq!(sent["mrkdwn"], false);
+        assert_eq!(sent["parse"], "none");
+        assert_eq!(sent["blocks"][1]["text"]["type"], "plain_text");
+        assert_eq!(
+            sent["blocks"][1]["text"]["text"],
+            r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* &lt;!channel&gt;"#
+        );
+        assert_eq!(sent["blocks"][2]["fields"][0]["text"], "*Resource:*\n`orders-prod`");
+        let key = &sent["blocks"][2]["fields"][3];
+        assert_eq!(key["type"], "plain_text");
+        assert_eq!(key["text"], "Correlation:\nshop`&lt;!channel&gt;");
         assert_eq!(sent["channel"], "#db-alerts");
         assert!(sent["blocks"].as_array().unwrap().len() >= 5);
     }

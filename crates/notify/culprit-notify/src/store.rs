@@ -8,17 +8,10 @@ use std::{
     sync::Mutex,
 };
 
+const STATE_FILE: &str = "notify-dedup.json";
 const MAX_STATE_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TRACKED_KEYS: usize = 16_384;
 const MAX_PENDING_DELIVERIES: usize = 4_096;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PendingRouteDelivery {
-    pub route: String,
-    pub queued_at: String,
-    pub event: crate::RedactedAlertEvent,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -66,19 +59,120 @@ pub struct TrackedAvailability {
     pub environment: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeduplicationState {
-    #[serde(default)]
-    pub episodes: BTreeMap<String, TrackedEpisode>,
-    #[serde(default)]
-    pub findings: BTreeMap<String, TrackedFinding>,
-    #[serde(default)]
-    pub regressions: BTreeMap<String, String>,
-    #[serde(default)]
-    pub availability: BTreeMap<String, TrackedAvailability>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_deliveries: Vec<PendingRouteDelivery>,
+pub type PendingRouteDelivery = journal::RouteDelivery<crate::SanitizedAlertEvent>;
+pub type DeduplicationState = journal::State<crate::SanitizedAlertEvent>;
+
+pub(crate) use journal::JournalDecoder;
+
+pub(crate) fn valid_history_key(key: &str) -> bool {
+    !key.is_empty() && !key.contains(char::is_control)
+}
+
+pub(crate) fn valid_finding_key(key: &str) -> bool {
+    valid_history_key(key)
+        && key.split_once('|').is_some_and(|(resource, finding)| !resource.is_empty() && !finding.is_empty())
+}
+
+// Only the private journal decoder instantiates these records with fields awaiting validation.
+mod journal {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct RouteDelivery<Event> {
+        pub route: String,
+        pub queued_at: String,
+        pub event: Event,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct State<Event> {
+        pub episodes: BTreeMap<String, TrackedEpisode>,
+        pub findings: BTreeMap<String, TrackedFinding>,
+        pub regressions: BTreeMap<String, String>,
+        pub availability: BTreeMap<String, TrackedAvailability>,
+        pub pending_deliveries: Vec<RouteDelivery<Event>>,
+    }
+    impl<Event> State<Event> {
+        pub(super) fn valid_metadata(&self) -> bool {
+            let history_sizes =
+                [self.episodes.len(), self.findings.len(), self.regressions.len(), self.availability.len()];
+            history_sizes.into_iter().all(|len| len <= MAX_TRACKED_KEYS)
+                && self.pending_deliveries.len() <= MAX_PENDING_DELIVERIES
+                && self.pending_deliveries.iter().all(|delivery| {
+                    crate::valid_route_name(&delivery.route) && crate::valid_queue_timestamp(&delivery.queued_at)
+                })
+                && self.episodes.iter().all(|(key, episode)| {
+                    valid_history_key(key)
+                        && crate::evaluator::parse_utc(&episode.first_observed_at).is_ok()
+                        && !episode.updated_at.contains(char::is_control)
+                        && !episode.dedup_key.contains(char::is_control)
+                })
+                && self.findings.iter().all(|(key, finding)| {
+                    valid_finding_key(key)
+                        && !finding.dedup_key.contains(char::is_control)
+                        && ((finding.last_window_until.is_empty() && finding.consecutive_windows == 0)
+                            || crate::evaluator::parse_utc(&finding.last_window_until).is_ok())
+                })
+                && self
+                    .regressions
+                    .iter()
+                    .all(|(key, stamp)| valid_history_key(key) && crate::evaluator::parse_utc(stamp).is_ok())
+                && self.availability.iter().all(|(key, item)| {
+                    valid_history_key(key)
+                        && !item.updated_at.contains(char::is_control)
+                        && !item.dedup_key.contains(char::is_control)
+                })
+        }
+    }
+
+    pub(crate) struct JournalDecoder(());
+    #[derive(Serialize, Deserialize)]
+    #[serde(tag = "format", content = "state", deny_unknown_fields)]
+    pub(super) enum Journal<State> {
+        #[serde(rename = "culprit.notify.v2")]
+        V2(State),
+    }
+
+    pub(super) fn decode(bytes: &[u8]) -> Option<DeduplicationState> {
+        let Journal::V2(state): Journal<journal::State<crate::RedactedAlertEvent>> =
+            serde_json::from_slice(bytes).ok()?;
+        if !state.valid_metadata() {
+            return None;
+        }
+        // The private journal owns already-redacted SQL. Validate structural bounds without reinterpreting escaped text.
+        let pending_deliveries = state
+            .pending_deliveries
+            .into_iter()
+            .map(|delivery| {
+                Some(PendingRouteDelivery {
+                    route: delivery.route,
+                    queued_at: delivery.queued_at,
+                    event: delivery.event.restore_from_journal(&JournalDecoder(()))?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some(DeduplicationState {
+            episodes: state.episodes,
+            findings: state.findings,
+            regressions: state.regressions,
+            availability: state.availability,
+            pending_deliveries,
+        })
+    }
+}
+
+impl Default for DeduplicationState {
+    fn default() -> Self {
+        Self {
+            episodes: BTreeMap::new(),
+            findings: BTreeMap::new(),
+            regressions: BTreeMap::new(),
+            availability: BTreeMap::new(),
+            pending_deliveries: Vec::new(),
+        }
+    }
 }
 
 impl DeduplicationState {
@@ -109,8 +203,14 @@ fn trim_map<V>(map: &mut BTreeMap<String, V>, limit: usize, key_time: impl Fn(&V
     }
 }
 
+/// The outcome of opening the journal for a real evaluation and delivery run.
+pub struct LoadedJournal {
+    pub state: DeduplicationState,
+    pub discarded: bool,
+}
+
 pub trait DeduplicationStore: Send + Sync {
-    fn load(&self) -> Result<DeduplicationState>;
+    fn load(&self) -> Result<LoadedJournal>;
     fn save(&self, state: &DeduplicationState) -> Result<()>;
 }
 
@@ -126,8 +226,11 @@ impl MemoryDeduplicationStore {
 }
 
 impl DeduplicationStore for MemoryDeduplicationStore {
-    fn load(&self) -> Result<DeduplicationState> {
-        Ok(self.state.lock().map_err(|_| Error::internal(t!("notify.store.failed")))?.clone())
+    fn load(&self) -> Result<LoadedJournal> {
+        Ok(LoadedJournal {
+            state: self.state.lock().map_err(|_| Error::internal(t!("notify.store.failed")))?.clone(),
+            discarded: false,
+        })
     }
 
     fn save(&self, state: &DeduplicationState) -> Result<()> {
@@ -157,33 +260,57 @@ impl DurableFileDeduplicationStore {
             durable_fs::OwnershipError::Contended => Error::invalid(t!("notify.store.contended")),
             _ => Error::internal(t!("notify.store.failed")),
         })?;
-        Ok(Self { state_path: directory.join("notify-dedup.json"), _owner: owner })
+        Ok(Self { state_path: directory.join(STATE_FILE), _owner: owner })
+    }
+
+    /// Dry runs read an atomic snapshot without creating the directory, lock, or journal.
+    pub fn preview(directory: &Path) -> DeduplicationState {
+        read_journal(&directory.join(STATE_FILE)).ok().flatten().unwrap_or_default()
+    }
+
+    fn replace_journal(&self, state: &DeduplicationState) -> Result<durable_fs::ReplacedFile<'_>> {
+        let mut next = state.clone();
+        next.enforce_bounds();
+        if !next.valid_metadata() {
+            return Err(Error::internal(t!("notify.store.failed")));
+        }
+        let bytes = durable_fs::json_bytes(&journal::Journal::V2(next), MAX_STATE_FILE_BYTES)
+            .map_err(|_| Error::internal(t!("notify.store.failed")))?;
+        let _ = std::fs::remove_file(self.state_path.with_file_name(".notify-dedup.json.new"));
+        durable_fs::replace_file(&self.state_path, &bytes).map_err(|_| Error::internal(t!("notify.store.failed")))
     }
 }
 
 impl DeduplicationStore for DurableFileDeduplicationStore {
-    fn load(&self) -> Result<DeduplicationState> {
-        if !self.state_path.exists() {
-            return Ok(DeduplicationState::default());
+    fn load(&self) -> Result<LoadedJournal> {
+        if let Some(state) = read_journal(&self.state_path)? {
+            return Ok(LoadedJournal { state, discarded: false });
         }
-        let file =
-            durable_fs::regular_file(&self.state_path).map_err(|_| Error::internal(t!("notify.store.failed")))?;
-        let mut bytes = Vec::new();
-        file.take((MAX_STATE_FILE_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::internal(t!("notify.store.failed")))?;
-        if bytes.len() > MAX_STATE_FILE_BYTES {
-            return Err(Error::internal(t!("notify.store.failed")));
-        }
-        serde_json::from_slice(&bytes).map_err(|_| Error::internal(t!("notify.store.failed")))
+        let state = DeduplicationState::default();
+        let replaced = self.replace_journal(&state)?;
+        replaced
+            .sync_parent()
+            .map_err(|_| Error::internal(t!("notify.store.failed")).with_hint(t!("notify.store.discarded")))?;
+        Ok(LoadedJournal { state, discarded: true })
     }
 
     fn save(&self, state: &DeduplicationState) -> Result<()> {
-        let mut next = state.clone();
-        next.enforce_bounds();
-        let bytes = durable_fs::json_bytes(&next, MAX_STATE_FILE_BYTES)
-            .map_err(|_| Error::internal(t!("notify.store.failed")))?;
-        let _ = std::fs::remove_file(self.state_path.with_file_name(".notify-dedup.json.new"));
-        durable_fs::publish(&self.state_path, &bytes).map_err(|_| Error::internal(t!("notify.store.failed")))
+        self.replace_journal(state)?.sync_parent().map_err(|_| Error::internal(t!("notify.store.failed")))
     }
+}
+
+fn read_journal(path: &Path) -> Result<Option<DeduplicationState>> {
+    let file = match durable_fs::regular_file(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Some(DeduplicationState::default())),
+        Err(_) => return Err(Error::internal(t!("notify.store.failed"))),
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_STATE_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::internal(t!("notify.store.failed")))?;
+    if bytes.len() > MAX_STATE_FILE_BYTES {
+        return Ok(None);
+    }
+    Ok(journal::decode(&bytes))
 }

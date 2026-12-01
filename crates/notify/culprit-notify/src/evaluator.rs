@@ -1,6 +1,9 @@
 use crate::{
-    AlertCategory, AlertSeverity, AlertTransition, RedactedAlertEvent, deterministic_dedup_key,
-    store::{DeduplicationState, EpisodeAlertStatus, TrackedAvailability, TrackedEpisode, TrackedFinding},
+    AlertCategory, AlertSeverity, AlertTransition, RedactedAlertEvent, SanitizedAlertEvent, deterministic_dedup_key,
+    store::{
+        DeduplicationState, EpisodeAlertStatus, TrackedAvailability, TrackedEpisode, TrackedFinding, valid_finding_key,
+        valid_history_key,
+    },
 };
 use chrono::{DateTime, Duration, Utc};
 use culprit_core::{Result, t};
@@ -132,6 +135,12 @@ pub struct FindingAlertInput {
     pub verification: Option<String>,
 }
 
+impl FindingAlertInput {
+    fn storage_key(&self) -> String {
+        format!("{}|{}", self.resource_id, self.finding_id)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegressionAlertInput {
@@ -151,6 +160,12 @@ pub struct RegressionAlertInput {
     /// Co-occurring timeline events (`culprit mark` deploy markers, index/setting changes) in the window.
     #[serde(default)]
     pub proximity_marks: Vec<String>,
+}
+
+impl RegressionAlertInput {
+    fn storage_key(&self) -> String {
+        format!("{}|{}", self.resource_id, self.regression_id)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -185,9 +200,27 @@ pub struct AlertBatchInput {
     pub availability: Vec<AvailabilityAlertInput>,
 }
 
-/// Pure, deterministic alert evaluator (`(AlertBatchInput, &mut DeduplicationState) -> Vec<RedactedAlertEvent>`).
+/// Pure, deterministic alert evaluator (`(AlertBatchInput, &mut DeduplicationState) -> Vec<SanitizedAlertEvent>`).
 pub struct AlertEvaluator {
     policy: AlertEvaluationPolicy,
+}
+
+/// An immutable borrow keeps the input's validated history keys intact until evaluation.
+pub struct ValidatedAlertBatch<'a>(&'a AlertBatchInput);
+
+impl AlertBatchInput {
+    pub fn validate_history_keys(&self) -> Result<ValidatedAlertBatch<'_>> {
+        if self.incidents.iter().all(|incident| valid_history_key(&incident.canonical_storage_key()))
+            && self.findings.iter().all(|finding| valid_finding_key(&finding.storage_key()))
+            && self.regressions.iter().all(|regression| valid_history_key(&regression.storage_key()))
+            && self.availability.iter().all(|item| valid_history_key(&item.resource_id))
+            && self.assessed_finding_resources.iter().all(|resource| valid_history_key(resource))
+        {
+            Ok(ValidatedAlertBatch(self))
+        } else {
+            Err(culprit_core::Error::invalid(t!("notify.config.invalid_history_key")))
+        }
+    }
 }
 
 impl AlertEvaluator {
@@ -196,7 +229,20 @@ impl AlertEvaluator {
         Ok(Self { policy })
     }
 
-    pub fn evaluate(&self, batch: &AlertBatchInput, state: &mut DeduplicationState) -> Result<Vec<RedactedAlertEvent>> {
+    pub fn evaluate(
+        &self,
+        batch: &AlertBatchInput,
+        state: &mut DeduplicationState,
+    ) -> Result<Vec<SanitizedAlertEvent>> {
+        self.evaluate_validated(batch.validate_history_keys()?, state)
+    }
+
+    pub fn evaluate_validated(
+        &self,
+        batch: ValidatedAlertBatch<'_>,
+        state: &mut DeduplicationState,
+    ) -> Result<Vec<SanitizedAlertEvent>> {
+        let batch = batch.0;
         let now = parse_utc(&batch.evaluated_at)?;
         let horizon_cutoff = now - Duration::seconds(self.policy.novelty_horizon_seconds as i64);
         let mut emitted = Vec::new();
@@ -223,7 +269,7 @@ impl AlertEvaluator {
         horizon_cutoff: DateTime<Utc>,
         evaluated_at: &str,
         state: &mut DeduplicationState,
-        emitted: &mut Vec<RedactedAlertEvent>,
+        emitted: &mut Vec<SanitizedAlertEvent>,
     ) -> Result<()> {
         for incident in incidents {
             let storage_key = incident.canonical_storage_key();
@@ -340,7 +386,7 @@ impl AlertEvaluator {
         horizon_cutoff: DateTime<Utc>,
         evaluated_at: &str,
         state: &mut DeduplicationState,
-        emitted: &mut Vec<RedactedAlertEvent>,
+        emitted: &mut Vec<SanitizedAlertEvent>,
     ) -> Result<()> {
         let mut active_keys_seen = BTreeSet::new();
         for finding in findings {
@@ -352,7 +398,7 @@ impl AlertEvaluator {
             if obs_until < horizon_cutoff {
                 continue;
             }
-            let storage_key = format!("{}|{}", finding.resource_id, finding.finding_id);
+            let storage_key = finding.storage_key();
             active_keys_seen.insert(storage_key.clone());
             let dedup_key =
                 deterministic_dedup_key(AlertCategory::HighFinding, &[&finding.resource_id, &finding.finding_id]);
@@ -442,11 +488,11 @@ impl AlertEvaluator {
         regressions: &[RegressionAlertInput],
         horizon_cutoff: DateTime<Utc>,
         state: &mut DeduplicationState,
-        emitted: &mut Vec<RedactedAlertEvent>,
+        emitted: &mut Vec<SanitizedAlertEvent>,
     ) -> Result<()> {
         for regression in regressions {
             let obs_until = parse_utc(&regression.observed_until)?;
-            let storage_key = format!("{}|{}", regression.resource_id, regression.regression_id);
+            let storage_key = regression.storage_key();
             if state.regressions.contains_key(&storage_key) {
                 continue;
             }
@@ -488,7 +534,7 @@ impl AlertEvaluator {
         &self,
         availability: &[AvailabilityAlertInput],
         state: &mut DeduplicationState,
-        emitted: &mut Vec<RedactedAlertEvent>,
+        emitted: &mut Vec<SanitizedAlertEvent>,
     ) {
         for item in availability {
             let healthy = item.state == "observed" && item.input_read_complete && item.context_issues.is_empty();
@@ -538,7 +584,7 @@ fn availability_event(
     item: &AvailabilityAlertInput,
     dedup_key: String,
     degraded: bool,
-) -> RedactedAlertEvent {
+) -> SanitizedAlertEvent {
     let (transition, severity, headline, summary) = if degraded {
         let issues = if item.context_issues.is_empty() {
             item.state.clone()
@@ -581,7 +627,7 @@ fn availability_event(
     .sanitized()
 }
 
-fn parse_utc(value: &str) -> Result<DateTime<Utc>> {
+pub(crate) fn parse_utc(value: &str) -> Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|_| culprit_core::Error::invalid(t!("notify.config.invalid_timestamp")))

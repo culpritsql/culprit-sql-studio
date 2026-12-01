@@ -49,6 +49,23 @@ pub fn sync_directory(path: &Path) -> io::Result<bool> {
     }
 }
 pub fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_file(path, bytes)?.sync_parent()
+}
+
+/// The rename has taken effect. Sync the parent directory to make the new entry durable.
+#[must_use = "sync the parent directory to finish publication"]
+pub struct ReplacedFile<'a> {
+    parent: &'a Path,
+}
+
+impl ReplacedFile<'_> {
+    pub fn sync_parent(self) -> io::Result<()> {
+        sync_directory(self.parent).map(|_| ())
+    }
+}
+
+pub fn replace_file<'a>(path: &'a Path, bytes: &[u8]) -> io::Result<ReplacedFile<'a>> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
     let temporary = path.with_file_name(format!(".{name}.new"));
     let mut file = create_file(&temporary)?;
@@ -56,8 +73,7 @@ pub fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     fs::rename(temporary, path)?;
-    sync_directory(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-    Ok(())
+    Ok(ReplacedFile { parent })
 }
 pub fn random_id() -> culprit_core::Result<String> {
     let mut random = [0u8; 16];

@@ -5,7 +5,7 @@ use culprit_auth::{CredentialResolver, https_origin};
 use culprit_core::{Error, ErrorCode, Result, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    RedactedAlertEvent, SinkDeliveryReceipt,
+    SanitizedAlertEvent, SinkDeliveryReceipt,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use ring::hmac;
@@ -73,7 +73,7 @@ impl NotificationSink for WebhookSink {
 
     async fn deliver(
         &self,
-        event: &RedactedAlertEvent,
+        event: &SanitizedAlertEvent,
         config: &Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
@@ -116,7 +116,7 @@ impl NotificationSink for WebhookSink {
 mod tests {
     use super::*;
     use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
-    use culprit_notify::{AlertCategory, AlertSeverity, AlertTransition, RecordedTransport};
+    use culprit_notify::{AlertCategory, AlertSeverity, AlertTransition, RecordedTransport, RedactedAlertEvent};
     use std::sync::Arc;
 
     struct Creds;
@@ -167,7 +167,7 @@ mod tests {
             database_name: Some("analytics".into()),
             environment: Some("production".into()),
             headline: "Missing index on events(tenant_id)".into(),
-            summary: "Sequential scan accounts for 52% of DB time".into(),
+            summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
             culprit_query: None,
             victim_summary: None,
             developer_action: Some("CREATE INDEX CONCURRENTLY ...".into()),
@@ -175,11 +175,18 @@ mod tests {
             proximity_marks: Vec::new(),
             observed_at: "2026-11-25T12:00:00Z".into(),
             deep_link: None,
-        };
+        }
+        .sanitized();
         let transport = RecordedTransport::default();
         sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         let call = &transport.calls()[0];
         let body = call.body.as_deref().unwrap();
+        let envelope: Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(envelope["schema"], "culprit.alert.v1");
+        assert_eq!(
+            envelope["event"]["summary"],
+            r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#
+        );
         let expected_sig = WebhookSink::sign_sha256_hex(b"signing-key-xyz", body);
         assert!(call.non_secret_headers.contains(&(SIGNATURE_HEADER.to_string(), expected_sig)));
     }

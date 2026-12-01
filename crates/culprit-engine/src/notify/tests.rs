@@ -1,0 +1,104 @@
+use super::*;
+use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
+use culprit_notify::{AvailabilityAlertInput, RecordedTransport};
+use serde_json::json;
+
+struct WebhookCredentials;
+
+impl CredentialResolver for WebhookCredentials {
+    fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
+        unreachable!()
+    }
+
+    fn database(&self, _: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
+        unreachable!()
+    }
+
+    fn validate_password(&self, profile: &str) -> Result<()> {
+        assert_eq!(profile, "test-key");
+        Ok(())
+    }
+
+    fn password(&self, profile: &str) -> Result<PasswordCredential> {
+        self.validate_password(profile)?;
+        Ok(PasswordCredential { username: "bot".into(), password: Zeroizing::new("test-key".into()) })
+    }
+}
+
+fn availability_batch(resource_id: &str, state: &str) -> AlertBatchInput {
+    let stamp = "2026-11-25T12:00:00Z";
+    AlertBatchInput {
+        evaluated_at: stamp.into(),
+        availability: vec![AvailabilityAlertInput {
+            resource_id: resource_id.into(),
+            connection_alias: "shop".into(),
+            database_name: None,
+            environment: None,
+            state: state.into(),
+            input_read_complete: true,
+            context_issues: vec![],
+            observed_at: stamp.into(),
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg: NotifierConfig = serde_json::from_value(json!({
+        "state": dir.path(),
+        "credentials": {},
+        "routes": [{
+            "name": "ops", "sink": "webhook", "categories": ["evidence-availability"], "min_severity": "warning",
+            "settings": { "origin": "https://hooks.example.com", "signing_credential": "test-key" }
+        }]
+    }))
+    .unwrap();
+    let notifier = builtin_notifier();
+    let cancellation = CollectionCancellation::default();
+    let evaluate = async |batch: &AlertBatchInput, transport: &RecordedTransport| {
+        cfg.evaluate_with_credentials(batch, false, &notifier, &WebhookCredentials, transport, &cancellation).await
+    };
+
+    let unavailable = RecordedTransport::ok_json(500, &json!({}));
+    let failure = evaluate(&availability_batch("shop", "stale"), &unavailable).await.unwrap_err();
+    assert_eq!(failure.code, ErrorCode::QueryFailed);
+    let path = dir.path().join("notify-dedup.json");
+    let pending = std::fs::read(&path).unwrap();
+    assert_eq!(DurableFileDeduplicationStore::preview(dir.path()).pending_deliveries.len(), 1);
+    let healthy_sink = RecordedTransport::default();
+    let invalid = availability_batch("new\tresource", "observed");
+    let error = evaluate(&invalid, &healthy_sink).await.unwrap_err();
+    assert!(healthy_sink.calls().is_empty());
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(std::fs::read(&path).unwrap(), pending);
+
+    let valid = availability_batch("new-resource", "observed");
+    // The full journal size depends on existing history as well as this batch.
+    let mut oversized = valid.clone();
+    oversized.availability[0].connection_alias = "x".repeat(8 * 1024 * 1024);
+    assert!(evaluate(&oversized, &healthy_sink).await.is_err());
+    assert!(healthy_sink.calls().is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), pending);
+
+    let retry = evaluate(&valid, &healthy_sink).await.unwrap();
+    assert_eq!(retry.events_emitted, 0);
+    assert_eq!(retry.deliveries.len(), 1);
+    assert_eq!(retry.deliveries[0].status_code, 200);
+    let saved = DurableFileDeduplicationStore::preview(dir.path());
+    assert!(saved.pending_deliveries.is_empty());
+    assert!(!saved.availability["new-resource"].degraded);
+    assert!(evaluate(&valid, &healthy_sink).await.unwrap().deliveries.is_empty());
+    let calls = healthy_sink.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].body, unavailable.calls()[0].body);
+
+    // Invalid input is refused even before opening an incompatible journal for recovery.
+    std::fs::write(&path, b"{}").unwrap();
+    let error = evaluate(&invalid, &healthy_sink).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert!(error.hint.is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    assert_eq!(healthy_sink.calls().len(), 1);
+}

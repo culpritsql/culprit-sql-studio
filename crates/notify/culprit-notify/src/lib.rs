@@ -2,12 +2,13 @@
 //! This crate owns zero network clients, cloud SDKs, database drivers, or warehouse write adapters.
 
 pub mod evaluator;
+mod event;
 pub mod store;
 pub mod transport;
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::{Error, ErrorCode, Result, format, redact, t};
+use culprit_core::{Error, ErrorCode, Result, format, t};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -20,6 +21,7 @@ pub use evaluator::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, AvailabilityAlertInput, FindingAlertInput,
     IncidentAlertInput, RegressionAlertInput,
 };
+pub use event::{RedactedAlertEvent, SanitizedAlertEvent};
 pub use store::{
     DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, MemoryDeduplicationStore,
     PendingRouteDelivery,
@@ -29,9 +31,15 @@ pub use transport::{
 };
 
 pub const MAX_ALERT_RESPONSE_BYTES: usize = 64 * 1024;
-const MAX_FIELD_CHARS: usize = 1024;
-const MAX_QUERY_CHARS: usize = 2048;
 const MAX_ROUTE_NAME_BYTES: usize = 128;
+const MAX_QUEUE_TIMESTAMP_BYTES: usize = 64;
+
+fn valid_queue_timestamp(value: &str) -> bool {
+    value.len() <= MAX_QUEUE_TIMESTAMP_BYTES
+        && value.is_ascii()
+        && matches!(value.as_bytes().get(10), Some(b'T' | b't'))
+        && chrono::DateTime::parse_from_rfc3339(value).is_ok()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -90,60 +98,21 @@ impl AlertSeverity {
     }
 }
 
-/// Redacted Gold-projected alert event. Never carries raw SQL literals, connection strings, or credentials.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RedactedAlertEvent {
-    pub dedup_key: String,
-    pub category: AlertCategory,
-    pub transition: AlertTransition,
-    pub severity: AlertSeverity,
-    #[serde(default)]
-    pub engine: Option<culprit_core::Engine>,
-    pub resource_alias: String,
-    pub database_name: Option<String>,
-    pub environment: Option<String>,
-    pub headline: String,
-    pub summary: String,
-    pub culprit_query: Option<String>,
-    pub victim_summary: Option<String>,
-    pub developer_action: Option<String>,
-    pub verification: Option<String>,
-    /// Nearby timeline changes (such as `culprit mark` deploy markers). Proximity only, never causal proof.
-    #[serde(default)]
-    pub proximity_marks: Vec<String>,
-    pub observed_at: String,
-    pub deep_link: Option<String>,
-}
-
-impl RedactedAlertEvent {
-    /// Enforce redaction and bounded control-character-free text on every outbound field.
-    /// Never guesses a SQL dialect when `engine` is absent: SQL without a known `Engine` is withheld.
-    pub fn sanitized(mut self) -> Self {
-        self.resource_alias = sanitize_text(&self.resource_alias, 256);
-        self.database_name = self.database_name.as_deref().map(|v| sanitize_text(v, 256));
-        self.environment = self.environment.as_deref().map(|v| sanitize_text(v, 128));
-        self.headline = sanitize_text(&self.headline, MAX_FIELD_CHARS);
-        self.summary = sanitize_text(&self.summary, MAX_FIELD_CHARS);
-        self.culprit_query = match (self.culprit_query.as_deref(), self.engine) {
-            (Some(sql), Some(engine)) => {
-                let redacted = redact::redact_sql(sql, engine);
-                Some(sanitize_text(&redacted, MAX_QUERY_CHARS))
-            }
-            _ => None,
-        };
-        self.victim_summary = self.victim_summary.as_deref().map(|v| sanitize_text(v, MAX_FIELD_CHARS));
-        self.developer_action = self.developer_action.as_deref().map(|v| sanitize_text(v, MAX_FIELD_CHARS));
-        self.verification = self.verification.as_deref().map(|v| sanitize_text(v, MAX_FIELD_CHARS));
-        self.proximity_marks = self.proximity_marks.into_iter().take(8).map(|mark| sanitize_text(&mark, 256)).collect();
-        self.observed_at = sanitize_text(&self.observed_at, 64);
-        self.deep_link = self.deep_link.as_deref().and_then(validate_deep_link);
-        self
-    }
-}
-
 pub fn sanitize_text(value: &str, max_chars: usize) -> String {
     format::escaped_preview(value.trim(), max_chars).text
+}
+
+/// Literal text inside a Markdown paragraph, heading, or Adaptive Card fact.
+pub fn markdown_text(value: &str) -> String {
+    let mut text = String::with_capacity(value.len());
+    for ch in value.chars() {
+        // Escape punctuation that can introduce markup, links, mentions, entities, or block-level syntax.
+        if r"\`*_[]()<>~|&#@!+-.:={}$".contains(ch) {
+            text.push('\\');
+        }
+        text.push(ch);
+    }
+    text
 }
 
 pub fn validate_deep_link(url: &str) -> Option<String> {
@@ -214,10 +183,10 @@ pub trait NotificationSink: Send + Sync {
     /// Verifies HTTPS origins and schema fields without reading secret values or opening sockets.
     fn validate_config(&self, config: &serde_json::Value, credentials: &dyn CredentialResolver) -> Result<()>;
 
-    /// Format `RedactedAlertEvent` and dispatch through the host-injected transport.
+    /// Format `SanitizedAlertEvent` and dispatch through the host-injected transport.
     async fn deliver(
         &self,
-        event: &RedactedAlertEvent,
+        event: &SanitizedAlertEvent,
         config: &serde_json::Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
@@ -246,8 +215,14 @@ fn default_send_resolutions() -> bool {
     true
 }
 
+fn valid_route_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_ROUTE_NAME_BYTES
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 impl NotificationRoute {
-    pub fn matches(&self, event: &RedactedAlertEvent) -> bool {
+    pub fn matches(&self, event: &SanitizedAlertEvent) -> bool {
         if !self.categories.contains(&event.category) {
             return false;
         }
@@ -304,12 +279,7 @@ impl Notifier {
         }
         let mut names = BTreeSet::new();
         for route in routes {
-            if route.name.is_empty()
-                || route.name.len() > MAX_ROUTE_NAME_BYTES
-                || !route.name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                || !names.insert(route.name.as_str())
-                || route.categories.is_empty()
-            {
+            if !valid_route_name(&route.name) || !names.insert(route.name.as_str()) || route.categories.is_empty() {
                 return Err(Error::invalid(t!("notify.config.invalid_routes")));
             }
             let sink = self.sink(&route.sink)?;
@@ -322,34 +292,39 @@ impl Notifier {
     /// failed deliveries without re-alerting routes that already succeeded.
     pub fn enqueue_events(
         &self,
-        events: &[RedactedAlertEvent],
+        events: &[SanitizedAlertEvent],
         routes: &[NotificationRoute],
         queued_at: &str,
         state: &mut DeduplicationState,
-    ) {
+    ) -> Result<()> {
+        if !valid_queue_timestamp(queued_at) {
+            return Err(Error::invalid(t!(
+                "notify.config.invalid_queue_timestamp",
+                limit = format::bytes(MAX_QUEUE_TIMESTAMP_BYTES as f64)
+            )));
+        }
         let active_routes: BTreeSet<&str> = routes.iter().map(|r| r.name.as_str()).collect();
         state.pending_deliveries.retain(|p| active_routes.contains(p.route.as_str()));
-        let stamp = sanitize_text(queued_at, 64);
 
-        for raw_event in events {
-            let event = raw_event.clone().sanitized();
-            for route in routes.iter().filter(|route| route.matches(&event)) {
+        for event in events {
+            for route in routes.iter().filter(|route| route.matches(event)) {
                 if let Some(existing) = state.pending_deliveries.iter_mut().find(|p| {
                     p.route == route.name
                         && p.event.dedup_key == event.dedup_key
                         && p.event.transition == event.transition
                 }) {
-                    existing.queued_at = stamp.clone();
+                    queued_at.clone_into(&mut existing.queued_at);
                     existing.event = event.clone();
                 } else {
                     state.pending_deliveries.push(PendingRouteDelivery {
                         route: route.name.clone(),
-                        queued_at: stamp.clone(),
+                        queued_at: queued_at.to_owned(),
                         event: event.clone(),
                     });
                 }
             }
         }
+        Ok(())
     }
 
     /// Attempt every pending route delivery independently while preserving per-route FIFO ordering.
@@ -370,7 +345,7 @@ impl Notifier {
         let mut failures = Vec::new();
         let mut failed_routes = BTreeSet::new();
 
-        for mut item in queued.into_iter() {
+        for item in queued {
             let Some(route) = route_by_name.get(item.route.as_str()).copied() else {
                 continue;
             };
@@ -386,7 +361,6 @@ impl Notifier {
                 remaining.push(item);
                 continue;
             }
-            item.event = item.event.sanitized();
             let result = match self.sink(&route.sink) {
                 Ok(sink) => sink.deliver(&item.event, &route.settings, credentials, transport, cancellation).await,
                 Err(err) => Err(err),
@@ -396,7 +370,7 @@ impl Notifier {
                     deliveries.push(RouteDeliveryOutcome {
                         route: route.name.clone(),
                         sink: receipt.sink_kind,
-                        dedup_key: item.event.dedup_key,
+                        dedup_key: item.event.dedup_key.clone(),
                         transition: item.event.transition,
                         status_code: receipt.status_code,
                         external_id: receipt.external_id,
@@ -415,14 +389,15 @@ impl Notifier {
 
     pub async fn dispatch(
         &self,
-        events: &[RedactedAlertEvent],
+        events: &[SanitizedAlertEvent],
         routes: &[NotificationRoute],
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
         cancellation: &CollectionCancellation,
     ) -> Result<Vec<RouteDeliveryOutcome>> {
         let mut state = DeduplicationState::default();
-        self.enqueue_events(events, routes, "", &mut state);
+        let queued_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        self.enqueue_events(events, routes, &queued_at, &mut state)?;
         let batch = self.dispatch_pending(&mut state, routes, credentials, transport, cancellation).await;
         if let Some((_, first_err)) = batch.failures.into_iter().next() {
             return Err(first_err);

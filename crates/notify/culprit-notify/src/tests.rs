@@ -45,7 +45,7 @@ impl NotificationSink for CustomSink {
     }
     async fn deliver(
         &self,
-        event: &RedactedAlertEvent,
+        event: &SanitizedAlertEvent,
         config: &serde_json::Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
@@ -135,6 +135,8 @@ fn incident_deduplication_ignores_revision_updates_suppresses_backfill_and_emits
         .unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].transition, AlertTransition::Triggered);
+    let source = sample_incident("1", "active", "2026-11-25T11:58:00Z", "2026-11-25T11:59:00Z");
+    assert_eq!(first[0].dedup_key, source.dedup_key());
     assert!(!first[0].culprit_query.as_deref().unwrap().contains("99812"));
     assert!(!first[0].culprit_query.as_deref().unwrap().contains("PAID"));
     assert_eq!(first[0].deep_link.as_deref(), Some("https://archives.example.com/?resource=orders-prod"));
@@ -168,12 +170,8 @@ fn incident_deduplication_ignores_revision_updates_suppresses_backfill_and_emits
     assert_eq!(resolved[0].dedup_key, first[0].dedup_key);
 }
 
-#[test]
-fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
-    let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
-    let mut state = DeduplicationState::default();
-
-    let finding = |until: &str| FindingAlertInput {
+fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
+    FindingAlertInput {
         engine: Some(culprit_core::Engine::Mssql),
         resource_id: "res-1".into(),
         finding_id: "missing-index:dbo.Orders(CustomerId)".into(),
@@ -186,29 +184,87 @@ fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
         connection_alias: "orders-prod".into(),
         database_name: Some("orders".into()),
         environment: Some("production".into()),
-        title: "Missing index on dbo.Orders(CustomerId)".into(),
+        title: title.into(),
         summary: "44% of DB time spent scanning dbo.Orders.".into(),
         query_sql: Some("SELECT * FROM dbo.Orders WHERE CustomerId = 42".into()),
         developer_action: Some("CREATE INDEX ix_orders_customer ON dbo.Orders (CustomerId) WITH (ONLINE = ON);".into()),
         verification: Some("Re-scan after index build.".into()),
-    };
+    }
+}
+
+fn sample_regression(until: &str) -> RegressionAlertInput {
+    RegressionAlertInput {
+        engine: Some(culprit_core::Engine::Mssql),
+        resource_id: "res-1".into(),
+        regression_id: "query-regression:q99".into(),
+        observed_until: until.into(),
+        connection_alias: "orders-prod".into(),
+        database_name: Some("orders".into()),
+        environment: Some("production".into()),
+        title: "Query q99 slowed 4.1x after plan switch".into(),
+        summary: "Mean duration rose from 8ms to 33ms.".into(),
+        query_sql: Some("SELECT OrderId FROM dbo.Orders WHERE TenantId = 'acme'".into()),
+        developer_action: Some("Inspect compiled parameter values.".into()),
+        verification: Some("Compare plan 68 vs plan 69.".into()),
+        proximity_marks: vec!["deploy v2.14.0 (2026-11-25T11:50:00Z)".into()],
+    }
+}
+
+fn sample_availability(stamp: &str) -> AvailabilityAlertInput {
+    AvailabilityAlertInput {
+        resource_id: "res-2".into(),
+        connection_alias: "billing-prod".into(),
+        database_name: Some("billing".into()),
+        environment: Some("production".into()),
+        state: "stale".into(),
+        input_read_complete: false,
+        context_issues: vec!["collector-lag".into()],
+        observed_at: stamp.into(),
+    }
+}
+
+#[test]
+fn an_invalid_history_identity_rejects_the_whole_batch_before_recording_an_observation() {
+    let stamp = "2026-11-25T12:00:00Z";
+    let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
+    let incident = sample_incident("1", "active", stamp, stamp);
+    let base = AlertBatchInput { evaluated_at: stamp.into(), incidents: vec![incident.clone()], ..Default::default() };
+    let mut invalid_incident = incident;
+    invalid_incident.episode_id.push('\t');
+    let mut invalid_finding = sample_finding("Slow orders", stamp);
+    invalid_finding.finding_id.clear();
+    let mut invalid_regression = sample_regression(stamp);
+    invalid_regression.resource_id.push('\n');
+    let mut invalid_availability = sample_availability(stamp);
+    invalid_availability.resource_id.clear();
+    for batch in [
+        AlertBatchInput { incidents: vec![base.incidents[0].clone(), invalid_incident], ..base.clone() },
+        AlertBatchInput { findings: vec![invalid_finding], ..base.clone() },
+        AlertBatchInput { regressions: vec![invalid_regression], ..base.clone() },
+        AlertBatchInput { availability: vec![invalid_availability], ..base.clone() },
+        AlertBatchInput { assessed_finding_resources: BTreeSet::from(["bad\tresource".into()]), ..base },
+    ] {
+        let mut state = DeduplicationState::default();
+        let error = evaluator.evaluate(&batch, &mut state).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(state, DeduplicationState::default());
+    }
+}
+
+#[test]
+fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
+    let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
+    let mut state = DeduplicationState::default();
+
+    let title = "Missing index on shop's orders\nCustomerId";
 
     // Window 1: recorded, below min_consecutive_windows=2.
     let w1 = evaluator
         .evaluate(
             &AlertBatchInput {
                 evaluated_at: "2026-11-25T12:00:00Z".into(),
-                findings: vec![finding("2026-11-25T11:59:00Z")],
-                availability: vec![AvailabilityAlertInput {
-                    resource_id: "res-2".into(),
-                    connection_alias: "billing-prod".into(),
-                    database_name: Some("billing".into()),
-                    environment: Some("production".into()),
-                    state: "stale".into(),
-                    input_read_complete: false,
-                    context_issues: vec!["collector-lag".into()],
-                    observed_at: "2026-11-25T12:00:00Z".into(),
-                }],
+                findings: vec![sample_finding(title, "2026-11-25T11:59:00Z")],
+                availability: vec![sample_availability("2026-11-25T12:00:00Z")],
                 ..Default::default()
             },
             &mut state,
@@ -217,13 +273,14 @@ fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
     assert_eq!(w1.len(), 1);
     assert_eq!(w1[0].category, AlertCategory::EvidenceAvailability);
     assert_eq!(w1[0].transition, AlertTransition::AvailabilityDegraded);
+    assert_eq!(w1[0].dedup_key, deterministic_dedup_key(AlertCategory::EvidenceAvailability, &["res-2"]));
 
     // Window 2: consecutive window triggers high finding alert.
     let w2 = evaluator
         .evaluate(
             &AlertBatchInput {
                 evaluated_at: "2026-11-25T12:05:00Z".into(),
-                findings: vec![finding("2026-11-25T12:04:00Z")],
+                findings: vec![sample_finding(title, "2026-11-25T12:04:00Z")],
                 ..Default::default()
             },
             &mut state,
@@ -232,18 +289,31 @@ fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
     assert_eq!(w2.len(), 1);
     assert_eq!(w2[0].category, AlertCategory::HighFinding);
     assert_eq!(w2[0].transition, AlertTransition::Triggered);
+    assert_eq!(
+        w2[0].dedup_key,
+        deterministic_dedup_key(AlertCategory::HighFinding, &["res-1", "missing-index:dbo.Orders(CustomerId)"])
+    );
 
     // Complete evaluation of res-1 without the finding resolves it.
-    let w3 = evaluator
-        .evaluate(
-            &AlertBatchInput {
-                evaluated_at: "2026-11-25T12:10:00Z".into(),
-                assessed_finding_resources: BTreeSet::from(["res-1".to_string()]),
-                ..Default::default()
-            },
-            &mut state,
-        )
-        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    store.save(&state).unwrap();
+    drop(store);
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let mut loaded = store.load().unwrap();
+    assert!(!loaded.discarded);
+    assert_eq!(loaded.state.findings["res-1|missing-index:dbo.Orders(CustomerId)"].headline, title);
+    let cleared = AlertBatchInput {
+        evaluated_at: "2026-11-25T12:10:00Z".into(),
+        assessed_finding_resources: BTreeSet::from(["res-1".to_string()]),
+        ..Default::default()
+    };
+    let w3 = evaluator.evaluate(&cleared, &mut state).unwrap();
+    let after_restart = evaluator.evaluate(&cleared, &mut loaded.state).unwrap();
+    let expected_title = r"Missing index on shop\'s orders\nCustomerId";
+    assert_eq!(w2[0].headline, expected_title);
+    assert_eq!(w3[0].headline, expected_title);
+    assert_eq!(after_restart, w3);
     assert_eq!(w3.len(), 1);
     assert_eq!(w3[0].category, AlertCategory::HighFinding);
     assert_eq!(w3[0].transition, AlertTransition::Resolved);
@@ -279,34 +349,24 @@ async fn pluggable_notifier_validates_offline_routes_by_category_and_persists_du
     notifier.validate_routes(&routes, &creds).unwrap();
 
     let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
-    let mut state = store.load().unwrap();
+    let mut state = store.load().unwrap().state;
     let events = evaluator
         .evaluate(
             &AlertBatchInput {
                 evaluated_at: "2026-11-25T12:00:00Z".into(),
-                regressions: vec![RegressionAlertInput {
-                    engine: Some(culprit_core::Engine::Mssql),
-                    resource_id: "res-1".into(),
-                    regression_id: "query-regression:q99".into(),
-                    observed_until: "2026-11-25T11:59:00Z".into(),
-                    connection_alias: "orders-prod".into(),
-                    database_name: Some("orders".into()),
-                    environment: Some("production".into()),
-                    title: "Query q99 slowed 4.1x after plan switch".into(),
-                    summary: "Mean duration rose from 8ms to 33ms.".into(),
-                    query_sql: Some("SELECT OrderId FROM dbo.Orders WHERE TenantId = 'acme'".into()),
-                    developer_action: Some("Inspect compiled parameter values.".into()),
-                    verification: Some("Compare plan 68 vs plan 69.".into()),
-                    proximity_marks: vec!["deploy v2.14.0 (2026-11-25T11:50:00Z)".into()],
-                }],
+                regressions: vec![sample_regression("2026-11-25T11:59:00Z")],
                 ..Default::default()
             },
             &mut state,
         )
         .unwrap();
     store.save(&state).unwrap();
-    assert_eq!(store.load().unwrap(), state);
+    assert_eq!(store.load().unwrap().state, state);
 
+    assert_eq!(
+        events[0].dedup_key,
+        deterministic_dedup_key(AlertCategory::Regression, &["res-1", "query-regression:q99"])
+    );
     let transport = RecordedTransport::default();
     let outcomes =
         notifier.dispatch(&events, &routes, &creds, &transport, &CollectionCancellation::default()).await.unwrap();
@@ -333,6 +393,289 @@ fn secret_endpoint_resolution_enforces_https_origin_pinning_and_rejects_host_red
     assert!(resolve_secret_endpoint("https://hooks.slack.com", "/services/../admin").is_err());
 }
 
+#[test]
+fn the_preview_adds_another_escape_to_quotes_and_backslashes_on_a_second_pass() {
+    for (input, once, twice) in [("'", r"\'", r"\\\'"), (r#"""#, r#"\""#, r#"\\\""#), (r"\", r"\\", r"\\\\")] {
+        assert_eq!(sanitize_text(input, 32), once);
+        assert_eq!(sanitize_text(once, 32), twice);
+    }
+}
+
+#[test]
+fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
+    use serde_json::{Value, json};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let path = dir.path().join("notify-dedup.json");
+    let empty = DeduplicationState::default();
+    store.save(&empty).unwrap();
+    let empty_v2 = std::fs::read(&path).unwrap();
+    let stamp = "2026-11-25T12:00:00Z";
+    let mut state = store.load().unwrap().state;
+    let mut finding = sample_finding("Slow orders", stamp);
+    finding.finding_id = "slow-query:shop|orders".into();
+    let batch = AlertBatchInput {
+        evaluated_at: stamp.into(),
+        incidents: vec![sample_incident("1", "active", stamp, stamp)],
+        findings: vec![finding],
+        availability: vec![sample_availability(stamp)],
+        ..Default::default()
+    };
+    let event = AlertEvaluator::new(AlertEvaluationPolicy::default())
+        .unwrap()
+        .evaluate(&batch, &mut state)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.category == AlertCategory::Incident)
+        .unwrap();
+    state.regressions.insert("res-1|query-regression:q99".into(), stamp.into());
+    state.pending_deliveries.push(PendingRouteDelivery { route: "ops".into(), queued_at: stamp.into(), event });
+    store.save(&state).unwrap();
+    let reloaded = store.load().unwrap();
+    assert!(!reloaded.discarded);
+    assert_eq!(reloaded.state, state);
+    assert!(reloaded.state.findings.contains_key("res-1|slow-query:shop|orders"));
+    let current: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(current["format"], "culprit.notify.v2");
+    let mut invalid_writer_state = state.clone();
+    invalid_writer_state.episodes.values_mut().next().unwrap().updated_at = "bad\nstamp".into();
+    assert!(store.save(&invalid_writer_state).is_err());
+    let mut invalid_writer_state = state.clone();
+    let finding = state.findings.values().next().unwrap().clone();
+    invalid_writer_state.findings.insert("missing-separator".into(), finding);
+    assert!(store.save(&invalid_writer_state).is_err());
+    let mut invalid_writer_state = state.clone();
+    invalid_writer_state.availability.insert("bad\tresource".into(), state.availability["res-2"].clone());
+    assert!(store.save(&invalid_writer_state).is_err());
+    assert_eq!(store.load().unwrap().state, state);
+    // The unversioned writer stored its history and pending deliveries directly in the root object.
+    let old = json!({
+        "episodes": {}, "findings": {}, "regressions": { "shop|q1": stamp }, "availability": {},
+        "pending_deliveries": [{
+            "route": "ops", "queued_at": stamp,
+            "event": { "dedup_key": "old-key", "category": "regression", "transition": "triggered",
+                "severity": "high", "resource_alias": "shop", "headline": "old alert", "summary": "old summary",
+                "observed_at": stamp }
+        }]
+    });
+    let mut invalid = vec![serde_json::to_vec(&old).unwrap(), b"{".to_vec()];
+    let mut mixed = current.clone();
+    mixed["state"]["pending_deliveries"]
+        .as_array_mut()
+        .unwrap()
+        .push(current["state"]["pending_deliveries"][0].clone());
+    mixed["state"]["pending_deliveries"][1]["route"] = json!("fallback-ops");
+    std::fs::write(&path, serde_json::to_vec(&mixed).unwrap()).unwrap();
+    let valid_pair = store.load().unwrap();
+    assert!(!valid_pair.discarded);
+    assert_eq!(valid_pair.state.pending_deliveries.len(), 2);
+    for (pointer, value) in [
+        ("/state/pending_deliveries/1/route", json!("bad route")),
+        ("/state/pending_deliveries/1/route", json!("x".repeat(129))),
+        ("/state/pending_deliveries/1/queued_at", json!("2026-11-25\n12:00:00Z")),
+        ("/state/pending_deliveries/1/queued_at", json!("yesterday")),
+        ("/state/pending_deliveries/1/queued_at", json!("2026-11-25T12:00:00−01:00")),
+        ("/state/pending_deliveries/1/queued_at", json!(format!("2026-11-25T12:00:00.{}Z", "0".repeat(45)))),
+        ("/format", json!("culprit.notify.v3")),
+        ("/state/pending_deliveries/0/event/headline", json!("line\nbreak")),
+        ("/state/pending_deliveries/0/event/summary", json!("x".repeat(1025))),
+        ("/state/pending_deliveries/0/event/engine", Value::Null),
+        ("/state/pending_deliveries/0/event/deep_link", json!("http://example.org")),
+        ("/state/pending_deliveries/0/event/proximity_marks", json!(vec!["mark"; 9])),
+    ] {
+        let mut bad = mixed.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        invalid.push(serde_json::to_vec(&bad).unwrap());
+    }
+    for pointer in ["", "/state", "/state/pending_deliveries/0", "/state/pending_deliveries/0/event"] {
+        let mut bad = current.clone();
+        bad.pointer_mut(pointer).unwrap()["unknown"] = json!(true);
+        invalid.push(serde_json::to_vec(&bad).unwrap());
+    }
+    for (map, keys) in [
+        ("episodes", &["", "bad\nepisode"][..]),
+        ("findings", &["", "no-separator", "|finding", "resource|", "resource|bad\tfinding"][..]),
+        ("regressions", &["", "resource|bad\rregression"][..]),
+        ("availability", &["", "bad\tresource"][..]),
+    ] {
+        let valid_record = current["state"][map].as_object().unwrap().values().next().unwrap();
+        for key in keys {
+            let mut bad = current.clone();
+            bad["state"][map][*key] = valid_record.clone();
+            invalid.push(serde_json::to_vec(&bad).unwrap());
+        }
+    }
+    let mut bad_time = current.clone();
+    bad_time["state"]["episodes"].as_object_mut().unwrap().values_mut().next().unwrap()["first_observed_at"] =
+        json!("yesterday");
+    invalid.push(serde_json::to_vec(&bad_time).unwrap());
+    let mut too_many = current.clone();
+    too_many["state"]["regressions"] =
+        (0..=16_384).map(|index| (format!("shop|q{index}"), json!(stamp))).collect::<serde_json::Map<_, _>>().into();
+    invalid.push(serde_json::to_vec(&too_many).unwrap());
+    too_many = current.clone();
+    too_many["state"]["pending_deliveries"] = json!(vec![current["state"]["pending_deliveries"][0].clone(); 4_097]);
+    invalid.push(serde_json::to_vec(&too_many).unwrap());
+    let mut incomplete = current.clone();
+    incomplete["state"].as_object_mut().unwrap().remove("regressions");
+    invalid.push(serde_json::to_vec(&incomplete).unwrap());
+    for bytes in invalid {
+        std::fs::write(&path, bytes).unwrap();
+        let loaded = store.load().unwrap();
+        assert!(loaded.discarded);
+        assert_eq!(loaded.state, empty);
+        assert_eq!(std::fs::read(&path).unwrap(), empty_v2);
+    }
+}
+
+#[tokio::test]
+async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let mut state = store.load().unwrap().state;
+    let max_stamp = format!("2026-11-25T12:00:00.{}Z", "0".repeat(43));
+    let long_stamp = format!("2026-11-25T12:00:00.{}Z", "0".repeat(44));
+    let batch = AlertBatchInput {
+        evaluated_at: long_stamp.clone(),
+        incidents: vec![sample_incident("1", "active", &max_stamp, &max_stamp)],
+        ..Default::default()
+    };
+    let events = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap().evaluate(&batch, &mut state).unwrap();
+    assert_eq!(events.len(), 1);
+    let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
+    let route = NotificationRoute {
+        name: "ops".into(),
+        sink: "custom-test".into(),
+        categories: BTreeSet::from([AlertCategory::Incident]),
+        min_severity: AlertSeverity::High,
+        send_resolutions: true,
+        settings: serde_json::json!({ "credential": "test_token" }),
+    };
+    let routes = std::slice::from_ref(&route);
+    notifier.enqueue_events(&events, routes, &max_stamp, &mut state).unwrap();
+    assert_eq!(state.pending_deliveries[0].queued_at, max_stamp);
+    let before = state.clone();
+    let other_route = [NotificationRoute { name: "new-ops".into(), ..route.clone() }];
+    for rejected in [batch.evaluated_at.as_str(), "2026-11-25T12:00:00−01:00"] {
+        let error = notifier.enqueue_events(&events, &other_route, rejected, &mut state).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(state, before);
+    }
+    store.save(&state).unwrap();
+    drop(store);
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let mut loaded = store.load().unwrap();
+    assert!(!loaded.discarded);
+    assert_eq!(loaded.state, before);
+    let delivery = notifier
+        .dispatch_pending(
+            &mut loaded.state,
+            routes,
+            &FakeCredentials::with("test_token", "test-value"),
+            &RecordedTransport::default(),
+            &CollectionCancellation::default(),
+        )
+        .await;
+    assert!(delivery.failures.is_empty());
+    assert_eq!(delivery.deliveries.len(), 1);
+    assert_eq!(delivery.deliveries[0].route, "ops");
+}
+
+#[test]
+fn failed_replacement_preserves_the_journal_without_a_discard_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let path = dir.path().join("notify-dedup.json");
+    let old = b"{}";
+    std::fs::write(&path, old).unwrap();
+    std::fs::create_dir(dir.path().join(".notify-dedup.json.new")).unwrap();
+    let error = store.load().err().expect("replacement should fail before rename");
+    assert_eq!(error.message, t!("notify.store.failed"));
+    assert_eq!(error.hint, None);
+    assert_eq!(std::fs::read(path).unwrap(), old);
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_sync_failure_after_replacement_reports_the_discard_once() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let path = dir.path().join("notify-dedup.json");
+    fs::write(&path, b"{}").unwrap();
+    let permissions = fs::metadata(dir.path()).unwrap().permissions();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o300)).unwrap();
+    // A privileged process can still read this directory and complete the sync.
+    let can_read_directory = fs::File::open(dir.path()).is_ok();
+    let result = store.load();
+    fs::set_permissions(dir.path(), permissions).unwrap();
+    if can_read_directory {
+        assert!(result.unwrap().discarded);
+    } else {
+        let error = result.err().expect("directory sync should fail after rename");
+        assert_eq!(error.message, t!("notify.store.failed"));
+        assert_eq!(error.hint, Some(t!("notify.store.discarded")));
+    }
+    assert_ne!(fs::read(path).unwrap(), b"{}");
+    let loaded = store.load().unwrap();
+    assert!(!loaded.discarded);
+    assert_eq!(loaded.state, DeduplicationState::default());
+}
+
+#[tokio::test]
+async fn retry_after_restart_delivers_the_exact_evaluated_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let stamp = "2026-11-25T12:00:00Z";
+    let mut incident = sample_incident("1", "active", stamp, "");
+    incident.title = r#"shop's "orders" in \archive"#.into();
+    incident.title.push_str("\norders");
+    let batch = AlertBatchInput { evaluated_at: stamp.into(), incidents: vec![incident], ..Default::default() };
+    let mut state = store.load().unwrap().state;
+    let events = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap().evaluate(&batch, &mut state).unwrap();
+    let [event] = events.as_slice() else { panic!("expected one incident") };
+    assert_eq!(event.headline, r#"shop\'s \"orders\" in \\archive\norders"#);
+    let expected = serde_json::to_value(event).unwrap();
+    let routes = [NotificationRoute {
+        name: "ops".into(),
+        sink: "custom-test".into(),
+        categories: BTreeSet::from([AlertCategory::Incident]),
+        min_severity: AlertSeverity::High,
+        send_resolutions: true,
+        settings: serde_json::json!({ "credential": "test_token" }),
+    }];
+    let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
+    let creds = FakeCredentials::with("test_token", "test-value");
+    let transport = RecordedTransport::with_replies([Err(Error::new(ErrorCode::ConnectionFailed, "offline"))]);
+    let cancellation = CollectionCancellation::default();
+    notifier.enqueue_events(&events, &routes, stamp, &mut state).unwrap();
+    let failed = notifier.dispatch_pending(&mut state, &routes, &creds, &transport, &cancellation).await;
+    assert_eq!(failed.failures.len(), 1);
+    assert!(failed.deliveries.is_empty());
+    store.save(&state).unwrap();
+    drop(store);
+
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let mut recovered = store.load().unwrap().state;
+    let tracked = recovered.episodes.values().next().unwrap();
+    assert_eq!(tracked.updated_at, "");
+    assert!(tracked.headline.ends_with("\norders"));
+    assert_eq!(recovered, state);
+    let retried = notifier.dispatch_pending(&mut recovered, &routes, &creds, &transport, &cancellation).await;
+    assert!(retried.failures.is_empty());
+    assert_eq!(retried.deliveries.len(), 1);
+    assert!(recovered.pending_deliveries.is_empty());
+    let calls = transport.calls();
+    assert_eq!(calls.len(), 2);
+    let payload =
+        |index: usize| serde_json::from_slice::<serde_json::Value>(calls[index].body.as_ref().unwrap()).unwrap();
+    assert_eq!(payload(0)["headline"], payload(1)["headline"]);
+    assert_eq!(payload(0), expected);
+    assert_eq!(calls[0].body, calls[1].body);
+}
+
 #[tokio::test]
 async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_routes_on_retry() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -353,7 +696,7 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
         }
         async fn deliver(
             &self,
-            _event: &RedactedAlertEvent,
+            _event: &SanitizedAlertEvent,
             _config: &serde_json::Value,
             _credentials: &dyn CredentialResolver,
             _transport: &dyn NotificationTransport,
@@ -425,10 +768,10 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
     };
 
     // Attempt 1: middle_webhook fails, but both first_slack and last_pagerduty still deliver and are recorded.
-    let mut state = store.load().unwrap();
+    let mut state = store.load().unwrap().state;
     let events = evaluator.evaluate(&batch, &mut state).unwrap();
     assert_eq!(events.len(), 1);
-    notifier.enqueue_events(&events, &routes, &batch.evaluated_at, &mut state);
+    notifier.enqueue_events(&events, &routes, &batch.evaluated_at, &mut state).unwrap();
     let first_pass = notifier
         .dispatch_pending(
             &mut state,
@@ -451,10 +794,10 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
 
     // Attempt 2 (retry): webhook recovers; ONLY middle_webhook is called, with zero duplicate deliveries to Slack or PagerDuty.
     webhook_fail.store(false, Ordering::SeqCst);
-    let mut retry_state = store.load().unwrap();
+    let mut retry_state = store.load().unwrap().state;
     let retry_events = evaluator.evaluate(&batch, &mut retry_state).unwrap();
     assert!(retry_events.is_empty(), "evaluator does not re-emit already-transitioned episode");
-    notifier.enqueue_events(&retry_events, &routes, "2026-11-25T12:01:00Z", &mut retry_state);
+    notifier.enqueue_events(&retry_events, &routes, "2026-11-25T12:01:00Z", &mut retry_state).unwrap();
     let second_pass = notifier
         .dispatch_pending(
             &mut retry_state,
@@ -472,5 +815,5 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
     assert_eq!(slack_calls.load(Ordering::SeqCst), 1, "Slack must not receive duplicate alerts on retry");
     assert_eq!(pagerduty_calls.load(Ordering::SeqCst), 1, "PagerDuty must not receive duplicate alerts on retry");
     assert_eq!(webhook_calls.load(Ordering::SeqCst), 2);
-    assert!(store.load().unwrap().pending_deliveries.is_empty());
+    assert!(store.load().unwrap().state.pending_deliveries.is_empty());
 }

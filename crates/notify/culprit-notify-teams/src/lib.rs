@@ -5,7 +5,7 @@ use culprit_auth::{CredentialResolver, https_origin};
 use culprit_core::{Error, ErrorCode, Result, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    RedactedAlertEvent, SinkDeliveryReceipt, resolve_secret_endpoint,
+    SanitizedAlertEvent, SinkDeliveryReceipt, markdown_text, resolve_secret_endpoint,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
@@ -36,21 +36,21 @@ impl TeamsSink {
         Ok(parsed)
     }
 
-    pub fn format_adaptive_card(event: &RedactedAlertEvent) -> Value {
+    pub fn format_adaptive_card(event: &SanitizedAlertEvent) -> Value {
         let badge = if event.transition.is_resolution() { "RESOLVED" } else { event.severity.label() };
         let mut facts = vec![
-            json!({ "title": "Resource", "value": event.resource_alias }),
+            json!({ "title": "Resource", "value": markdown_text(&event.resource_alias) }),
             json!({ "title": "Category", "value": event.category.slug() }),
-            json!({ "title": "Observed", "value": event.observed_at }),
-            json!({ "title": "Correlation", "value": event.dedup_key }),
+            json!({ "title": "Observed", "value": markdown_text(&event.observed_at) }),
+            json!({ "title": "Correlation", "value": markdown_text(&event.dedup_key) }),
         ];
         if let Some(env) = &event.environment {
-            facts.push(json!({ "title": "Environment", "value": env }));
+            facts.push(json!({ "title": "Environment", "value": markdown_text(env) }));
         }
         if !event.proximity_marks.is_empty() {
             facts.push(json!({
                 "title": "Nearby marks (proximity only)",
-                "value": event.proximity_marks.join(", ")
+                "value": markdown_text(&event.proximity_marks.join(", "))
             }));
         }
         let mut body = vec![
@@ -59,12 +59,12 @@ impl TeamsSink {
                 "size": "Large",
                 "weight": "Bolder",
                 "wrap": true,
-                "text": format!("[{}] {}: {}", badge.to_ascii_uppercase(), event.resource_alias, event.headline)
+                "text": format!("[{}] {}: {}", badge.to_ascii_uppercase(), markdown_text(&event.resource_alias), markdown_text(&event.headline))
             }),
             json!({
                 "type": "TextBlock",
                 "wrap": true,
-                "text": event.summary
+                "text": markdown_text(&event.summary)
             }),
             json!({
                 "type": "FactSet",
@@ -76,14 +76,14 @@ impl TeamsSink {
                 "type": "TextBlock",
                 "fontType": "Monospace",
                 "wrap": true,
-                "text": query
+                "text": markdown_text(query)
             }));
         }
         if let Some(action) = &event.developer_action {
             body.push(json!({
                 "type": "TextBlock",
                 "wrap": true,
-                "text": format!("**Fix:** {action}")
+                "text": format!("**Fix:** {}", markdown_text(action))
             }));
         }
         let actions: Vec<Value> = event
@@ -122,7 +122,7 @@ impl NotificationSink for TeamsSink {
 
     async fn deliver(
         &self,
-        event: &RedactedAlertEvent,
+        event: &SanitizedAlertEvent,
         config: &Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
@@ -159,7 +159,7 @@ impl NotificationSink for TeamsSink {
 mod tests {
     use super::*;
     use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
-    use culprit_notify::{AlertCategory, AlertSeverity, AlertTransition, RecordedTransport};
+    use culprit_notify::{AlertCategory, AlertSeverity, AlertTransition, RecordedTransport, RedactedAlertEvent};
     use std::sync::Arc;
 
     struct Creds;
@@ -189,7 +189,7 @@ mod tests {
         sink.validate_config(&cfg, &Creds).unwrap();
 
         let event = RedactedAlertEvent {
-            dedup_key: "culprit:regression:1234".into(),
+            dedup_key: "shop[ops](url)".into(),
             category: AlertCategory::Regression,
             transition: AlertTransition::Triggered,
             severity: AlertSeverity::High,
@@ -198,7 +198,7 @@ mod tests {
             database_name: Some("shop".into()),
             environment: Some("production".into()),
             headline: "Query q12 regressed 3.8x".into(),
-            summary: "Plan switched from Index Seek to Clustered Index Scan".into(),
+            summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
             culprit_query: Some("SELECT * FROM Orders WHERE CustomerId = ?".into()),
             victim_summary: None,
             developer_action: Some("Compare plans 68 and 69.".into()),
@@ -206,13 +206,19 @@ mod tests {
             proximity_marks: vec!["deploy v4.1".into()],
             observed_at: "2026-11-25T12:00:00Z".into(),
             deep_link: Some("https://archives.example.com/?resource=shop-prod".into()),
-        };
+        }
+        .sanitized();
         let transport = RecordedTransport::default();
         let receipt = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(receipt.status_code, 200);
         let calls = transport.calls();
         assert_eq!(calls[0].url, "https://contoso.webhook.office.com/webhookb2/guid/IncomingWebhook/secret");
         let card: Value = serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            card["attachments"][0]["content"]["body"][1]["text"],
+            r#"shop\\'s \\"orders\\" in \\\\staging \[link\]\(https\://example\.org\) \*bold\* \<\!channel\>"#
+        );
+        assert_eq!(card["attachments"][0]["content"]["body"][2]["facts"][3]["value"], r"shop\[ops\]\(url\)");
         assert_eq!(card["attachments"][0]["content"]["version"], "1.5");
         assert_eq!(
             card["attachments"][0]["content"]["actions"][0]["url"],

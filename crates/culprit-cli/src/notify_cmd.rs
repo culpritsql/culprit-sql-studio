@@ -52,6 +52,9 @@ pub(crate) async fn run(command: NotifyCommand, out: &Out) -> Result<u8> {
                     &serde_json::to_value(&report).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?,
                 );
             } else {
+                if let Some(warning) = &report.warning {
+                    eprintln!("{}", out.yellow(warning));
+                }
                 out.done(&t!(
                     "notify.cli.evaluated",
                     events = format::count(report.events_emitted as f64),
@@ -179,35 +182,68 @@ mod tests {
 
         let transport = RecordedTransport::default();
         let notifier = culprit_engine::notify::builtin_notifier();
-        let r1 = cfg
-            .evaluate_with_credentials(
-                &batch,
-                false,
-                &notifier,
-                &FixedCred,
-                &transport,
-                &CollectionCancellation::default(),
-            )
-            .await
-            .unwrap();
+        let cancellation = CollectionCancellation::default();
+        let evaluate =
+            |dry_run| cfg.evaluate_with_credentials(&batch, dry_run, &notifier, &FixedCred, &transport, &cancellation);
+        let preview = evaluate(true).await.unwrap();
+        assert_eq!(preview.events_emitted, 1);
+        assert!(preview.warning.is_none());
+        assert!(!state_dir.exists());
+
+        std::fs::create_dir(&state_dir).unwrap();
+        let journal = state_dir.join("notify-dedup.json");
+        let old =
+            br#"{"episodes":{},"findings":{},"regressions":{"shop|q1":"2026-11-25T12:00:00Z"},"availability":{}}"#;
+        for original in [old.as_slice(), b"{".as_slice()] {
+            std::fs::write(&journal, original).unwrap();
+            let preview = evaluate(true).await.unwrap();
+            assert_eq!(preview.events_emitted, 1);
+            assert!(preview.warning.is_none());
+            assert_eq!(std::fs::read(&journal).unwrap(), original);
+            assert!(!state_dir.join("notify-dedup.lock").exists());
+            assert!(transport.calls().is_empty());
+        }
+
+        std::fs::write(&journal, old).unwrap();
+        let r1 = evaluate(false).await.unwrap();
         assert_eq!(r1.events_emitted, 1);
         assert_eq!(r1.deliveries.len(), 1);
         assert_eq!(transport.calls().len(), 1);
+        let warning = t!("notify.store.discarded");
+        assert_eq!(serde_json::to_value(&r1).unwrap()["warning"], warning);
+        assert_ne!(std::fs::read(&journal).unwrap(), old);
 
-        // Second evaluation of the same episode emits 0 new alerts thanks to persisted durable dedup journal!
-        let r2 = cfg
-            .evaluate_with_credentials(
-                &batch,
-                false,
-                &notifier,
-                &FixedCred,
-                &transport,
-                &CollectionCancellation::default(),
-            )
+        // A later preview and a later delivery both see the persisted episode.
+        for dry_run in [true, false] {
+            let next = evaluate(dry_run).await.unwrap();
+            assert_eq!(next.events_emitted, 0);
+            assert!(serde_json::to_value(&next).unwrap().get("warning").is_none());
+            assert_eq!(transport.calls().len(), 1);
+        }
+
+        // Even a failed first delivery must surface the discard, and only on the run that discarded.
+        std::fs::write(&journal, old).unwrap();
+        let offline = RecordedTransport::with_replies([Err(Error::internal("offline").with_hint("retry"))]);
+        let error = cfg
+            .evaluate_with_credentials(&batch, false, &notifier, &FixedCred, &offline, &cancellation)
             .await
-            .unwrap();
-        assert_eq!(r2.events_emitted, 0);
+            .unwrap_err();
+        assert_eq!(error.hint, Some(format!("retry\n{warning}")));
+        let pending = std::fs::read(&journal).unwrap();
+        let mut too_precise = batch.clone();
+        too_precise.evaluated_at = format!("2026-11-25T12:00:00.{}Z", "0".repeat(44));
+        too_precise.incidents[0].episode_id = "ep2".into();
+        let error = cfg
+            .evaluate_with_credentials(&too_precise, false, &notifier, &FixedCred, &transport, &cancellation)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(std::fs::read(&journal).unwrap(), pending);
         assert_eq!(transport.calls().len(), 1);
+        let retry = evaluate(false).await.unwrap();
+        assert_eq!(retry.events_emitted, 0);
+        assert_eq!(retry.deliveries.len(), 1);
+        assert!(retry.warning.is_none());
         let _ = std::fs::remove_dir_all(&temp);
     }
 }

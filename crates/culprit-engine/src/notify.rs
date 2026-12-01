@@ -7,7 +7,7 @@ use culprit_core::{Error, ErrorCode, Result, t, telemetry::CollectionStop};
 use culprit_notify::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, DeduplicationStore, DurableFileDeduplicationStore,
     HttpMethod, NotificationRoute, NotificationSink, NotificationTransport, Notifier, OutboundHttpRequest,
-    OutboundHttpResponse, RedactedAlertEvent, RouteDeliveryOutcome,
+    OutboundHttpResponse, RouteDeliveryOutcome, SanitizedAlertEvent,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
@@ -156,11 +156,13 @@ pub struct NotifierConfig {
     pub routes: Vec<NotificationRoute>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NotifyRunReport {
     pub events_emitted: usize,
     pub deliveries: Vec<RouteDeliveryOutcome>,
-    pub events: Vec<RedactedAlertEvent>,
+    pub events: Vec<SanitizedAlertEvent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 impl NotifierConfig {
@@ -226,28 +228,47 @@ impl NotifierConfig {
         cancellation: &CollectionCancellation,
     ) -> Result<NotifyRunReport> {
         notifier.validate_routes(&self.routes, credentials)?;
-        let store = DurableFileDeduplicationStore::open(&self.state)?;
-        let mut state = store.load()?;
         let evaluator = AlertEvaluator::new(self.policy.clone())?;
-        let events = evaluator.evaluate(batch, &mut state)?;
+        let validated = batch.validate_history_keys()?;
         if dry_run {
-            return Ok(NotifyRunReport { events_emitted: events.len(), deliveries: Vec::new(), events });
+            let mut state = DurableFileDeduplicationStore::preview(&self.state);
+            let events = evaluator.evaluate_validated(validated, &mut state)?;
+            return Ok(NotifyRunReport { events_emitted: events.len(), deliveries: Vec::new(), events, warning: None });
         }
-        notifier.enqueue_events(&events, &self.routes, &batch.evaluated_at, &mut state);
-        if !events.is_empty() {
+        let store = DurableFileDeduplicationStore::open(&self.state)?;
+        let loaded = store.load()?;
+        let mut state = loaded.state;
+        let warning = loaded.discarded.then(|| t!("notify.store.discarded"));
+        let result = async {
+            let events = evaluator.evaluate_validated(validated, &mut state)?;
+            notifier.enqueue_events(&events, &self.routes, &batch.evaluated_at, &mut state)?;
+            if !state.pending_deliveries.is_empty() {
+                store.save(&state)?;
+            }
+            let dispatched =
+                notifier.dispatch_pending(&mut state, &self.routes, credentials, transport, cancellation).await;
+            // Publish the remaining outbox before surfacing a route failure.
             store.save(&state)?;
+            if let Some((_, err)) = dispatched.failures.into_iter().next() {
+                return Err(err);
+            }
+            Ok((events, dispatched.deliveries))
         }
-        let dispatched =
-            notifier.dispatch_pending(&mut state, &self.routes, credentials, transport, cancellation).await;
-        // Persist succeeded route removals and remaining failed-route outbox entries before surfacing any error.
-        store.save(&state)?;
-        if let Some((_, err)) = dispatched.failures.into_iter().next() {
-            return Err(err);
-        }
-        Ok(NotifyRunReport { events_emitted: events.len(), deliveries: dispatched.deliveries, events })
+        .await;
+        let (events, deliveries) = result.map_err(|err| match &warning {
+            Some(warning) => {
+                let hint = err.hint.as_ref().map_or_else(|| warning.clone(), |hint| format!("{hint}\n{warning}"));
+                err.with_hint(hint)
+            }
+            None => err,
+        })?;
+        Ok(NotifyRunReport { events_emitted: events.len(), deliveries, events, warning })
     }
 }
 
 pub fn register_sink(notifier: Notifier, sink: Arc<dyn NotificationSink>) -> Notifier {
     notifier.with_sink(sink)
 }
+
+#[cfg(all(test, feature = "notify-webhook"))]
+mod tests;

@@ -5,7 +5,7 @@ use culprit_auth::{CredentialResolver, https_origin};
 use culprit_core::{Error, ErrorCode, Result, t};
 use culprit_notify::{
     AlertSeverity, HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    RedactedAlertEvent, SinkDeliveryReceipt,
+    SanitizedAlertEvent, SinkDeliveryReceipt,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
@@ -63,7 +63,7 @@ impl NotificationSink for PagerDutySink {
 
     async fn deliver(
         &self,
-        event: &RedactedAlertEvent,
+        event: &SanitizedAlertEvent,
         config: &Value,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
@@ -132,7 +132,7 @@ impl NotificationSink for PagerDutySink {
 mod tests {
     use super::*;
     use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
-    use culprit_notify::{AlertCategory, AlertTransition, RecordedTransport};
+    use culprit_notify::{AlertCategory, AlertTransition, RecordedTransport, RedactedAlertEvent};
     use std::sync::Arc;
 
     struct Creds;
@@ -158,39 +158,46 @@ mod tests {
         let cfg = json!({ "routing_key_credential": "pd_routing" });
         sink.validate_config(&cfg, &Creds).unwrap();
 
-        let mut event = RedactedAlertEvent {
-            dedup_key: "culprit:incident:ep99".into(),
-            category: AlertCategory::Incident,
-            transition: AlertTransition::Triggered,
-            severity: AlertSeverity::Critical,
-            engine: Some(culprit_core::Engine::Mssql),
-            resource_alias: "payments-prod".into(),
-            database_name: Some("payments".into()),
-            environment: Some("production".into()),
-            headline: "THREADPOOL worker starvation".into(),
-            summary: "24 requests waiting on worker threads".into(),
-            culprit_query: None,
-            victim_summary: Some("24 requests waiting".into()),
-            developer_action: Some("Resolve head blocker.".into()),
-            verification: None,
-            proximity_marks: Vec::new(),
-            observed_at: "2026-11-25T12:00:00Z".into(),
-            deep_link: None,
+        let event = |transition, severity| {
+            RedactedAlertEvent {
+                dedup_key: "culprit:incident:ep99".into(),
+                category: AlertCategory::Incident,
+                transition,
+                severity,
+                engine: Some(culprit_core::Engine::Mssql),
+                resource_alias: "payments-prod".into(),
+                database_name: Some("payments".into()),
+                environment: Some("production".into()),
+                headline: "THREADPOOL worker starvation".into(),
+                summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
+                culprit_query: None,
+                victim_summary: Some("24 requests waiting".into()),
+                developer_action: Some("Resolve head blocker.".into()),
+                verification: None,
+                proximity_marks: Vec::new(),
+                observed_at: "2026-11-25T12:00:00Z".into(),
+                deep_link: None,
+            }
+            .sanitized()
         };
         let transport =
             RecordedTransport::ok_json(202, &json!({ "status": "success", "dedup_key": "culprit:incident:ep99" }));
-        let r1 = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        let triggered = event(AlertTransition::Triggered, AlertSeverity::Critical);
+        let r1 = sink.deliver(&triggered, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(r1.status_code, 202);
         assert_eq!(r1.external_id.as_deref(), Some("culprit:incident:ep99"));
 
-        event.transition = AlertTransition::Resolved;
-        event.severity = AlertSeverity::Info;
-        let _ = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        let resolved = event(AlertTransition::Resolved, AlertSeverity::Info);
+        let _ = sink.deliver(&resolved, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
 
         let calls = transport.calls();
         assert_eq!(calls.len(), 2);
         let trigger_json: Value = serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
         let resolve_json: Value = serde_json::from_slice(calls[1].body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            trigger_json["payload"]["custom_details"]["summary"],
+            r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#
+        );
         assert_eq!(trigger_json["event_action"], "trigger");
         assert_eq!(resolve_json["event_action"], "resolve");
         assert_eq!(trigger_json["dedup_key"], resolve_json["dedup_key"]);
