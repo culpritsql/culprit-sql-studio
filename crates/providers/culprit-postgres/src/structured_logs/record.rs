@@ -98,6 +98,21 @@ impl PostgresLogRecord {
     /// Consume private parser output into the safe export contract. Free-form diagnostics and client labels are
     /// deliberately omitted, and retained SQL uses the same redaction boundary as ordinary collected definitions.
     pub fn into_observation(self) -> culprit_core::Result<PostgresLogFailureObservation> {
+        let statement = statement_payload(self.statement.as_deref());
+        self.export(statement)
+    }
+
+    /// The scheduled reader retains native lock edges and SQLSTATE, with SQL omitted at both locations.
+    pub fn into_feed_observation(mut self) -> culprit_core::Result<PostgresLogFailureObservation> {
+        if let Some(graph) = &mut self.deadlock {
+            for process in &mut graph.processes {
+                process.statement = None;
+            }
+        }
+        self.export(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
+    }
+
+    fn export(self, statement: DefinitionPayload) -> culprit_core::Result<PostgresLogFailureObservation> {
         let mut observation = PostgresLogFailureObservation {
             position: self.position,
             timestamp: self.timestamp,
@@ -114,7 +129,7 @@ impl PostgresLogRecord {
             query_id: self.query_id,
             leader_process_id: self.leader_process_id,
             backend_type: self.backend_type,
-            statement: statement_payload(self.statement.as_deref()),
+            statement,
             deadlock: None,
         };
         if !observation.is_valid() {

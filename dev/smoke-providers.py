@@ -21,6 +21,7 @@ from mysql_group_replication_fixture import MySqlGroupReplication
 from mariadb_galera_fixture import MariaDbGalera
 from postgres_activity_cost import measure_activity_cost
 from postgres_subscription_fixture import seed_subscription_failure
+import postgres_log_rotation
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1008,7 +1009,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", nargs="+", choices=[f.name for f in FIXTURES + REPLICATION_FIXTURES]
                         + list(POSTGRES_REPLICATION_IMAGES) + list(MYSQL_ACCEPTANCE_CASES) + list(MSSQL_DEDICATED_CASES)
-                        + ["postgres-vacuum-horizon", "postgres-subscription-errors", "postgres-readable-secondary", "postgres-output-consumer", "postgres-short-blocker", "postgres-activity-cost", "mariadb-galera", "mssql-agent", "mssql-hadr", "mssql-replication", "mysql-moving-replication", "mysql-group-replication", "yugabyte-cluster", "ssh", "all"])
+                        + ["postgres-vacuum-horizon", "postgres-subscription-errors", "postgres-readable-secondary", "postgres-output-consumer", "postgres-short-blocker", "postgres-structured-logs", "postgres-activity-cost", "mariadb-galera", "mssql-agent", "mssql-hadr", "mssql-replication", "mysql-moving-replication", "mysql-group-replication", "yugabyte-cluster", "ssh", "all"])
     parser.add_argument("--test", nargs=2, action="append", metavar=("CRATE", "FILTER"),
                         help="run only this live test selection; repeat for multiple commands in the same fixture")
     args = parser.parse_args()
@@ -1053,6 +1054,15 @@ def main():
             with PostgresReplication(primary, standby, OWNER_LABEL) as database:
                 database.verify(args.test)
             count += 1
+    if "postgres-structured-logs" in args.fixtures:
+        fixture = next(f for f in FIXTURES if f.name == "postgres")
+        with tempfile.TemporaryDirectory() as directory:
+            with Database(replace(fixture, options=postgres_log_rotation.OPTIONS)) as database:
+                postgres_log_rotation.capture(database, Path(directory))
+            for crate, selection in args.test or [("culprit-engine", postgres_log_rotation.TEST)]:
+                run_tests(database.commands, crate, selection, {"CULPRIT_POSTGRES_ROTATED_LOGS": directory},
+                          test_features=("store-clickhouse",))
+        count += 1
     if "postgres-short-blocker" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
         options = ("-c", "logging_collector=on", "-c", "log_destination=jsonlog")

@@ -19,7 +19,7 @@ impl PreparedRange {
         directory: &Path,
         manifest: &CollectionManifest,
         contract: Contract,
-        advances: Vec<StreamAdvance>,
+        mut advances: Vec<StreamAdvance>,
     ) -> Result<Self> {
         if manifest.status != CollectionStatus::Complete
             || !manifest.references.is_valid()
@@ -91,13 +91,20 @@ impl PreparedRange {
             });
         }
         let range_id = range_id_for(&contract, &manifest.capture)?;
+        let source = manifest.description.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        if let Some(range) = source.observation.file_feed_range() {
+            let advance = StreamAdvance::from_file_range(range)?;
+            if !advances.contains(&advance) {
+                advances.push(advance);
+            }
+        }
         let value = RangeManifest {
             contract,
             range_id,
             capture: manifest.capture.clone(),
             capture_manifest_sha256: digest(&native_manifest_bytes),
             investigation: manifest.investigation.clone(),
-            source: manifest.description.clone().ok_or_else(|| DeliveryProblem::Integrity.error())?,
+            source: source.clone(),
             reference_coverage: manifest.references.clone(),
             collected_from: manifest.started_at.clone(),
             collected_until: manifest.finished_at.clone().ok_or_else(|| DeliveryProblem::NotReady.error())?,

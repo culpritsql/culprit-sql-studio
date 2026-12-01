@@ -63,6 +63,8 @@ pub(in crate::telemetry) use mssql::compiler_admission;
 pub(in crate::telemetry) use mssql::worker_starvation;
 pub use mssql::*;
 pub use mysql::*;
+mod file_feed;
+pub use file_feed::{FileFeedPosition, FileFeedRange};
 mod native_failures;
 mod native_identity;
 mod native_read_context;

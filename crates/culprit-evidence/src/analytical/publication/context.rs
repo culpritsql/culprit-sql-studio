@@ -21,6 +21,11 @@ enum PublicObservation<'a> {
         collector_finished_at: &'a str,
     },
     QueryHistory(&'a QueryHistoryDescription),
+    FileFeed {
+        snapshot: &'a StateSnapshotDescription,
+        bytes: u64,
+        sealed: bool,
+    },
     RetainedSamples(&'a SampleHistoryDescription),
     RetainedEvents(&'a EventHistoryDescription),
     Activity(&'a ActivitySnapshotDescription),
@@ -129,6 +134,13 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
             header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
             scope: None,
         } => return focused_blocking(snapshot, result),
+        SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None } => {
+            PublicObservation::FileFeed {
+                snapshot,
+                bytes: range.bytes_read().ok_or_else(|| DeliveryProblem::Integrity.error())?,
+                sealed: range.end.sealed,
+            }
+        }
         SourceObservation::Snapshot { snapshot, header: None, scope: None } => PublicObservation::Snapshot(snapshot),
         SourceObservation::Snapshot {
             snapshot,

@@ -525,6 +525,7 @@ pub struct FocusedSnapshotHeader {
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum SnapshotCaptureHeader {
+    FileFeed(Box<FileFeedRange>),
     /// Completed ordinary snapshot with its original read owner, independent of the data namespace.
     Acquisition {
         execution: Box<NativeReadContext>,
@@ -716,6 +717,13 @@ pub enum SourceObservationEnvelope<'a> {
 }
 
 impl SourceObservation {
+    pub fn file_feed_range(&self) -> Option<&FileFeedRange> {
+        match self {
+            Self::Snapshot { header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None, .. } => Some(range),
+            _ => None,
+        }
+    }
+
     pub fn plain_snapshot(snapshot: StateSnapshotDescription) -> Self {
         Self::Snapshot { snapshot, header: None, scope: None }
     }
@@ -1190,6 +1198,9 @@ impl SourceObservation {
         match self {
             Self::DerivedDiagnosis(description) => description.is_valid(),
             Self::CollectorConnection(description) => description.is_valid(),
+            Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None } => {
+                range.covers(snapshot)
+            }
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {
                 local_resource_header_is_valid(snapshot)
             }
@@ -1625,7 +1636,12 @@ impl CollectionDescription {
             SourceObservation::Snapshot {
                 snapshot,
                 header:
-                    None | Some(SnapshotCaptureHeader::Acquisition { .. } | SnapshotCaptureHeader::LocalResource { .. }),
+                    None
+                    | Some(
+                        SnapshotCaptureHeader::Acquisition { .. }
+                        | SnapshotCaptureHeader::LocalResource { .. }
+                        | SnapshotCaptureHeader::FileFeed(_),
+                    ),
                 scope: None,
             },
             CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None },

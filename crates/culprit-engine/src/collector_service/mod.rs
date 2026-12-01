@@ -2,6 +2,7 @@
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 pub mod config;
 mod destination;
+mod file_feeds;
 mod monitoring;
 mod recovery;
 mod runtime;
@@ -127,6 +128,10 @@ fn bind_sources(
         .map(|target| target.connection.as_str())
         .collect();
     for connection in routes {
+        if file_feeds::file_only_route(config, connection) {
+            workspace.store.get(connection)?;
+            continue;
+        }
         if let Some(profile) = config.source_credentials.get(connection) {
             workspace = workspace.with_connection_tokens(connection, credentials.database(profile)?);
         }
@@ -241,6 +246,7 @@ async fn run_configured(
         adapters = adapters.activate_sources(config)?;
         adapters.workspace.restore_qualifications(&outbox.delivery(), Default::default(), cancellation).await?;
         let enrollment = monitoring::Enrollment::resolve(&adapters.workspace, config)?;
+        enrollment.file_feeds.restore(&mut outbox, &adapters.recovery, cancellation).await?;
         health.enrollment(enrollment.inventory.as_ref(), &config.shard, &enrollment.summary)?;
         reporter.enrollment(&enrollment.summary)?;
         outbox.begin_remote_epoch(&fence, high).await?;

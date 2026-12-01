@@ -8,7 +8,8 @@ use culprit_core::{Result, telemetry::*};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use std::{collections::BTreeSet, path::Path};
 
-const JOURNAL_VERSION: i64 = 34;
+const PRE_FILE_FEED_VERSION: i64 = 34;
+const JOURNAL_VERSION: i64 = 35;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
 
@@ -87,6 +88,7 @@ impl Journal {
           CREATE INDEX capture_state ON captures(state);
           CREATE TABLE synthesized_outputs(analysis_id TEXT PRIMARY KEY,primary_observation_id TEXT NOT NULL,observation_id TEXT NOT NULL UNIQUE,output_digest TEXT NOT NULL,result_json TEXT);
           CREATE INDEX capture_collection ON captures(connection,collection,state,epoch DESC,sequence DESC);")) .map_err(storage)?;
+        conn.execute_batch(super::file_feeds::SCHEMA).map_err(storage)?;
         conn.execute_batch(super::automatic_synthesis::SCHEMA).map_err(storage)?;
         conn.execute("INSERT INTO metadata VALUES(?1,?2,0,0,0,0,0)", params![id, encode(&limits)?]).map_err(storage)?;
         durable_fs::sync_directory(path.parent().ok_or_else(|| problem(OutboxProblem::Storage))?).map_err(storage)?;
@@ -97,10 +99,11 @@ impl Journal {
         Ok(())
     }
     pub(super) fn open(path: &Path, id: &str, owner: bool) -> Result<Self> {
-        let conn = open(path, owner)?;
+        let mut conn = open(path, owner)?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0)).map_err(storage)?;
         let app: i64 = conn.pragma_query_value(None, "application_id", |row| row.get(0)).map_err(storage)?;
-        if version != JOURNAL_VERSION || app != APPLICATION_ID {
+        let previous_version = version == PRE_FILE_FEED_VERSION;
+        if (version != JOURNAL_VERSION && !previous_version) || app != APPLICATION_ID {
             return Err(problem(OutboxProblem::UnsupportedFormat));
         }
         let identities: u32 = conn.query_row("SELECT count(*) FROM metadata", [], |row| row.get(0)).map_err(storage)?;
@@ -117,6 +120,12 @@ impl Journal {
         validate_limits(&limits)?;
         if owner {
             configure_owner(&conn)?;
+            if previous_version {
+                let tx = conn.transaction().map_err(storage)?;
+                tx.execute_batch(super::file_feeds::SCHEMA).map_err(storage)?;
+                tx.pragma_update(None, "user_version", JOURNAL_VERSION).map_err(storage)?;
+                tx.commit().map_err(storage)?;
+            }
         }
         Ok(Self { conn, id: id.into(), limits })
     }
@@ -336,6 +345,7 @@ impl Journal {
         }
         super::investigations::journal::prepare_commit(&tx, capture, validated)?;
         super::synthesized_output::complete_output(&tx, validated)?;
+        super::file_feeds::accept(&tx, &validated.manifest)?;
         super::connection_control::seal(
             &tx,
             &current,
@@ -453,6 +463,7 @@ impl Journal {
             OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted | OutboxCaptureState::Quarantined
         ) {
             Self::release_terminal_focus(&tx, &capture.identity.observation_id)?;
+            super::file_feeds::abandon(&tx, &capture.identity.observation_id)?;
         }
         tx.commit().map_err(storage)
     }
@@ -527,7 +538,9 @@ impl Journal {
                 Ok((row.get(0)?, row.get(1)?))
             })
             .map_err(storage)?;
-        let diagnostic_bytes = metadata_bytes(&tx)?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0)).map_err(storage)?;
+        let diagnostic_bytes =
+            if version == PRE_FILE_FEED_VERSION { base_metadata_bytes(&tx)? } else { metadata_bytes(&tx)? };
         let charged_bytes = bytes_from_sql(charged_bytes)?
             .checked_add(diagnostic_bytes)
             .ok_or_else(|| problem(OutboxProblem::Integrity))?;
@@ -662,6 +675,12 @@ pub(super) fn advance_original_history_generation(tx: &Transaction<'_>) -> Resul
 }
 
 pub(super) fn metadata_bytes(conn: &Connection) -> Result<u64> {
+    base_metadata_bytes(conn)?
+        .checked_add(super::file_feeds::charged_bytes(conn)?)
+        .ok_or_else(|| problem(OutboxProblem::Capacity))
+}
+
+fn base_metadata_bytes(conn: &Connection) -> Result<u64> {
     let synthesis_bytes = super::synthesized_output::charged_bytes(conn)?
         .checked_add(super::automatic_synthesis::charged_bytes(conn)?)
         .ok_or_else(|| problem(OutboxProblem::Capacity))?;

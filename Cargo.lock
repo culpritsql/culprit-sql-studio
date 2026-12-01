@@ -1206,6 +1206,7 @@ dependencies = [
  "culprit-yugabyte",
  "dirs",
  "keyring",
+ "libc",
  "process-wrap",
  "proptest",
  "ring",
@@ -1219,6 +1220,7 @@ dependencies = [
  "toml",
  "ts-rs",
  "ureq",
+ "winapi-util",
  "zeroize",
 ]
 

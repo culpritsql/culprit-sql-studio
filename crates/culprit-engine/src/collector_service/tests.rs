@@ -43,6 +43,7 @@ pub(super) fn config(root: &Path) -> CollectorConfig {
             }],
         },
         monitoring: MonitoringPolicy::Explicit,
+        file_feeds: vec![],
         source_credentials: [("fixture".into(), "source".into())].into(),
         credentials: [
             ("source", None),

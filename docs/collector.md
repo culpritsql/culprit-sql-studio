@@ -1699,6 +1699,72 @@ operational observations. Graphs still require server logs, which the app's exis
 PostgreSQL `deadlock-history` collection is explicitly unsupported. Query/runtime interval history, historical wait
 events, CPU utilization, application parameters and executed plans are not invented from current statistics.
 
+### Scheduled PostgreSQL log pickup
+
+A collector with the PostgreSQL provider can read an authorized local JSON or CSV feed. Assign a shared
+PostgreSQL instance to a fleet target, give it an explicit snapshot schedule with dataset `native-failures`,
+and bind the target ID in the top-level collector configuration.
+
+```json
+{
+  "file_feeds": [
+    {
+      "target": "orders-primary-logs",
+      "stream": "orders-primary-json",
+      "inventory": "/mnt/orders-pg-logs/rotation.json",
+      "decoder": { "engine": "postgres", "format": "json" }
+    }
+  ]
+}
+```
+
+The mount supplies a rotation inventory alongside the files. PostgreSQL's `current_logfiles` identifies the
+files currently open. A shipper or rotation process that observes each segment supplies the ordered history,
+the native instance identity from the target's `subject.resource`, and the RFC 3339 PostgreSQL postmaster
+start time for each segment. Obtain that generation from `pg_postmaster_start_time()` on the bound instance.
+Choose `json`, `csv13` for the PostgreSQL 13 CSV layout, or `csv` for the PostgreSQL 14+ layout.
+[PostgreSQL logging formats and rotation](https://www.postgresql.org/docs/18/runtime-config-logging.html)
+
+```json
+{
+  "stream": "orders-primary-json",
+  "resource": {
+    "engine": "postgres",
+    "kind": "instance",
+    "namespace": { "id": "cluster-system-identifier", "qualifiers": {} },
+    "native": { "id": "member-identity", "qualifiers": {} }
+  },
+  "decoder": { "engine": "postgres", "format": "json" },
+  "segments": [
+    { "sequence": 0, "file": "postgres-first.json", "epoch": "2026-11-28T01:00:00Z", "sealed_bytes": 2677 },
+    { "sequence": 1, "file": "postgres-next.json", "epoch": "2026-11-28T01:00:00Z", "sealed_bytes": null }
+  ]
+}
+```
+
+Replace the example IDs, epoch, filenames, and sealed byte count with values from the source. Start the
+stream at sequence zero. Append complete native records to the current file. On rotation, record its final
+byte length, list the next consecutive segment, and atomically replace the inventory. Keep each file
+available until its sealed end has been accepted. Keep records from distinct server generations in separate
+segments. The producer owns the inventory and the append-only files. The collector needs read access to
+that directory. An explicit route used exclusively for files can run with only saved connection metadata.
+
+One scheduled read handles one bounded page in one segment. It checks up to 1 MiB of input under the
+configured collection budget, with at most 1,024 examined records and a 64 KiB native record limit. It
+rereads the consumed bytes on the same handle before publishing. The inventory is limited to 128 KiB and
+256 listed segments. A partial record waits for more bytes. A malformed record, replacement file, or
+retention gap leaves the last accepted offset available for retry. The private manifest binds the file
+identity, segment, byte offset and fingerprint to the original capture. The public coverage reports the
+bytes consumed and whether the reader reached the declared sealed end.
+
+The local outbox commits the cursor with the original. The recovery store advances the same cursor when
+it archives that original. A fresh collector volume resumes at the archived boundary. During a mid-file
+resume, the source mount must present the same filesystem identity for the open segment. Copying that
+segment to a different file causes the collector to stop and retain the checkpoint. Preserve the source
+files until archival if the collector volume may be lost. SQLSTATE, native event time when qualified, and
+validated deadlock edges survive replay. Statement text and free-form messages are omitted from scheduled
+observations.
+
 ## Other provider source coverage
 
 All providers use the same capture, outbox, recovery, diagnostic and delivery components. Native readers own SQL,

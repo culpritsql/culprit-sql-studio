@@ -103,6 +103,33 @@ pub struct StreamAdvance {
     pub previous: Option<String>,
     pub next: String,
 }
+impl StreamAdvance {
+    pub fn file_feed_key(feed_id: &str) -> Result<String> {
+        if !valid_digest(feed_id) {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        Ok(format!("file-feed/{feed_id}"))
+    }
+
+    pub fn from_file_range(range: &FileFeedRange) -> Result<Self> {
+        if range.bytes_read().is_none() {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        let encode = |position: &FileFeedPosition| {
+            serde_json::to_string(position).map_err(|_| DeliveryProblem::Integrity.error())
+        };
+        Ok(Self {
+            stream_key: Self::file_feed_key(&range.feed_id)?,
+            previous: range.previous.as_ref().map(encode).transpose()?,
+            next: encode(&range.end)?,
+        })
+    }
+
+    fn is_file_feed(&self) -> bool {
+        self.stream_key.strip_prefix("file-feed/").is_some_and(valid_digest)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RangeManifest {
@@ -227,6 +254,10 @@ impl RangeManifest {
         }
         if bytes > MAX_RANGE_BYTES || rows.len() > MAX_RANGE_RECORDS {
             return Err(DeliveryProblem::Capacity.error());
+        }
+        let expected = self.source.observation.file_feed_range().map(StreamAdvance::from_file_range).transpose()?;
+        if !self.advances.iter().filter(|advance| advance.is_file_feed()).eq(expected.iter()) {
+            return Err(DeliveryProblem::Integrity.error());
         }
         let mut checkpoints = BTreeSet::new();
         for advance in &self.advances {

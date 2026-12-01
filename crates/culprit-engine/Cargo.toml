@@ -23,7 +23,7 @@ yugabyte = ["dep:culprit-yugabyte"]
 mysql = ["dep:culprit-mysql"]
 sqlite = ["dep:culprit-sqlite"]
 clickhouse = ["dep:culprit-clickhouse"]
-collector = ["dep:culprit-collector", "evidence"]
+collector = ["dep:culprit-collector", "evidence", "dep:libc", "dep:winapi-util"]
 evidence = ["dep:culprit-evidence", "dep:culprit-synthesis", "dep:culprit-warehouse"]
 warehouse-adx = ["evidence", "dep:culprit-store-adx", "culprit-warehouse/warehouse-adx"]
 warehouse-clickhouse = ["evidence", "dep:culprit-store-clickhouse", "culprit-warehouse/warehouse-clickhouse"]
@@ -96,6 +96,12 @@ tokio = { workspace = true, features = ["io-util"] }
 toml.workspace = true
 ts-rs.workspace = true
 ureq = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
 culprit-evidence = { workspace = true, features = ["test-support"] }

@@ -490,6 +490,14 @@ impl CaptureLease<'_> {
         let completion = super::connection_control::Completion::new(outcome, elapsed_ms)?;
         self.outbox.files.run(|| move |files| files.finish_with_connection(self.reservation, Some(completion))).await
     }
+    /// Commit an already closed, bounded file read through the ordinary original-evidence transaction.
+    pub async fn finish_file_page(
+        self,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+    ) -> Result<CollectionManifest> {
+        self.outbox.files.run(|| move |files| files.write_file_page(self.reservation, source, records)).await
+    }
     pub async fn finish(self) -> Result<()> {
         self.outbox.files.run(|| move |files| files.finish(self.reservation)).await
     }

@@ -1,0 +1,342 @@
+//! A file reader advances only with its validated original, including during crash recovery.
+use super::{Files, Outbox, Reservation, journal, storage};
+use crate::collection_files::ObservationFiles;
+use culprit_core::{Result, telemetry::*};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+pub(super) const SCHEMA: &str = "
+    CREATE TABLE file_feed_heads(
+        feed_id TEXT PRIMARY KEY CHECK(length(feed_id)=64),
+        position TEXT CHECK(length(CAST(position AS BLOB))<=1024),
+        pending_capture TEXT UNIQUE REFERENCES captures(observation_id),
+        CHECK(position IS NOT NULL OR pending_capture IS NOT NULL));";
+
+impl Outbox {
+    /// Reconcile the fenced archive checkpoint before the source is activated. A local lead is expected when
+    /// accepted originals are waiting for delivery. A restored empty volume resumes at the archived position.
+    pub async fn restore_file_feed(
+        &mut self,
+        feed_id: &str,
+        recovery: &crate::delivery::object_store::ObjectRecoveryStore,
+    ) -> Result<()> {
+        use culprit_evidence::delivery::{evidence::StreamAdvance, recovery::RecoveryRead};
+        if self.recovery_store_id() != Some(recovery.id()) {
+            return Err(DeliveryProblem::DestinationChanged.error());
+        }
+        let Some(encoded) = recovery.checkpoint(&StreamAdvance::file_feed_key(feed_id)?).await? else {
+            return Ok(());
+        };
+        let archived: FileFeedPosition = journal::decode(&encoded)?;
+        if !archived.is_valid() {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        self.files
+            .run(|| {
+                let id = feed_id.to_owned();
+                move |files| files.restore_file_position(&id, archived)
+            })
+            .await
+    }
+
+    pub async fn file_feed_position(&self, feed_id: &str) -> Result<Option<FileFeedPosition>> {
+        if !valid_digest(feed_id) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        self.files
+            .run(|| {
+                let feed_id = feed_id.to_owned();
+                move |files| position(&files.journal.conn, &feed_id)
+            })
+            .await
+    }
+}
+
+fn position(conn: &Connection, feed_id: &str) -> Result<Option<FileFeedPosition>> {
+    let encoded: Option<Option<String>> = conn
+        .query_row("SELECT position FROM file_feed_heads WHERE feed_id=?1", [feed_id], |row| row.get(0))
+        .optional()
+        .map_err(storage)?;
+    let position: Option<FileFeedPosition> = encoded.flatten().map(|value| journal::decode(&value)).transpose()?;
+    if position.as_ref().is_some_and(|position| !position.is_valid()) {
+        return Err(DeliveryProblem::Integrity.error());
+    }
+    Ok(position)
+}
+
+impl Files {
+    fn restore_file_position(&mut self, id: &str, archived: FileFeedPosition) -> Result<()> {
+        let tx = self.journal.conn.transaction().map_err(storage)?;
+        if let Some(local) = position(&tx, id)? {
+            if local.segment > archived.segment
+                || local.segment == archived.segment
+                    && local.file_id == archived.file_id
+                    && (local.offset > archived.offset && !archived.sealed
+                        || local.offset == archived.offset
+                            && local.anchor == archived.anchor
+                            && (!archived.sealed || local.sealed))
+            {
+                return Ok(());
+            }
+            // A divergent, nonempty volume needs reconciliation. Its pending originals still own their offsets.
+            return Err(DeliveryProblem::Conflict.error());
+        }
+        tx.execute(
+            "INSERT INTO file_feed_heads(feed_id,position) VALUES(?1,?2)",
+            params![id, journal::encode(&archived)?],
+        )
+        .map_err(storage)?;
+        let capture_bytes: i64 = tx
+            .query_row("SELECT coalesce(sum(charged_bytes),0) FROM captures", [], |row| row.get(0))
+            .map_err(storage)?;
+        if journal::bytes_from_sql(capture_bytes)?
+            .checked_add(journal::metadata_bytes(&tx)?)
+            .is_none_or(|bytes| bytes > self.journal.limits.max_bytes)
+        {
+            return Err(DeliveryProblem::Capacity.error());
+        }
+        tx.commit().map_err(storage)
+    }
+
+    pub(super) fn write_file_page(
+        &mut self,
+        reservation: Reservation,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+    ) -> Result<CollectionManifest> {
+        let written = self.write_reserved_file_page(&reservation, source, &records);
+        self.finish(reservation)?;
+        written
+    }
+
+    fn write_reserved_file_page(
+        &mut self,
+        reservation: &Reservation,
+        source: CollectionDescription,
+        records: &[TelemetryRecord],
+    ) -> Result<CollectionManifest> {
+        let capture = &reservation.entry;
+        let range = source.observation.file_feed_range().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        if !source.matches_request(&capture.request) || capture.request.collection().streams().len() != 1 {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        let tx = self.journal.conn.transaction().map_err(storage)?;
+        if position(&tx, &range.feed_id)? != range.previous {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let registered = tx
+            .execute(
+                "INSERT INTO file_feed_heads(feed_id,pending_capture) VALUES(?1,?2)
+             ON CONFLICT(feed_id) DO UPDATE SET pending_capture=excluded.pending_capture WHERE pending_capture IS NULL",
+                params![range.feed_id, capture.identity.observation_id],
+            )
+            .map_err(storage)?;
+        if registered != 1 {
+            return Err(DeliveryProblem::Conflict.error());
+        }
+        // All file handles were closed by the reader before the page reached this worker.
+        let updated = tx
+            .execute(
+                "UPDATE captures SET source_work=?1 WHERE observation_id=?2 AND state=?3 AND source_work=?4",
+                params![
+                    journal::encode(&SourceWorkState::Quiescent)?,
+                    capture.identity.observation_id,
+                    journal::encode(&OutboxCaptureState::Capturing)?,
+                    journal::encode(&SourceWorkState::NotStarted)?
+                ],
+            )
+            .map_err(storage)?;
+        if updated != 1 {
+            return Err(DeliveryProblem::Conflict.error());
+        }
+        tx.commit().map_err(storage)?;
+        let mut files =
+            ObservationFiles::create(&reservation.directory, capture.request.clone(), capture.identity.clone(), None)?;
+        files.describe(source)?;
+        files.write_stream(0, records)?;
+        files.confirm_source(SourceCompletion::Verified)?;
+        files.finish(0)
+    }
+}
+
+pub(super) fn accept(tx: &Transaction<'_>, manifest: &CollectionManifest) -> Result<()> {
+    let capture_id = &manifest.capture.observation_id;
+    let reserved_feed: Option<String> = tx
+        .query_row("SELECT feed_id FROM file_feed_heads WHERE pending_capture=?1", [capture_id], |row| row.get(0))
+        .optional()
+        .map_err(storage)?;
+    let range = manifest.description.as_ref().and_then(|source| source.observation.file_feed_range());
+    let range = match (reserved_feed, range) {
+        (None, None) => return Ok(()),
+        (Some(id), Some(range)) if id == range.feed_id => range,
+        _ => return Err(DeliveryProblem::Integrity.error()),
+    };
+    if range.bytes_read().is_none() || position(tx, &range.feed_id)? != range.previous {
+        return Err(DeliveryProblem::Integrity.error());
+    }
+    let updated = tx
+        .execute(
+            "UPDATE file_feed_heads SET position=?1,pending_capture=NULL WHERE feed_id=?2 AND pending_capture=?3",
+            params![journal::encode(&range.end)?, range.feed_id, capture_id],
+        )
+        .map_err(storage)?;
+    if updated != 1 {
+        return Err(DeliveryProblem::Conflict.error());
+    }
+    Ok(())
+}
+
+pub(super) fn abandon(tx: &Transaction<'_>, capture_id: &str) -> Result<()> {
+    tx.execute("DELETE FROM file_feed_heads WHERE position IS NULL AND pending_capture=?1", [capture_id])
+        .map_err(storage)?;
+    tx.execute("UPDATE file_feed_heads SET pending_capture=NULL WHERE pending_capture=?1", [capture_id])
+        .map_err(storage)?;
+    Ok(())
+}
+
+pub(super) fn charged_bytes(conn: &Connection) -> Result<u64> {
+    let bytes = conn.query_row(
+        "SELECT coalesce(sum(length(feed_id)+length(coalesce(position,''))+length(coalesce(pending_capture,''))+128),0) FROM file_feed_heads",
+        [], |row| row.get(0)).map_err(storage)?;
+    journal::bytes_from_sql(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outbox::Files;
+
+    fn original_fixture() -> (CollectionRequest, CollectionDescription, FileFeedRange) {
+        let resource = SharedResourceIdentity {
+            engine: culprit_core::Engine::Postgres,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("fixture-cluster"),
+            native: NativeIdentity::new("fixture-node"),
+        };
+        let request = CollectionRequest {
+            subject: CollectionSubject::Shared { resource: resource.clone() },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures),
+            budget: CollectionBudget::default(),
+        };
+        let range = FileFeedRange {
+            feed_id: digest(b"stream"),
+            previous: None,
+            end: FileFeedPosition {
+                segment: 0,
+                file_id: digest(b"file-id"),
+                offset: 3,
+                anchor: digest(b"abc"),
+                sealed: false,
+            },
+        };
+        let source = CollectionDescription {
+            target: CollectionTarget::Shared(resource.clone()),
+            source: range.source_id(),
+            partition: SourcePartition::InstanceLocal { member: Some(resource), epoch: Some("native-start".into()) },
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::Snapshot {
+                snapshot: StateSnapshotDescription {
+                    dataset: SnapshotDataset::NativeFailures,
+                    observed_from: "2026-11-28T01:00:00Z".into(),
+                    observed_until: "2026-11-28T01:00:01Z".into(),
+                    records: 0,
+                    sources: vec![StateSourceCoverage::collected("native-failures".into(), 0)],
+                },
+                header: Some(SnapshotCaptureHeader::FileFeed(Box::new(range.clone()))),
+                scope: None,
+            },
+        };
+        (request, source, range)
+    }
+
+    #[test]
+    fn pre_feed_outbox_can_be_inspected_read_only_and_upgrades_on_the_first_owner_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("outbox");
+        let files = Files::create(&path, OutboxLimits::default()).unwrap();
+        let id = files.journal.id.clone();
+        let journal_path = path.join("journal.sqlite3");
+        files.journal.conn.execute_batch("DROP TABLE file_feed_heads; PRAGMA user_version=34;").unwrap();
+        drop(files);
+        let reader = journal::Journal::open(&journal_path, &id, false).unwrap();
+        assert_eq!(reader.status(1, None).unwrap().outbox_id, id);
+        drop(reader);
+        let files = Files::open(&path).unwrap();
+        assert!(position(&files.journal.conn, &digest(b"stream")).unwrap().is_none());
+        assert_eq!(files.journal.status(1, None).unwrap().outbox_id, id);
+    }
+
+    #[test]
+    fn crash_after_sealing_commits_the_original_and_cursor_together_and_fences_stale_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("outbox");
+        let (request, source, range) = original_fixture();
+        let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+        files.recover().unwrap();
+        let reservation = files.reserve("route", &request).unwrap();
+        let manifest = files.write_reserved_file_page(&reservation, source.clone(), &[]).unwrap();
+        assert_eq!(manifest.status, CollectionStatus::Complete);
+        let mut detached = manifest.clone();
+        let SourceObservation::Snapshot { header, .. } = &mut detached.description.as_mut().unwrap().observation else {
+            panic!("expected a file snapshot");
+        };
+        *header = None;
+        let tx = files.journal.conn.transaction().unwrap();
+        assert!(accept(&tx, &detached).is_err());
+        tx.rollback().unwrap();
+        assert!(position(&files.journal.conn, &range.feed_id).unwrap().is_none());
+        drop(files);
+        let mut files = Files::open(&path).unwrap();
+        files.recover().unwrap();
+        assert_eq!(position(&files.journal.conn, &range.feed_id).unwrap(), Some(range.end.clone()));
+        let committed = files.journal.capture(&manifest.capture.observation_id).unwrap();
+        assert_eq!(committed.state, OutboxCaptureState::Ready);
+        let retry = files.reserve("route", &request).unwrap();
+        assert!(files.write_file_page(retry, source, Vec::new()).is_err());
+        assert_eq!(position(&files.journal.conn, &range.feed_id).unwrap(), Some(range.end));
+    }
+    #[tokio::test]
+    async fn fenced_archive_restores_a_lost_volume_and_refuses_a_checkpoint_detached_from_its_original() {
+        use crate::delivery::{
+            object_store::{ObjectRecoveryStore, tests::MemoryBlobs},
+            recovery::stage_and_commit,
+        };
+        use culprit_evidence::delivery::{contract::Contract, evidence::StreamAdvance, recovery::RecoveryRead};
+        let temp = tempfile::tempdir().unwrap();
+        let contract =
+            Contract::new("log-pickup".into(), "shard".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
+        let store =
+            ObjectRecoveryStore::create(std::sync::Arc::new(MemoryBlobs::default()), contract.clone()).await.unwrap();
+        let fence = store.acquire().await.unwrap();
+        let mut original =
+            Outbox::create_remote(&temp.path().join("original"), OutboxLimits::default(), store.id()).unwrap();
+        original.recover().await.unwrap();
+        original.begin_remote_epoch(&fence, 0).await.unwrap();
+        let (request, source, range) = original_fixture();
+        let manifest =
+            original.reserve("route", &request).await.unwrap().finish_file_page(source, vec![]).await.unwrap();
+        let prepared =
+            original.delivery().prepare(&manifest.capture.observation_id, contract.clone(), vec![]).await.unwrap();
+        let advance = StreamAdvance::from_file_range(&range).unwrap();
+        assert_eq!(prepared.manifest().advances, vec![advance.clone()]);
+        let mut detached = prepared.manifest().clone();
+        detached.advances.clear();
+        assert!(detached.validate().is_err());
+        let committed = stage_and_commit(&store, &fence, None, &prepared).await.unwrap();
+        assert_eq!(committed.manifest().capture, manifest.capture);
+        use culprit_evidence::analytical::{catalog::PhysicalCatalog, publication, test_support::JsonProjection};
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        let public = publication::input(&catalog, &committed).unwrap();
+        let context = &public["source"]["observation"];
+        assert_eq!(context["kind"], "file-feed");
+        assert_eq!(context["data"]["bytes"], 3);
+        assert_eq!(context["data"]["sealed"], false);
+        assert!(!public.to_string().contains(&range.end.anchor));
+        assert!(!public.to_string().contains(&range.end.file_id));
+        assert_eq!(store.checkpoint(&advance.stream_key).await.unwrap(), Some(advance.next));
+        let mut fresh =
+            Outbox::create_remote(&temp.path().join("replacement"), OutboxLimits::default(), store.id()).unwrap();
+        fresh.recover().await.unwrap();
+        fresh.restore_file_feed(&range.feed_id, &store).await.unwrap();
+        assert_eq!(fresh.file_feed_position(&range.feed_id).await.unwrap(), Some(range.end));
+    }
+}

@@ -22,6 +22,7 @@ mod metadata;
 mod synthesized_output;
 pub use metadata::InspectedCaptureManifest;
 mod eviction;
+mod file_feeds;
 mod investigations;
 mod journal;
 mod mssql;

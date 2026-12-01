@@ -326,6 +326,25 @@ fn localized_missing_or_partial_graph_does_not_erase_the_native_deadlock_conditi
 }
 
 #[test]
+fn scheduled_projection_retains_the_deadlock_edges_and_omits_all_participant_sql() {
+    let mut value = native("40P01");
+    value["detail"] = json!(DETAIL);
+    value["statement"] = json!("UPDATE private_relation SET secret = 7");
+    let captured = json_batch(&[value]).records.pop().unwrap().into_feed_observation().unwrap();
+    assert!(matches!(
+        captured.statement,
+        culprit_core::telemetry::DefinitionPayload::Unavailable {
+            reason: culprit_core::telemetry::PayloadUnavailable::NotCollected
+        }
+    ));
+    let graph = captured.deadlock.unwrap();
+    assert_eq!(graph.resources.len(), 2);
+    assert!(graph.processes.iter().all(|process| process.statement.is_none()));
+    let projected = serde_json::to_string(&graph).unwrap();
+    assert!(!projected.contains("private_relation") && !projected.contains("UPDATE"));
+}
+
+#[test]
 fn unqualified_cycles_and_unknown_modes_preserve_the_native_condition_without_a_false_graph() {
     for detail in [
         "Process 539 waits for ShareLock on transaction 1; blocked by process 545.\nProcess 545 waits for ShareLock on transaction 2; blocked by process 545.",

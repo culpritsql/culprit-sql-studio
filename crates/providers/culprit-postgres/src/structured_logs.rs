@@ -15,16 +15,7 @@ mod tests;
 pub use culprit_core::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
 pub use record::{NativeSessionLine, PostgresFailureKind, PostgresLogRecord};
 
-/// CSV log columns are positional. Require the declared layout instead of inferring a layout from row contents.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LogFormat {
-    /// PostgreSQL 15 and later `jsonlog`: one native JSON object per record.
-    Json,
-    /// PostgreSQL 13's documented 24-column `csvlog`, without leader PID and query ID.
-    Csv13,
-    /// PostgreSQL 14 and later's documented 26-column `csvlog`, including leader PID and query ID.
-    Csv,
-}
+pub use culprit_core::telemetry::PostgresLogFormat as LogFormat;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedLogBatch {
@@ -69,7 +60,7 @@ pub fn parse(
     format: LogFormat,
     limits: NativeLogLimits,
 ) -> std::result::Result<ParsedLogBatch, NativeLogProblem> {
-    Ok(parse_page(input, format, limits, InputEnd::Sealed)?.batch)
+    Ok(parse_sealed_page(input, format, limits)?.batch)
 }
 
 /// A page cursor advances only past complete native records. Persist the offset with the sealed output.
@@ -84,6 +75,15 @@ pub struct ParsedLogPage {
 enum InputEnd {
     Sealed,
     Open,
+}
+
+/// Decode a closed segment, including a final record terminated by EOF.
+pub fn parse_sealed_page(
+    input: &[u8],
+    format: LogFormat,
+    limits: NativeLogLimits,
+) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
+    parse_page(input, format, limits, InputEnd::Sealed)
 }
 
 /// Decode complete records in a growing file or bounded read. A partial record belongs to the next read.

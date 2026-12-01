@@ -9,13 +9,14 @@ const HISTORY_WINDOW_SECONDS: u32 = 3_600;
 const CAPACITY_UNITS: u64 = 1_000_000;
 const MAX_VISIBLE_GAPS: usize = 4_096;
 
-type ProfileKey = (String, String, String);
+use super::config::{CollectionKey, collection_key};
 
 pub(super) struct Enrollment {
+    pub(super) file_feeds: super::file_feeds::Assignments,
     pub inventory: Option<FleetInventory>,
     pub summary: MonitoringEnrollmentSummary,
-    profiles: BTreeMap<ProfileKey, SourceProfileAdmission>,
-    followup_budgets: BTreeMap<ProfileKey, CollectionBudget>,
+    profiles: BTreeMap<CollectionKey, SourceProfileAdmission>,
+    followup_budgets: BTreeMap<CollectionKey, CollectionBudget>,
 }
 struct Candidate {
     target: String,
@@ -28,6 +29,7 @@ impl Enrollment {
         config.validate()?;
         let assigned = config.inventory.targets.iter().filter(|target| target.shard == config.shard);
         let mut result = Self {
+            file_feeds: super::file_feeds::Assignments::resolve(config, workspace)?,
             inventory: None,
             summary: MonitoringEnrollmentSummary {
                 assigned_targets: assigned.clone().count() as u32,
@@ -288,7 +290,8 @@ impl Enrollment {
                     *window_seconds = (*window_seconds).max(period);
                 }
                 candidate.schedule.validate()?;
-                let key = profile_key(&target.connection, &target.subject, candidate.schedule.collection.collection())?;
+                let key =
+                    collection_key(&target.connection, &target.subject, candidate.schedule.collection.collection())?;
                 if self.followup_budgets.insert(key.clone(), candidate.followup_budget).is_some()
                     || self.profiles.insert(key, candidate.profile).is_some()
                 {
@@ -306,7 +309,12 @@ impl Enrollment {
     }
 
     pub fn backend<'a>(&'a self, workspace: &'a Workspace) -> EnrolledBackend<'a> {
-        EnrolledBackend { workspace, profiles: &self.profiles, followup_budgets: &self.followup_budgets }
+        EnrolledBackend {
+            workspace,
+            file_feeds: &self.file_feeds,
+            profiles: &self.profiles,
+            followup_budgets: &self.followup_budgets,
+        }
     }
 }
 
@@ -345,28 +353,28 @@ fn feasible_period(explicit: &[&FleetSchedule], candidates: &[Candidate]) -> Res
     let period = (seconds * CAPACITY_UNITS).div_ceil(available).max(u64::from(STANDARD_PERIOD_SECONDS));
     Ok((period <= u64::from(MAX_STANDARD_PERIOD_SECONDS)).then_some(period as u32))
 }
-fn profile_key(connection: &str, subject: &CollectionSubject, collection: TelemetryCollection) -> Result<ProfileKey> {
-    Ok((
-        connection.into(),
-        subject.assignment_key(connection)?,
-        serde_json::to_string(&collection).map_err(|_| invalid())?,
-    ))
-}
 fn invalid() -> culprit_core::Error {
     DeliveryProblem::InvalidContract.error()
 }
 
 pub(super) struct EnrolledBackend<'a> {
+    file_feeds: &'a super::file_feeds::Assignments,
     workspace: &'a Workspace,
-    profiles: &'a BTreeMap<ProfileKey, SourceProfileAdmission>,
-    followup_budgets: &'a BTreeMap<ProfileKey, CollectionBudget>,
+    profiles: &'a BTreeMap<CollectionKey, SourceProfileAdmission>,
+    followup_budgets: &'a BTreeMap<CollectionKey, CollectionBudget>,
 }
 #[async_trait::async_trait]
 impl FleetBackend for EnrolledBackend<'_> {
     fn validate_target(&self, connection: &str) -> Result<()> {
+        if self.file_feeds.file_only(connection) {
+            return self.workspace.store.get(connection).map(|_| ());
+        }
         self.workspace.validate_target(connection)
     }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
+        if self.file_feeds.file_only(connection) {
+            return Ok(Vec::new());
+        }
         self.workspace.telemetry_recipes(connection)
     }
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
@@ -378,7 +386,7 @@ impl FleetBackend for EnrolledBackend<'_> {
         subject: &CollectionSubject,
         baseline: TelemetryCollection,
     ) -> Result<Option<CollectionBudget>> {
-        let key = profile_key(connection, subject, baseline)?;
+        let key = collection_key(connection, subject, baseline)?;
         // Only an actually enrolled exact key retains this caller ceiling. No explicit/foreign schedule inherits it.
         Ok(self.followup_budgets.get(&key).cloned())
     }
@@ -403,6 +411,9 @@ impl FleetBackend for EnrolledBackend<'_> {
         request: &IntervalDiscoveryRequest,
         admission: FleetSourceAdmission,
     ) -> Result<IntervalDiscoveryPage> {
+        if self.file_feeds.file_only(connection) {
+            return Err(CollectionStop::SourceUnavailable.error());
+        }
         FleetBackend::discover(self.workspace, connection, request, admission).await
     }
     async fn capture(
@@ -413,8 +424,18 @@ impl FleetBackend for EnrolledBackend<'_> {
         cancellation: &CollectionCancellation,
         mut admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome {
+        if let Some(outcome) = self.file_feeds.capture(connection, &request, outbox, cancellation, &admission).await {
+            return outcome;
+        }
+        if self.file_feeds.file_only(connection) {
+            return FleetCaptureOutcome {
+                result: Err(CollectionStop::SourceUnavailable.error()),
+                source_work: SourceWorkState::NotStarted,
+                attempt: None,
+            };
+        }
         let profile =
-            profile_key(connection, &request.subject, request.collection()).map(|key| self.profiles.get(&key));
+            collection_key(connection, &request.subject, request.collection()).map(|key| self.profiles.get(&key));
         match profile {
             Err(error) => {
                 return FleetCaptureOutcome {

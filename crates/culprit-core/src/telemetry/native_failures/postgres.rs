@@ -1,6 +1,18 @@
 //! Supplied PostgreSQL structured records retain native conditions and local context, not query ownership.
 use super::*;
 
+/// CSV log columns are positional. Require the declared layout instead of inferring a layout from row contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PostgresLogFormat {
+    /// PostgreSQL 15 and later `jsonlog`: one native JSON object per record.
+    Json,
+    /// PostgreSQL 13's documented 24-column `csvlog`, without leader PID and query ID.
+    Csv13,
+    /// PostgreSQL 14 and later's documented 26-column `csvlog`, including leader PID and query ID.
+    Csv,
+}
+
 pub const MAX_POSTGRES_DEADLOCK_EDGES: usize = 128;
 const MAX_TIMESTAMP_BYTES: usize = 64;
 const MAX_LABEL_BYTES: usize = 1024;

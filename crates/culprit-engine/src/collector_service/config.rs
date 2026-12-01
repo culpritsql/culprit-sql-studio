@@ -15,11 +15,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use super::file_feeds::FileFeedConfig;
+
+pub(super) type CollectionKey = (String, String, String);
+pub(super) fn collection_key(
+    connection: &str,
+    subject: &CollectionSubject,
+    collection: TelemetryCollection,
+) -> Result<CollectionKey> {
+    Ok((
+        connection.into(),
+        subject.assignment_key(connection)?,
+        serde_json::to_string(&collection).map_err(|_| invalid())?,
+    ))
+}
+
 const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CollectorConfig {
+    #[serde(default)]
+    pub file_feeds: Vec<FileFeedConfig>,
     pub pipeline: String,
     pub shard: String,
     pub workspace: PathBuf,
@@ -95,6 +112,7 @@ impl CollectorConfig {
     }
     pub fn validate(&self) -> Result<()> {
         self.monitoring.validate(&self.inventory, &self.shard)?;
+        super::file_feeds::validate_assignments(self)?;
         for target in self.inventory.targets.iter().filter(|target| target.shard == self.shard) {
             for schedule in &target.schedules {
                 let budget = &schedule.budget;

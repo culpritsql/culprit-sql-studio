@@ -95,6 +95,13 @@ impl CollectionDescription {
         {
             return matches!(&self.observation, SourceObservation::CollectorConnection(header) if header.matches_source(self));
         }
+        if let Some(range) = self.observation.file_feed_range() {
+            return self.source == range.source_id()
+                && self.observation.covers_request()
+                && self.partition.is_valid_for(&self.target)
+                && matches!((&self.target, &self.partition), (CollectionTarget::Shared(owner),
+                    SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }) if owner == member);
+        }
         if !self.partition.is_valid_for(&self.target) {
             return false;
         }

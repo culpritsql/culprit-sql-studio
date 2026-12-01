@@ -1,0 +1,304 @@
+//! Explicit external sources reuse ordinary fleet admission, immutable capture files and delivery.
+mod postgres;
+mod segments;
+#[cfg(all(test, feature = "postgres"))]
+mod tests;
+use super::{
+    CollectorConfig, Workspace,
+    config::{CollectionKey, collection_key},
+};
+use culprit_collector::{
+    fleet::{FleetCaptureOutcome, FleetSourceAdmission},
+    outbox::Outbox,
+};
+use culprit_core::{Engine, NativeLogLimits, Result, telemetry::*};
+use culprit_read::cancellation::CollectionCancellation;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileFeedConfig {
+    pub target: String,
+    pub stream: String,
+    pub inventory: PathBuf,
+    pub decoder: Decoder,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "engine", content = "format", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Decoder {
+    Postgres(postgres::Format),
+}
+
+struct DecodedPage {
+    records: Vec<TelemetryRecord>,
+    bytes: usize,
+}
+
+struct SourceSpec {
+    engine: Engine,
+    kind: SharedResourceKind,
+    enabled: bool,
+    dataset: SnapshotDataset,
+    row_source: &'static str,
+}
+
+impl Decoder {
+    fn source(self) -> &'static SourceSpec {
+        match self {
+            Self::Postgres(_) => &postgres::SOURCE,
+        }
+    }
+    fn decode(self, bytes: &[u8], eof: bool, limits: NativeLogLimits, epoch: &str) -> Result<DecodedPage> {
+        match self {
+            Self::Postgres(format) => postgres::decode(format, bytes, eof, limits, epoch),
+        }
+    }
+}
+
+impl FileFeedConfig {
+    fn collection(&self) -> TelemetryCollection {
+        TelemetryCollection::Snapshot(self.decoder.source().dataset)
+    }
+
+    fn id(&self, resource: &SharedResourceIdentity) -> Result<String> {
+        Ok(digest(
+            &serde_json::to_vec(&("file-stream-v1", resource, &self.stream, self.decoder)).map_err(|_| invalid())?,
+        ))
+    }
+
+    fn target<'a>(&self, config: &'a CollectorConfig) -> Result<(&'a FleetTarget, &'a SharedResourceIdentity)> {
+        let target = config.inventory.targets.iter().find(|t| t.id == self.target).ok_or_else(invalid)?;
+        let CollectionSubject::Shared { resource } = &target.subject else {
+            return Err(invalid());
+        };
+        if !self.decoder.source().enabled
+            || !self.inventory.is_absolute()
+            || self.inventory.file_name().is_none()
+            || self.inventory.components().any(|part| matches!(part, Component::ParentDir))
+            || !label(&self.stream)
+            || !resource.is_valid()
+            || resource.engine != self.decoder.source().engine
+            || resource.kind != self.decoder.source().kind
+            || target.schedules.iter().filter(|s| s.collection.collection() == self.collection()).count() != 1
+        {
+            return Err(invalid());
+        }
+        Ok((target, resource))
+    }
+}
+
+pub(super) fn validate_assignments(config: &CollectorConfig) -> Result<()> {
+    let mut routes = BTreeSet::new();
+    let mut streams = BTreeSet::new();
+    for feed in &config.file_feeds {
+        let (target, resource) = feed.target(config)?;
+        let route = collection_key(&target.connection, &target.subject, feed.collection())?;
+        if !routes.insert(route) || !streams.insert(feed.id(resource)?) {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn file_only_route(config: &CollectorConfig, connection: &str) -> bool {
+    if config.file_feeds.is_empty() || !matches!(config.monitoring, MonitoringPolicy::Explicit) {
+        return false;
+    }
+    config
+        .inventory
+        .targets
+        .iter()
+        .filter(|target| target.connection == connection && target.shard == config.shard)
+        .all(|target| {
+            target.schedules.iter().all(|schedule| {
+                config
+                    .file_feeds
+                    .iter()
+                    .any(|feed| feed.target == target.id && feed.collection() == schedule.collection.collection())
+            })
+        })
+}
+fn label(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+}
+fn invalid() -> culprit_core::Error {
+    CollectionStop::InvalidPage.error()
+}
+
+#[derive(Default)]
+pub(super) struct Assignments {
+    file_only: BTreeSet<String>,
+    feeds: BTreeMap<CollectionKey, BoundFeed>,
+}
+
+#[derive(Clone)]
+struct BoundFeed {
+    config: FileFeedConfig,
+    resource: SharedResourceIdentity,
+    route_revision: String,
+    id: String,
+}
+
+impl Assignments {
+    pub fn resolve(config: &CollectorConfig, workspace: &Workspace) -> Result<Self> {
+        let mut assignments = Self::default();
+        for feed in &config.file_feeds {
+            let (target, resource) = feed.target(config)?;
+            if target.shard != config.shard {
+                continue;
+            }
+            if workspace.store.get(&target.connection)?.engine != resource.engine {
+                return Err(invalid());
+            }
+            let route_revision = workspace.connection_service().route_revision(&target.connection)?;
+            let id = feed.id(resource)?;
+            if file_only_route(config, &target.connection) {
+                assignments.file_only.insert(target.connection.clone());
+            }
+            let key = collection_key(&target.connection, &target.subject, feed.collection())?;
+            assignments
+                .feeds
+                .insert(key, BoundFeed { config: feed.clone(), resource: resource.clone(), route_revision, id });
+        }
+        Ok(assignments)
+    }
+
+    pub async fn restore(
+        &self,
+        outbox: &mut Outbox,
+        recovery: &culprit_collector::delivery::object_store::ObjectRecoveryStore,
+        cancellation: &CollectionCancellation,
+    ) -> Result<()> {
+        for feed in self.feeds.values() {
+            if cancellation.is_cancelled() {
+                return Ok(());
+            }
+            outbox.restore_file_feed(&feed.id, recovery).await?;
+        }
+        Ok(())
+    }
+
+    pub fn file_only(&self, connection: &str) -> bool {
+        self.file_only.contains(connection)
+    }
+
+    pub(super) async fn capture(
+        &self,
+        connection: &str,
+        request: &CollectionRequest,
+        outbox: &mut Outbox,
+        cancellation: &CollectionCancellation,
+        admission: &FleetSourceAdmission,
+    ) -> Option<FleetCaptureOutcome> {
+        if self.feeds.is_empty() || admission.investigation.is_some() || admission.profile.is_some() {
+            return None;
+        }
+        let key = collection_key(connection, &request.subject, request.collection()).ok()?;
+        let feed = self.feeds.get(&key)?;
+        if request.selection != CollectionSelection::plain_snapshot(feed.config.decoder.source().dataset) {
+            return None;
+        }
+        let mut source_work = SourceWorkState::NotStarted;
+        let result = feed.capture(connection, request, outbox, cancellation, admission, &mut source_work).await;
+        Some(FleetCaptureOutcome { result, source_work, attempt: None })
+    }
+}
+
+impl BoundFeed {
+    async fn capture(
+        &self,
+        connection: &str,
+        request: &CollectionRequest,
+        outbox: &mut Outbox,
+        cancellation: &CollectionCancellation,
+        admission: &FleetSourceAdmission,
+        source_work: &mut SourceWorkState,
+    ) -> Result<CollectionManifest> {
+        admission.window.check_start()?;
+        if cancellation.is_cancelled() {
+            return Err(CollectionStop::Cancelled.error());
+        }
+        if admission.route_revision.as_deref() != Some(&self.route_revision) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let previous = outbox.file_feed_position(&self.id).await?;
+        let lease = outbox.reserve(connection, request).await?;
+        let limits = limits(&request.budget);
+        let window = admission.window;
+        let feed = self.clone();
+        let stop = cancellation.clone();
+        // Joining this worker closes every source handle before the outbox starts writing.
+        *source_work = SourceWorkState::Active;
+        let result = crate::run_blocking(move || {
+            window.check_start()?;
+            if stop.is_cancelled() {
+                return Err(CollectionStop::Cancelled.error());
+            }
+            let page = segments::read(&feed, previous, limits)?;
+            if tokio::time::Instant::now() >= window.finish_before() {
+                return Err(CollectionStop::TimedOut.error());
+            }
+            if stop.is_cancelled() {
+                return Err(CollectionStop::Cancelled.error());
+            }
+            Ok(page)
+        })
+        .await;
+        *source_work = SourceWorkState::Quiescent;
+        match result {
+            Ok((source, records)) if !cancellation.is_cancelled() => lease.finish_file_page(source, records).await,
+            other => {
+                lease.finish().await?;
+                Err(other.err().unwrap_or_else(|| CollectionStop::Cancelled.error()))
+            }
+        }
+    }
+
+    fn description(
+        &self,
+        range: FileFeedRange,
+        epoch: &str,
+        started: chrono::DateTime<chrono::Utc>,
+        count: usize,
+    ) -> Result<CollectionDescription> {
+        let count = u32::try_from(count).map_err(|_| invalid())?;
+        let spec = self.config.decoder.source();
+        Ok(CollectionDescription {
+            source: range.source_id(),
+            target: CollectionTarget::Shared(self.resource.clone()),
+            partition: SourcePartition::InstanceLocal {
+                member: Some(self.resource.clone()),
+                epoch: Some(epoch.into()),
+            },
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::Snapshot {
+                snapshot: StateSnapshotDescription {
+                    dataset: spec.dataset,
+                    records: count,
+                    observed_from: started.to_rfc3339(),
+                    observed_until: chrono::Utc::now().to_rfc3339(),
+                    sources: vec![StateSourceCoverage::collected(spec.row_source.into(), count)],
+                },
+                header: Some(SnapshotCaptureHeader::FileFeed(Box::new(range))),
+                scope: None,
+            },
+        })
+    }
+}
+
+fn limits(budget: &CollectionBudget) -> NativeLogLimits {
+    let defaults = NativeLogLimits::default();
+    let input_bytes = defaults.input_bytes.min(budget.total_bytes as usize);
+    let record_bytes = defaults.record_bytes.min(input_bytes);
+    NativeLogLimits {
+        input_bytes,
+        record_bytes,
+        field_bytes: defaults.field_bytes.min(record_bytes),
+        records: defaults.records.min(budget.max_snapshot_rows.min(budget.page_rows) as usize),
+    }
+}
