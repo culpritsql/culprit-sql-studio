@@ -500,7 +500,12 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let recipe = crate::telemetry_recipes()
         .into_iter()
-        .find(|recipe| recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks))
+        .find(|recipe| {
+            recipe.selector
+                == RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                    culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+                ))
+        })
         .unwrap();
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));

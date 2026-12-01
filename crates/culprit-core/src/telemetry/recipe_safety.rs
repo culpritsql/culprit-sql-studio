@@ -56,10 +56,7 @@ impl BuiltinRecipeSafety {
                 }
                 _ if scope.native_epoch().is_none() || !scope.partition().is_qualified() => false,
                 RecipeCostScope::Activity(_) => !matches!(&self.selector, RecipeSelector::Collection(_)),
-                RecipeCostScope::SharedResource { .. } => matches!(
-                    &self.selector,
-                    RecipeSelector::Focused(FocusedRecipeKind::PageWait | FocusedRecipeKind::CompilationAdmission)
-                ),
+                RecipeCostScope::SharedResource { .. } => self.selector.permits_shared_execution(),
                 RecipeCostScope::NativeRead(execution) => SourceReadQuestion::all()
                     .any(|question| question.selector() == self.selector && execution.accepts_question(question)),
             }
@@ -240,5 +237,11 @@ impl RecipeExecutionAdmission {
                 .map(|bytes| digest(&bytes))
                 .map_err(|_| CollectionStop::InvalidPage.error()),
         }
+    }
+}
+
+impl RecipeSelector {
+    pub(super) fn permits_shared_execution(&self) -> bool {
+        matches!(self, Self::Focused(FocusedRecipeKind::Mssql(kind)) if kind.permits_shared_execution())
     }
 }

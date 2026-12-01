@@ -19,7 +19,9 @@ fn input<'a>(
     cancellation: &'a CollectionCancellation,
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
-        analysis: CompletedCaptureAnalysis::HyperscaleLogComponents,
+        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
+        )),
         ..captured.input(delivery, cancellation)
     }
 }
@@ -32,13 +34,18 @@ async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalHyperscaleL
             LocalCaptureRequest {
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::HyperscaleLogComponents,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
+                ),
                 operation: guard.handle(),
             },
         )
         .await
         .unwrap();
-    let LocalCapturedAnalysis::HyperscaleLogComponents(result) = result else { panic!("component analysis") };
+    let LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::HyperscaleLogComponents(result)) = result
+    else {
+        panic!("component analysis")
+    };
     result
 }
 fn assert_original(report: &culprit_core::Report, source: &CollectionDescription) {

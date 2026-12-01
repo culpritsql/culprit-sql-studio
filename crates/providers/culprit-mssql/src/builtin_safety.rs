@@ -1,5 +1,6 @@
 //! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
 use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlFocusedRecipeKind;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, telemetry::*};
 
@@ -67,7 +68,10 @@ pub(crate) fn policy(
             ))),
         ) => RecipePurpose::Baseline,
         ("mssql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking))
-        | ("mssql.cache-entry-memory", RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory))
+        | (
+            "mssql.cache-entry-memory",
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
+        )
         | (
             "mssql.current-execution-profile",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
@@ -78,23 +82,44 @@ pub(crate) fn policy(
             "mssql.readable-secondary-recovery",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)),
         )
-        | ("mssql.focused-compiler-admission", RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission))
+        | (
+            "mssql.focused-compiler-admission",
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
+        )
         | (
             "mssql.focused-shared-compiler-admission",
-            RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
         )
-        | ("mssql.focused-request-memory", RecipeSelector::Focused(FocusedRecipeKind::RequestMemory))
+        | (
+            "mssql.focused-request-memory",
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory)),
+        )
         | (
             "mssql.current-request-memory",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
                 MssqlDataset::CurrentRequestMemory,
             ))),
         )
-        | ("mssql.focused-page-wait", RecipeSelector::Focused(FocusedRecipeKind::PageWait))
-        | ("mssql.focused-shared-tempdb-page-wait", RecipeSelector::Focused(FocusedRecipeKind::PageWait))
-        | ("mssql.focused-page-task-holders", RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders))
-        | ("mssql.focused-page-wait-writers", RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters))
-        | ("mssql.page-wait-tasks", RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks))
+        | (
+            "mssql.focused-page-wait",
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
+        )
+        | (
+            "mssql.focused-shared-tempdb-page-wait",
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
+        )
+        | (
+            "mssql.focused-page-task-holders",
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)),
+        )
+        | (
+            "mssql.focused-page-wait-writers",
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)),
+        )
+        | (
+            "mssql.page-wait-tasks",
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks)),
+        )
         | (
             "mssql.hyperscale-log-components",
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(

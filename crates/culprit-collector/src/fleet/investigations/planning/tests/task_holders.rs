@@ -8,12 +8,18 @@ async fn a_task_point_prepares_only_its_holder_question_from_the_two_exact_origi
     let episode = task_episode(&harness).await;
     assert_eq!(
         possible_questions(&episode),
-        [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders))]
+        [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders
+        )))]
     );
     let before = harness.backend.calls.opened.load(Ordering::SeqCst);
     let prepared = harness.prepare(&CollectionCancellation::default()).await.unwrap();
     let [candidate] = prepared.as_slice() else { panic!("one native task question") };
-    let DiagnosticFocus::PageTaskHolders { focus } = &candidate.intent.focus else { panic!() };
+    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
+        &candidate.intent.focus
+    else {
+        panic!()
+    };
     assert!(episode.matches_page_task_holder_focus(focus.as_ref()));
     assert_eq!(candidate.job.cooldown_seconds, 60);
     assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), before);
@@ -64,7 +70,9 @@ async fn missing_original_task_page_never_chooses_a_current_actor_or_opens_a_sou
                 &harness.inventory.targets[0],
                 &episode,
                 harness.bindings.get("target").unwrap(),
-                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders)),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                    culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders
+                ))),
             )
             .await
             .unwrap()

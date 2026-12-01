@@ -48,8 +48,12 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::RequestMemory).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::RequestMemory),
+        )
+        .await;
         assert!(!error, "{value}");
         for entry in value["request_memory"]["entries"].as_array().unwrap() {
             let point = expected
@@ -138,8 +142,12 @@ async fn focused_memory_keeps_the_exact_original_and_later_participant_clocks_in
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::RequestMemory).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::RequestMemory),
+        )
+        .await;
         assert!(!error, "{state:?}:{value}");
         let report = &value["request_memory"];
         assert_eq!(report["focus_source"], json!(state));
@@ -174,8 +182,12 @@ async fn task_participant_context_requires_both_original_checks_and_preserves_ex
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::TaskSpace).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TaskSpace),
+        )
+        .await;
         assert!(!error, "{value}");
         for entry in value["task_space"]["entries"].as_array().unwrap() {
             let point = expected
@@ -311,8 +323,12 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::RequestMemory).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::RequestMemory),
+        )
+        .await;
         assert!(!error, "{value}");
         let report = &value["request_memory"];
         let entry = &report["entries"][0];

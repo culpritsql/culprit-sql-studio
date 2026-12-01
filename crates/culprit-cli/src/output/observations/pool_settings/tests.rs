@@ -19,13 +19,17 @@ async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::PoolSettings,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings,
+            ),
             operation: guard.handle(),
         })
         .await
         .unwrap();
     assert_eq!(fixture.manifest.source_queries, 0);
-    let LocalCapturedAnalysis::PoolSettings(result) = result else { panic!() };
+    let LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::PoolSettings(result)) = result else {
+        panic!()
+    };
     result
 }
 #[tokio::test]

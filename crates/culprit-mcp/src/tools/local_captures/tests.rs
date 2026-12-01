@@ -78,7 +78,7 @@ fn the_offline_tool_is_absent_by_default_and_has_no_path_or_sql_arguments_when_e
     assert_eq!(tool.annotations.as_ref().and_then(|value| value.open_world_hint), Some(false));
     let properties = tool.input_schema.get("properties").unwrap().as_object().unwrap();
     assert_eq!(properties.len(), 3);
-    assert_eq!(properties["analysis"]["enum"], json!(LocalCaptureAnalysisKind::ALL));
+    assert_eq!(properties["analysis"]["enum"], json!(LocalCaptureAnalysisKind::all().collect::<Vec<_>>()));
     assert!(properties.contains_key("connection") && properties.contains_key("observation_id"));
     assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)));
 }

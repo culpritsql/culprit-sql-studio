@@ -1,6 +1,7 @@
 //! An existing incident can justify one bounded native task population from its exact earlier Activity frame.
 //! The incident request is a trigger, not a claim that every observed task belongs to that request.
 use super::*;
+use crate::telemetry::MssqlDiagnosticFocus;
 
 /// Native actors from one original Activity capture, without SQL, client details or copied counter bodies.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -110,10 +111,10 @@ impl DiagnosticEpisode {
             return Err(CollectionStop::InvalidPage.error());
         }
         let original_requests = frame.page_wait_task_requests()?;
-        Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::PageWaitTasks {
+        Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
             focus: Box::new(focus),
             original_context: Box::new(context),
             original_requests,
-        })))
+        }))))
     }
 }

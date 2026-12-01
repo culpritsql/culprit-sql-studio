@@ -1,11 +1,14 @@
 use super::*;
+use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+use culprit_core::local_capture_analysis::MssqlSnapshotReport;
 use culprit_core::telemetry::MssqlDataset;
 pub(super) mod agent_steps;
 
 pub fn request_memory(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
     let read = native_rows(original)?;
     let TelemetryRecord::Operational(point) = &original.records()[position].row().record else { return Err(invalid()) };
-    let LocalSnapshotReport::RequestMemory(report) = crate::operational_reports::explain(Kind::RequestMemory, &read)?
+    let LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(report)) =
+        crate::operational_reports::explain(Kind::Mssql(MssqlCaptureAnalysis::RequestMemory), &read)?
     else {
         return Err(invalid());
     };
@@ -375,7 +378,9 @@ pub(super) fn cleanup_observation(original: &dyn OriginalProjection, position: u
 
 pub(super) fn task_space_report(original: &dyn OriginalProjection) -> Result<Box<TaskSpaceReport>> {
     let read = native_rows(original)?;
-    let LocalSnapshotReport::TaskSpace(report) = crate::operational_reports::explain(Kind::TaskSpace, &read)? else {
+    let LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(report)) =
+        crate::operational_reports::explain(Kind::Mssql(MssqlCaptureAnalysis::TaskSpace), &read)?
+    else {
         return Err(invalid());
     };
     Ok(report)

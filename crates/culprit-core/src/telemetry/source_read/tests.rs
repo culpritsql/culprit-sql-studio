@@ -516,7 +516,9 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
         .unwrap();
     assert!(!intent.matches_admission(&terminal, &recipe, &component, &CollectionBudget::default()));
     for selector in [
-        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            crate::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+        )),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))),
     ] {
         let mut other = recipe.clone();
@@ -601,7 +603,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
         panic!()
     };
     let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
-    let gateway = DiagnosticFocus::CompilationAdmission {
+    let gateway = DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission {
         focus: Box::new(ActivityRequestFocus {
             parent: original.focus.basis.as_ref().clone(),
             target: original.source.target.clone(),
@@ -613,7 +615,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
             original: actor.as_ref().clone(),
             statement_identity: actor.statement_identity.clone().unwrap(),
         }),
-    };
+    });
     assert!(enrolled.matches_focus(&gateway));
     assert_eq!(enrolled.analysis, DiagnosticAnalysisStatus::Analyzed);
     assert!(!enrolled.needs_question(&gateway));

@@ -21,9 +21,14 @@ async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::PerformanceCounters)
-                .await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+            ),
+        )
+        .await;
         assert!(!error, "{case:?}: {value}");
         let report = &value["performance_counters"];
         assert_eq!(report["population"], "shared-server");
@@ -95,11 +100,21 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         assert_eq!(value["original_read_bounds"], json!({"from":native.observed_from,"until":native.observed_until}));
         assert_eq!(value["native_sources"].as_array().unwrap().len(), native.sources.len());
         let title_key = match kind {
-            LocalCaptureAnalysisKind::DatabaseProperties => "view.database_properties.title",
-            LocalCaptureAnalysisKind::SuspectPages => "view.suspect_pages.title",
-            LocalCaptureAnalysisKind::Compilation => "view.compilation.title",
-            LocalCaptureAnalysisKind::PerformanceCounters => "view.performance_counters.title",
-            LocalCaptureAnalysisKind::TempdbMetadataMemory => "view.tempdb_metadata_memory.title",
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
+            ) => "view.database_properties.title",
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages,
+            ) => "view.suspect_pages.title",
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation,
+            ) => "view.compilation.title",
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+            ) => "view.performance_counters.title",
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
+            ) => "view.tempdb_metadata_memory.title",
             _ => "",
         };
         if !title_key.is_empty() {
@@ -135,14 +150,28 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
 #[tokio::test]
 async fn compact_performance_and_property_reports_keep_native_unavailable_and_partial_states() {
     for (kind, (source, rows)) in [
-        (LocalCaptureAnalysisKind::PerformanceCounters, performance_counter_evidence(PerformanceCounterCase::Denied)),
         (
-            LocalCaptureAnalysisKind::PerformanceCounters,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+            ),
+            performance_counter_evidence(PerformanceCounterCase::Denied),
+        ),
+        (
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+            ),
             performance_counter_evidence(PerformanceCounterCase::NativePartial),
         ),
-        (LocalCaptureAnalysisKind::DatabaseProperties, database_properties_evidence(DatabasePropertiesCase::Denied)),
         (
-            LocalCaptureAnalysisKind::DatabaseProperties,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
+            ),
+            database_properties_evidence(DatabasePropertiesCase::Denied),
+        ),
+        (
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
+            ),
             database_properties_evidence(DatabasePropertiesCase::NativePartial),
         ),
     ] {
@@ -189,8 +218,12 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
     drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
-    let (error, value) =
-        analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Compilation).await;
+    let (error, value) = analyze(
+        &server,
+        &fixture.manifest.capture.observation_id,
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
+    )
+    .await;
     assert!(!error, "{value}");
     let report = &value["compilation"];
     assert_eq!(value["native_rows"], 7);
@@ -237,8 +270,12 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Compilation).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
+        )
+        .await;
         assert!(!error, "{payload}: {value}");
         assert_eq!(value["historical_context"], true);
         let entry = &value["compilation"]["entries"][0];
@@ -282,9 +319,14 @@ async fn failed_or_unconfirmed_completed_snapshots_never_fall_back_to_a_saved_de
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::PerformanceCounters)
-                .await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+            ),
+        )
+        .await;
         assert!(error, "{failure}: {value}");
         assert!(value.get("performance_counters").is_none());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -395,9 +437,14 @@ async fn selected_database_counters_reach_the_existing_mcp_analysis_without_nati
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::PerformanceCounters)
-                .await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+            ),
+        )
+        .await;
         assert!(!error, "{value}");
         let report = &value["performance_counters"];
         assert_eq!(report["database"], "shop");
@@ -421,9 +468,14 @@ async fn selected_database_counters_reach_the_existing_mcp_analysis_without_nati
             assert!(!public.contains(private), "{private}");
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let (error, again) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::PerformanceCounters)
-                .await;
+        let (error, again) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+            ),
+        )
+        .await;
         assert!(!error);
         assert_eq!(again, value);
     }

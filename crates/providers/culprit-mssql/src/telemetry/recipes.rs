@@ -1,6 +1,7 @@
 //! One source-owned catalog drives both declarations and native construction. A declaration is not live
 //! availability or a production cost qualification, and no constructor performs native work.
 use super::*;
+use culprit_core::telemetry::MssqlFocusedRecipeKind;
 use culprit_core::telemetry::*;
 
 type OpenSource = fn(Arc<Pool>, &CollectionRequest, String, u16) -> Result<Box<dyn TelemetrySource>>;
@@ -242,7 +243,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(4),
     Registration::database(
         "mssql.page-wait-tasks",
-        RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks)),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .bounded(page_waits::bounded_budget)
@@ -259,28 +260,28 @@ const REGISTRATIONS: &[Registration] = &[
     .version(5),
     Registration::database(
         "mssql.focused-page-wait",
-        RecipeSelector::Focused(FocusedRecipeKind::PageWait),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .bounded(page_waits::focused_budget)
     .version(4),
     Registration::database(
         "mssql.focused-page-task-holders",
-        RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .bounded(page_waits::holder_budget)
     .version(4),
     Registration::database(
         "mssql.focused-page-wait-writers",
-        RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .bounded(page_waits::writer_budget)
     .version(5),
     Registration::database(
         "mssql.focused-shared-tempdb-page-wait",
-        RecipeSelector::Focused(FocusedRecipeKind::PageWait),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
         |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
@@ -288,7 +289,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(5),
     Registration::database(
         "mssql.focused-compiler-admission",
-        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
         |pool, request, host, port| {
             Ok(Box::new(compiler_admission::CompilerAdmissionSource::new(pool, request, host, port)?))
         },
@@ -297,7 +298,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(4),
     Registration::database(
         "mssql.focused-shared-compiler-admission",
-        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
         |pool, request, host, port| {
             Ok(Box::new(compiler_admission::CompilerAdmissionSource::new(pool, request, host, port)?))
         },
@@ -323,14 +324,14 @@ const REGISTRATIONS: &[Registration] = &[
     .version(2),
     Registration::database(
         "mssql.focused-request-memory",
-        RecipeSelector::Focused(FocusedRecipeKind::RequestMemory),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory)),
         |pool, request, host, port| Ok(Box::new(request_memory::MemorySource::new(pool, request, host, port)?)),
     )
     .bounded(request_memory::bounded_budget)
     .version(7),
     Registration::database(
         "mssql.cache-entry-memory",
-        RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
         |pool, request, host, port| {
             Ok(Box::new(cache_entry_memory::CacheEntryMemorySource::new(pool, request, host, port)?))
         },
@@ -355,14 +356,14 @@ const REGISTRATIONS: &[Registration] = &[
     .version(5),
     Registration::database(
         "mssql.table-memory",
-        RecipeSelector::Focused(FocusedRecipeKind::TableMemory),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory)),
         |pool, request, host, port| Ok(Box::new(table_memory::TableMemorySource::new(pool, request, host, port)?)),
     )
     .bounded(table_memory::bounded_budget)
     .version(2),
     Registration::database(
         "mssql.columnstore-rowgroups",
-        RecipeSelector::Focused(FocusedRecipeKind::ColumnstoreRowgroups),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::ColumnstoreRowgroups)),
         |pool, request, host, port| {
             Ok(Box::new(columnstore_rowgroups::RowgroupSource::new(pool, request, host, port)?))
         },
@@ -371,7 +372,7 @@ const REGISTRATIONS: &[Registration] = &[
     .version(3),
     Registration::database(
         "mssql.full-text-populations",
-        RecipeSelector::Focused(FocusedRecipeKind::FullTextPopulations),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::FullTextPopulations)),
         |pool, request, host, port| {
             Ok(Box::new(full_text_populations::FullTextPopulationSource::new(pool, request, host, port)?))
         },

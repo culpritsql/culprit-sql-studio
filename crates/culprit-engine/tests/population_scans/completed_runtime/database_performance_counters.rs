@@ -73,7 +73,9 @@ async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAna
             LocalCaptureRequest {
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::PerformanceCounters,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+                ),
                 operation: guard.handle(),
             },
         )
@@ -95,7 +97,14 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::DatabasePerformanceCounters,
+                        analysis: CompletedCaptureAnalysis::from_dataset(
+                            culprit_core::LocalCaptureAnalysisKind::Mssql(
+                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+                            ),
+                            culprit_core::telemetry::SnapshotDataset::Mssql(
+                                culprit_core::telemetry::MssqlDataset::DatabasePerformanceCounters,
+                            ),
+                        ),
                         ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
                     },
                     operation,
@@ -317,7 +326,14 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
                     &options(),
                     CompletedCaptureScanInput {
                         delivery: &captured.outbox.delivery(),
-                        analysis: CompletedCaptureAnalysis::DatabasePerformanceCounters,
+                        analysis: CompletedCaptureAnalysis::from_dataset(
+                            culprit_core::LocalCaptureAnalysisKind::Mssql(
+                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+                            ),
+                            culprit_core::telemetry::SnapshotDataset::Mssql(
+                                culprit_core::telemetry::MssqlDataset::DatabasePerformanceCounters,
+                            ),
+                        ),
                         attempt: &attempt,
                         budget: CompletedCaptureBudget::default(),
                         cancellation: &cancellation,

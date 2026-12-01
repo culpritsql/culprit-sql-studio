@@ -77,7 +77,9 @@ pub(in crate::fleet::investigations) async fn paired_harness() -> Harness {
     let episode = task_episode(&harness).await;
     let recipe = &mut harness.backend.recipe;
     recipe.id = "fixture.task-holders".into();
-    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders);
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+    ));
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
     receipt.selector = recipe.selector.clone();
@@ -117,7 +119,11 @@ async fn exact_task_question_uses_existing_one_outstanding_queue_and_its_own_nat
     assert!(!runtime.enroll().await, "one task point has one outstanding question");
     let job = runtime.take_focus().await;
     let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
-    let DiagnosticFocus::PageTaskHolders { focus } = &intent.focus else { panic!() };
+    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
+        &intent.focus
+    else {
+        panic!()
+    };
     assert!(original.matches_page_task_holder_focus(focus));
     let before = runtime.native_calls();
     let result = runtime.execute(&job).await;

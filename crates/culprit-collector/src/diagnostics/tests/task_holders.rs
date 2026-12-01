@@ -65,7 +65,11 @@ impl Scenario {
         .unwrap() else {
             panic!("actual paired original receipts")
         };
-        let DiagnosticFocus::PageTaskHolders { focus } = *question else { panic!() };
+        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
+            *question
+        else {
+            panic!()
+        };
         let mut result = Frame { source, records };
         let SourceObservation::Snapshot {
             scope:
@@ -159,7 +163,9 @@ async fn declaration_only_holder_recipe_defers_the_exact_question_without_native
         id: "fixture.task-holders".into(),
         version: 1,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+        )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,

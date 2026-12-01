@@ -187,7 +187,10 @@ fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_a
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());
-    assert!(RecipeSelector::Focused(FocusedRecipeKind::TableMemory).matches(&request));
+    assert!(
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::TableMemory))
+            .matches(&request)
+    );
     assert!(!RecipeSelector::Collection(request.collection()).matches(&request));
     let mut generic = request.clone();
     generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TableMemory));

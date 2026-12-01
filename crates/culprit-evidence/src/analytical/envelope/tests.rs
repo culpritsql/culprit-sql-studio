@@ -164,13 +164,13 @@ fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_cur
 
 #[test]
 fn warehouse_dataset_dimension_keeps_portable_names_and_qualifies_each_native_owner() {
-    use culprit_core::telemetry::{MssqlDataset, MysqlDataset, PostgresDataset};
+    use culprit_core::telemetry::{MssqlDataset, MysqlDataset, PostgresDataset, SnapshotDataset};
     for (dataset, expected) in [
         (SnapshotDataset::Settings, "settings"),
         (SnapshotDataset::Mssql(MssqlDataset::SuspectPages), "mssql.suspect-pages"),
         (SnapshotDataset::Mysql(MysqlDataset::Galera), "mysql.galera"),
         (SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata), "postgres.transaction-metadata"),
     ] {
-        assert_eq!(dataset_column(dataset).unwrap(), expected);
+        assert_eq!(dataset.qualified_name().unwrap(), expected);
     }
 }

@@ -17,6 +17,12 @@ picture of one database at one time, so every stage after it is a pure function:
 produce the same findings, a saved scan can be analyzed again offline (`culprit analyze`), and every rule is testable
 with a fixture.
 
+## Extending native telemetry
+
+A provider registers each collectable dataset or focused read in its recipe catalog. `culprit collect collections <connection>` reads the selected registration from saved metadata. `culprit collect once` resolves named snapshots from those same recipes. Focused requests require their original receipt and execution scope.
+
+An engine module in `culprit-core/src/local_capture_analysis/` declares each offline analysis, its accepted original populations and its report type. MCP enumerates that catalog. Synthesis and presentation dispatch reports by engine. Scan attachment has a separate eligibility check because a replayable report may accept several datasets while only one of them supplies the evidence required by a particular scan attachment.
+
 ## The crates
 
 | Crate | What it owns |

@@ -162,11 +162,10 @@ impl OutboxCaptureReader {
                     )
                     .await
             }
-            LocalCaptureReadPlan::ManagedInstanceResources => {
+            LocalCaptureReadPlan::ResourceSamples => {
                 delivery
                     .with_completed_resource_samples(lookup, self.budget, request.operation, permit, move |capture| {
-                        let result = explain_managed_instance_resources(capture)
-                            .map(|value| LocalCapturedAnalysis::ManagedInstanceResources(Box::new(value)));
+                        let result = mssql::resource_samples(request.analysis, capture);
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
                             boundary()?;
@@ -175,46 +174,7 @@ impl OutboxCaptureReader {
                     })
                     .await
             }
-            LocalCaptureReadPlan::PoolSettings => {
-                delivery
-                    .with_completed_snapshot(
-                        lookup,
-                        SnapshotDataset::Settings,
-                        self.budget,
-                        request.operation,
-                        permit,
-                        move |capture| {
-                            let result = explain_pool_settings(capture)
-                                .map(|read| LocalCapturedAnalysis::PoolSettings(Box::new(read)));
-                            #[cfg(test)]
-                            if let Some(boundary) = boundary {
-                                boundary()?;
-                            }
-                            result
-                        },
-                    )
-                    .await
-            }
-            LocalCaptureReadPlan::WaitCounters => {
-                delivery
-                    .with_completed_snapshot(
-                        lookup,
-                        SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
-                        self.budget,
-                        request.operation,
-                        permit,
-                        move |capture| {
-                            let result = explain_wait_counters(capture)
-                                .map(|read| LocalCapturedAnalysis::WaitCounters(Box::new(read)));
-                            #[cfg(test)]
-                            if let Some(boundary) = boundary {
-                                boundary()?;
-                            }
-                            result
-                        },
-                    )
-                    .await
-            }
+
             LocalCaptureReadPlan::Replication => {
                 delivery
                     .with_completed_snapshot(
@@ -317,87 +277,6 @@ impl LocalCaptureReader for OutboxCaptureReader {
     }
 }
 
-fn explain_page_server_reads(capture: CompletedQueryHistory) -> Result<LocalPageServerReads> {
-    let source = capture.source().clone();
-    let original = capture.capture().clone();
-    let history = source.query_history().ok_or_else(invalid)?;
-    let history_from = history.interval.from.clone();
-    let history_until = history.interval.until.clone();
-    let population_membership = history.population_catalog.as_ref().map(|catalog| catalog.membership.clone());
-    let selected_rows = capture.captured_rows(TelemetryStream::QueryRuntime).ok_or_else(invalid)?;
-    let selected_definitions = capture.captured_rows(TelemetryStream::QueryDefinitions).ok_or_else(invalid)?;
-    let reference_coverage = capture.reference_coverage().clone();
-    let collected_from = capture.collected_from().into();
-    let collected_until = capture.collected_until().into();
-    let bytes_read = capture.bytes_read();
-    let records = capture.into_analysis_records()?;
-    let read = CapturedReadRef::new(
-        &source,
-        original.capture.clone(),
-        original.manifest_sha256.clone(),
-        vec![CapturedStreamRows { stream: TelemetryStream::QueryRuntime, rows: selected_rows }],
-    )?;
-    let rows = original_rows(
-        &source,
-        &read,
-        records.iter().filter(|row| row.row.record.stream() == TelemetryStream::QueryRuntime),
-    )?;
-    let definition_read = CapturedReadRef::new(
-        &source,
-        original.capture,
-        original.manifest_sha256,
-        vec![CapturedStreamRows { stream: TelemetryStream::QueryDefinitions, rows: selected_definitions }],
-    )?;
-    let binding = definition_read.bind(&source)?;
-    let definitions = records
-        .iter()
-        .filter(|row| row.row.record.stream() == TelemetryStream::QueryDefinitions)
-        .map(|row| {
-            let TelemetryRecord::QueryDefinition(definition) = &row.row.record else {
-                return Err(invalid());
-            };
-            let CapturedRecordReference::Diagnostic { reference } = analysis_reference(&binding, row)? else {
-                return Err(invalid());
-            };
-            Ok(QueryStoreDefinitionRecord { reference: *reference, definition })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let report = culprit_checks::page_server_reads::explain_archive(PageServerReadEvidence {
-        source: &source,
-        read: &read,
-        reference_coverage: &reference_coverage,
-        rows: &rows,
-        selected_rows,
-        read_complete: true,
-        definitions: Some(QueryStoreDefinitionEvidence {
-            source: &source,
-            read: &definition_read,
-            rows: &definitions,
-            selected_rows: selected_definitions,
-            read_complete: true,
-        }),
-    })?;
-    Ok(LocalPageServerReads {
-        report: Box::new(report),
-        history_from,
-        history_until,
-        population_membership,
-        collected_from,
-        collected_until,
-        bytes_read,
-    })
-}
-
-fn explain_pool_settings(capture: CompletedSnapshot) -> Result<LocalPoolSettings> {
-    let connection = capture.connection().into();
-    let collected_from = capture.collected_from().into();
-    let collected_until = capture.collected_until().into();
-    let bytes_read = capture.bytes_read();
-    let read = Box::new(capture.into_pool_settings_read()?);
-    let report = Box::new(culprit_checks::pool_settings::explain_captured(&read)?);
-    Ok(LocalPoolSettings { connection, read, report, collected_from, collected_until, bytes_read })
-}
-
 fn explain_replication(capture: CompletedSnapshot) -> Result<LocalReplication> {
     let source = capture.source().clone();
     let rows = capture
@@ -424,34 +303,6 @@ fn explain_replication(capture: CompletedSnapshot) -> Result<LocalReplication> {
     })
 }
 
-fn explain_operational(capture: CompletedSnapshot, kind: LocalCaptureAnalysisKind) -> Result<LocalCapturedAnalysis> {
-    let connection = capture.connection().into();
-    let collected_from = capture.collected_from().into();
-    let collected_until = capture.collected_until().into();
-    let bytes_read = capture.bytes_read();
-    let original = LocalOperationalCapture {
-        connection,
-        read: Box::new(capture.into_operational_read()?),
-        collected_from,
-        collected_until,
-        bytes_read,
-    };
-    match kind {
-        LocalCaptureAnalysisKind::MemoryClerks => {
-            let report = Box::new(culprit_checks::memory_clerks::explain_captured(original.read())?);
-            Ok(LocalCapturedAnalysis::MemoryClerks(LocalMemoryClerks { original, report }))
-        }
-        LocalCaptureAnalysisKind::HyperscaleLogComponents => {
-            let report = Box::new(culprit_checks::hyperscale_log_components::explain_captured(original.read())?);
-            Ok(LocalCapturedAnalysis::HyperscaleLogComponents(LocalHyperscaleLogComponents { original, report }))
-        }
-        _ => {
-            let report = super::explain_operational_report(kind, original.read())?;
-            Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report }))
-        }
-    }
-}
-
 fn check(operation: &OperationHandle) -> Result<()> {
     if operation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
@@ -471,18 +322,6 @@ fn invalid() -> culprit_core::Error {
 #[cfg(test)]
 mod tests;
 
-fn explain_managed_instance_resources(
-    captured: culprit_collector::outbox::CompletedResourceSamples,
-) -> Result<super::LocalManagedInstanceResources> {
-    let connection = captured.connection().to_owned();
-    let collected_from = captured.collected_from().to_owned();
-    let collected_until = captured.collected_until().to_owned();
-    let bytes_read = captured.bytes_read();
-    let read = Box::new(captured.into_managed_instance_read()?);
-    let report = Box::new(culprit_checks::managed_instance_resources::explain_captured(&read)?);
-    Ok(super::LocalManagedInstanceResources { connection, read, report, collected_from, collected_until, bytes_read })
-}
-
 fn explain_query_waits(capture: CompletedQueryHistory) -> Result<LocalQueryWaitFragments> {
     let connection = capture.connection().into();
     let bytes_read = capture.bytes_read();
@@ -496,9 +335,7 @@ fn explain_history(
     analysis: LocalCaptureAnalysisKind,
 ) -> Result<LocalCapturedAnalysis> {
     match analysis {
-        LocalCaptureAnalysisKind::PageServerReads => {
-            explain_page_server_reads(capture).map(LocalCapturedAnalysis::PageServerReads)
-        }
+        LocalCaptureAnalysisKind::Mssql(kind) => mssql::history(capture, kind),
         LocalCaptureAnalysisKind::QueryWaitFragments => {
             explain_query_waits(capture).map(|value| LocalCapturedAnalysis::QueryWaitFragments(Box::new(value)))
         }
@@ -518,25 +355,28 @@ fn explain_history(
     }
 }
 
-fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters> {
-    let rows = capture
-        .records()
-        .iter()
-        .enumerate()
-        .map(|(index, record)| {
-            let TelemetryRecord::WaitCounter(row) = &record.record else { return Err(invalid()) };
-            Ok((row.clone(), capture.reference(index)?))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let (rows, references) = rows.into_iter().unzip();
-    let read = Box::new(WaitCounterSnapshot::from_source(capture.source(), rows, capture.is_read_complete())?);
-    let report = Box::new(culprit_checks::wait_counters::explain(&read, capture.source().target.engine())?);
-    Ok(LocalWaitCounters {
-        read,
-        report,
-        references,
-        collected_from: capture.collected_from().into(),
-        collected_until: capture.collected_until().into(),
-        bytes_read: capture.bytes_read(),
+mod mssql;
+
+fn explain_operational(capture: CompletedSnapshot, kind: LocalCaptureAnalysisKind) -> Result<LocalCapturedAnalysis> {
+    match kind {
+        LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native),
+        _ => snapshot_report(kind, operational_original(capture)?),
+    }
+}
+fn operational_original(capture: CompletedSnapshot) -> Result<LocalOperationalCapture> {
+    let connection = capture.connection().into();
+    let collected_from = capture.collected_from().into();
+    let collected_until = capture.collected_until().into();
+    let bytes_read = capture.bytes_read();
+    Ok(LocalOperationalCapture {
+        connection,
+        read: Box::new(capture.into_operational_read()?),
+        collected_from,
+        collected_until,
+        bytes_read,
     })
+}
+fn snapshot_report(kind: LocalCaptureAnalysisKind, original: LocalOperationalCapture) -> Result<LocalCapturedAnalysis> {
+    let report = super::explain_operational_report(kind, original.read())?;
+    Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report }))
 }

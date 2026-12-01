@@ -10,11 +10,18 @@ async fn analyze(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) 
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::TempdbMetadataMemory,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
+            ),
             operation: guard.handle(),
         })
         .await?;
-    assert_eq!(result.kind(), LocalCaptureAnalysisKind::TempdbMetadataMemory);
+    assert_eq!(
+        result.kind(),
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory
+        )
+    );
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("the existing generic snapshot owner") };
     Ok(result)
 }
@@ -35,7 +42,12 @@ async fn metadata_action_retains_one_original_owner_and_canonical_feature_usage_
         assert_eq!(original.read().observations.len(), records.len());
         assert_eq!(original.read().origin.positions.len(), records.len());
         assert_eq!(fixture.manifest.source_queries, 0, "this is retained evidence, not native or cost qualification");
-        let LocalSnapshotReport::TempdbMetadataMemory(report) = analysis.report() else { panic!() };
+        let LocalSnapshotReport::Mssql(
+            culprit_core::local_capture_analysis::MssqlSnapshotReport::TempdbMetadataMemory(report),
+        ) = analysis.report()
+        else {
+            panic!()
+        };
         let expected_rows = records
             .iter()
             .filter_map(|record| match record {

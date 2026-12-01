@@ -15,18 +15,28 @@ async fn table_catalog_action_keeps_the_exact_original_owner_counts_and_local_re
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::TableFullText,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableFullText,
+                ),
                 operation: guard.handle(),
             })
             .await
             .unwrap();
-        assert_eq!(result.kind(), LocalCaptureAnalysisKind::TableFullText);
+        assert_eq!(
+            result.kind(),
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableFullText)
+        );
         let LocalCapturedAnalysis::Snapshot(result) = result else { panic!() };
         assert_eq!(result.original().read().description, source);
         assert_eq!(result.original().bytes_read(), fixture.original_bytes());
         assert!(result.original().read().is_valid());
         assert_eq!(result.original().read().observations.len(), records.len());
-        let LocalSnapshotReport::TableFullText(report) = result.report() else { panic!() };
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::TableFullText(
+            report,
+        )) = result.report()
+        else {
+            panic!()
+        };
         assert_eq!(report.native_rows, Some(records.len() as u32));
         assert_eq!(fixture.manifest.source_queries, 0);
     }
@@ -48,7 +58,9 @@ async fn table_action_cannot_read_past_its_original_byte_budget_or_borrow_an_ope
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::TableFullText,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableFullText
+                ),
                 operation: guard.handle()
             })
             .await
@@ -61,7 +73,9 @@ async fn table_action_cannot_read_past_its_original_byte_budget_or_borrow_an_ope
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::DatabaseProperties,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties
+                ),
                 operation: guard.handle()
             })
             .await
@@ -83,17 +97,27 @@ async fn temporal_configuration_action_uses_original_table_body_and_never_anothe
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::TableTemporal,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableTemporal,
+                ),
                 operation: guard.handle(),
             })
             .await
             .unwrap();
-        assert_eq!(result.kind(), LocalCaptureAnalysisKind::TableTemporal);
+        assert_eq!(
+            result.kind(),
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableTemporal)
+        );
         let LocalCapturedAnalysis::Snapshot(result) = result else { panic!() };
         assert_eq!(result.original().read().description, source);
         assert_eq!(result.original().bytes_read(), fixture.original_bytes());
         assert!(result.original().read().is_valid());
-        let LocalSnapshotReport::TableTemporal(report) = result.report() else { panic!() };
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::TableTemporal(
+            report,
+        )) = result.report()
+        else {
+            panic!()
+        };
         assert_eq!(report.native_rows, Some(records.len() as u32));
         assert_eq!(fixture.manifest.source_queries, 0);
     }

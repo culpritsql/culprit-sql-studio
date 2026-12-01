@@ -28,9 +28,11 @@ fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbo
     .unwrap();
     assert_eq!(
         parsed.captured.original().unwrap().unwrap().analysis,
-        LocalCaptureAnalysisKind::HyperscaleLogComponents
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents
+        )
     );
-    assert_eq!(parsed.captured.hyperscale_log_components_capture.as_deref(), Some("original"));
+    assert_eq!(parsed.captured.mssql.hyperscale_log_components_capture.as_deref(), Some("original"));
     assert!(!parsed.snapshot_options().collect_shared_resources);
     assert_eq!(parsed.snapshot_options().window_minutes, 360);
 }
@@ -88,8 +90,11 @@ async fn cancelled_component_read_never_dispatches_the_native_scan() {
         OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
             .unwrap();
     let selection = CapturedOriginal {
+        attach: mssql::captured_action,
         observation_id: &fixture.manifest.capture.observation_id,
-        analysis: LocalCaptureAnalysisKind::HyperscaleLogComponents,
+        analysis: LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
+        ),
     };
     let cancellation = CollectionCancellation::default();
     cancellation.cancel();

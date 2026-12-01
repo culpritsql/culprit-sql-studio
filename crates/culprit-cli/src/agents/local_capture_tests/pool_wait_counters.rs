@@ -10,8 +10,12 @@ async fn actual_mcp_startup_pool_wait_analysis_uses_original_references_and_neve
         let original = manifest_digest(&fixture);
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::WaitCounters).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::WaitCounters),
+        )
+        .await;
         assert!(!error, "{value}");
         assert_eq!(value["analysis"], "wait_counters");
         assert_eq!(value["historical_context"], true);

@@ -127,7 +127,9 @@ impl Scenario {
 fn explicit_task_question_uses_both_original_receipts_without_creating_a_coordinator_wait_or_incident() {
     let scenario = Scenario::new();
     let DiagnosticFocusPlan::Ready(question) = scenario.plan(true).unwrap() else { panic!("qualified original task") };
-    let DiagnosticFocus::PageTaskHolders { focus } = &*question else { panic!("native task question") };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) = &*question else {
+        panic!("native task question")
+    };
     assert_eq!(focus.participant.parent, scenario.refs[0]);
     assert_eq!(focus.page, scenario.page_ref);
     assert_eq!(focus.task, scenario.page.task_wait.clone().unwrap());
@@ -144,7 +146,10 @@ fn holder_session_authority_is_checked_against_every_original_mars_peer() {
     for lifecycle in [SessionLifecycle::Unknown, SessionLifecycle::Connecting, SessionLifecycle::PoolResetPrelogin] {
         let mut scenario = Scenario::new();
         let DiagnosticFocusPlan::Ready(question) = scenario.plan(true).unwrap() else { panic!("original holder") };
-        let DiagnosticFocus::PageTaskHolders { mut focus } = *question else { panic!("holder question") };
+        let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { mut focus }) = *question
+        else {
+            panic!("holder question")
+        };
         let mut peer = scenario.rows[0].clone();
         peer.key.request.as_mut().unwrap().id = "1".into();
         peer.session_context = Some(Box::new(ActivitySessionContext {
@@ -355,7 +360,11 @@ fn a_shared_page_header_cannot_borrow_the_application_databases_role_or_claim_a_
 fn a_paired_page_cannot_replace_its_original_with_an_identical_native_actor_from_a_different_capture() {
     let mut scenario = Scenario::new();
     let DiagnosticFocusPlan::Ready(original_question) = scenario.plan(true).unwrap() else { panic!() };
-    let DiagnosticFocus::PageTaskHolders { focus: original_focus } = *original_question else { panic!() };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus: original_focus }) =
+        *original_question
+    else {
+        panic!()
+    };
     let capture = CaptureIdentity {
         observation_id: "different-otherwise-identical-original-frame".into(),
         revision: Some(CaptureRevision {

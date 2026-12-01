@@ -68,7 +68,14 @@ fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culp
 }
 
 async fn call(server: &culprit_mcp::CulpritMcp, id: &str) -> (bool, serde_json::Value) {
-    analyze(server, id, culprit_engine::LocalCaptureAnalysisKind::PageServerReads).await
+    analyze(
+        server,
+        id,
+        culprit_engine::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
+        ),
+    )
+    .await
 }
 async fn analyze(
     server: &culprit_mcp::CulpritMcp,
@@ -237,7 +244,13 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         let server = server(&fixture, calls.clone());
         let (error, value) = culprit_core::i18n::scope_async(
             "fr",
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::MemoryClerks),
+            analyze(
+                &server,
+                &fixture.manifest.capture.observation_id,
+                LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+                ),
+            ),
         )
         .await;
         assert!(!error, "{value}");
@@ -285,8 +298,12 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         }
         assert!(text.len() <= 64 * 1024);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let (error, repeated) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::MemoryClerks).await;
+        let (error, repeated) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks),
+        )
+        .await;
         assert!(!error);
         assert_eq!(repeated, value);
     }
@@ -327,8 +344,12 @@ async fn temporal_table_configuration_uses_original_local_action_and_canonical_f
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::TableTemporal).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableTemporal),
+        )
+        .await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["historical_context"], true);
         let report = &value["table_temporal"];

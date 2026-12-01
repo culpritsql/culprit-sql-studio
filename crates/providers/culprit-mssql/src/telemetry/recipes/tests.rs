@@ -130,7 +130,9 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
         RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
             CollectionSelection::plain_snapshot(dataset)
         }
-        RecipeSelector::Focused(FocusedRecipeKind::PageWait) => CollectionSelection::focused_wait_snapshot(
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+        )) => CollectionSelection::focused_wait_snapshot(
             SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             Box::new(crate::activity::page_targets::test_focus(&crate::activity::page_targets::tests::page_wait(
                 42,
@@ -138,7 +140,9 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
                 "7:1:4144",
             ))),
         ),
-        RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks) => {
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+        )) => {
             let focus = crate::activity::page_targets::holders::test_focus().await.participant;
             culprit_core::facts::MssqlFact::page_wait_tasks_selection(
                 focus.parent.capture_ref(),
@@ -155,26 +159,28 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
                 }],
             )
         }
-        RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders) => {
-            culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(
-                crate::activity::page_targets::holders::test_focus().await,
-            ))
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters) => {
-            culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(
-                crate::activity::page_targets::writers::test_focus().await,
-            ))
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::RequestMemory) => CollectionSelection::focused_request_snapshot(
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+        )) => culprit_core::facts::MssqlFact::page_task_holders_selection(Box::new(
+            crate::activity::page_targets::holders::test_focus().await,
+        )),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+        )) => culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(
+            crate::activity::page_targets::writers::test_focus().await,
+        )),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+        )) => CollectionSelection::focused_request_snapshot(
             SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
             Box::new(crate::activity::memory::focus::tests::original_focus()),
         ),
-        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission) => {
-            CollectionSelection::focused_request_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
-                Box::new(crate::activity::compiler_admission::tests::focus()),
-            )
-        }
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+        )) => CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+            Box::new(crate::activity::compiler_admission::tests::focus()),
+        ),
         RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress) => {
             panic!("the SQL Server catalog does not declare maintenance progress")
         }
@@ -187,24 +193,24 @@ async fn selection(selector: RecipeSelector) -> CollectionSelection {
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
             CollectionSelection::focused_blocking(Box::new(crate::activity::blocking::tests::focus().await))
         }
-        RecipeSelector::Focused(FocusedRecipeKind::TableMemory) => {
-            culprit_core::facts::MssqlFact::table_memory_selection(Box::new(crate::table_memory::tests::selection()))
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::FullTextPopulations) => {
-            culprit_core::facts::MssqlFact::full_text_populations_selection(Box::new(
-                crate::full_text_populations::tests::selection(),
-            ))
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::ColumnstoreRowgroups) => {
-            culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(
-                crate::columnstore_rowgroups::tests::selection(),
-            ))
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory) => {
-            culprit_core::facts::MssqlFact::cache_entry_memory_selection(Box::new(
-                crate::cache_entry_memory::tests::focus().await,
-            ))
-        }
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::TableMemory,
+        )) => culprit_core::facts::MssqlFact::table_memory_selection(Box::new(crate::table_memory::tests::selection())),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::FullTextPopulations,
+        )) => culprit_core::facts::MssqlFact::full_text_populations_selection(Box::new(
+            crate::full_text_populations::tests::selection(),
+        )),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::ColumnstoreRowgroups,
+        )) => culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(
+            crate::columnstore_rowgroups::tests::selection(),
+        )),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory,
+        )) => culprit_core::facts::MssqlFact::cache_entry_memory_selection(Box::new(
+            crate::cache_entry_memory::tests::focus().await,
+        )),
         RecipeSelector::Collection(
             TelemetryCollection::Diagnostics
             | TelemetryCollection::DerivedDiagnosis
@@ -303,7 +309,10 @@ async fn every_declared_recipe_uses_exactly_one_actual_constructor_without_nativ
 async fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: selection(RecipeSelector::Focused(FocusedRecipeKind::PageWait)).await,
+        selection: selection(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+        )))
+        .await,
         budget: CollectionBudget::default(),
     };
     let selected = REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).collect::<Vec<_>>();
@@ -603,7 +612,12 @@ fn backup_history_is_an_explicit_manual_profile_with_no_baseline_or_cost_approva
 fn selected_columnstore_rowgroups_recipe_requires_native_target_and_stays_manual_unqualified() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.columnstore-rowgroups").unwrap();
     assert_eq!(recipe.version, 3);
-    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::ColumnstoreRowgroups));
+    assert_eq!(
+        recipe.selector,
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::ColumnstoreRowgroups
+        ))
+    );
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.budget.max_snapshot_rows, 128);
@@ -689,7 +703,10 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
 fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_unqualified() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.table-memory").unwrap();
     assert_eq!(recipe.version, 2);
-    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::TableMemory));
+    assert_eq!(
+        recipe.selector,
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(culprit_core::telemetry::MssqlFocusedRecipeKind::TableMemory))
+    );
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);

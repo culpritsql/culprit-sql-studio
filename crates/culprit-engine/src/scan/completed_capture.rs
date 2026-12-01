@@ -1,60 +1,51 @@
 //! An explicit local capture attachment reuses the ordinary scan owner and performs no additional native read.
+mod mssql;
+mod mysql;
+
+use super::CapturedScanEvidence;
 use crate::{PopulationReports, Workspace};
-use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_collector::outbox::OutboxDelivery;
-use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
+use culprit_collector::outbox::{CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery};
+use culprit_core::{
+    LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, Result, SnapshotOptions,
+    telemetry::{CollectionStop, DiagnosticAttemptReceipt, SnapshotDataset},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
 
-use culprit_core::{
-    Report, Result, SnapshotOptions,
-    telemetry::{CollectionStop, DiagnosticAttemptReceipt, SnapshotDataset},
-};
-
-/// The retained family to attach; this selects no native source recipe or current execution population.
+/// The requested analysis and, for analyses accepting several original populations, the selected dataset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CompletedCaptureAnalysis {
-    ManagedInstanceResources,
-    ProcessCpu,
-    CachedRuntime,
-    MemoryClerks,
-    DatabasePerformanceCounters,
-    TableMemory,
-    IndexConfiguration { dataset: SnapshotDataset },
-    IndexedViews,
-    GroupReplication,
-    Galera,
-    PoolSettings,
-    FullTextPopulations,
-    HyperscaleLogComponents,
+pub struct CompletedCaptureAnalysis {
+    analysis: LocalCaptureAnalysisKind,
+    dataset: Option<SnapshotDataset>,
 }
 impl CompletedCaptureAnalysis {
-    fn dataset(self) -> Result<SnapshotDataset> {
-        Ok(match self {
-            Self::ManagedInstanceResources => {
-                return Err(culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error());
-            }
-            Self::ProcessCpu => SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
-            Self::CachedRuntime => SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
-            Self::MemoryClerks => SnapshotDataset::Operational,
-            Self::DatabasePerformanceCounters => SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters),
-            Self::IndexConfiguration { dataset }
-                if matches!(dataset, SnapshotDataset::Indexes | SnapshotDataset::Tables) =>
-            {
-                dataset
-            }
-            Self::IndexConfiguration { .. } => {
-                return Err(culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error());
-            }
-            Self::IndexedViews => SnapshotDataset::Indexes,
-            Self::TableMemory => SnapshotDataset::Mssql(MssqlDataset::TableMemory),
-            Self::GroupReplication => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
-            Self::Galera => SnapshotDataset::Mysql(MysqlDataset::Galera),
-            Self::PoolSettings => SnapshotDataset::Settings,
-            Self::FullTextPopulations => SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
-            Self::HyperscaleLogComponents => SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
-        })
+    pub fn new(analysis: LocalCaptureAnalysisKind) -> Self {
+        Self { analysis, dataset: None }
     }
+    pub fn from_dataset(analysis: LocalCaptureAnalysisKind, dataset: SnapshotDataset) -> Self {
+        Self { analysis, dataset: Some(dataset) }
+    }
+    fn plan(self) -> Result<Attachment> {
+        let dataset = match (self.analysis.read_plan(), self.dataset) {
+            (LocalCaptureReadPlan::Snapshot([only]), None) => Some(*only),
+            (LocalCaptureReadPlan::Snapshot(allowed), Some(dataset)) if allowed.contains(&dataset) => Some(dataset),
+            (LocalCaptureReadPlan::Snapshot(_), _) | (_, Some(_)) => return Err(unsupported()),
+            (_, None) => None,
+        };
+        match self.analysis {
+            LocalCaptureAnalysisKind::Mssql(kind) => mssql::attachment(kind, dataset),
+            LocalCaptureAnalysisKind::Mysql(kind) => mysql::attachment(kind, dataset),
+            _ => Err(unsupported()),
+        }
+    }
+}
+
+enum Attachment {
+    Snapshot { dataset: SnapshotDataset, decode: fn(CompletedSnapshot) -> Result<CapturedScanEvidence> },
+    ResourceSamples(fn(CompletedResourceSamples) -> Result<CompletedOriginal>),
+}
+fn unsupported() -> culprit_core::Error {
+    culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error()
 }
 
 /// One exact local artifact read, independent of native scan budgets and source cost approval.
@@ -74,84 +65,43 @@ impl CompletedCaptureScanInput<'_> {
         budget: CompletedCaptureBudget,
         deadline: Instant,
     ) -> Result<CompletedOriginal> {
-        if matches!(self.analysis, CompletedCaptureAnalysis::ManagedInstanceResources) {
-            let original = self
-                .delivery
-                .completed_resource_samples_for_connection_until(
-                    connection,
-                    self.attempt,
-                    budget,
-                    self.cancellation,
-                    deadline,
-                )
-                .await?;
-            let bytes = original.bytes_read();
-            let original = original.into_managed_instance_read()?;
-            let rows = original.observations.len();
-            let read = super::CapturedScanEvidence::managed_instance_resources(Box::new(original))?;
-            if self.cancellation.is_cancelled() {
-                return Err(CollectionStop::Cancelled.error());
+        let original = match self.analysis.plan()? {
+            Attachment::ResourceSamples(decode) => {
+                let capture = self
+                    .delivery
+                    .completed_resource_samples_for_connection_until(
+                        connection,
+                        self.attempt,
+                        budget,
+                        self.cancellation,
+                        deadline,
+                    )
+                    .await?;
+                decode(capture)?
             }
-            return Ok(CompletedOriginal { evidence: read, rows, bytes });
-        }
-        let captured = self
-            .delivery
-            .completed_snapshot_for_connection_until(
-                connection,
-                self.attempt,
-                self.analysis.dataset()?,
-                budget,
-                self.cancellation,
-                deadline,
-            )
-            .await?;
-        let rows = captured.records().len();
-        let bytes = captured.bytes_read();
-        let read = match self.analysis {
-            CompletedCaptureAnalysis::ManagedInstanceResources => {
-                return Err(culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error());
-            }
-            CompletedCaptureAnalysis::PoolSettings => {
-                super::CapturedScanEvidence::pool_settings(Box::new(captured.into_pool_settings_read()?))?
-            }
-            CompletedCaptureAnalysis::ProcessCpu => {
-                super::CapturedScanEvidence::process_cpu(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::CachedRuntime => {
-                super::CapturedScanEvidence::CachedRuntime(Box::new(captured.into_cached_runtime_read()?))
-            }
-            CompletedCaptureAnalysis::HyperscaleLogComponents => {
-                super::CapturedScanEvidence::hyperscale_log_components(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::DatabasePerformanceCounters => {
-                super::CapturedScanEvidence::database_performance_counters(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::GroupReplication => {
-                super::CapturedScanEvidence::group_replication(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::Galera => {
-                super::CapturedScanEvidence::galera(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::IndexedViews => {
-                super::CapturedScanEvidence::indexed_views(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::IndexConfiguration { .. } => {
-                super::CapturedScanEvidence::index_configuration(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::TableMemory => {
-                super::CapturedScanEvidence::table_memory(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::FullTextPopulations => {
-                super::CapturedScanEvidence::full_text_populations(Box::new(captured.into_operational_read()?))?
-            }
-            CompletedCaptureAnalysis::MemoryClerks => {
-                super::CapturedScanEvidence::memory_clerks(Box::new(captured.into_operational_read()?))?
+            Attachment::Snapshot { dataset, decode } => {
+                let capture = self
+                    .delivery
+                    .completed_snapshot_for_connection_until(
+                        connection,
+                        self.attempt,
+                        dataset,
+                        budget,
+                        self.cancellation,
+                        deadline,
+                    )
+                    .await?;
+                CompletedOriginal {
+                    rows: capture.records().len(),
+                    bytes: capture.bytes_read(),
+                    evidence: decode(capture)?,
+                }
             }
         };
         if self.cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
-        Ok(CompletedOriginal { evidence: read, rows, bytes })
+        Ok(original)
     }
 }
 
@@ -229,9 +179,7 @@ fn validate_selection(inputs: &[CompletedCaptureScanInput<'_>]) -> Result<()> {
             return Err(culprit_core::telemetry::DeliveryProblem::InvalidContract.error());
         }
         input.budget.validate()?;
-        if !matches!(input.analysis, CompletedCaptureAnalysis::ManagedInstanceResources) {
-            input.analysis.dataset()?;
-        }
+        input.analysis.plan()?;
     }
     check_cancellation(inputs)
 }

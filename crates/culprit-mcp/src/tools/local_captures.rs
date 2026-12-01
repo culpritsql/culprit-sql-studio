@@ -32,7 +32,10 @@ pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         let mut schema = schema_for_type::<LocalCaptureArgs>().as_ref().clone();
         if let Some(Value::Object(properties)) = schema.get_mut("properties") {
-            properties.insert("analysis".into(), json!({"type": "string", "enum": LocalCaptureAnalysisKind::ALL}));
+            properties.insert(
+                "analysis".into(),
+                json!({"type": "string", "enum": LocalCaptureAnalysisKind::all().collect::<Vec<_>>()}),
+            );
         }
         Tool::new(
             LOCAL_CAPTURE_TOOL,
@@ -73,26 +76,17 @@ impl CulpritMcp {
                 "seal": analysis.original().map(|original| original.seal),
                 "local_verification_bytes": analysis.bytes_read(),
             }),
-            LocalCapturedAnalysis::ManagedInstanceResources(analysis) => {
-                managed_instance_resources::captured(&analysis)
-            }
-            LocalCapturedAnalysis::PageServerReads(analysis) => {
-                crate::waits_view::page_server_reads::captured(&analysis)?
-            }
             LocalCapturedAnalysis::RuntimeFragments(analysis) => {
                 json!({"runtime_fragments":crate::waits_view::runtime_fragments::value(analysis.report())?,"local_verification_bytes":analysis.bytes_read()})
             }
             LocalCapturedAnalysis::QueryWaitFragments(analysis) => {
                 json!({"query_wait_fragments": crate::waits_view::query_wait_fragments::value(analysis.report())?, "local_verification_bytes": analysis.bytes_read()})
             }
-            LocalCapturedAnalysis::MemoryClerks(analysis) => memory_clerks::captured(&analysis)?,
-            LocalCapturedAnalysis::HyperscaleLogComponents(analysis) => hyperscale_log_components::captured(&analysis)?,
             LocalCapturedAnalysis::Snapshot(analysis) => snapshots::captured(&analysis)?,
             LocalCapturedAnalysis::Blocking(analysis) => blocking::captured(&analysis)?,
             LocalCapturedAnalysis::SessionCensus(analysis) => session_census::captured(&analysis)?,
             LocalCapturedAnalysis::Replication(analysis) => replication::captured(&analysis)?,
-            LocalCapturedAnalysis::PoolSettings(analysis) => pool_settings::captured(&analysis)?,
-            LocalCapturedAnalysis::WaitCounters(analysis) => wait_counters::captured(&analysis)?,
+            LocalCapturedAnalysis::Mssql(analysis) => mssql::captured(analysis)?,
         };
         let value = super::response::bounded(value)?;
         check_operation(&operation)?;
@@ -114,3 +108,5 @@ pub(crate) fn check_operation(operation: &OperationHandle) -> Result<()> {
 mod tests;
 
 mod managed_instance_resources;
+
+mod mssql;

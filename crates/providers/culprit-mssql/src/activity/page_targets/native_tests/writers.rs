@@ -61,7 +61,8 @@ async fn accept_native_writers(fixture: &mut Fixture) -> Result<()> {
             report_phase(started, "writer-question-unavailable", attempt, &outcomes);
             continue;
         };
-        let DiagnosticFocus::PageWaitWriters { focus } = *planned else {
+        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = *planned
+        else {
             return Err(invalid("native writer planner returned another question"));
         };
         original.with_activity_frame(|frame| {

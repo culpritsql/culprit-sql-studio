@@ -20,7 +20,13 @@ use std::sync::{
 use tokio::sync::Notify;
 
 fn clerk_original(observation_id: &str) -> CapturedOriginal<'_> {
-    CapturedOriginal { observation_id, analysis: LocalCaptureAnalysisKind::MemoryClerks }
+    CapturedOriginal {
+        attach: mssql::captured_action,
+        observation_id,
+        analysis: LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+        ),
+    }
 }
 
 fn args(values: &[&str]) -> std::result::Result<crate::ScanArgs, clap::Error> {
@@ -49,7 +55,7 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     ])
     .unwrap();
     assert_eq!(parsed.captured.evidence_outbox, Some(PathBuf::from("outbox")));
-    assert_eq!(parsed.captured.memory_clerks_capture.as_deref(), Some("observation"));
+    assert_eq!(parsed.captured.mssql.memory_clerks_capture.as_deref(), Some("observation"));
     assert_eq!(parsed.snapshot_options().window_minutes, 360);
     assert_eq!(parsed.snapshot_options().top_queries, 12);
     assert_eq!(parsed.snapshot_options().plans, 3);
@@ -57,7 +63,7 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     assert!(!parsed.snapshot_options().collect_shared_resources, "attachment is not a collection opt-in");
     let ordinary = args(&[]).unwrap();
     assert!(ordinary.captured.evidence_outbox.is_none());
-    assert!(ordinary.captured.memory_clerks_capture.is_none());
+    assert!(ordinary.captured.mssql.memory_clerks_capture.is_none());
 }
 
 #[derive(Default)]
@@ -304,7 +310,9 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> culpr
     )
     .await
     .unwrap();
-    let LocalCapturedAnalysis::MemoryClerks(captured) = captured else { panic!("requested clerk original") };
+    let LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::MemoryClerks(captured)) = captured else {
+        panic!("requested clerk original")
+    };
     captured
 }
 
@@ -316,7 +324,9 @@ async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_facto
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let cancellation = CollectionCancellation::default();
     let reader = CompletedReader {
-        result: Mutex::new(Some(LocalCapturedAnalysis::MemoryClerks(original(&workspace, &fixture).await))),
+        result: Mutex::new(Some(LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::MemoryClerks(
+            original(&workspace, &fixture).await,
+        )))),
         cancellation_on_completion: cancellation.clone(),
     };
     let error = observed_captured_scan(
@@ -366,7 +376,9 @@ async fn an_already_ready_signal_precedes_even_an_immediately_ready_local_origin
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let cancellation = CollectionCancellation::default();
     let reader = CompletedReader {
-        result: Mutex::new(Some(LocalCapturedAnalysis::MemoryClerks(original(&workspace, &fixture).await))),
+        result: Mutex::new(Some(LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::MemoryClerks(
+            original(&workspace, &fixture).await,
+        )))),
         cancellation_on_completion: CollectionCancellation::default(),
     };
     let parsed = args(&[]).unwrap();

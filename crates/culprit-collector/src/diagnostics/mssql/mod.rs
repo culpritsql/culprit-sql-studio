@@ -85,3 +85,7 @@ async fn attach_page_contexts(
     }
     Ok(())
 }
+
+pub(super) fn long_running_population() -> RecipeSelector {
+    RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks))
+}

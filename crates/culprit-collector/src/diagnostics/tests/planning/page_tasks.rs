@@ -5,7 +5,9 @@ use culprit_evidence::analytical::test_support::page_task_holder_fixture;
 fn population_recipe() -> RecipeDescriptor {
     RecipeDescriptor {
         id: "fixture.paired-task-population".into(),
-        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+        )),
         ..recipe()
     }
 }

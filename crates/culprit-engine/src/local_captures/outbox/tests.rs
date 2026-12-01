@@ -19,11 +19,15 @@ async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerR
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::PageServerReads,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
+            ),
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::PageServerReads(result) = result else { panic!("requested page-server analysis") };
+    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::PageServerReads(result)) = result else {
+        panic!("requested page-server analysis")
+    };
     Ok(result)
 }
 
@@ -184,7 +188,9 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
         .analyze(LocalCaptureRequest {
             connection: "different-connection",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::PageServerReads,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
+            ),
             operation: guard.handle(),
         })
         .await
@@ -197,7 +203,9 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::PageServerReads,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
+            ),
             operation,
         })
         .await

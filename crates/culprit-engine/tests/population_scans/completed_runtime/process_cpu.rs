@@ -13,9 +13,19 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
     let left = first.outbox.delivery();
     let right = second.outbox.delivery();
     let mut x = first.input(&left, &cancellation);
-    x.analysis = CompletedCaptureAnalysis::ProcessCpu;
+    x.analysis = CompletedCaptureAnalysis::from_dataset(
+        culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+        ),
+        culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+    );
     let mut y = second.input(&right, &cancellation);
-    y.analysis = CompletedCaptureAnalysis::ProcessCpu;
+    y.analysis = CompletedCaptureAnalysis::from_dataset(
+        culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+        ),
+        culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+    );
     let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_populations_with_completed_captures(
@@ -62,9 +72,19 @@ async fn plural_row_or_byte_exhaustion_and_any_pre_cancelled_original_refuse_bef
         let left = first.outbox.delivery();
         let right = second.outbox.delivery();
         let mut x = first.input(&left, &c);
-        x.analysis = CompletedCaptureAnalysis::ProcessCpu;
+        x.analysis = CompletedCaptureAnalysis::from_dataset(
+            culprit_core::LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
+            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+        );
         let mut y = second.input(&right, &second_c);
-        y.analysis = CompletedCaptureAnalysis::ProcessCpu;
+        y.analysis = CompletedCaptureAnalysis::from_dataset(
+            culprit_core::LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
+            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+        );
         assert!(
             crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
                 .scan_populations_with_completed_captures(
@@ -91,9 +111,19 @@ async fn conflicting_completed_cpu_attempts_are_rejected_before_any_factory_or_o
     let mut conflict = original.attempt.clone();
     conflict.manifest_sha256 = Some("b".repeat(64));
     let mut first = original.input(&delivery, &cancellation);
-    first.analysis = CompletedCaptureAnalysis::ProcessCpu;
+    first.analysis = CompletedCaptureAnalysis::from_dataset(
+        culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+        ),
+        culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+    );
     let second = CompletedCaptureScanInput {
-        analysis: CompletedCaptureAnalysis::ProcessCpu,
+        analysis: CompletedCaptureAnalysis::from_dataset(
+            culprit_core::LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
+            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+        ),
         attempt: &conflict,
         ..original.input(&delivery, &cancellation)
     };
@@ -122,9 +152,19 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
     let delivery = original.outbox.delivery();
     let cancellation = CollectionCancellation::default();
     let mut first = original.input(&delivery, &cancellation);
-    first.analysis = CompletedCaptureAnalysis::ProcessCpu;
+    first.analysis = CompletedCaptureAnalysis::from_dataset(
+        culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+        ),
+        culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+    );
     let mut second = original.input(&delivery, &cancellation);
-    second.analysis = CompletedCaptureAnalysis::ProcessCpu;
+    second.analysis = CompletedCaptureAnalysis::from_dataset(
+        culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+        ),
+        culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+    );
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
@@ -178,7 +218,12 @@ async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
     entered.notified().await;
     let cancellation = CollectionCancellation::default();
     let mut input = original.input(&delivery, &cancellation);
-    input.analysis = CompletedCaptureAnalysis::ProcessCpu;
+    input.analysis = CompletedCaptureAnalysis::from_dataset(
+        culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+        ),
+        culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+    );
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     let outcome = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace

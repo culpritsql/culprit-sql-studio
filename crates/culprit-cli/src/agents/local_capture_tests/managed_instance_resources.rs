@@ -15,7 +15,9 @@ async fn actual_local_cli_history_analysis_reuses_original_source_without_native
         let (error, value) = analyze(
             &server,
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::ManagedInstanceResources,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
+            ),
         )
         .await;
         assert!(!error, "{value}");

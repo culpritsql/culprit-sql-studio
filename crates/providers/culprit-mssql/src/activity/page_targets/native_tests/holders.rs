@@ -353,7 +353,9 @@ fn original_focus(
     original.with_activity_frame(|frame| {
         match plan_page_task_holder_focus(pages.source()?, page, &pages.reference(ordinal)?, frame)? {
             DiagnosticFocusPlan::Ready(focus) => match *focus {
-                DiagnosticFocus::PageTaskHolders { focus } => Ok(Some(*focus)),
+                DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) => {
+                    Ok(Some(*focus))
+                }
                 _ => Err(invalid("native page planner selected a different question")),
             },
             DiagnosticFocusPlan::NotRequired => {

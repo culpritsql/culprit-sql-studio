@@ -9,7 +9,6 @@ use culprit_core::{
 };
 
 mod mssql;
-#[cfg(feature = "postgres")]
 mod postgres;
 use std::{fs::File, io::Read, path::Path};
 
@@ -170,29 +169,9 @@ impl DecodedObservations {
         observed_from: String,
         observed_until: String,
     ) -> culprit_core::facts::EngineFact {
-        use culprit_core::{
-            facts::{EngineFact, MssqlFact, PostgresFact},
-            telemetry::{MssqlExtendedEventsSnapshot, PostgresLogFailuresSnapshot},
-        };
         match self {
-            Self::Mssql(observations) => {
-                EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(MssqlExtendedEventsSnapshot {
-                    source,
-                    observed_from,
-                    observed_until,
-                    resource: None,
-                    observations,
-                })))
-            }
-            Self::Postgres(observations) => {
-                EngineFact::Postgres(PostgresFact::LogFailures(Box::new(PostgresLogFailuresSnapshot {
-                    source,
-                    observed_from,
-                    observed_until,
-                    resource: None,
-                    observations,
-                })))
-            }
+            Self::Mssql(rows) => mssql::into_fact(rows, source, observed_from, observed_until),
+            Self::Postgres(rows) => postgres::into_fact(rows, source, observed_from, observed_until),
         }
     }
 }

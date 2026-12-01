@@ -58,9 +58,18 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         batch.populations.clear();
         batch.catalog = None;
         let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-        let original = analyze(&workspace, &captured, LocalCaptureAnalysisKind::TempdbMetadataMemory).await;
+        let original = analyze(
+            &workspace,
+            &captured,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
+            ),
+        )
+        .await;
         let expected = match original.report() {
-            culprit_engine::LocalSnapshotReport::TempdbMetadataMemory(view) => view.clone(),
+            culprit_engine::LocalSnapshotReport::Mssql(
+                culprit_core::local_capture_analysis::MssqlSnapshotReport::TempdbMetadataMemory(view),
+            ) => view.clone(),
             _ => panic!(),
         };
         let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
@@ -85,7 +94,14 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
     let (source, rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(&workspace, &captured, LocalCaptureAnalysisKind::TempdbMetadataMemory).await;
+    let original = analyze(
+        &workspace,
+        &captured,
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
+        ),
+    )
+    .await;
     assert_eq!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
             .scan_with_captured_tempdb_metadata_memory("another-connection", &options(), None, original, operation)
@@ -99,7 +115,14 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
         culprit_evidence::analytical::test_support::PerformanceCounterCase::Exact,
     );
     let wrong = Captured::from_source("shop", source, rows).await;
-    let original = analyze(&workspace, &wrong, LocalCaptureAnalysisKind::PerformanceCounters).await;
+    let original = analyze(
+        &workspace,
+        &wrong,
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
+        ),
+    )
+    .await;
     assert_eq!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
             .scan_with_captured_tempdb_metadata_memory("shop", &options(), None, original, operation)
@@ -137,7 +160,14 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
         }
         let (_home, workspace, state) =
             workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
-        let original = analyze(&workspace, &captured, LocalCaptureAnalysisKind::TempdbMetadataMemory).await;
+        let original = analyze(
+            &workspace,
+            &captured,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
+            ),
+        )
+        .await;
         let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace.scan_with_captured_tempdb_metadata_memory("shop", &options(), None, original, operation).await
         })
@@ -159,7 +189,14 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
     let (source, rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(&workspace, &captured, LocalCaptureAnalysisKind::TempdbMetadataMemory).await;
+    let original = analyze(
+        &workspace,
+        &captured,
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
+        ),
+    )
+    .await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_captured_tempdb_metadata_memory("shop", &options(), None, original, operation).await
     })

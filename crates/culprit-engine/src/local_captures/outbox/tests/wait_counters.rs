@@ -7,11 +7,13 @@ async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Re
         .analyze(LocalCaptureRequest {
             connection,
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::WaitCounters,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::WaitCounters,
+            ),
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::WaitCounters(result) = result else { panic!() };
+    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::WaitCounters(result)) = result else { panic!() };
     Ok(result)
 }
 #[tokio::test]
@@ -59,7 +61,9 @@ async fn pool_wait_originals_refuse_foreign_connection_cancellation_limits_and_e
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: id,
-                analysis: LocalCaptureAnalysisKind::WaitCounters,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::WaitCounters
+                ),
                 operation
             })
             .await

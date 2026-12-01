@@ -44,36 +44,26 @@ pub type LocalCaptureTask<'a> = Pin<Box<dyn Future<Output = Result<LocalCaptured
 pub enum LocalCapturedAnalysis {
     IncidentHistory(Box<LocalIncidentHistory>),
     SourceOverhead(Box<LocalSourceOverhead>),
-    ManagedInstanceResources(Box<LocalManagedInstanceResources>),
-    PageServerReads(LocalPageServerReads),
     QueryWaitFragments(Box<LocalQueryWaitFragments>),
     RuntimeFragments(Box<LocalRuntimeFragments>),
-    MemoryClerks(LocalMemoryClerks),
-    HyperscaleLogComponents(LocalHyperscaleLogComponents),
     Snapshot(LocalSnapshotAnalysis),
     Blocking(Box<LocalBlockingAnalysis>),
     SessionCensus(Box<LocalSessionCensus>),
     Replication(Box<LocalReplication>),
-    PoolSettings(Box<LocalPoolSettings>),
-    WaitCounters(Box<LocalWaitCounters>),
+    Mssql(MssqlCapturedAnalysis),
 }
 impl LocalCapturedAnalysis {
     pub fn kind(&self) -> LocalCaptureAnalysisKind {
         match self {
             Self::IncidentHistory(_) => LocalCaptureAnalysisKind::IncidentHistory,
             Self::SourceOverhead(_) => LocalCaptureAnalysisKind::SourceOverhead,
-            Self::PageServerReads(_) => LocalCaptureAnalysisKind::PageServerReads,
             Self::QueryWaitFragments(_) => LocalCaptureAnalysisKind::QueryWaitFragments,
             Self::RuntimeFragments(_) => LocalCaptureAnalysisKind::RuntimeFragments,
-            Self::MemoryClerks(_) => LocalCaptureAnalysisKind::MemoryClerks,
-            Self::HyperscaleLogComponents(_) => LocalCaptureAnalysisKind::HyperscaleLogComponents,
+            Self::Mssql(analysis) => LocalCaptureAnalysisKind::Mssql(analysis.kind()),
             Self::Snapshot(analysis) => analysis.report().kind(),
             Self::Blocking(_) => LocalCaptureAnalysisKind::Blocking,
             Self::SessionCensus(_) => LocalCaptureAnalysisKind::SessionCensus,
             Self::Replication(_) => LocalCaptureAnalysisKind::Replication,
-            Self::PoolSettings(_) => LocalCaptureAnalysisKind::PoolSettings,
-            Self::WaitCounters(_) => LocalCaptureAnalysisKind::WaitCounters,
-            Self::ManagedInstanceResources(_) => LocalCaptureAnalysisKind::ManagedInstanceResources,
         }
     }
 }
@@ -216,3 +206,6 @@ impl LocalRuntimeFragments {
 
 #[cfg(any(feature = "collector", all(test, feature = "evidence")))]
 pub(crate) use culprit_synthesis::operational_reports::explain as explain_operational_report;
+
+mod mssql;
+pub use mssql::MssqlCapturedAnalysis;

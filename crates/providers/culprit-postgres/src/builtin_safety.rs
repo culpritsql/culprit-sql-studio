@@ -166,7 +166,11 @@ mod tests {
                     "template" => changed.templates_sha256 = digest(b"not-the-reader"),
                     "component" => changed.component.version.as_mut().unwrap().push_str("-foreign"),
                     "budget" => changed.budget.max_queries += 1,
-                    "selector" => changed.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
+                    "selector" => {
+                        changed.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+                        ))
+                    }
                     "version" => changed.version += 1,
                     "recipe" => changed.recipe_id = "postgres.timescale-jobs".into(),
                     _ => unreachable!(),

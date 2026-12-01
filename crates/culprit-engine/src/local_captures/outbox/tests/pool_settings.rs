@@ -7,11 +7,15 @@ async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Re
         .analyze(LocalCaptureRequest {
             connection,
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::PoolSettings,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings,
+            ),
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::PoolSettings(result) = result else { panic!("native Settings result") };
+    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::PoolSettings(result)) = result else {
+        panic!("native Settings result")
+    };
     Ok(result)
 }
 #[tokio::test]
@@ -60,7 +64,9 @@ async fn local_pool_settings_refuse_wrong_connection_cancelled_byte_limited_and_
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: id,
-                analysis: LocalCaptureAnalysisKind::PoolSettings,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings
+                ),
                 operation
             })
             .await

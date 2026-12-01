@@ -45,7 +45,9 @@ pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
         panic!("compiler question")
     };
     fixture.recipe.id = "fixture.compiler-admission-focus".into();
-    fixture.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission);
+    fixture.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+    ));
     let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { panic!("synthetic approval") };
     receipt.recipe_id = fixture.recipe.id.clone();
     receipt.selector = fixture.recipe.selector.clone();

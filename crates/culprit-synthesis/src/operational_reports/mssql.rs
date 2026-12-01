@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::local_capture_analysis::MssqlSnapshotReport;
 
 pub(super) fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     let (coverage, rows) = single_source(read)?;
@@ -27,7 +28,10 @@ pub(super) fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshot
         })
         .collect::<Result<Vec<_>>>()?;
     let source = crate::collected_resources::read_outcome(coverage, observations.len(), read.read_complete)?;
-    Ok(LocalSnapshotReport::TaskSpace(Box::new(culprit_checks::task_space::explain(&observations, Some(&source))?)))
+    Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(Box::new(culprit_checks::task_space::explain(
+        &observations,
+        Some(&source),
+    )?))))
 }
 
 pub(super) fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
@@ -50,7 +54,7 @@ pub(super) fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnap
         culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations },
         Some(&source),
     )?;
-    Ok(LocalSnapshotReport::RequestMemory(Box::new(report)))
+    Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(Box::new(report))))
 }
 
 pub(super) fn configured_log_rates(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
@@ -66,8 +70,117 @@ pub(super) fn configured_log_rates(read: &CapturedOperationalRead) -> Result<Loc
         _ => return Err(invalid()),
     };
     let native = ConfiguredLogRateRead::from_source(&read.description, point)?;
-    Ok(LocalSnapshotReport::ConfiguredLogRates(Box::new(culprit_checks::configured_log_rates::explain(
-        &native,
-        read.read_complete,
-    )?)))
+    Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(Box::new(
+        culprit_checks::configured_log_rates::explain(&native, read.read_complete)?,
+    ))))
+}
+
+use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+pub(super) fn explain(
+    kind: MssqlCaptureAnalysis,
+    read: &CapturedOperationalRead,
+    context: NativeReadContext,
+) -> Result<LocalSnapshotReport> {
+    let source = &read.description;
+    match kind {
+        MssqlCaptureAnalysis::PerformanceCounters => {
+            let coverage = required_source(read, culprit_core::source_id::PERFORMANCE_COUNTERS)?;
+            let rows = rows_for(read, coverage);
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::PerformanceCounters(Box::new(
+                culprit_checks::performance_counters::explain_source(source, coverage, &rows, read.read_complete)?,
+            ))))
+        }
+        MssqlCaptureAnalysis::TempdbMetadataMemory => {
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TempdbMetadataMemory(Box::new(
+                culprit_checks::tempdb_metadata_memory::explain_captured(read)?,
+            ))))
+        }
+        MssqlCaptureAnalysis::InstanceResources => {
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(Box::new(
+                culprit_checks::instance_resources::explain_captured(read)?,
+            ))))
+        }
+        MssqlCaptureAnalysis::IndexedViews => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::IndexedViews(
+            Box::new(culprit_checks::indexed_views::explain_captured(read)?),
+        ))),
+        MssqlCaptureAnalysis::IndexConfiguration => {
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::IndexConfiguration(Box::new(
+                culprit_checks::index_configuration::explain_captured(read)?,
+            ))))
+        }
+        MssqlCaptureAnalysis::TableTemporal => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableTemporal(
+            Box::new(crate::collected_resources::table_temporal::from_read(read)?),
+        ))),
+        MssqlCaptureAnalysis::TableFullText => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableFullText(
+            Box::new(crate::collected_resources::table_full_text::from_read(read)?),
+        ))),
+        MssqlCaptureAnalysis::SuspectPages => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(
+            Box::new(culprit_checks::suspect_pages::explain_captured(read)?),
+        ))),
+        MssqlCaptureAnalysis::DatabaseProperties => {
+            required_source(read, DATABASE_PROPERTIES_SOURCE)?;
+            let native = DatabasePropertiesRead::from_source(source, read.observations.clone(), read.read_complete)?;
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::DatabaseProperties(Box::new(
+                culprit_checks::database_properties::explain(&native)?,
+            ))))
+        }
+        MssqlCaptureAnalysis::Compilation => {
+            let (coverage, rows) = single_source(read)?;
+            let outcome = crate::collected_resources::read_outcome(coverage, rows.len(), read.read_complete)?;
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Compilation(Box::new(
+                culprit_checks::compilation::explain(CompilationEvidence {
+                    context: Some(&context),
+                    observations: &rows,
+                    source: Some(&outcome),
+                    definitions: None,
+                })?,
+            ))))
+        }
+        MssqlCaptureAnalysis::ConfiguredLogRates => configured_log_rates(read),
+        MssqlCaptureAnalysis::TableMemory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableMemory(
+            Box::new(culprit_checks::table_memory::explain_captured(read)?),
+        ))),
+        MssqlCaptureAnalysis::ColumnstoreRowgroups => {
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ColumnstoreRowgroups(Box::new(
+                culprit_checks::columnstore_rowgroups::explain_captured(read)?,
+            ))))
+        }
+        MssqlCaptureAnalysis::FullTextPopulations => {
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::FullTextPopulations(Box::new(
+                culprit_checks::full_text_populations::explain_captured(read)?,
+            ))))
+        }
+        MssqlCaptureAnalysis::BackupHistory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::BackupHistory(
+            Box::new(culprit_checks::backup_history::explain_captured(read)?),
+        ))),
+        MssqlCaptureAnalysis::ChangeFeed => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ChangeFeed(Box::new(
+            culprit_checks::change_feed::explain_captured(read)?,
+        )))),
+        MssqlCaptureAnalysis::Cdc => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Cdc(Box::new(
+            culprit_checks::cdc::explain_captured(read)?,
+        )))),
+        MssqlCaptureAnalysis::RequestMemory => request_memory(read),
+        MssqlCaptureAnalysis::TaskSpace => task_space(read),
+        MssqlCaptureAnalysis::CompletedSpills => {
+            let native = CachedRuntimeRead {
+                origin: CachedRuntimeReadOrigin::Captured {
+                    capture: read.origin.capture.clone(),
+                    source_sha256: read.origin.source_sha256.clone(),
+                    positions: read.origin.positions.clone(),
+                },
+                description: source.clone(),
+                observations: read.observations.clone(),
+                read_complete: read.read_complete,
+            };
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::CompletedSpills(Box::new(
+                culprit_checks::completed_spills::explain_read(&native)?,
+            ))))
+        }
+        MssqlCaptureAnalysis::WaitCounters
+        | MssqlCaptureAnalysis::ManagedInstanceResources
+        | MssqlCaptureAnalysis::PoolSettings
+        | MssqlCaptureAnalysis::PageServerReads
+        | MssqlCaptureAnalysis::MemoryClerks
+        | MssqlCaptureAnalysis::HyperscaleLogComponents => Err(DeliveryProblem::UnsupportedSchema.error()),
+    }
 }

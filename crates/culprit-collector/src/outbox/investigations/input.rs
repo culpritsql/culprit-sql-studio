@@ -511,20 +511,7 @@ impl Files {
             return Err(integrity());
         }
         match &intent.focus {
-            DiagnosticFocus::PageWaitWriters { focus } => self.verify_page_writer_focus(focus)?,
-            DiagnosticFocus::PageTaskHolders { focus } => self.verify_page_task_holder_focus(focus)?,
-            DiagnosticFocus::PageWaitTasks { focus, original_context, original_requests } => {
-                let (original, context, requests) = self.verified_page_task_activity(&focus.parent.capture_ref())?;
-                if context != **original_context
-                    || requests != *original_requests
-                    || !original.rows.iter().any(|row| {
-                        matches!(&row.row.record, TelemetryRecord::Activity(observation)
-                        if intent.focus.matches_parent(&original.source, observation, &row.reference))
-                    })
-                {
-                    return Err(integrity());
-                }
-            }
+            DiagnosticFocus::Mssql(focus) => self.verify_mssql_focus(focus, intent)?,
             DiagnosticFocus::SourceRead { focus } => {
                 let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else {
                     return Err(integrity());
@@ -902,3 +889,5 @@ impl Files {
         Ok(DiagnosticCheckpointPage { checkpoints, next_cursor: if more { last } else { None } })
     }
 }
+
+mod mssql;

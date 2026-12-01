@@ -6,14 +6,16 @@ mod blocking;
 mod clickhouse;
 mod current_request_work;
 mod mssql;
-mod page_tasks;
-pub use page_tasks::ActivityRequestSelector;
+pub use mssql::ActivityRequestSelector;
 mod plan;
 mod recorded;
 pub use recorded::*;
 mod question;
 mod request_memory;
-pub use mssql::{ActivityCompilationAdmissionFocusResult, CompilationAdmissionMembership};
+pub use mssql::{
+    ActivityCompilationAdmissionFocusResult, CompilationAdmissionMembership, MssqlDiagnosticFocus,
+    MssqlFocusedRecipeKind,
+};
 pub use plan::{
     DiagnosticFocusPlan, PageWaitFocusPlan, plan_page_task_holder_focus, plan_page_wait_writer_focus,
     supports_page_wait_writers,

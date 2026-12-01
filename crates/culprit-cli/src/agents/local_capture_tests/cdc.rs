@@ -11,8 +11,12 @@ async fn cdc_local_mcp_action_reuses_original_native_outcomes_without_source_cal
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Cdc).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Cdc),
+        )
+        .await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["analysis"], "cdc");
         assert_eq!(value["historical_context"], true);
@@ -77,8 +81,12 @@ async fn cdc_local_mcp_caps_original_errors_at_five_without_new_error_or_event_f
     drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
-    let (error, value) =
-        analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Cdc).await;
+    let (error, value) = analyze(
+        &server,
+        &fixture.manifest.capture.observation_id,
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Cdc),
+    )
+    .await;
     assert!(!error, "{value}");
     assert_eq!(value["cdc"]["entries_available"], 8);
     assert_eq!(value["cdc"]["entries_presented"], 5);

@@ -24,7 +24,9 @@ fn input<'a>(
     cancellation: &'a CollectionCancellation,
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
-        analysis: CompletedCaptureAnalysis::MemoryClerks,
+        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+        )),
         ..captured.input(delivery, cancellation)
     }
 }
@@ -37,13 +39,17 @@ async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalMemoryClerk
             LocalCaptureRequest {
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::MemoryClerks,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+                ),
                 operation: guard.handle(),
             },
         )
         .await
         .unwrap();
-    let LocalCapturedAnalysis::MemoryClerks(result) = result else { panic!("clerk result") };
+    let LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::MemoryClerks(result)) = result else {
+        panic!("clerk result")
+    };
     result
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
@@ -290,7 +296,9 @@ async fn the_workspace_facade_rejects_a_different_family_returned_by_an_injected
     let captured = capture(false).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(&workspace, &captured).await;
-    let reader = WrongAnalysis(Mutex::new(Some(LocalCapturedAnalysis::MemoryClerks(original))));
+    let reader = WrongAnalysis(Mutex::new(Some(LocalCapturedAnalysis::Mssql(
+        culprit_engine::MssqlCapturedAnalysis::MemoryClerks(original),
+    ))));
     let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     let error = workspace
         .analyze_local_capture(
@@ -298,7 +306,9 @@ async fn the_workspace_facade_rejects_a_different_family_returned_by_an_injected
             LocalCaptureRequest {
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::PageServerReads,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
+                ),
                 operation: guard.handle(),
             },
         )

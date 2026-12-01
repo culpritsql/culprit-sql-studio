@@ -1,6 +1,5 @@
 //! A shared owner is independently authenticated; it never replaces the database participant's original scope.
 use super::*;
-use crate::telemetry::MssqlDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -40,7 +39,7 @@ impl DiagnosticExecutionBinding {
                 owner.is_valid()
                     && owner.stream == TelemetryStream::OperationalSamples
                     && matches!(owner.native_key, NativeRecordIdentity::Operational { .. })
-                    && matches!(focus, DiagnosticFocus::PageWait { .. } | DiagnosticFocus::CompilationAdmission { .. })
+                    && focus.selector().permits_shared_execution()
                     && participant.is_valid_for(&CollectionSubject::Shared { resource: target.clone() })
             }
             (Self::NativeRead { execution }, RecipeCostScope::NativeRead(scope)) => {
@@ -61,19 +60,8 @@ impl DiagnosticInvestigationIntent {
 
     pub fn selection(&self) -> Result<CollectionSelection> {
         Ok(match (&self.focus, &self.execution) {
-            (DiagnosticFocus::PageWait { focus }, DiagnosticExecutionBinding::Shared { .. }) => {
-                CollectionSelection::shared_wait_snapshot(
-                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                    focus.clone(),
-                    self.qualification.scope().partition().clone(),
-                )
-            }
-            (DiagnosticFocus::CompilationAdmission { focus }, DiagnosticExecutionBinding::Shared { .. }) => {
-                CollectionSelection::shared_request_snapshot(
-                    SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
-                    focus.clone(),
-                    self.qualification.scope().partition().clone(),
-                )
+            (DiagnosticFocus::Mssql(focus), DiagnosticExecutionBinding::Shared { .. }) => {
+                focus.shared_selection(self.qualification.scope().partition()).ok_or_else(invalid)?
             }
             (DiagnosticFocus::SourceRead { focus }, DiagnosticExecutionBinding::NativeRead { execution }) => {
                 CollectionSelection::SourceRead { focus: focus.clone(), execution: execution.clone() }
@@ -146,7 +134,7 @@ impl DiagnosticInvestigationIntent {
         if self.matches_episode(episode) {
             return true;
         }
-        let DiagnosticFocus::PageWaitTasks { focus, .. } = &self.focus else {
+        let Some(focus) = self.focus.population_participant() else {
             return false;
         };
         let RecipeCostScope::Activity(scope) = self.qualification.scope() else {

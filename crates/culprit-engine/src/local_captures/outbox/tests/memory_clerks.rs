@@ -9,12 +9,19 @@ async fn clerks(reader: &OutboxCaptureReader, id: &str) -> Result<LocalMemoryCle
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::MemoryClerks,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+            ),
             operation: guard.handle(),
         })
         .await?;
-    assert_eq!(result.kind(), LocalCaptureAnalysisKind::MemoryClerks);
-    let LocalCapturedAnalysis::MemoryClerks(result) = result else { panic!("requested clerk analysis") };
+    assert_eq!(
+        result.kind(),
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks)
+    );
+    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::MemoryClerks(result)) = result else {
+        panic!("requested clerk analysis")
+    };
     Ok(result)
 }
 
@@ -149,7 +156,9 @@ async fn both_analysis_kinds_share_the_original_filesystem_lock_and_saved_connec
         .analyze(LocalCaptureRequest {
             connection: "another-connection",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::MemoryClerks,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+            ),
             operation: guard.handle(),
         })
         .await
@@ -170,7 +179,9 @@ async fn one_semaphore_preserves_cancelled_and_expired_operations_without_poison
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::MemoryClerks,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+            ),
             operation: cancelled,
         })
         .await
@@ -182,7 +193,9 @@ async fn one_semaphore_preserves_cancelled_and_expired_operations_without_poison
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::MemoryClerks,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+            ),
             operation: guard.handle(),
         })
         .await

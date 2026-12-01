@@ -17,18 +17,30 @@ async fn local_shared_instance_points_keep_the_same_original_owner_all_rows_and_
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::InstanceResources,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+                ),
                 operation: guard.handle(),
             })
             .await
             .unwrap();
-        assert_eq!(value.kind(), LocalCaptureAnalysisKind::InstanceResources);
+        assert_eq!(
+            value.kind(),
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources
+            )
+        );
         let LocalCapturedAnalysis::Snapshot(value) = value else { panic!() };
         assert_eq!(value.original().read().description, source);
         assert_eq!(value.original().connection(), "local-evidence");
         assert_eq!(value.original().read().origin.capture.capture, fixture.manifest.capture);
         assert_eq!(value.original().bytes_read(), fixture.original_bytes());
-        let LocalSnapshotReport::InstanceResources(report) = value.report() else { panic!() };
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::InstanceResources(
+            report,
+        )) = value.report()
+        else {
+            panic!()
+        };
         assert_eq!(
             report,
             &Box::new(culprit_checks::instance_resources::explain_captured(value.original().read()).unwrap())
@@ -54,7 +66,9 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
             .analyze(LocalCaptureRequest {
                 connection: if cancelled { "local-evidence" } else { "foreign" },
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::InstanceResources,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+                ),
                 operation,
             })
             .await
@@ -78,7 +92,9 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::InstanceResources,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
             operation: guard.handle(),
         })
         .await
@@ -95,7 +111,9 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::InstanceResources,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources
+                ),
                 operation: guard.handle()
             })
             .await
@@ -117,7 +135,9 @@ async fn cold_scheduler_originals_keep_the_native_row_counts_and_typed_detail_on
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::InstanceResources,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+                ),
                 operation: guard.handle(),
             })
             .await
@@ -126,7 +146,12 @@ async fn cold_scheduler_originals_keep_the_native_row_counts_and_typed_detail_on
         assert_eq!(analysis.original().read().description, source);
         assert_eq!(analysis.original().read().origin.capture.capture, fixture.manifest.capture);
         assert_eq!(analysis.original().bytes_read(), fixture.original_bytes());
-        let LocalSnapshotReport::InstanceResources(report) = analysis.report() else { panic!() };
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::InstanceResources(
+            report,
+        )) = analysis.report()
+        else {
+            panic!()
+        };
         assert_eq!(
             report,
             &Box::new(culprit_checks::instance_resources::explain_captured(analysis.original().read()).unwrap())
@@ -166,7 +191,9 @@ async fn cold_scheduler_analysis_refuses_changed_original_state_without_any_live
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::InstanceResources,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources
+                ),
                 operation: guard.handle()
             })
             .await
@@ -190,13 +217,20 @@ async fn cold_cpu_profile_uses_the_existing_local_instance_resource_interpreter_
             .analyze(LocalCaptureRequest {
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::InstanceResources,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+                ),
                 operation: guard.handle(),
             })
             .await
             .unwrap();
         let LocalCapturedAnalysis::Snapshot(value) = value else { panic!() };
-        let LocalSnapshotReport::InstanceResources(report) = value.report() else { panic!() };
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::InstanceResources(
+            report,
+        )) = value.report()
+        else {
+            panic!()
+        };
         assert_eq!(value.original().read().description, source);
         assert_eq!(report.process_cpu.as_ref().unwrap().populations.len(), 2);
         assert_eq!(report.process_cpu.as_ref().unwrap().capture.as_ref().unwrap().capture, fixture.manifest.capture);

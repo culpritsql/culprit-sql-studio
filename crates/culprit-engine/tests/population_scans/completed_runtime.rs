@@ -143,7 +143,9 @@ impl Captured {
     ) -> CompletedCaptureScanInput<'a> {
         CompletedCaptureScanInput {
             delivery,
-            analysis: CompletedCaptureAnalysis::CachedRuntime,
+            analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::CompletedSpills,
+            )),
             attempt: &self.attempt,
             budget: CompletedCaptureBudget::default(),
             cancellation,
@@ -391,7 +393,9 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
                     &options(),
                     CompletedCaptureScanInput {
                         delivery: &delivery,
-                        analysis: CompletedCaptureAnalysis::CachedRuntime,
+                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::CompletedSpills,
+                        )),
                         attempt: &attempt,
                         budget,
                         cancellation: &cancellation,

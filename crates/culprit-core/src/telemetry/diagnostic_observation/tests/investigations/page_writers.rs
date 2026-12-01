@@ -5,13 +5,15 @@ pub(in super::super) fn writer_intent()
 -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeDescriptor, ComponentVersion) {
     let mut original = scenario();
     let (episode, focus) = super::super::page_writers::investigation_case();
-    original.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
-    original.receipt().selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
+    original.recipe.selector =
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitWriters));
+    original.receipt().selector =
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitWriters));
     original.receipt().scope = episode.scope.clone().into();
     let intent = DiagnosticInvestigationIntent::new(
         &episode,
         &original.recipe,
-        DiagnosticFocus::PageWaitWriters { focus: Box::new(focus) },
+        DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) }),
         &original.component,
         &CollectionBudget::default(),
     )
@@ -22,10 +24,15 @@ pub(in super::super) fn writer_intent()
 #[test]
 fn mapping_and_writer_questions_have_distinct_finite_stages_on_the_same_incident() {
     let (writer, episode, mut recipe, component) = writer_intent();
-    let DiagnosticFocus::PageWaitWriters { focus } = &writer.focus else { panic!() };
-    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = &writer.focus
+    else {
+        panic!()
+    };
+    recipe.selector =
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait));
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
-    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
+    receipt.selector =
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait));
     let mapping = DiagnosticInvestigationIntent::new(
         &episode,
         &recipe,
@@ -49,7 +56,8 @@ fn a_mapping_cost_receipt_cannot_be_reinterpreted_as_writer_work_or_shared_owner
     let (intent, episode, mut recipe, component) = writer_intent();
     let measured_key = intent.qualification.key().unwrap();
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
-    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
+    receipt.selector =
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait));
     assert_ne!(receipt.key().unwrap(), measured_key);
     assert!(!recipe.is_valid());
     assert!(!intent.matches_admission(&episode, &recipe, &component, &CollectionBudget::default()));
@@ -86,7 +94,10 @@ fn a_stopped_writer_attempt_retains_page_and_all_original_candidates_before_any_
 #[test]
 fn caller_constructed_stopped_events_cannot_omit_a_page_or_nonblocking_original_candidate() {
     let (intent, before, _, _) = writer_intent();
-    let DiagnosticFocus::PageWaitWriters { focus } = &intent.focus else { panic!() };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = &intent.focus
+    else {
+        panic!()
+    };
     let nonblocking =
         focus.candidates.iter().find(|candidate| candidate.key.session.id == "53").unwrap().parent.clone();
     let page = focus.page.clone();

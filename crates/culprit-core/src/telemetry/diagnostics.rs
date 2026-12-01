@@ -732,15 +732,8 @@ impl DiagnosticEpisode {
                         .is_some_and(|stage| stage.focus == **focus && stage.matches_episode(self))
             }
             DiagnosticFocus::Blocking { focus } => self.matches_blocking_focus(focus),
-            DiagnosticFocus::PageWait { focus } => self.matches_page_wait_focus(focus),
-            DiagnosticFocus::PageWaitWriters { focus } => self.matches_page_wait_writer_focus(focus),
-            DiagnosticFocus::PageTaskHolders { focus } => self.matches_page_task_holder_focus(focus),
-            DiagnosticFocus::RequestMemory { focus } => self.matches_request_memory_focus(focus),
-            DiagnosticFocus::CompilationAdmission { focus } => self.matches_compilation_admission_focus(focus),
             DiagnosticFocus::CurrentRequestWork { focus } => self.matches_current_request_work_focus(focus),
-            DiagnosticFocus::PageWaitTasks { focus, original_context, .. } => {
-                self.matches_page_wait_tasks_focus(focus, original_context)
-            }
+            DiagnosticFocus::Mssql(focus) => focus.matches_episode_focus(self),
         }
     }
     pub fn matches_page_wait_writer_focus(&self, focus: &PageWaitWriterFocus) -> bool {

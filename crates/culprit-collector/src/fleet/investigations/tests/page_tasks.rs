@@ -45,10 +45,14 @@ async fn fixture(long_running: bool, siblings: bool) -> Harness {
 
 fn configure_recipe(fixture: &mut Harness) {
     fixture.backend.recipe.id = "fixture.paired-page-tasks".into();
-    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks);
+    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+    ));
     let RecipeAdmission::Measured(cost) = &mut fixture.backend.recipe.admission else { panic!() };
     cost.recipe_id = fixture.backend.recipe.id.clone();
-    cost.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks);
+    cost.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+    ));
     assert!(fixture.backend.recipe.is_valid(), "mock accounting is never production qualification");
 }
 
@@ -128,7 +132,14 @@ async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_ret
     assert!(runtime.enroll().await);
     assert!(!runtime.enroll().await);
     let intent = intent(&runtime).await;
-    let DiagnosticFocus::PageWaitTasks { focus, original_context, .. } = &intent.focus else { panic!() };
+    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+        focus,
+        original_context,
+        ..
+    }) = &intent.focus
+    else {
+        panic!()
+    };
     assert_eq!(focus.parent, original.first);
     assert_ne!(focus.parent, original.latest);
     let preserved = runtime.fixture.outbox.diagnostic_evidence(&focus.parent).await.unwrap();
@@ -230,7 +241,14 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     let mut runtime = Runtime::from_fixture(fixture(true, false).await).await;
     assert!(runtime.enroll().await);
     let intent = intent(&runtime).await;
-    let DiagnosticFocus::PageWaitTasks { focus, original_context, .. } = &intent.focus else { panic!() };
+    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+        focus,
+        original_context,
+        ..
+    }) = &intent.focus
+    else {
+        panic!()
+    };
     let mut empty = population_frame(&focus.parent.capture_ref(), original_context, &runtime.fixture.backend.activity);
     empty.records.clear();
     let SourceObservation::Snapshot {
@@ -329,7 +347,12 @@ async fn pending_question_reopens_with_its_exact_first_frame_context_and_pin_wit
         .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
         .await
         .unwrap();
-    let DiagnosticFocus::PageWaitTasks { original_context, .. } = &intent.focus else { panic!() };
+    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+        original_context, ..
+    }) = &intent.focus
+    else {
+        panic!()
+    };
     assert_eq!(**original_context, original.activity_frame().unwrap().context());
     let mut restarted = Harness { _directory, inventory, outbox, journal, bindings, backend };
     assert!(

@@ -1,6 +1,7 @@
 //! An explicit task question uses its original page receipt and independently qualified ORIGINAL Activity.
 //! It does not create a coordinator wait, update an incident or acquire any current database information.
 use super::*;
+use crate::telemetry::MssqlDiagnosticFocus;
 
 pub fn plan_page_task_holder_focus(
     page_source: &CollectionDescription,
@@ -90,5 +91,7 @@ pub fn plan_page_task_holder_focus(
     if !focus.matches_page(page_source, page, reference) || !focus.matches_activity_frame(frame) {
         return Err(invalid());
     }
-    Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::PageTaskHolders { focus: Box::new(focus) })))
+    Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders {
+        focus: Box::new(focus),
+    }))))
 }

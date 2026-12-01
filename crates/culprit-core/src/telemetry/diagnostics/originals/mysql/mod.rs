@@ -26,3 +26,9 @@ pub(super) fn condition_from_record(
 pub(super) fn supports_retained_or_native_failures(engine: crate::Engine) -> bool {
     engine == crate::Engine::Mysql
 }
+
+impl crate::telemetry::MysqlDataset {
+    pub(super) fn admits_incident_original(self) -> bool {
+        matches!(self, Self::Galera | Self::GroupReplication)
+    }
+}

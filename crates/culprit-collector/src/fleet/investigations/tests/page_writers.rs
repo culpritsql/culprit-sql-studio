@@ -150,7 +150,9 @@ pub(in crate::fleet::investigations) async fn fixture() -> Harness {
     harness.backend.focus_resolution = Some(PageWaitResolution::ObservedAtBothBounds);
     let mut writer = harness.backend.recipe.clone();
     writer.id = "fixture.page-wait-writers".into();
-    writer.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
+    writer.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+    ));
     let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
     receipt.recipe_id = writer.id.clone();
     receipt.selector = writer.selector.clone();
@@ -198,7 +200,11 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };
     let intent = intent.clone();
-    let DiagnosticFocus::PageWaitWriters { focus } = &intent.focus else { panic!() };
+    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) =
+        &intent.focus
+    else {
+        panic!()
+    };
     assert_eq!(focus.candidates.len(), 3, "waiter and both original MARS contexts retain separate exact locators");
     let recipe = &runtime.fixture.backend.additional_recipes[0];
     let RecipeAdmission::Measured(cost) = &recipe.admission else { panic!() };
@@ -249,7 +255,9 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
         id: "fixture.shared-page-writers-unavailable".into(),
         version: 1,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+        )),
         subjects: vec![RecipeSubject::Shared(SharedResourceKind::Instance)],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,

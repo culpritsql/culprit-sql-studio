@@ -42,7 +42,10 @@ pub(super) fn memory_frame(
 }
 
 fn focus(update: &DiagnosticObservationUpdate) -> ActivityRequestFocus {
-    let DiagnosticFocus::RequestMemory { focus } = &update.focuses[0].1 else { panic!() };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::RequestMemory { focus }) = &update.focuses[0].1
+    else {
+        panic!()
+    };
     focus.as_ref().clone()
 }
 

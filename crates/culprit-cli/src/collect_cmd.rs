@@ -1,4 +1,3 @@
-use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 mod qualification;
 use crate::output::{Format, Out};
 use clap::{Args, Subcommand, ValueEnum};
@@ -16,6 +15,8 @@ pub(crate) enum CollectCommand {
     Qualification(qualification::QualificationCommand),
     #[command(subcommand,about=culprit_core::t!("evidence.cli.about"))]
     Evidence(crate::evidence_cmd::EvidenceCommand),
+    #[command(about=culprit_core::t!("collection.cli.collections"))]
+    Collections { connection: String },
     #[command(about=culprit_core::t!("collection.cli.resources"))]
     Resources(ResourcesArgs),
     #[command(about=culprit_core::t!("delivery.cli.schema"))]
@@ -45,8 +46,8 @@ pub(crate) struct OnceArgs {
     connection: String,
     #[arg(long,value_name="FILE",help=culprit_core::t!("collection.cli.resource"))]
     resource: Option<PathBuf>,
-    #[arg(long, value_enum, help=culprit_core::t!("collection.cli.collection"))]
-    collection: Option<CollectionChoice>,
+    #[arg(long, value_name="COLLECTION", help=culprit_core::t!("collection.cli.collection"))]
+    collection: Option<String>,
     #[arg(long,value_name="FILE",conflicts_with_all=["collection","from","until"],help=culprit_core::t!("collection.cli.selection"))]
     selection: Option<PathBuf>,
     #[arg(long,requires="until",required_unless_present_any=["collection","selection"],required_if_eq_any=[("collection","query-history"),("collection","resource-history"),("collection","deadlock-history")],help=culprit_core::t!("collection.cli.from"))]
@@ -221,146 +222,37 @@ impl ActivityTuning {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum CollectionChoice {
-    StatementCounters,
-    RuntimeDistributions,
-    StatementDefinitions,
-    Sequences,
-    Cleanup,
-    Cdc,
-    ChangeFeed,
-    QueryHistory,
-    ResourceHistory,
-    DeadlockHistory,
-    Activity,
-    Operational,
-    HyperscaleLogComponents,
-    WaitCounters,
-    Replication,
-    GroupReplication,
-    Galera,
-    Settings,
-    ResourcePoolSettings,
-    PlanCacheSummary,
-    StatementGrants,
-    CurrentRequestMemory,
-    SessionMemory,
-    PageWaitTargets,
-    TaskSpace,
-    MemoryFailures,
-    NativeFailures,
-    Jobs,
-    IndexOperations,
-    Tables,
-    ForeignKeys,
-    Columns,
-    Statistics,
-    Indexes,
-    CheckConstraints,
-    MissingIndexes,
-    QueryCompilation,
-    CachedRuntime,
-    Objects,
-    Triggers,
-    Partitions,
-    CachedDefinitions,
-    RetainedPlans,
-    Tuning,
-}
-
-impl CollectionChoice {
-    fn snapshot_dataset(self) -> Option<culprit_core::telemetry::SnapshotDataset> {
-        use culprit_core::telemetry::SnapshotDataset;
-        Some(match self {
-            Self::StatementCounters => SnapshotDataset::StatementCounters,
-            Self::RuntimeDistributions => SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
-            Self::StatementDefinitions => SnapshotDataset::StatementDefinitions,
-            Self::Sequences => SnapshotDataset::Sequences,
-            Self::Cleanup => SnapshotDataset::Cleanup,
-            Self::Cdc => SnapshotDataset::Mssql(MssqlDataset::Cdc),
-            Self::ChangeFeed => SnapshotDataset::Mssql(MssqlDataset::ChangeFeed),
-            Self::Operational => SnapshotDataset::Operational,
-            Self::HyperscaleLogComponents => SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
-            Self::WaitCounters => SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
-            Self::Replication => SnapshotDataset::Replication,
-            Self::GroupReplication => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
-            Self::Galera => SnapshotDataset::Mysql(MysqlDataset::Galera),
-            Self::Settings | Self::ResourcePoolSettings => SnapshotDataset::Settings,
-            Self::PlanCacheSummary => SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary),
-            Self::StatementGrants => SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
-            Self::CurrentRequestMemory => SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
-            Self::SessionMemory => SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
-            Self::PageWaitTargets => SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-            Self::TaskSpace => SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
-            Self::MemoryFailures => SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
-            Self::NativeFailures => SnapshotDataset::NativeFailures,
-            Self::Jobs => SnapshotDataset::Jobs,
-            Self::IndexOperations => SnapshotDataset::Mssql(MssqlDataset::IndexOperations),
-            Self::Tables => SnapshotDataset::Tables,
-            Self::ForeignKeys => SnapshotDataset::ForeignKeys,
-            Self::Columns => SnapshotDataset::Columns,
-            Self::Statistics => SnapshotDataset::Statistics,
-            Self::Indexes => SnapshotDataset::Indexes,
-            Self::CheckConstraints => SnapshotDataset::CheckConstraints,
-            Self::MissingIndexes => SnapshotDataset::Mssql(MssqlDataset::MissingIndexes),
-            Self::QueryCompilation => SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
-            Self::CachedRuntime => SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
-            Self::Objects => SnapshotDataset::Objects,
-            Self::Triggers => SnapshotDataset::Triggers,
-            Self::Partitions => SnapshotDataset::Partitions,
-            Self::CachedDefinitions => SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
-            Self::RetainedPlans => SnapshotDataset::RetainedPlans,
-            Self::Tuning => SnapshotDataset::Mssql(MssqlDataset::Tuning),
-            Self::QueryHistory | Self::ResourceHistory | Self::DeadlockHistory | Self::Activity => return None,
-        })
-    }
-}
-
 impl OnceArgs {
-    fn request(&self) -> Result<CollectionRequest> {
+    fn request(&self, recipes: &[culprit_core::telemetry::RecipeDescriptor]) -> Result<CollectionRequest> {
         use culprit_core::telemetry::CollectionSelection;
-        let collection = self.collection.unwrap_or(CollectionChoice::QueryHistory);
-        let selection =
-            if let Some(path) = &self.selection {
-                requested_selection(path)?
-            } else if let Some(dataset) = collection.snapshot_dataset() {
-                if self.from.is_some() || self.until.is_some() {
-                    return Err(culprit_core::Error::invalid(culprit_core::t!("collection.snapshot_no_window")));
-                }
-                if matches!(collection, CollectionChoice::ResourcePoolSettings) {
-                    culprit_core::facts::MssqlFact::resource_pool_settings_selection()
-                } else {
-                    CollectionSelection::plain_snapshot(dataset)
-                }
-            } else {
-                match collection {
-                    CollectionChoice::Activity => {
-                        if self.from.is_some() || self.until.is_some() {
-                            return Err(culprit_core::Error::invalid(culprit_core::t!("activity.cli.no_window")));
-                        }
-                        CollectionSelection::plain_activity()
+        let selection = if let Some(path) = &self.selection {
+            requested_selection(path)?
+        } else {
+            match self.collection.as_deref().unwrap_or("query-history") {
+                name @ ("query-history" | "resource-history" | "deadlock-history") => {
+                    let invalid = || culprit_core::Error::invalid(culprit_core::t!("collection.invalid_interval"));
+                    let from = self.from.clone().ok_or_else(invalid)?;
+                    let until = self.until.clone().ok_or_else(invalid)?;
+                    match name {
+                        "query-history" => CollectionSelection::QueryHistory { from, until },
+                        "resource-history" => CollectionSelection::ResourceHistory { from, until },
+                        _ => CollectionSelection::DeadlockHistory { from, until },
                     }
-                    CollectionChoice::QueryHistory
-                    | CollectionChoice::ResourceHistory
-                    | CollectionChoice::DeadlockHistory => {
-                        let from = self.from.clone().ok_or_else(|| {
-                            culprit_core::Error::invalid(culprit_core::t!("collection.invalid_interval"))
-                        })?;
-                        let until = self.until.clone().ok_or_else(|| {
-                            culprit_core::Error::invalid(culprit_core::t!("collection.invalid_interval"))
-                        })?;
-                        if matches!(collection, CollectionChoice::QueryHistory) {
-                            CollectionSelection::QueryHistory { from, until }
-                        } else if matches!(collection, CollectionChoice::DeadlockHistory) {
-                            CollectionSelection::DeadlockHistory { from, until }
-                        } else {
-                            CollectionSelection::ResourceHistory { from, until }
-                        }
-                    }
-                    _ => unreachable!("snapshot datasets were handled above"),
                 }
-            };
+                "activity" => {
+                    if self.from.is_some() || self.until.is_some() {
+                        return Err(culprit_core::Error::invalid(culprit_core::t!("activity.cli.no_window")));
+                    }
+                    CollectionSelection::plain_activity()
+                }
+                name => {
+                    if self.from.is_some() || self.until.is_some() {
+                        return Err(culprit_core::Error::invalid(culprit_core::t!("collection.snapshot_no_window")));
+                    }
+                    SnapshotNames::from_recipes(recipes)?.resolve(name)?
+                }
+            }
+        };
         let request = CollectionRequest {
             subject: requested_subject(self.resource.as_deref())?,
             selection,
@@ -371,10 +263,18 @@ impl OnceArgs {
     }
 }
 
+mod collections;
+use collections::SnapshotNames;
+
 pub(crate) fn run(command: CollectCommand, out: &Out) -> crate::CommandTask<'_> {
     match command {
         CollectCommand::Qualification(command) => crate::command_task(|| qualification::run(command, out)),
         CollectCommand::Evidence(command) => crate::command_task(|| crate::evidence_cmd::run(command, out)),
+        CollectCommand::Collections { connection } => crate::command_task(|| async move {
+            let recipes = Workspace::open()?.telemetry_recipes(&connection)?;
+            out.value(&serde_json::json!(collections::names(&recipes)?));
+            Ok(0)
+        }),
         CollectCommand::Resources(args) => crate::command_task(|| args.run(out)),
         CollectCommand::Schema(args) => crate::command_task(|| async { schema(args, out) }),
         CollectCommand::Queries(args) => crate::command_task(|| crate::query_assets_cmd::run(args, out)),
@@ -401,8 +301,8 @@ pub(crate) fn run(command: CollectCommand, out: &Out) -> crate::CommandTask<'_> 
     }
 }
 async fn once(args: OnceArgs, out: &Out) -> Result<u8> {
-    let request = args.request()?;
     let ws = args.identity.configure(Workspace::open()?)?;
+    let request = args.request(&ws.telemetry_recipes(&args.connection)?)?;
     let cancellation = CollectionCancellation::default();
     let directory = args
         .output
@@ -483,7 +383,20 @@ pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
 }
 
 #[cfg(test)]
+fn test_recipes() -> &'static [culprit_core::telemetry::RecipeDescriptor] {
+    static RECIPES: std::sync::OnceLock<Vec<culprit_core::telemetry::RecipeDescriptor>> = std::sync::OnceLock::new();
+    RECIPES.get_or_init(|| {
+        culprit_core::Engine::ALL
+            .iter()
+            .filter_map(|engine| culprit_engine::registry::registration(*engine).ok())
+            .flat_map(|registration| registration.telemetry_recipes().to_vec())
+            .collect()
+    })
+}
+
+#[cfg(test)]
 mod tests {
+    use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
     #[test]
     fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_contents() {
         use clap::Parser;
@@ -496,7 +409,10 @@ mod tests {
             ["culprit", "collect", "once", "fixture", "--output", "capture", "--selection", path.to_str().unwrap()];
         let cli = crate::Cli::try_parse_from(base).unwrap();
         let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!() };
-        assert!(matches!(args.request().unwrap().selection, CollectionSelection::Activity { focus: None }));
+        assert!(matches!(
+            args.request(test_recipes()).unwrap().selection,
+            CollectionSelection::Activity { focus: None }
+        ));
         assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--collection", "activity"])).is_err());
         assert!(
             crate::Cli::try_parse_from(base.into_iter().chain([
@@ -509,7 +425,7 @@ mod tests {
         );
         for invalid in [vec![b'x'; 1024 * 1024 + 1], b"{\"secret-selection-canary\":\"never-echo-this\"}".to_vec()] {
             std::fs::write(&path, invalid).unwrap();
-            let error = args.request().unwrap_err();
+            let error = args.request(test_recipes()).unwrap_err();
             assert!(!error.to_string().contains("secret-selection-canary"));
             assert!(!error.to_string().contains("never-echo-this"));
         }
@@ -553,7 +469,7 @@ mod tests {
         ];
         let cli = crate::Cli::try_parse_from(args.into_iter().chain([path.to_str().unwrap()])).unwrap();
         let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!() };
-        assert!(matches!(args.request().unwrap().subject, CollectionSubject::Shared { .. }));
+        assert!(matches!(args.request(test_recipes()).unwrap().subject, CollectionSubject::Shared { .. }));
         for invalid in [vec![b'x'; 64 * 1024 + 1], b"{\"secret-canary\":\"must-not-appear-in-errors\"}".to_vec()] {
             std::fs::write(&path, invalid).unwrap();
             let error = super::requested_subject(Some(&path)).unwrap_err();
@@ -607,10 +523,10 @@ mod tests {
             let base = ["culprit", "collect", "once", "pilot", "--collection", name, "--output", "capture"];
             let cli = crate::Cli::try_parse_from(base).unwrap();
             let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!("once") };
-            assert_eq!(args.request().unwrap().collection(), TelemetryCollection::Snapshot(dataset));
+            assert_eq!(args.request(test_recipes()).unwrap().collection(), TelemetryCollection::Snapshot(dataset));
             if name == "resource-pool-settings" {
                 assert_eq!(
-                    args.request().unwrap().selection,
+                    args.request(test_recipes()).unwrap().selection,
                     culprit_core::facts::MssqlFact::resource_pool_settings_selection()
                 );
             }
@@ -622,7 +538,7 @@ mod tests {
             ]))
             .unwrap();
             let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!("once") };
-            assert!(args.request().is_err());
+            assert!(args.request(test_recipes()).is_err());
         }
     }
     #[test]
@@ -665,9 +581,12 @@ mod tests {
         ])
         .unwrap();
         let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!("wrong command") };
-        assert_eq!(args.request().unwrap().collection(), culprit_core::telemetry::TelemetryCollection::ResourceHistory);
         assert_eq!(
-            args.request().unwrap().collection().streams(),
+            args.request(test_recipes()).unwrap().collection(),
+            culprit_core::telemetry::TelemetryCollection::ResourceHistory
+        );
+        assert_eq!(
+            args.request(test_recipes()).unwrap().collection().streams(),
             &[culprit_core::telemetry::TelemetryStream::ResourceSamples]
         );
     }
@@ -689,8 +608,8 @@ mod tests {
         ])
         .unwrap();
         let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!("wrong command") };
-        assert!(args.request().unwrap().validate().is_ok());
-        assert_eq!(args.request().unwrap().budget, CollectionBudget::default());
+        assert!(args.request(test_recipes()).unwrap().validate().is_ok());
+        assert_eq!(args.request(test_recipes()).unwrap().budget, CollectionBudget::default());
     }
 
     #[test]
@@ -739,7 +658,10 @@ mod tests {
         let base = ["culprit", "collect", "once", "pilot", "--collection", "activity", "--outbox", "journal"];
         let cli = crate::Cli::try_parse_from(base).unwrap();
         let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!("wrong command") };
-        assert_eq!(args.request().unwrap().collection(), culprit_core::telemetry::TelemetryCollection::Activity);
+        assert_eq!(
+            args.request(test_recipes()).unwrap().collection(),
+            culprit_core::telemetry::TelemetryCollection::Activity
+        );
         assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--blocked-seconds", "30"])).is_err());
         let cli = crate::Cli::try_parse_from(base.into_iter().chain([
             "--from",
@@ -749,7 +671,7 @@ mod tests {
         ]))
         .unwrap();
         let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!("wrong command") };
-        assert!(args.request().is_err());
+        assert!(args.request(test_recipes()).is_err());
         assert!(crate::Cli::try_parse_from(["culprit", "collect", "once", "pilot", "--outbox", "journal"]).is_err());
     }
 }

@@ -72,7 +72,9 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
         None => Harness::with_activity(activity).await,
     };
     let scope = DiagnosticScope::from_source(&fixture.backend.activity.source).unwrap();
-    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission);
+    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+    ));
     fixture.backend.recipe.id = "fixture.focused-compiler-prerequisite".into();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.selector = fixture.backend.recipe.selector.clone();

@@ -22,8 +22,12 @@ async fn original(family: MssqlChangeCaptureFamily) -> LocalSnapshotAnalysis {
             .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let kind = match family {
-        MssqlChangeCaptureFamily::Cdc => LocalCaptureAnalysisKind::Cdc,
-        MssqlChangeCaptureFamily::ChangeFeed => LocalCaptureAnalysisKind::ChangeFeed,
+        MssqlChangeCaptureFamily::Cdc => {
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Cdc)
+        }
+        MssqlChangeCaptureFamily::ChangeFeed => {
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ChangeFeed)
+        }
     };
     let result = reader
         .analyze(LocalCaptureRequest {

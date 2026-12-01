@@ -59,7 +59,10 @@ fn exact_holder_source_selection_and_export_preserve_original_receipts_and_all_s
     assert!(source.observation.covers_request());
     assert_eq!(NativeReadContext::from_snapshot(&source).unwrap(), context);
     let question = DiagnosticFocus::from_selection(&request.selection).unwrap();
-    assert_eq!(question.selector(), RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders));
+    assert_eq!(
+        question.selector(),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageTaskHolders))
+    );
     assert_eq!(question.references().collect::<Vec<_>>(), [&focus.participant.parent, &focus.page]);
     assert!(question.page_wait().is_none(), "a parallel task is not a fabricated coordinator wait");
     assert_eq!(question.activity_selection().unwrap(), request.selection);

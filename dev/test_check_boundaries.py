@@ -272,7 +272,8 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
 
 class SemanticBoundaryTests(unittest.TestCase):
     def test_native_variants_must_stay_with_their_own_engine_in_each_capture_consumer(self):
-        for crate in ("culprit-evidence", "culprit-collector", "culprit-synthesis", "culprit-warehouse"):
+        for crate in ("culprit-evidence", "culprit-collector", "culprit-synthesis", "culprit-warehouse",
+                      "culprit-cli", "culprit-engine", "culprit-mcp"):
             with self.subTest(crate=crate), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 source = root / "crates" / crate / "src"
@@ -319,6 +320,24 @@ class SemanticBoundaryTests(unittest.TestCase):
                 model.write_text(f"pub enum {name} {{ Mssql(MssqlItem), NativeProbe }}")
                 with self.assertRaisesRegex(RuntimeError, f"non-portable variant.*{name}"):
                     BOUNDARIES.verify_semantic_boundaries(root)
+
+    def test_hosts_delegate_native_datasets_and_analysis_menus(self):
+        for crate in ("core", "checks", "collector", "evidence", "warehouse", "synthesis", "cli", "mcp", "engine"):
+            with self.subTest(crate=crate), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "crates" / f"culprit-{crate}" / "src"
+                (source / "mysql").mkdir(parents=True)
+                for kind in ("Dataset", "CaptureAnalysis", "FocusedRecipeKind", "DiagnosticFocus"):
+                    (source / "mysql/catalog.rs").write_text(f"Mysql{kind}::NativeProbe")
+                    shared = source / "catalog.rs"
+                    for leak in (f"Mysql{kind}::\n  NativeProbe", f"use Mysql{kind}::{{NativeProbe}};",
+                                 f"type Native = culprit_core::Mysql{kind};"):
+                        shared.write_text(leak)
+                        with self.assertRaisesRegex(RuntimeError, f"inspects mysql {kind.lower()} outside mysql/"):
+                            BOUNDARIES.verify_semantic_boundaries(root)
+                    shared.unlink()
+                    with redirect_stdout(StringIO()):
+                        BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_a_shared_dataset_needs_two_providers_that_declare_or_acquire_it(self):
         with tempfile.TemporaryDirectory() as temporary:

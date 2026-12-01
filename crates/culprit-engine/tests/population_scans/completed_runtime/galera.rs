@@ -14,7 +14,9 @@ async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAna
             LocalCaptureRequest {
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::Galera,
+                analysis: LocalCaptureAnalysisKind::Mysql(
+                    culprit_core::local_capture_analysis::MysqlCaptureAnalysis::Galera,
+                ),
                 operation: guard.handle(),
             },
         )
@@ -49,7 +51,9 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::Galera,
+                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mysql(
+                            culprit_core::local_capture_analysis::MysqlCaptureAnalysis::Galera,
+                        )),
                         ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
                     },
                     operation,
@@ -126,7 +130,9 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
                         "shop",
                         &options(),
                         CompletedCaptureScanInput {
-                            analysis: CompletedCaptureAnalysis::Galera,
+                            analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mysql(
+                                culprit_core::local_capture_analysis::MysqlCaptureAnalysis::Galera,
+                            )),
                             ..captured.input(&captured.outbox.delivery(), &cancellation)
                         },
                         operation,

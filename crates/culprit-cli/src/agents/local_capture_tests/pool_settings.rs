@@ -12,8 +12,12 @@ async fn actual_local_mcp_pool_analysis_keeps_original_settings_references_scope
         let original = std::fs::read(fixture.capture_directory.join("manifest.json")).unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::PoolSettings).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings),
+        )
+        .await;
         assert!(!error, "{value}");
         assert_eq!(value["analysis"], "pool_settings");
         assert_eq!(value["historical_context"], true);

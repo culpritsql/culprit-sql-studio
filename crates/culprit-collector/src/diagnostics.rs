@@ -1,7 +1,7 @@
 //! Offline analysis runs on sealed evidence. This module has no provider, credential or native query dependency.
 mod original_history;
 mod planning;
-pub(crate) use planning::{continuation_due, long_running_question};
+pub(crate) use planning::{continuation_due, long_running_question, long_running_selectors};
 mod clickhouse;
 mod mssql;
 mod mysql;

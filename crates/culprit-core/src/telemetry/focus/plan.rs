@@ -36,38 +36,7 @@ impl DiagnosticEpisode {
         if matches!(self.signal, DiagnosticSignal::Activity { .. }) {
             return self.plan_current_request_work_focus(source, original, reference);
         }
-        if matches!(self.signal, DiagnosticSignal::PageWait { .. }) {
-            return Ok(match self.plan_page_wait_focus(source, original, reference)? {
-                PageWaitFocusPlan::Ready(focus) => {
-                    DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::PageWait { focus }))
-                }
-                PageWaitFocusPlan::Unavailable(issue) => DiagnosticFocusPlan::Unavailable(issue),
-                PageWaitFocusPlan::NotRequired => DiagnosticFocusPlan::NotRequired,
-            });
-        }
-        let (statement_identity, compilation) = match &self.signal {
-            DiagnosticSignal::RequestMemory { statement_identity, .. } => (statement_identity, false),
-            DiagnosticSignal::CompilationAdmission { statement_identity, .. } => (statement_identity, true),
-            _ => return Ok(DiagnosticFocusPlan::NotRequired),
-        };
-        let Some(focus) = self.original_request_focus(source, original, reference)? else {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
-        };
-        if statement_identity.is_none()
-            || focus.partition.native_epoch().is_none()
-            || original.scope != ActivityScopeBasis::RequestDatabase
-        {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
-        }
-        let question = if compilation {
-            DiagnosticFocus::CompilationAdmission { focus: Box::new(focus) }
-        } else {
-            DiagnosticFocus::RequestMemory { focus: Box::new(focus) }
-        };
-        if !question.matches_parent(source, original, reference) || !self.matches_focus(&question) {
-            return Err(invalid());
-        }
-        Ok(DiagnosticFocusPlan::Ready(Box::new(question)))
+        self.plan_mssql_request(source, original, reference)
     }
 
     /// One authenticated original row supplies the common request envelope; each native question adds its own

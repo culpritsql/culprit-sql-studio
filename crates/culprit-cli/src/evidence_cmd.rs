@@ -4,7 +4,7 @@ use crate::{
     output::{Format, Out, observations},
 };
 use clap::{Args, Subcommand, ValueEnum};
-use culprit_core::telemetry::MssqlDataset;
+mod mssql;
 use culprit_core::{
     NativeRuntimePopulationCatalog, Result, format, t,
     telemetry::{DeliveryProblem, NativeIdentity, SourceObservation, valid_digest},
@@ -659,28 +659,7 @@ async fn read_captures(
     } else {
         None
     };
-    let baseline_selection = match (&companions.compilation_baseline, &companions.cache_baseline) {
-        (Some(range), None) => {
-            Some((range, culprit_core::telemetry::SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)))
-        }
-        (None, Some(range)) => {
-            if !matches!(
-                capture.source().observation,
-                SourceObservation::Snapshot {
-                    header: None,
-                    scope: Some(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::CacheEntryMemoryScope { .. }
-                    )),
-                    ..
-                }
-            ) {
-                return Err(DeliveryProblem::UnsupportedSchema.error());
-            }
-            Some((range, culprit_core::telemetry::SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)))
-        }
-        (None, None) => None,
-        (Some(_), Some(_)) => return Err(DeliveryProblem::InvalidContract.error()),
-    };
+    let baseline_selection = mssql::baseline_selection(companions, capture.source())?;
     let baseline = if let Some((range, dataset)) = baseline_selection {
         if !capture.source().observation.snapshot().is_some_and(|snapshot| snapshot.dataset == dataset) {
             return Err(DeliveryProblem::UnsupportedSchema.error());

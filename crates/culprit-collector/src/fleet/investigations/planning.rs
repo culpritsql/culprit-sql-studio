@@ -203,10 +203,9 @@ async fn bounded(
                         {
                             continue;
                         }
-                        let population_stage = if requested == RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)
-                        {
+                        let population_stage = if requested.requires_original_population() {
                             let stage =
-                                page_wait_tasks_stage_key(&episode.first.capture_ref(), &binding.source.target)?;
+                                requested.population_stage_key(&episode.first.capture_ref(), &binding.source.target)?;
                             if populations.contains(&stage)
                                 || matches!(
                                     journal.focused_stage(&stage).await?,
@@ -291,25 +290,10 @@ fn primary_questions(episode: &DiagnosticEpisode) -> [Option<RecipeSelector>; MA
     }
     match &episode.signal {
         DiagnosticSignal::LockWait { .. } => [Some(RecipeSelector::Focused(FocusedRecipeKind::Blocking)), None],
-        DiagnosticSignal::PageTaskWait { .. } => {
-            [Some(RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders)), None]
+        DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => {
+            crate::diagnostics::long_running_selectors().map(Some)
         }
-        DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => [
-            Some(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
-            Some(RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)),
-        ],
-        DiagnosticSignal::RequestMemory { .. } => {
-            [Some(RecipeSelector::Focused(FocusedRecipeKind::RequestMemory)), None]
-        }
-        DiagnosticSignal::CompilationAdmission { .. } => {
-            [Some(RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission)), None]
-        }
-        DiagnosticSignal::PageWait { .. } if matches!(episode.report, Some(DiagnosticReport::PageWait { .. })) => [
-            Some(RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters)),
-            Some(RecipeSelector::Focused(FocusedRecipeKind::PageWait)),
-        ],
-        DiagnosticSignal::PageWait { .. } => [Some(RecipeSelector::Focused(FocusedRecipeKind::PageWait)), None],
-        _ => [None, None],
+        _ => mssql::primary_questions(episode),
     }
 }
 
@@ -332,7 +316,7 @@ fn select_route(
     if !recipe_catalog_is_valid(&recipes) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    if *selector == RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)
+    if selector.requires_original_population()
         && crate::diagnostics::long_running_question(&recipes, &target.subject).as_ref() != Some(selector)
     {
         return Ok(None);
@@ -448,3 +432,5 @@ pub(super) fn metadata<T>(result: Result<T>) -> Result<Option<T>> {
 
 #[cfg(test)]
 mod tests;
+
+mod mssql;

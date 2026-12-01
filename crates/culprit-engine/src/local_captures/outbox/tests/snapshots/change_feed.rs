@@ -7,14 +7,16 @@ async fn local_change_feed_reopens_the_original_outbox_and_explains_without_a_na
         let result = analyze(
             &reader(&fixture, CompletedCaptureBudget::default()),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::ChangeFeed,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ChangeFeed),
         )
         .await
         .unwrap();
         assert_eq!(result.original().read().description, source);
         assert_eq!(result.original().read().origin.capture.capture, fixture.manifest.capture);
         assert_eq!(fixture.manifest.source_queries, 0);
-        let LocalSnapshotReport::ChangeFeed(report) = result.report() else {
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::ChangeFeed(report)) =
+            result.report()
+        else {
             panic!("typed original change-feed report")
         };
         assert!(report.limitations.contains(&culprit_core::t!("view.change_feed.limit.delivery")));

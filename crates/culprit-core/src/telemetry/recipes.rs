@@ -42,34 +42,20 @@ impl CollectionBudget {
 #[ts(export)]
 pub enum FocusedRecipeKind {
     Blocking,
-    RequestMemory,
     MaintenanceProgress,
     CurrentRequestWork,
-    CompilationAdmission,
-    PageWait,
-    PageWaitWriters,
-    PageTaskHolders,
-    PageWaitTasks,
-    CacheEntryMemory,
-    TableMemory,
-    ColumnstoreRowgroups,
-    FullTextPopulations,
     RecordedExecution,
+    #[serde(untagged)]
+    Mssql(MssqlFocusedRecipeKind),
 }
 
 impl FocusedRecipeKind {
     pub const fn allows_cost_receipt(self) -> bool {
-        matches!(
-            self,
-            Self::PageWait
-                | Self::Blocking
-                | Self::PageWaitWriters
-                | Self::PageTaskHolders
-                | Self::RequestMemory
-                | Self::CompilationAdmission
-                | Self::CurrentRequestWork
-                | Self::PageWaitTasks
-        )
+        match self {
+            Self::Blocking | Self::CurrentRequestWork => true,
+            Self::MaintenanceProgress | Self::RecordedExecution => false,
+            Self::Mssql(kind) => kind.allows_cost_receipt(),
+        }
     }
 }
 

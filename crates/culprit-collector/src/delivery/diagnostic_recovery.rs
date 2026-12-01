@@ -643,27 +643,14 @@ async fn authenticate_investigation_intent(
     intent: &DiagnosticInvestigationIntent,
     authenticated: &mut BTreeSet<String>,
 ) -> Result<()> {
-    let writer = match &intent.focus {
-        DiagnosticFocus::PageWaitWriters { focus } => Some(focus.as_ref()),
-        _ => None,
-    };
-    let holder = match &intent.focus {
-        DiagnosticFocus::PageTaskHolders { focus } => Some(focus.as_ref()),
-        _ => None,
-    };
+    let native = mssql::RecoveryFocus::from_intent(intent);
     let shared = match &intent.execution {
         DiagnosticExecutionBinding::Shared { owner } => Some(owner.as_ref()),
         _ => None,
     };
-    let population = match &intent.focus {
-        DiagnosticFocus::PageWaitTasks { focus, original_context, original_requests } => {
-            Some((focus.as_ref(), original_context.as_ref(), original_requests.as_slice()))
-        }
-        _ => None,
-    };
     let recorded = matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. });
     let source_read = matches!(intent.focus, DiagnosticFocus::SourceRead { .. });
-    if writer.is_none() && holder.is_none() && shared.is_none() && population.is_none() && !source_read && !recorded {
+    if native.is_none() && shared.is_none() && !source_read && !recorded {
         return Ok(());
     }
     let key = intent.key()?;
@@ -682,28 +669,8 @@ async fn authenticate_investigation_intent(
     if source_read {
         source_reads::authenticate(store, intent).await?;
     }
-    if let Some(focus) = writer {
-        authenticate_page_writer_focus(store, contract, focus).await?;
-    }
-    if let Some(focus) = holder {
-        task_holders::authenticate_focus(store, contract, focus).await?;
-    }
-    if let Some((focus, context, requests)) = population {
-        let original = load_diagnostic_input(store, &range_id_for(contract, &focus.parent.capture)?).await?;
-        verify_reference(original.range().manifest(), &focus.parent)?;
-        let source = &original.range().manifest().source;
-        let rows = input_rows(&original)?;
-        let activity = activity_rows(&rows)?;
-        let frame = ActivityFrameEvidence::new(source, &activity, true)?;
-        if !matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. })
-            || frame.context() != *context
-            || frame.page_wait_task_requests()?.as_slice() != requests
-            || !frame.row(&focus.original.key).is_some_and(|row| {
-                row.reference.is_some_and(|reference| intent.focus.matches_parent(source, row.observation, reference))
-            })
-        {
-            return Err(invalid());
-        }
+    if let Some(native) = native {
+        native.authenticate(store, contract, intent).await?;
     }
     if let Some(owner) = shared {
         let parent = load_diagnostic_evidence(store, intent.focus.parent()).await?;
@@ -838,3 +805,5 @@ fn invalid() -> culprit_core::Error {
 
 #[cfg(test)]
 mod tests;
+
+mod mssql;

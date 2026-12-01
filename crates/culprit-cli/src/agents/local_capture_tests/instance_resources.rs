@@ -16,9 +16,14 @@ async fn processor_cpu_original_reaches_compact_mcp_without_private_epoch_or_ano
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::InstanceResources)
-                .await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
+        )
+        .await;
         assert!(!error, "{case:?}:{value}");
         let cpu = &value["instance_resources"]["process_cpu"];
         assert!(!cpu.is_null());
@@ -39,9 +44,14 @@ async fn exact_shared_instance_reports_reach_mcp_with_bounded_fields_original_cl
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::InstanceResources)
-                .await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
+        )
+        .await;
         assert!(!error, "{case:?}:{value}");
         assert_eq!(value["independent_shared_scope"], true);
         assert_eq!(value["historical_context"], true);
@@ -81,9 +91,14 @@ async fn individual_scheduler_originals_reach_compact_mcp_with_native_null_units
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::InstanceResources)
-                .await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
+        )
+        .await;
         assert!(!error, "{case:?}:{value}");
         let schedulers = &value["instance_resources"]["schedulers"];
         assert_eq!(schedulers["native_source"]["source"], culprit_core::source_id::SCHEDULERS);
@@ -130,9 +145,14 @@ async fn retained_scheduler_cpu_remainder_reaches_compact_mcp_from_original_inpu
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::InstanceResources)
-                .await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
+        )
+        .await;
         assert!(!error, "{case:?}: {value}");
         let cpu = &value["instance_resources"]["process_cpu"];
         let history = &cpu["populations"][1];

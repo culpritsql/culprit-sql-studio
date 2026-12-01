@@ -15,7 +15,12 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::IndexConfiguration { dataset },
+                        analysis: CompletedCaptureAnalysis::from_dataset(
+                            culprit_core::LocalCaptureAnalysisKind::Mssql(
+                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexConfiguration,
+                            ),
+                            dataset,
+                        ),
                         ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
                     },
                     operation,
@@ -64,7 +69,12 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
                 "shop",
                 &options(),
                 CompletedCaptureScanInput {
-                    analysis: CompletedCaptureAnalysis::IndexConfiguration { dataset: SnapshotDataset::Indexes },
+                    analysis: CompletedCaptureAnalysis::from_dataset(
+                        culprit_core::LocalCaptureAnalysisKind::Mssql(
+                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexConfiguration,
+                        ),
+                        SnapshotDataset::Indexes,
+                    ),
                     ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
                 },
                 operation,
@@ -107,7 +117,12 @@ async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configurat
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::IndexConfiguration { dataset: SnapshotDataset::Tables },
+                        analysis: CompletedCaptureAnalysis::from_dataset(
+                            culprit_core::LocalCaptureAnalysisKind::Mssql(
+                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexConfiguration,
+                            ),
+                            SnapshotDataset::Tables,
+                        ),
                         ..captured.input(&captured.outbox.delivery(), &cancellation)
                     },
                     operation,

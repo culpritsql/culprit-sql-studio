@@ -1,5 +1,5 @@
 //! The authenticated original Operational capture owns coverage and clocks; no live read or hydration occurs.
-use super::*;
+use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedPerformanceCounterAnalysis;
 use culprit_core::telemetry::MssqlDataset;
 

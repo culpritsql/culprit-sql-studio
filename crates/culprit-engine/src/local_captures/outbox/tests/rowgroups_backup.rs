@@ -47,11 +47,18 @@ async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_
             &reader(&fixture),
             &fixture.manifest.capture.observation_id,
             "local-evidence",
-            LocalCaptureAnalysisKind::ColumnstoreRowgroups,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
+            ),
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::ColumnstoreRowgroups(report) = analysis.report() else { unreachable!() };
+        let LocalSnapshotReport::Mssql(
+            culprit_core::local_capture_analysis::MssqlSnapshotReport::ColumnstoreRowgroups(report),
+        ) = analysis.report()
+        else {
+            unreachable!()
+        };
         assert_eq!(report.target, *target);
         assert_eq!(analysis.original().read().description, source);
         assert!(analysis.original().read().is_valid());
@@ -71,11 +78,16 @@ async fn backup_profiles_keep_empty_unavailable_nullable_and_partial_retained_hi
             &reader(&fixture),
             &fixture.manifest.capture.observation_id,
             "local-evidence",
-            LocalCaptureAnalysisKind::BackupHistory,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory),
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::BackupHistory(report) = analysis.report() else { unreachable!() };
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::BackupHistory(
+            report,
+        )) = analysis.report()
+        else {
+            unreachable!()
+        };
         assert_eq!(**report, culprit_checks::backup_history::explain_captured(analysis.original().read()).unwrap());
         assert_eq!(analysis.original().read().description, source);
         assert!(report.read_complete);
@@ -98,8 +110,16 @@ async fn backup_profiles_keep_empty_unavailable_nullable_and_partial_retained_hi
 }
 #[tokio::test]
 async fn neither_kind_can_relabel_another_dataset_or_borrow_a_different_saved_connection() {
-    for kind in [LocalCaptureAnalysisKind::ColumnstoreRowgroups, LocalCaptureAnalysisKind::BackupHistory] {
-        let (source, rows) = if kind == LocalCaptureAnalysisKind::ColumnstoreRowgroups {
+    for kind in [
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
+        ),
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory),
+    ] {
+        let (source, rows) = if kind
+            == LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
+            ) {
             columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States)
         } else {
             backup_history_evidence(BackupHistoryCase::MsdbNative)
@@ -107,10 +127,15 @@ async fn neither_kind_can_relabel_another_dataset_or_borrow_a_different_saved_co
         let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let reader = reader(&fixture);
         let id = &fixture.manifest.capture.observation_id;
-        let wrong = if kind == LocalCaptureAnalysisKind::ColumnstoreRowgroups {
-            LocalCaptureAnalysisKind::BackupHistory
+        let wrong = if kind
+            == LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
+            ) {
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory)
         } else {
-            LocalCaptureAnalysisKind::ColumnstoreRowgroups
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
+            )
         };
         assert_eq!(
             snapshot(&reader, id, "local-evidence", wrong).await.unwrap_err().detail,
@@ -125,8 +150,16 @@ async fn neither_kind_can_relabel_another_dataset_or_borrow_a_different_saved_co
 }
 #[tokio::test]
 async fn a_missing_sealed_native_body_fails_fresh_local_verification_instead_of_reusing_a_report() {
-    for kind in [LocalCaptureAnalysisKind::ColumnstoreRowgroups, LocalCaptureAnalysisKind::BackupHistory] {
-        let (source, rows) = if kind == LocalCaptureAnalysisKind::ColumnstoreRowgroups {
+    for kind in [
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
+        ),
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory),
+    ] {
+        let (source, rows) = if kind
+            == LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
+            ) {
             columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States)
         } else {
             backup_history_evidence(BackupHistoryCase::MultipleRecords)

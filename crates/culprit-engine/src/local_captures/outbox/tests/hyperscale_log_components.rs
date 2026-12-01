@@ -10,11 +10,15 @@ async fn analyze(fixture: &LocalCaptureFixture) -> Result<LocalHyperscaleLogComp
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::HyperscaleLogComponents,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
+            ),
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::HyperscaleLogComponents(result) = result else { panic!("requested component capture") };
+    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::HyperscaleLogComponents(result)) = result else {
+        panic!("requested component capture")
+    };
     Ok(result)
 }
 #[tokio::test]
@@ -68,8 +72,16 @@ async fn component_analysis_cannot_borrow_the_operational_dataset_or_a_foreign_c
         OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
             .unwrap();
     for (connection, analysis) in [
-        ("local-evidence", LocalCaptureAnalysisKind::MemoryClerks),
-        ("other-connection", LocalCaptureAnalysisKind::HyperscaleLogComponents),
+        (
+            "local-evidence",
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks),
+        ),
+        (
+            "other-connection",
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
+            ),
+        ),
     ] {
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         assert!(

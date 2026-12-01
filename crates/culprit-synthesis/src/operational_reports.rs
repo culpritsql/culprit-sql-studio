@@ -1,6 +1,7 @@
 //! Family adapters borrow the one canonical original read; native acquisition and local ownership are elsewhere.
 
 mod mssql;
+mod mysql;
 use culprit_checks::compilation::CompilationEvidence;
 use culprit_core::{telemetry::*, *};
 
@@ -15,52 +16,6 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
     }
     let context = read.context()?;
     match kind {
-        LocalCaptureAnalysisKind::PerformanceCounters => {
-            let coverage = required_source(read, culprit_core::source_id::PERFORMANCE_COUNTERS)?;
-            let rows = rows_for(read, coverage);
-            Ok(LocalSnapshotReport::PerformanceCounters(Box::new(
-                culprit_checks::performance_counters::explain_source(source, coverage, &rows, read.read_complete)?,
-            )))
-        }
-        LocalCaptureAnalysisKind::TempdbMetadataMemory => Ok(LocalSnapshotReport::TempdbMetadataMemory(Box::new(
-            culprit_checks::tempdb_metadata_memory::explain_captured(read)?,
-        ))),
-        LocalCaptureAnalysisKind::InstanceResources => Ok(LocalSnapshotReport::InstanceResources(Box::new(
-            culprit_checks::instance_resources::explain_captured(read)?,
-        ))),
-        LocalCaptureAnalysisKind::IndexedViews => {
-            Ok(LocalSnapshotReport::IndexedViews(Box::new(culprit_checks::indexed_views::explain_captured(read)?)))
-        }
-        LocalCaptureAnalysisKind::IndexConfiguration => Ok(LocalSnapshotReport::IndexConfiguration(Box::new(
-            culprit_checks::index_configuration::explain_captured(read)?,
-        ))),
-        LocalCaptureAnalysisKind::TableTemporal => Ok(LocalSnapshotReport::TableTemporal(Box::new(
-            crate::collected_resources::table_temporal::from_read(read)?,
-        ))),
-        LocalCaptureAnalysisKind::TableFullText => Ok(LocalSnapshotReport::TableFullText(Box::new(
-            crate::collected_resources::table_full_text::from_read(read)?,
-        ))),
-        LocalCaptureAnalysisKind::SuspectPages => {
-            Ok(LocalSnapshotReport::SuspectPages(Box::new(culprit_checks::suspect_pages::explain_captured(read)?)))
-        }
-        LocalCaptureAnalysisKind::DatabaseProperties => {
-            required_source(read, DATABASE_PROPERTIES_SOURCE)?;
-            let native = DatabasePropertiesRead::from_source(source, read.observations.clone(), read.read_complete)?;
-            Ok(LocalSnapshotReport::DatabaseProperties(Box::new(culprit_checks::database_properties::explain(
-                &native,
-            )?)))
-        }
-        LocalCaptureAnalysisKind::Compilation => {
-            let (coverage, rows) = single_source(read)?;
-            let outcome = crate::collected_resources::read_outcome(coverage, rows.len(), read.read_complete)?;
-            Ok(LocalSnapshotReport::Compilation(Box::new(culprit_checks::compilation::explain(CompilationEvidence {
-                context: Some(&context),
-                observations: &rows,
-                source: Some(&outcome),
-                definitions: None,
-            })?)))
-        }
-        LocalCaptureAnalysisKind::ConfiguredLogRates => mssql::configured_log_rates(read),
         LocalCaptureAnalysisKind::ConnectionOutcomes => {
             let native = ConnectionOutcomeSnapshot::from_source(source, read.observations.clone())?;
             Ok(LocalSnapshotReport::ConnectionOutcomes(Box::new(culprit_checks::connection_outcomes::explain(
@@ -76,30 +31,6 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
             )?;
             Ok(LocalSnapshotReport::Jobs(Box::new(culprit_checks::jobs::explain(&native)?)))
         }
-        LocalCaptureAnalysisKind::Galera => {
-            Ok(LocalSnapshotReport::Galera(Box::new(culprit_checks::galera::explain_captured(read)?)))
-        }
-        LocalCaptureAnalysisKind::GroupReplication => Ok(LocalSnapshotReport::GroupReplication(Box::new(
-            culprit_checks::group_replication::explain_captured(read)?,
-        ))),
-        LocalCaptureAnalysisKind::TableMemory => {
-            Ok(LocalSnapshotReport::TableMemory(Box::new(culprit_checks::table_memory::explain_captured(read)?)))
-        }
-        LocalCaptureAnalysisKind::ColumnstoreRowgroups => Ok(LocalSnapshotReport::ColumnstoreRowgroups(Box::new(
-            culprit_checks::columnstore_rowgroups::explain_captured(read)?,
-        ))),
-        LocalCaptureAnalysisKind::FullTextPopulations => Ok(LocalSnapshotReport::FullTextPopulations(Box::new(
-            culprit_checks::full_text_populations::explain_captured(read)?,
-        ))),
-        LocalCaptureAnalysisKind::BackupHistory => {
-            Ok(LocalSnapshotReport::BackupHistory(Box::new(culprit_checks::backup_history::explain_captured(read)?)))
-        }
-        LocalCaptureAnalysisKind::ChangeFeed => {
-            Ok(LocalSnapshotReport::ChangeFeed(Box::new(culprit_checks::change_feed::explain_captured(read)?)))
-        }
-        LocalCaptureAnalysisKind::Cdc => {
-            Ok(LocalSnapshotReport::Cdc(Box::new(culprit_checks::cdc::explain_captured(read)?)))
-        }
         LocalCaptureAnalysisKind::StatementWork => {
             let native = StatementCounterSnapshot::from_source(source, read.observations.clone())?;
             Ok(LocalSnapshotReport::StatementWork(Box::new(culprit_checks::statement_work::explain(
@@ -107,39 +38,20 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
                 read.read_complete,
             )?)))
         }
-        LocalCaptureAnalysisKind::RequestMemory => mssql::request_memory(read),
-        LocalCaptureAnalysisKind::TaskSpace => mssql::task_space(read),
         LocalCaptureAnalysisKind::CurrentRequestWork => current_request_work(read),
         LocalCaptureAnalysisKind::MaintenanceProgress => maintenance_progress(read),
-        LocalCaptureAnalysisKind::CompletedSpills => {
-            let native = CachedRuntimeRead {
-                origin: CachedRuntimeReadOrigin::Captured {
-                    capture: read.origin.capture.clone(),
-                    source_sha256: read.origin.source_sha256.clone(),
-                    positions: read.origin.positions.clone(),
-                },
-                description: source.clone(),
-                observations: read.observations.clone(),
-                read_complete: read.read_complete,
-            };
-            Ok(LocalSnapshotReport::CompletedSpills(Box::new(culprit_checks::completed_spills::explain_read(&native)?)))
-        }
         LocalCaptureAnalysisKind::Storage => {
             Ok(LocalSnapshotReport::Storage(Box::new(culprit_checks::storage::explain_captured(read)?)))
         }
         LocalCaptureAnalysisKind::IncidentHistory
         | LocalCaptureAnalysisKind::SourceOverhead
-        | LocalCaptureAnalysisKind::WaitCounters
-        | LocalCaptureAnalysisKind::ManagedInstanceResources
-        | LocalCaptureAnalysisKind::PoolSettings
         | LocalCaptureAnalysisKind::Replication
         | LocalCaptureAnalysisKind::RuntimeFragments
         | LocalCaptureAnalysisKind::QueryWaitFragments
-        | LocalCaptureAnalysisKind::PageServerReads
         | LocalCaptureAnalysisKind::SessionCensus
-        | LocalCaptureAnalysisKind::Blocking
-        | LocalCaptureAnalysisKind::MemoryClerks
-        | LocalCaptureAnalysisKind::HyperscaleLogComponents => Err(DeliveryProblem::UnsupportedSchema.error()),
+        | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
+        LocalCaptureAnalysisKind::Mssql(kind) => mssql::explain(kind, read, context),
+        LocalCaptureAnalysisKind::Mysql(kind) => mysql::explain(kind, read),
     }
 }
 

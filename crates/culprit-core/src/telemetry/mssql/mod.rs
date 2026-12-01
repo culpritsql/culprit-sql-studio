@@ -209,3 +209,9 @@ impl PageTaskHolderFocus {
         crate::facts::MssqlFact::page_task_holders_selection(Box::new(self.clone()))
     }
 }
+
+mod grants;
+pub use grants::*;
+
+mod wait_counter_snapshot;
+pub use wait_counter_snapshot::{MAX_WAIT_COUNTER_OBSERVATIONS, WaitCounterSnapshot};

@@ -135,9 +135,10 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
         budget: CollectionBudget::default(),
     };
     assert_eq!(open(connector, &request, &Default::default()).err().unwrap().code, ErrorCode::Unsupported);
-    assert!(
-        declarations().iter().all(|recipe| recipe.selector != RecipeSelector::Focused(FocusedRecipeKind::PageWait))
-    );
+    assert!(declarations().iter().all(|recipe| recipe.selector
+        != RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait
+        ))));
 }
 
 #[test]

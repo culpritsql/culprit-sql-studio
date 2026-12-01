@@ -21,7 +21,7 @@ fn group_replication_collection_requires_explicit_native_instance_and_keeps_boun
     let base = ["culprit", "collect", "once", "fixture", "--collection", "group-replication", "--output", "capture"];
     let cli = crate::Cli::try_parse_from(base.into_iter().chain(["--resource", path.to_str().unwrap()])).unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
-    let request = args.request().unwrap();
+    let request = args.request(test_recipes()).unwrap();
     assert_eq!(request.subject, CollectionSubject::Shared { resource });
     assert_eq!(
         request.selection,
@@ -29,7 +29,7 @@ fn group_replication_collection_requires_explicit_native_instance_and_keeps_boun
     );
     let cli = crate::Cli::try_parse_from(base).unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
-    assert!(args.request().is_err());
+    assert!(args.request(test_recipes()).is_err());
     let cli = crate::Cli::try_parse_from(base.into_iter().chain([
         "--resource",
         path.to_str().unwrap(),
@@ -40,6 +40,6 @@ fn group_replication_collection_requires_explicit_native_instance_and_keeps_boun
     ]))
     .unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
-    assert!(args.request().is_err());
+    assert!(args.request(test_recipes()).is_err());
     std::fs::remove_dir_all(directory).unwrap();
 }

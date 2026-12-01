@@ -1,6 +1,5 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
 use super::*;
-use crate::telemetry::{MssqlDataset, MysqlDataset};
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 mod clickhouse;
@@ -30,23 +29,23 @@ pub enum DiagnosticSourceKind {
 impl DiagnosticSourceKind {
     /// Eligible collection families only; native original headers/rows still establish actual applicability.
     pub fn supports_collection(collection: TelemetryCollection) -> bool {
-        matches!(
-            collection,
-            TelemetryCollection::QueryHistory
-                | TelemetryCollection::DeadlockHistory
-                | TelemetryCollection::Snapshot(
-                    SnapshotDataset::Operational
-                        | SnapshotDataset::Sequences
-                        | SnapshotDataset::Replication
-                        | SnapshotDataset::Jobs
-                        | SnapshotDataset::Mysql(MysqlDataset::Galera)
-                        | SnapshotDataset::Mysql(MysqlDataset::GroupReplication)
-                        | SnapshotDataset::Cleanup
-                        | SnapshotDataset::Mssql(MssqlDataset::TaskSpace)
-                        | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-                        | SnapshotDataset::NativeFailures
-                )
-        )
+        match collection {
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(dataset)) => dataset.admits_incident_original(),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(dataset)) => dataset.admits_incident_original(),
+            _ => matches!(
+                collection,
+                TelemetryCollection::QueryHistory
+                    | TelemetryCollection::DeadlockHistory
+                    | TelemetryCollection::Snapshot(
+                        SnapshotDataset::Operational
+                            | SnapshotDataset::Sequences
+                            | SnapshotDataset::Replication
+                            | SnapshotDataset::Jobs
+                            | SnapshotDataset::Cleanup
+                            | SnapshotDataset::NativeFailures
+                    )
+            ),
+        }
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

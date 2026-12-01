@@ -9,8 +9,12 @@ async fn original_indexed_view_action_preserves_scope_and_never_constructs_a_nat
         drop(fixture.outbox.take());
         let native = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, native.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::IndexedViews).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexedViews),
+        )
+        .await;
         assert!(!error, "{case:?}: {value}");
         let report = &value["indexed_views"];
         assert_eq!(report["historical_context"], true);

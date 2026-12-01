@@ -143,7 +143,11 @@ impl ManualArchive {
         else {
             panic!()
         };
-        let DiagnosticFocus::PageTaskHolders { focus } = *question else { panic!() };
+        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
+            *question
+        else {
+            panic!()
+        };
         Self {
             root,
             store,
@@ -274,7 +278,9 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     // prerequisites; it neither invokes a native cost verifier nor admits any source work.
     let mut recipe = culprit_evidence::analytical::test_support::investigation_fixture().recipe;
     recipe.id = "fixture.archived-page-task-population".into();
-    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks);
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+    ));
     let RecipeAdmission::Measured(cost) = &mut recipe.admission else { panic!() };
     cost.recipe_id = recipe.id.clone();
     cost.selector = recipe.selector.clone();
@@ -300,7 +306,13 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     );
     for change in ["omitted", "injected", "token"] {
         let mut changed = intent.clone();
-        let DiagnosticFocus::PageWaitTasks { original_requests, .. } = &mut changed.focus else { panic!() };
+        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+            original_requests,
+            ..
+        }) = &mut changed.focus
+        else {
+            panic!()
+        };
         match change {
             "omitted" => {
                 original_requests.pop();
@@ -328,7 +340,12 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         );
     }
     let mut changed = intent;
-    let DiagnosticFocus::PageWaitTasks { original_context, .. } = &mut changed.focus else { panic!() };
+    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+        original_context, ..
+    }) = &mut changed.focus
+    else {
+        panic!()
+    };
     original_context.observed_from = "2019-01-01T00:00:00Z".into();
     assert!(changed.is_valid(), "structural consistency cannot authenticate the original native clock");
     assert!(

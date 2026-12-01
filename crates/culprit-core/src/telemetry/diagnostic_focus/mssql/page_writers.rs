@@ -1,5 +1,6 @@
 //! Writer-plan evidence continues the original wait incident; it never establishes a latch owner or recovery.
 use super::*;
+use crate::telemetry::MssqlDiagnosticFocus;
 
 pub type DiagnosticPageWriterRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
@@ -53,7 +54,10 @@ pub fn analyze_diagnostic_page_writers(
         {
             apply_writer_result(&mut next, source, focus, rows.first());
             if let Some(mut revision) = DiagnosticRevision::between(Some(before), next.clone(), analyzed_at)? {
-                for reference in (DiagnosticFocus::PageWaitWriters { focus: focus.clone() }).references() {
+                for reference in
+                    (DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() }))
+                        .references()
+                {
                     if !revision.inputs.contains(reference) {
                         revision.inputs.push(reference.clone());
                     }

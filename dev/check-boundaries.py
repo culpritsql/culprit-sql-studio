@@ -737,17 +737,22 @@ def verify_semantic_boundaries(root=ROOT):
             if engine_fact_re.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
 
-    # The scheduler can enumerate engine catalogs. Each question, prerequisite and answer variant is native.
-    native_question = re.compile(
-        r"\b(Mssql|Mysql|Postgres|Yugabyte|Clickhouse|Sqlite)(Question|Prerequisite|Answer)"
-        r"\s*(?:::\s*(?!ALL\b)(?=[A-Z])|as\b)"
+    # Hosts may enumerate engine catalogs. Native variants and their aliases belong to their engine.
+    engine_name = r"(Mssql|Mysql|Postgres|Yugabyte|Clickhouse|Sqlite)"
+    catalog_name = (r"(Question|Prerequisite|Answer|Dataset|DiagnosticFocus|FocusedRecipeKind|"
+                    r"CaptureAnalysis|CapturedAnalysis|SnapshotReport)")
+    native_variant = re.compile(
+        rf"\b{engine_name}{catalog_name}\s*(?:::\s*(?!ALL\b)(?=[A-Z{{*])|as\b)"
     )
+    native_alias = re.compile(rf"\btype\s+\w+\s*=\s*(?:\w+::)*{engine_name}{catalog_name}\b")
     native_fact = re.compile(r"\b(Mssql|Mysql|Postgres|Yugabyte|Clickhouse|Sqlite)(Fact)\b")
     for crate in ("culprit-core", "culprit-checks", "culprit-evidence", "culprit-collector",
-                  "culprit-synthesis", "culprit-warehouse"):
+                  "culprit-synthesis", "culprit-warehouse", "culprit-cli", "culprit-mcp", "culprit-engine"):
         source = root / "crates" / crate / "src"
         # Core and Checks also enforce their own model and check-registration constraints below.
-        patterns = [native_question] if crate in ("culprit-core", "culprit-checks") else [native_fact, native_question]
+        patterns = [native_variant, native_alias]
+        if crate not in ("culprit-core", "culprit-checks"):
+            patterns.append(native_fact)
         for path, body in _iter_non_test_rust(source):
             relative = path.relative_to(source)
             owners = [name for name in (*relative.parts[:-1], path.stem) if name in ENGINE_DIRS]
@@ -837,6 +842,23 @@ def verify_semantic_boundaries(root=ROOT):
          SOURCE_READ_ENGINES | {"ObservedReadableSecondaryReader"}),
         ("crates/culprit-core/src/telemetry/source_read/answer.rs", "SourceReadAnswer",
          SOURCE_READ_ENGINES | {"ReadableSecondaryRecovery"}),
+        ("crates/culprit-core/src/telemetry/focus/question.rs", "DiagnosticFocus",
+         {"RecordedExecution", "SourceRead", "CurrentRequestWork", "Blocking"} | SOURCE_READ_ENGINES),
+        ("crates/culprit-core/src/telemetry/recipes.rs", "FocusedRecipeKind",
+         {"RecordedExecution", "MaintenanceProgress", "CurrentRequestWork", "Blocking"} | SOURCE_READ_ENGINES),
+        ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureAnalysisKind",
+         {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "ConnectionOutcomes",
+          "Jobs", "Replication", "CurrentRequestWork", "StatementWork", "MaintenanceProgress", "Storage",
+          "Blocking", "SessionCensus"} | SOURCE_READ_ENGINES),
+        ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureReadPlan",
+         {"IncidentHistory", "SourceOverhead", "ResourceSamples", "Replication", "Activity", "QueryRuntime",
+          "QueryWaits", "Snapshot", "Blocking"}),
+        ("crates/culprit-engine/src/local_captures.rs", "LocalCapturedAnalysis",
+         {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "Replication",
+          "Snapshot", "Blocking", "SessionCensus"} | SOURCE_READ_ENGINES),
+        ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
+         {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
+          "Storage"} | SOURCE_READ_ENGINES),
         ("crates/culprit-core/src/telemetry/mod.rs", "SourceCompletion", STRUCTURAL_SOURCE_COMPLETIONS),
     ):
         enum_file = root / enum_rel

@@ -31,7 +31,9 @@ fn parallel_task_incident_retains_both_receipts_while_its_coordinator_waits_on_s
     assert_eq!(scenario.rows[0].wait.as_ref().unwrap().native_type.as_deref(), Some("CXCONSUMER"));
     assert!(scenario.rows[0].wait.as_ref().unwrap().identified_resources.is_empty());
     let (_, question) = &update.focuses[0];
-    let DiagnosticFocus::PageTaskHolders { focus } = question else { panic!("actual task question") };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) = question else {
+        panic!("actual task question")
+    };
     assert!(episode.matches_focus(question));
     assert!(episode.matches_page_task_holder_focus(focus));
     assert!(question.page_wait().is_none());
@@ -126,7 +128,11 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
     let scenario = Scenario::new();
     let update = observe(&scenario, None).unwrap();
     let episode = &update.checkpoint.episodes[0];
-    let DiagnosticFocus::PageTaskHolders { focus } = &update.focuses[0].1 else { panic!() };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
+        &update.focuses[0].1
+    else {
+        panic!()
+    };
     for field in [
         "parent",
         "page",
@@ -280,7 +286,11 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
     for unavailable in [false, true] {
         let scenario = Scenario::new();
         let admitted = observe(&scenario, None).unwrap();
-        let DiagnosticFocus::PageTaskHolders { focus } = &admitted.focuses[0].1 else { panic!() };
+        let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
+            &admitted.focuses[0].1
+        else {
+            panic!()
+        };
         let (_, context, mut point) = fixture();
         point.focus_key = focus.key().unwrap();
         if unavailable {

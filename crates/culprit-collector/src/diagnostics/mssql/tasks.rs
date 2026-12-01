@@ -1,5 +1,6 @@
 //! Paired populations name their exact original frame in the authenticated source manifest before acquisition.
 use super::*;
+use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(crate) async fn resolve_original_activity(
@@ -84,7 +85,7 @@ pub(super) fn analyze(
         checkpoint = update.checkpoint;
     }
     if let Some(intent) = input.investigation_intent()? {
-        if !matches!(intent.focus, DiagnosticFocus::PageWaitTasks { .. })
+        if !matches!(intent.focus, DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { .. }))
             || !intent.matches_result_source(&input.source)
         {
             return Err(DeliveryProblem::Integrity.error());

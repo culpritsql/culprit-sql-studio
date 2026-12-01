@@ -74,25 +74,32 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
             let (source, records) = culprit_evidence::analytical::test_support::query_wait_fragment_evidence();
             LocalCaptureFixture::query_history(source, records).await
         }
-        LocalCaptureAnalysisKind::SourceOverhead | LocalCaptureAnalysisKind::PageServerReads => {
+        LocalCaptureAnalysisKind::SourceOverhead
+        | LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
+        ) => {
             let case = page_server_read_evidence_cases().remove(0);
             LocalCaptureFixture::query_history(case.source, case.records).await
         }
-        LocalCaptureAnalysisKind::HyperscaleLogComponents => {
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
+        ) => {
             let (source, rows) = hyperscale_log_component_evidence_cases().remove(0);
             LocalCaptureFixture::snapshot(source, rows).await
         }
-        LocalCaptureAnalysisKind::MemoryClerks => {
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks) => {
             let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
             LocalCaptureFixture::snapshot(source, rows).await
         }
-        LocalCaptureAnalysisKind::ManagedInstanceResources => {
+        LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
+        ) => {
             let (source, rows) = culprit_evidence::analytical::test_support::managed_instance_resource_case(
                 culprit_evidence::analytical::test_support::ManagedInstanceResourceCase::Complete,
             );
             LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Quiescent).await
         }
-        LocalCaptureAnalysisKind::PoolSettings => {
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings) => {
             let (source, rows) = culprit_evidence::analytical::test_support::pool_settings_evidence(
                 culprit_evidence::analytical::test_support::PoolSettingsCase::Exact,
             );
@@ -213,7 +220,7 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn directory_gate_spans_projection_postcheck_worker_and_async_owner_settlement_for_every_analysis() {
-    for &analysis in LocalCaptureAnalysisKind::ALL {
+    for analysis in LocalCaptureAnalysisKind::all() {
         for exit in [Exit::Success, Exit::ProjectionError, Exit::PostcheckCancellation, Exit::Panic, Exit::CallerDrop] {
             assert_settlement(analysis, exit).await;
         }

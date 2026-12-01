@@ -1,5 +1,6 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
 use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MssqlFocusedRecipeKind;
 use culprit_core::telemetry::MssqlQuestion;
 mod backup_history;
 mod blocking;
@@ -131,7 +132,7 @@ pub(crate) fn safety_source(
             let inner = worker_starvation::WorkerStarvationSource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission) => {
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)) => {
             if compiler_admission::focused_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }
@@ -141,7 +142,7 @@ pub(crate) fn safety_source(
             let inner = compiler_admission::CompilerAdmissionSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::Focused(FocusedRecipeKind::RequestMemory)
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))
         | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::CurrentRequestMemory,
         ))) => {
@@ -155,10 +156,10 @@ pub(crate) fn safety_source(
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Focused(
-            FocusedRecipeKind::PageWait
-            | FocusedRecipeKind::PageTaskHolders
-            | FocusedRecipeKind::PageWaitWriters
-            | FocusedRecipeKind::PageWaitTasks,
+            FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)
+            | FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)
+            | FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)
+            | FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks),
         ) => {
             let bounded = page_waits::bounded_request(request)?;
             if bounded.budget != request.budget {
@@ -207,7 +208,7 @@ pub(crate) fn safety_source(
             let inner = current_execution_profile::CurrentExecutionProfileSource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
-        RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory) => {
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)) => {
             if cache_entry_memory::bounded_budget(&request.budget) != request.budget {
                 return Err(crate::read::invalid_data());
             }

@@ -77,3 +77,22 @@ fn project_batch(batch: culprit_plans::mssql::events::ParsedEventXml, artifact: 
         }),
     }
 }
+
+pub(super) fn into_fact(
+    observations: Vec<culprit_core::telemetry::MssqlExtendedEventObservation>,
+    source: String,
+    observed_from: String,
+    observed_until: String,
+) -> culprit_core::facts::EngineFact {
+    use culprit_core::{
+        facts::{EngineFact, MssqlFact},
+        telemetry::MssqlExtendedEventsSnapshot,
+    };
+    EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(MssqlExtendedEventsSnapshot {
+        source,
+        observed_from,
+        observed_until,
+        resource: None,
+        observations,
+    })))
+}

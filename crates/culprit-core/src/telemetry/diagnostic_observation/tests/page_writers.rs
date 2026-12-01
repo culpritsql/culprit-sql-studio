@@ -157,7 +157,9 @@ fn writer_focus(scenario: &Scenario) -> PageWaitWriterFocus {
     else {
         panic!("a mapped qualified rowstore page owes a distinct writer question")
     };
-    let DiagnosticFocus::PageWaitWriters { focus } = *focus else { panic!() };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = *focus else {
+        panic!()
+    };
     *focus
 }
 
@@ -270,8 +272,12 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
     assert_eq!(focus.candidates[1].key.session.id, "52", "exact native owner context is selected before other peers");
     assert!(focus.candidates.iter().all(|candidate| candidate.parent.capture_ref() == scenario.baseline.1));
     assert!(focus.matches_page(&scenario.page_source, &scenario.page, &scenario.page_ref));
-    let question = DiagnosticFocus::PageWaitWriters { focus: Box::new(focus) };
-    assert_eq!(question.selector(), RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters));
+    let question =
+        DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) });
+    assert_eq!(
+        question.selector(),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitWriters))
+    );
     assert_eq!(question.references().count(), MAX_PAGE_WAIT_WRITER_CANDIDATES + 1);
 }
 

@@ -1,4 +1,6 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
+use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::MssqlFocusedRecipeKind;
 
 use super::MssqlFact;
 use crate::facts::EngineFact;
@@ -217,14 +219,22 @@ impl MssqlFact {
     pub(crate) fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
         match self {
             Self::FocusedRequestMemoryScope { result } => {
-                Some(DiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()) })
+                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory {
+                    focus: Box::new(result.focus.clone()),
+                }))
             }
             Self::FocusedCompilationAdmissionScope { result } => {
-                Some(DiagnosticFocus::CompilationAdmission { focus: Box::new(result.focus.clone()) })
+                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission {
+                    focus: Box::new(result.focus.clone()),
+                }))
             }
             Self::FocusedPageWaitScope { result } => Some(result.focus.clone().into()),
-            Self::PageWaitWritersScope { focus, .. } => Some(DiagnosticFocus::PageWaitWriters { focus: focus.clone() }),
-            Self::PageTaskHoldersScope { focus, .. } => Some(DiagnosticFocus::PageTaskHolders { focus: focus.clone() }),
+            Self::PageWaitWritersScope { focus, .. } => {
+                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() }))
+            }
+            Self::PageTaskHoldersScope { focus, .. } => {
+                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: focus.clone() }))
+            }
             _ => None,
         }
     }
@@ -679,25 +689,25 @@ impl MssqlFact {
     pub(crate) fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
         match (dataset, self) {
             (SnapshotDataset::Mssql(MssqlDataset::TableMemory), Self::TableMemorySelection(_)) => {
-                Some(FocusedRecipeKind::TableMemory)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory))
             }
             (SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups), Self::ColumnstoreRowgroupsSelection(_)) => {
-                Some(FocusedRecipeKind::ColumnstoreRowgroups)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::ColumnstoreRowgroups))
             }
             (SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations), Self::FullTextPopulationsSelection(_)) => {
-                Some(FocusedRecipeKind::FullTextPopulations)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::FullTextPopulations))
             }
             (SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory), Self::CacheEntryMemorySelection(_)) => {
-                Some(FocusedRecipeKind::CacheEntryMemory)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory))
             }
             (SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets), Self::PageWaitTasksSelection { .. }) => {
-                Some(FocusedRecipeKind::PageWaitTasks)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks))
             }
             (SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters), Self::PageWaitWritersSelection(_)) => {
-                Some(FocusedRecipeKind::PageWaitWriters)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters))
             }
             (SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders), Self::PageTaskHoldersSelection(_)) => {
-                Some(FocusedRecipeKind::PageTaskHolders)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders))
             }
             _ => None,
         }
@@ -745,10 +755,10 @@ impl MssqlFact {
     pub(crate) fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
         match (dataset, self) {
             (SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters), Self::PageWaitWritersSelection(focus)) => {
-                Some(DiagnosticFocus::PageWaitWriters { focus: focus.clone() })
+                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() }))
             }
             (SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders), Self::PageTaskHoldersSelection(focus)) => {
-                Some(DiagnosticFocus::PageTaskHolders { focus: focus.clone() })
+                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: focus.clone() }))
             }
             _ => None,
         }

@@ -93,9 +93,10 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         assert!(!registration.accepts(&request));
         assert_eq!(open(connector.clone(), &request).err().unwrap().code, ErrorCode::Unsupported);
     }
-    assert!(
-        declarations().iter().all(|recipe| recipe.selector != RecipeSelector::Focused(FocusedRecipeKind::PageWait))
-    );
+    assert!(declarations().iter().all(|recipe| recipe.selector
+        != RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait
+        ))));
 }
 
 #[test]

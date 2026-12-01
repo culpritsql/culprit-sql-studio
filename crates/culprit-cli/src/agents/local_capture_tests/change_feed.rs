@@ -11,8 +11,12 @@ async fn local_mcp_change_feed_uses_original_source_rows_limits_unknowns_and_ref
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::ChangeFeed).await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ChangeFeed),
+        )
+        .await;
         assert!(!error, "{case:?}:{value}");
         assert_eq!(value["analysis"], "change_feed");
         assert_eq!(value["native_rows"], expected.records);
@@ -76,8 +80,12 @@ async fn local_mcp_change_feed_retains_original_counts_when_the_compact_entry_an
     drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
-    let (error, value) =
-        analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::ChangeFeed).await;
+    let (error, value) = analyze(
+        &server,
+        &fixture.manifest.capture.observation_id,
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ChangeFeed),
+    )
+    .await;
     assert!(!error, "{value}");
     assert_eq!(value["change_feed"]["entries_available"], 9);
     assert_eq!(value["change_feed"]["entries_presented"], 5);

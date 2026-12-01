@@ -90,10 +90,14 @@ async fn fixture() -> Harness {
     wait.native_type = Some("synthetic-native-grant-wait".into());
     wait.identified_resources.clear();
     wait.owners.clear();
-    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
+    fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+    ));
     fixture.backend.recipe.id = "synthetic.focused-request-memory".into();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
-    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+    ));
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.scope = DiagnosticScope::from_source(&activity.source).unwrap().into();
     fixture
@@ -106,7 +110,12 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };
     let intent = intent.clone();
-    assert_eq!(intent.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::RequestMemory));
+    assert_eq!(
+        intent.focus.selector(),
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory
+        ))
+    );
     let key = intent.key().unwrap();
     let parent = intent.focus.parent().clone();
     let original = runtime.fixture.outbox.diagnostic_evidence(&parent).await.unwrap();

@@ -957,15 +957,18 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn is_current_request_work(&self) -> bool {
+    pub fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload> {
         match self {
-            Self::Mssql(fact) => fact.is_current_request_work(),
-            Self::Postgres(fact) => fact.is_current_request_work(),
-            Self::Mysql(fact) => fact.is_current_request_work(),
-            Self::Yugabyte(fact) => fact.is_current_request_work(),
-            Self::Clickhouse(fact) => fact.is_current_request_work(),
-            Self::Sqlite(fact) => fact.is_current_request_work(),
+            Self::Mssql(fact) => fact.current_request_statement(),
+            Self::Postgres(fact) => fact.current_request_statement(),
+            Self::Mysql(fact) => fact.current_request_statement(),
+            Self::Yugabyte(fact) => fact.current_request_statement(),
+            Self::Clickhouse(fact) => fact.current_request_statement(),
+            Self::Sqlite(fact) => fact.current_request_statement(),
         }
+    }
+    pub(crate) fn is_current_request_work(&self) -> bool {
+        self.current_request_statement().is_some()
     }
 
     pub(crate) fn fits_current_request_work_source(&self, source: &crate::telemetry::CollectionDescription) -> bool {

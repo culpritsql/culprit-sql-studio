@@ -1,5 +1,6 @@
 use super::*;
 use crate::diagnostics::planning::{declared_issue, rebuild_revisions, source_read};
+use culprit_core::telemetry::MssqlFocusedRecipeKind;
 
 pub(in crate::diagnostics) fn qualify(
     fact: &culprit_core::facts::MssqlFact,
@@ -40,7 +41,8 @@ fn qualify_writer_question(
     }
     let recipe = recipes.iter().find(|recipe| {
         recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters)
+            && recipe.selector
+                == RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters))
             && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
     });
     for episode in &mut update.checkpoint.episodes {
@@ -66,7 +68,8 @@ fn qualify_task_questions(
 ) -> Result<()> {
     let recipe = recipes.iter().find(|recipe| {
         recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders)
+            && recipe.selector
+                == RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders))
             && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
     });
     for episode in &mut update.checkpoint.episodes {

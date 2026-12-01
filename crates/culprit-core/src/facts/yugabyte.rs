@@ -406,8 +406,8 @@ impl YugabyteFact {
         Err(CollectionStop::InvalidPage.error())
     }
 
-    pub(crate) fn is_current_request_work(&self) -> bool {
-        false
+    pub(super) fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload> {
+        None
     }
 
     pub(crate) fn fits_current_request_work_source(&self, _source: &CollectionDescription) -> bool {

@@ -35,7 +35,12 @@ async fn writer_source_is_lazy_and_catalog_envelope_preserves_each_stricter_call
     assert_eq!(source.query_count(), 0);
     let recipe =
         crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mssql.focused-page-wait-writers").unwrap();
-    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters));
+    assert_eq!(
+        recipe.selector,
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters
+        ))
+    );
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);

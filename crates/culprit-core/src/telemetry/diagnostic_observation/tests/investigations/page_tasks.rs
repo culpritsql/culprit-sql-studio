@@ -50,7 +50,8 @@ impl PopulationCase {
         let fixture = scenario();
         let mut recipe = fixture.recipe;
         recipe.id = "fixture.page-wait-task-population".into();
-        recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks);
+        recipe.selector =
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitTasks));
         let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
         receipt.recipe_id = recipe.id.clone();
         receipt.selector = recipe.selector.clone();
@@ -152,7 +153,14 @@ impl PopulationCase {
 fn paired_question_retains_the_full_native_frame_context_without_fabricating_a_coordinator_wait() {
     let case = PopulationCase::new();
     let question = case.question(0);
-    let DiagnosticFocus::PageWaitTasks { focus, original_context, original_requests } = &question else { panic!() };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+        focus,
+        original_context,
+        original_requests,
+    }) = &question
+    else {
+        panic!()
+    };
     assert!(focus.original.wait.is_none());
     assert_eq!(**original_context, NativeReadContext::from_activity(&case.source).unwrap());
     assert!(question.matches_parent(&case.source, &case.rows[0].1, &case.rows[0].0));
@@ -316,9 +324,26 @@ fn the_early_population_stage_key_is_the_same_canonical_intent_key_and_separates
     let intent = case.intent(0);
     let original = intent.focus.parent().capture_ref();
     let target = intent.qualification.scope().target();
-    assert_eq!(page_wait_tasks_stage_key(&original, &target).unwrap(), intent.episode_stage_key().unwrap());
+    assert_eq!(
+        intent.focus.selector().population_stage_key(&original, &target).unwrap(),
+        intent.episode_stage_key().unwrap()
+    );
     let later = case.later(true);
-    assert_ne!(page_wait_tasks_stage_key(&later.1, &target).unwrap(), intent.episode_stage_key().unwrap());
+    assert_ne!(
+        intent.focus.selector().population_stage_key(&later.1, &target).unwrap(),
+        intent.episode_stage_key().unwrap()
+    );
+}
+
+#[test]
+fn the_persisted_task_focus_and_its_recipe_keep_their_original_wire_names() {
+    let intent = PopulationCase::new().intent(0);
+    let focus = serde_json::to_value(&intent.focus).unwrap();
+    assert_eq!(focus["kind"], "page-wait-tasks");
+    assert_eq!(serde_json::from_value::<DiagnosticFocus>(focus).unwrap(), intent.focus);
+    let selector = serde_json::to_value(intent.focus.selector()).unwrap();
+    assert_eq!(selector, serde_json::json!({"kind": "focused", "data": "page-wait-tasks"}));
+    assert_eq!(serde_json::from_value::<RecipeSelector>(selector).unwrap(), intent.focus.selector());
 }
 
 fn population_evidence<'a>(
@@ -337,7 +362,11 @@ fn the_population_roster_contains_every_eligible_first_frame_request_without_sta
     let case = PopulationCase::new();
     let frame = population_evidence(&case.source, &case.rows);
     let expected = frame.page_wait_task_requests().unwrap();
-    let DiagnosticFocus::PageWaitTasks { original_requests, .. } = case.question(0) else { panic!() };
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) =
+        case.question(0)
+    else {
+        panic!()
+    };
     assert_eq!(original_requests, expected);
     assert_eq!(original_requests.len(), 2);
     assert!(ActivityRequestSelector::is_canonical(&original_requests));

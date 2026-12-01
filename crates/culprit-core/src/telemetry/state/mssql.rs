@@ -1,4 +1,6 @@
 use super::*;
+use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::MssqlFocusedRecipeKind;
 /// Native acquisition identities, available before a provider has read its first row.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -121,7 +123,7 @@ impl MssqlDataset {
         match (self, focus, partition) {
             (Self::CurrentRequestMemory, SnapshotSelectionFocus::Request(focus), None) => {
                 request.subject.require_database()?;
-                if !(DiagnosticFocus::RequestMemory { focus: focus.clone() }).is_valid() {
+                if !(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: focus.clone() })).is_valid() {
                     return Err(CollectionStop::InvalidPage.error());
                 }
             }
@@ -179,12 +181,14 @@ impl MssqlDataset {
     ) -> Option<FocusedRecipeKind> {
         match (self, focus, partition) {
             (Self::CurrentRequestMemory, SnapshotSelectionFocus::Request(_), None) => {
-                Some(FocusedRecipeKind::RequestMemory)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))
             }
             (Self::CompilerAdmission, SnapshotSelectionFocus::Request(_), _) => {
-                Some(FocusedRecipeKind::CompilationAdmission)
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission))
             }
-            (Self::PageWaitTargets, SnapshotSelectionFocus::Wait(_), _) => Some(FocusedRecipeKind::PageWait),
+            (Self::PageWaitTargets, SnapshotSelectionFocus::Wait(_), _) => {
+                Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait))
+            }
             _ => None,
         }
     }

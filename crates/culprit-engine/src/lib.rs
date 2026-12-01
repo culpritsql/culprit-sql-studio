@@ -51,6 +51,7 @@ pub use local_captures::{
     LocalCaptureTask, LocalCapturedAnalysis, LocalHyperscaleLogComponents, LocalMemoryClerks, LocalOperationalCapture,
     LocalPageServerReads, LocalPoolSettings, LocalQueryWaitFragments, LocalReplication, LocalRuntimeFragments,
     LocalSessionCensus, LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead, LocalWaitCounters,
+    MssqlCapturedAnalysis,
 };
 pub mod marks;
 pub mod native_logs;

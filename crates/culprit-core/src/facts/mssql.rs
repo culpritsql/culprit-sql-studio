@@ -727,8 +727,8 @@ impl MssqlFact {
         crate::redact::mssql::replication::redact_fact(self)
     }
 
-    pub(crate) fn is_current_request_work(&self) -> bool {
-        matches!(self, Self::CurrentRequestWork(_))
+    pub(super) fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload> {
+        if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
     }
 
     pub(crate) fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {

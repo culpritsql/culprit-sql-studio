@@ -164,7 +164,12 @@ fn explicit_target_is_required_and_does_not_enable_an_unselected_collection() {
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());
-    assert!(RecipeSelector::Focused(FocusedRecipeKind::ColumnstoreRowgroups).matches(&request));
+    assert!(
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            crate::telemetry::MssqlFocusedRecipeKind::ColumnstoreRowgroups
+        ))
+        .matches(&request)
+    );
     assert!(!RecipeSelector::Collection(request.collection()).matches(&request));
     let mut broad = request.clone();
     broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups));

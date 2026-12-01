@@ -1,5 +1,6 @@
 //! Explicit admission of one authenticated native task point. Repeated task addresses do not join incidents.
 use super::*;
+use crate::telemetry::MssqlDiagnosticFocus;
 
 /// The storage owner authenticates both original captures before calling this pure, receipt-checking boundary.
 /// A missing/partial original cannot be repaired from a newer current frame, and absence never resolves this point.
@@ -39,7 +40,9 @@ pub fn observe_diagnostic_page_task(
     let mut revisions = Vec::new();
     let mut focuses = Vec::new();
     if let DiagnosticFocusPlan::Ready(question) = plan {
-        let DiagnosticFocus::PageTaskHolders { focus } = question.as_ref() else { return Err(invalid()) };
+        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = question.as_ref() else {
+            return Err(invalid());
+        };
         let mut episode = start_task_episode(original, focus)?;
         let existing = checkpoint.episodes.iter().position(|old| old.id == episode.id);
         if let Some(position) = existing {

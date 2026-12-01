@@ -39,6 +39,18 @@ pub enum SnapshotDataset {
     Postgres(PostgresDataset),
 }
 impl SnapshotDataset {
+    /// Stable external name derived from the same typed identity used in saved captures.
+    pub fn qualified_name(self) -> Result<String> {
+        match serde_json::to_value(self).map_err(|_| CollectionStop::InvalidPage.error())? {
+            serde_json::Value::String(name) => Ok(name),
+            serde_json::Value::Object(owner) if owner.len() == 1 => {
+                let (engine, name) = owner.into_iter().next().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+                Ok(format!("{engine}.{}", name.as_str().ok_or_else(|| CollectionStop::InvalidPage.error())?))
+            }
+            _ => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+
     pub fn stream(self) -> TelemetryStream {
         self.streams()[0]
     }

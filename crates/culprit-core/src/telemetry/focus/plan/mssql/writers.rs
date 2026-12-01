@@ -1,5 +1,6 @@
 //! A second question uses the original Activity population and one authenticated mapped-page result.
 use super::*;
+use crate::telemetry::MssqlDiagnosticFocus;
 
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every
 /// selected request retain separate receipts; this proves neither latch ownership nor all possible writers.
@@ -54,7 +55,9 @@ pub fn plan_page_wait_writer_focus(
     if !focus.matches_page(page_source, page, reference) {
         return Err(invalid());
     }
-    Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::PageWaitWriters { focus: Box::new(focus) })))
+    Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters {
+        focus: Box::new(focus),
+    }))))
 }
 
 impl DiagnosticEpisode {

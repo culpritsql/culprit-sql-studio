@@ -14,7 +14,11 @@ fn each_native_history_requires_one_explicit_original_and_an_outbox_without_enab
         let kind = parsed.captured.original().unwrap().unwrap().analysis;
         assert_eq!(
             kind,
-            if flag == "--cdc-capture" { LocalCaptureAnalysisKind::Cdc } else { LocalCaptureAnalysisKind::ChangeFeed }
+            if flag == "--cdc-capture" {
+                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Cdc)
+            } else {
+                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ChangeFeed)
+            }
         );
     }
     assert!(args(&["--evidence-outbox", "outbox", "--cdc-capture", "one", "--change-feed-capture", "two"]).is_err());
@@ -92,8 +96,14 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
 #[tokio::test]
 async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
     for (kind, (source, rows)) in [
-        (LocalCaptureAnalysisKind::Cdc, cdc_evidence(CdcCase::ErrorAndProgress)),
-        (LocalCaptureAnalysisKind::ChangeFeed, change_feed_evidence(ChangeFeedCase::ProgressAndError)),
+        (
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Cdc),
+            cdc_evidence(CdcCase::ErrorAndProgress),
+        ),
+        (
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ChangeFeed),
+            change_feed_evidence(ChangeFeedCase::ProgressAndError),
+        ),
     ] {
         let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let calls = Arc::new(AtomicUsize::new(0));
@@ -109,7 +119,11 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
             &workspace,
             &args(&[]).unwrap(),
             &reader,
-            CapturedOriginal { observation_id: &fixture.manifest.capture.observation_id, analysis: kind },
+            CapturedOriginal {
+                attach: mssql::captured_action,
+                observation_id: &fixture.manifest.capture.observation_id,
+                analysis: kind,
+            },
             &cancellation,
         )
         .await

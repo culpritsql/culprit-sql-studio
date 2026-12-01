@@ -25,11 +25,15 @@ async fn original_group_members_and_statistics_are_reanalysed_locally_without_na
             &reader,
             "local-evidence",
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Galera,
+            LocalCaptureAnalysisKind::Mysql(culprit_core::local_capture_analysis::MysqlCaptureAnalysis::Galera),
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::Galera(report) = analysis.report() else { panic!() };
+        let LocalSnapshotReport::Mysql(culprit_core::local_capture_analysis::MysqlSnapshotReport::Galera(report)) =
+            analysis.report()
+        else {
+            panic!()
+        };
         assert_eq!(
             serde_json::to_value(report).unwrap(),
             serde_json::to_value(culprit_checks::galera::explain_captured(analysis.original().read()).unwrap())
@@ -50,7 +54,34 @@ async fn wrong_saved_connection_or_analysis_kind_cannot_attach_a_group_read() {
         OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
             .unwrap();
     let id = &fixture.manifest.capture.observation_id;
-    assert!(analyze(&reader, "another-saved-connection", id, LocalCaptureAnalysisKind::Galera).await.is_err());
-    assert!(analyze(&reader, "local-evidence", id, LocalCaptureAnalysisKind::TableMemory).await.is_err());
-    assert!(analyze(&reader, "local-evidence", id, LocalCaptureAnalysisKind::Galera).await.is_ok());
+    assert!(
+        analyze(
+            &reader,
+            "another-saved-connection",
+            id,
+            LocalCaptureAnalysisKind::Mysql(culprit_core::local_capture_analysis::MysqlCaptureAnalysis::Galera)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        analyze(
+            &reader,
+            "local-evidence",
+            id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        analyze(
+            &reader,
+            "local-evidence",
+            id,
+            LocalCaptureAnalysisKind::Mysql(culprit_core::local_capture_analysis::MysqlCaptureAnalysis::Galera)
+        )
+        .await
+        .is_ok()
+    );
 }

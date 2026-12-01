@@ -139,7 +139,7 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
     );
     assert!(declarations.iter().all(|recipe| !matches!(
         recipe.selector,
-        RecipeSelector::Focused(FocusedRecipeKind::PageWait)
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait))
             | RecipeSelector::Collection(TelemetryCollection::Diagnostics | TelemetryCollection::DerivedDiagnosis)
     )));
 }

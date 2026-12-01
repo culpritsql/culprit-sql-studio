@@ -21,12 +21,12 @@ fn galera_collection_requires_explicit_native_instance_and_keeps_bounded_point_s
     let base = ["culprit", "collect", "once", "fixture", "--collection", "galera", "--output", "capture"];
     let cli = crate::Cli::try_parse_from(base.into_iter().chain(["--resource", path.to_str().unwrap()])).unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
-    let request = args.request().unwrap();
+    let request = args.request(test_recipes()).unwrap();
     assert_eq!(request.subject, CollectionSubject::Shared { resource });
     assert_eq!(request.selection, CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)));
     let cli = crate::Cli::try_parse_from(base).unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
-    assert!(args.request().is_err());
+    assert!(args.request(test_recipes()).is_err());
     let cli = crate::Cli::try_parse_from(base.into_iter().chain([
         "--resource",
         path.to_str().unwrap(),
@@ -37,6 +37,6 @@ fn galera_collection_requires_explicit_native_instance_and_keeps_bounded_point_s
     ]))
     .unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
-    assert!(args.request().is_err());
+    assert!(args.request(test_recipes()).is_err());
     std::fs::remove_dir_all(directory).unwrap();
 }

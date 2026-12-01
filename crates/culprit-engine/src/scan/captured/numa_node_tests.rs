@@ -19,7 +19,9 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
         .analyze(LocalCaptureRequest {
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::InstanceResources,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
             operation: guard.handle(),
         })
         .await

@@ -112,13 +112,17 @@ fn writer_recipe(input: &DiagnosticInput, measured: bool) -> RecipeDescriptor {
     if !measured {
         return RecipeDescriptor {
             id: "fixture.page-writers".into(),
-            selector: RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters),
+            selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+            )),
             ..recipe()
         };
     }
     let mut recipe = investigation_fixture().recipe;
     recipe.id = "fixture.page-writers".into();
-    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+    ));
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
     receipt.selector = recipe.selector.clone();

@@ -25,7 +25,12 @@ fn input<'a>(
         delivery,
         attempt,
         cancellation,
-        analysis: CompletedCaptureAnalysis::ProcessCpu,
+        analysis: CompletedCaptureAnalysis::from_dataset(
+            culprit_core::LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
+            ),
+            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+        ),
         budget: CompletedCaptureBudget::default(),
     }
 }
@@ -58,7 +63,9 @@ fn exact_repeated_claims_remain_valid_but_unknown_attestation_and_cancellation_d
     );
     // Analysis choice is not capture identity. Each real reader still authenticates its selected native family.
     let mut other_analysis = input(&delivery, &first, &cancellation);
-    other_analysis.analysis = CompletedCaptureAnalysis::MemoryClerks;
+    other_analysis.analysis = CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+        culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+    ));
     assert!(validate_selection(&[input(&delivery, &first, &cancellation), other_analysis]).is_ok());
     assert!(validate_selection(&[input(&delivery, &absent, &cancellation)]).is_err());
     cancellation.cancel();
@@ -147,4 +154,21 @@ fn original_local_deadline_includes_selection_preflight_before_any_original_work
     .err()
     .unwrap();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
+}
+
+#[test]
+fn replay_scope_and_scan_attachment_require_independent_authority() {
+    use culprit_core::LocalCaptureAnalysisKind;
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+    let analysis = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources);
+    assert!(CompletedCaptureAnalysis::new(analysis).plan().is_err());
+    for dataset in
+        [SnapshotDataset::Settings, SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::NumaNodes)]
+    {
+        assert!(CompletedCaptureAnalysis::from_dataset(analysis, dataset).plan().is_err());
+    }
+    let cpu = SnapshotDataset::Mssql(MssqlDataset::ProcessCpu);
+    assert!(
+        matches!(CompletedCaptureAnalysis::from_dataset(analysis,cpu).plan(),Ok(Attachment::Snapshot{dataset,..}) if dataset == cpu)
+    );
 }

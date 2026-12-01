@@ -113,7 +113,9 @@ pub fn investigation_fixture() -> InvestigationFixture {
     let component = ComponentVersion::package("fixture-native-reader", "1.0.0", Some("fixture-native-reader-build"));
     let receipt = RecipeCostReceipt {
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWait),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+        )),
         recipe_id: "fixture.page-wait-focus".into(),
         recipe_version: 1,
         scope: RecipeCostScope::Activity(episode.scope.clone()),
@@ -157,7 +159,9 @@ pub fn investigation_fixture() -> InvestigationFixture {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWait),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+        )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),

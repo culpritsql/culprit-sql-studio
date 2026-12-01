@@ -29,3 +29,7 @@ pub(super) mod task_space;
 pub(super) mod tempdb_metadata_memory;
 pub(super) mod tuning;
 pub(super) mod wait_counters;
+
+pub(super) mod instance_resources;
+
+pub(super) mod performance_counters;

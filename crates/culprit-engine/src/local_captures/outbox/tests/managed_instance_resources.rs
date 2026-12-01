@@ -11,11 +11,15 @@ async fn analyze(
         .analyze(LocalCaptureRequest {
             connection,
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::ManagedInstanceResources,
+            analysis: LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
+            ),
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::ManagedInstanceResources(result) = result else { panic!() };
+    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::ManagedInstanceResources(result)) = result else {
+        panic!()
+    };
     Ok(result)
 }
 #[tokio::test]

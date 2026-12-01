@@ -14,7 +14,9 @@ async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAna
             LocalCaptureRequest {
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::TableMemory,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
+                ),
                 operation: guard.handle(),
             },
         )
@@ -51,7 +53,9 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::TableMemory,
+                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
+                        )),
                         ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
                     },
                     operation,
@@ -165,7 +169,9 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
                         "shop",
                         &options(),
                         CompletedCaptureScanInput {
-                            analysis: CompletedCaptureAnalysis::TableMemory,
+                            analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
+                            )),
                             ..captured.input(&captured.outbox.delivery(), &cancellation)
                         },
                         operation,

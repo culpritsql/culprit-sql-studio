@@ -1,7 +1,10 @@
 //! Existing PostgreSQL structured decoder, isolated from the source-free XML intake.
+#[cfg(feature = "postgres")]
 use super::*;
+#[cfg(feature = "postgres")]
 use culprit_postgres::structured_logs::{self, LogFormat, ParsedLogBatch};
 
+#[cfg(feature = "postgres")]
 pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLimits, complete: bool) -> DecodedLog {
     let format = match format {
         NativeLogFormat::PostgresJson => LogFormat::Json,
@@ -21,6 +24,7 @@ pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLim
         Err(problem) => DecodedLog::stopped(problem),
     }
 }
+#[cfg(feature = "postgres")]
 fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
     let mut issues = batch.issues;
     let mut observations = vec![];
@@ -40,4 +44,23 @@ fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
         non_failure_records: batch.non_failure_records,
         native_events: None,
     }
+}
+
+pub(super) fn into_fact(
+    observations: Vec<culprit_core::telemetry::PostgresLogFailureObservation>,
+    source: String,
+    observed_from: String,
+    observed_until: String,
+) -> culprit_core::facts::EngineFact {
+    use culprit_core::{
+        facts::{EngineFact, PostgresFact},
+        telemetry::PostgresLogFailuresSnapshot,
+    };
+    EngineFact::Postgres(PostgresFact::LogFailures(Box::new(PostgresLogFailuresSnapshot {
+        source,
+        observed_from,
+        observed_until,
+        resource: None,
+        observations,
+    })))
 }

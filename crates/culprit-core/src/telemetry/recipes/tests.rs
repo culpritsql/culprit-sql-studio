@@ -140,7 +140,8 @@ fn catalogs_accept_undeclared_support_and_distinct_native_subjects_without_inven
 fn catalog_ids_and_selector_subject_ownership_must_be_unambiguous() {
     let first = descriptor();
     let mut duplicate_id = descriptor();
-    duplicate_id.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
+    duplicate_id.selector =
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait));
     assert!(!recipe_catalog_is_valid(&[first.clone(), duplicate_id]));
     let mut overlap = descriptor();
     overlap.id = "source.another-baseline".into();

@@ -184,3 +184,9 @@ pub(super) fn snapshot_dataset_kind(engine: crate::Engine, dataset: SnapshotData
 pub(super) fn is_mssql_database_events(database: &DatabaseIdentity, source_name: &str) -> bool {
     database.engine == crate::Engine::Mssql && source_name == MSSQL_DATABASE_EVENTS_SOURCE
 }
+
+impl crate::telemetry::MssqlDataset {
+    pub(super) fn admits_incident_original(self) -> bool {
+        matches!(self, Self::MemoryFailures | Self::TaskSpace)
+    }
+}

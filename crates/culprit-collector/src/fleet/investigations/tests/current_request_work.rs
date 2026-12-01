@@ -277,7 +277,9 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
             fixture.backend.recipe.admission = RecipeAdmission::Unqualified;
         } else {
             let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
-            receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
+            receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+            ));
             assert!(!fixture.backend.recipe.is_valid());
         }
         if !unqualified {

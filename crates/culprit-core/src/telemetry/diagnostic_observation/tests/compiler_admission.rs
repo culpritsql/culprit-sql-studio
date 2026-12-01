@@ -16,7 +16,9 @@ fn question() -> (DiagnosticCheckpoint, ActivityRequestFocus) {
         .focuses
         .into_iter()
         .find_map(|(_, focus)| match focus {
-            DiagnosticFocus::CompilationAdmission { focus } => Some(*focus),
+            DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus }) => {
+                Some(*focus)
+            }
             _ => None,
         })
         .unwrap();

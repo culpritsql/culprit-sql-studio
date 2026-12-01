@@ -179,7 +179,9 @@ impl WriterInvestigation {
             .unwrap();
         let mut recipe = investigation_fixture().recipe;
         recipe.id = "fixture.page-wait-writers".into();
-        recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
+        recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+        ));
         let RecipeAdmission::Measured(cost) = &mut recipe.admission else { unreachable!() };
         cost.recipe_id = recipe.id.clone();
         cost.selector = recipe.selector.clone();
@@ -188,7 +190,9 @@ impl WriterInvestigation {
         let intent = DiagnosticInvestigationIntent::new(
             episode,
             &recipe,
-            DiagnosticFocus::PageWaitWriters { focus: Box::new(focus.clone()) },
+            DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
+                focus: Box::new(focus.clone()),
+            }),
             &component,
             &CollectionBudget::default(),
         )

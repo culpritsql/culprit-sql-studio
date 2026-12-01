@@ -103,7 +103,7 @@ pub(super) fn qualify_questions(
         let population =
             matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
                 && long_running_question(recipes, &assignment.subject)
-                    == Some(RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks));
+                    .is_some_and(|selector| selector.requires_original_population());
         if population && episode.first.capture_ref() != input.parent {
             // This input can update symptom/lifecycle facts. It cannot replace the first frame's question or
             // erase its pending authority because a later point has different token visibility.
@@ -157,12 +157,7 @@ pub(crate) fn long_running_question(
     recipes: &[RecipeDescriptor],
     subject: &CollectionSubject,
 ) -> Option<RecipeSelector> {
-    [
-        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-        RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
-    ]
-    .into_iter()
-    .find(|selector| {
+    long_running_selectors().into_iter().find(|selector| {
         recipes.iter().any(|recipe| {
             recipe.purpose == RecipePurpose::Investigation
                 && recipe.selector == *selector
@@ -246,4 +241,8 @@ pub(super) fn settle_original_observations(input: &DiagnosticInput, update: &mut
         *episode = episode.finish_original_observation_planning()?;
     }
     rebuild_revisions(input, update)
+}
+
+pub(crate) fn long_running_selectors() -> [RecipeSelector; 2] {
+    [RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork), mssql::long_running_population()]
 }

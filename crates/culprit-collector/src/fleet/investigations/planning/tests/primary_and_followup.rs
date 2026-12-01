@@ -24,7 +24,9 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
             possible_questions(&episode),
             vec![
                 EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
-                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                    culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks
+                ))),
                 EpisodeQuestion::Followup(stage),
             ]
         );
@@ -46,7 +48,9 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
             possible_questions(&terminal),
             vec![
                 EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
-                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks)),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                    culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks
+                ))),
             ]
         );
         assert!(terminal.has_owed_question());

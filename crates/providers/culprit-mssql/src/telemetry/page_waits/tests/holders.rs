@@ -47,7 +47,12 @@ async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects
     assert_eq!(source.query_count(), 0);
     let recipe =
         crate::telemetry_recipes().into_iter().find(|row| row.id == "mssql.focused-page-task-holders").unwrap();
-    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders));
+    assert_eq!(
+        recipe.selector,
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders
+        ))
+    );
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);

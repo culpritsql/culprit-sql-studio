@@ -13,7 +13,9 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::ManagedInstanceResources,
+                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
+                        )),
                         ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
                     },
                     operation,
@@ -67,7 +69,9 @@ async fn a_foreign_original_receipt_or_connection_is_refused_before_any_scan_fac
                 "shop",
                 &options(),
                 CompletedCaptureScanInput {
-                    analysis: CompletedCaptureAnalysis::ManagedInstanceResources,
+                    analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+                        culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
+                    )),
                     ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
                 },
                 operation,

@@ -8,7 +8,9 @@ fn recipe() -> RecipeDescriptor {
         id: "fixture.focused-page-wait".into(),
         version: 1,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWait),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+        )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
@@ -158,7 +160,12 @@ async fn equivalent_catalog_permutations_replay_the_same_step_but_changed_envelo
         let mut changed = original.clone();
         let focused = changed
             .iter_mut()
-            .find(|recipe| recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::PageWait))
+            .find(|recipe| {
+                recipe.selector
+                    == RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+                    ))
+            })
             .unwrap();
         if change == "version" {
             focused.version += 1;

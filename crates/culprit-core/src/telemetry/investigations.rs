@@ -297,10 +297,13 @@ impl DiagnosticInvestigationIntent {
         if !self.is_valid() {
             return Err(invalid());
         }
-        if let DiagnosticFocus::PageWaitTasks { focus, .. } = &self.focus {
+        if let Some(focus) = self.focus.population_participant() {
             // One native population belongs to this exact original capture, even if several incident rows
             // can justify it. Another trigger cannot spend the same population stage again after restart.
-            return page_wait_tasks_stage_key(&focus.parent.capture_ref(), &self.qualification.scope().target());
+            return self
+                .focus
+                .selector()
+                .population_stage_key(&focus.parent.capture_ref(), &self.qualification.scope().target());
         }
         if let DiagnosticFocus::SourceRead { focus } = &self.focus {
             return focus.stage_key(&self.episode_id);
@@ -360,23 +363,6 @@ pub(super) fn question_stage_key(
     }
 }
 
-/// The exact earlier frame and execution resource identify one population stage before its rows are recovered.
-/// This key grants no evidence authentication, source authority or native admission.
-pub fn page_wait_tasks_stage_key(
-    original: &DiagnosticCaptureRef,
-    execution_target: &CollectionTarget,
-) -> Result<String> {
-    if !original.is_valid() {
-        return Err(invalid());
-    }
-    hash(&(
-        "diagnostic-activity-population-stage-v1",
-        original,
-        RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
-        execution_target.telemetry_id()?,
-    ))
-}
-
 /// A package version alone cannot identify native reader changes across private builds.
 pub fn qualification_component_is_valid(component: &ComponentVersion) -> bool {
     valid_key(&component.component)
@@ -415,4 +401,21 @@ fn hash(value: &impl Serialize) -> Result<String> {
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+impl RecipeSelector {
+    pub fn requires_original_population(&self) -> bool {
+        matches!(self, RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) if kind.requires_original_population())
+    }
+    /// The exact original capture and execution target identify the stage across revisions and restarts.
+    pub fn population_stage_key(
+        &self,
+        original: &DiagnosticCaptureRef,
+        execution_target: &CollectionTarget,
+    ) -> Result<String> {
+        if !self.requires_original_population() || !original.is_valid() {
+            return Err(invalid());
+        }
+        hash(&("diagnostic-activity-population-stage-v1", original, self, execution_target.telemetry_id()?))
+    }
 }

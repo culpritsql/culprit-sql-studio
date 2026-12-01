@@ -13,7 +13,9 @@ async fn analyze_original(workspace: &Workspace, captured: &Captured) -> LocalSn
             LocalCaptureRequest {
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::FullTextPopulations,
+                analysis: LocalCaptureAnalysisKind::Mssql(
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
+                ),
                 operation: guard.handle(),
             },
         )
@@ -34,7 +36,9 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::FullTextPopulations,
+                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
+                        )),
                         ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
                     },
                     operation,

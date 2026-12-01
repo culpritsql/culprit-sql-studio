@@ -1,11 +1,11 @@
-use super::*;
+use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedInstanceResourceAnalysis;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(invalid)?.dataset;
     if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
-        let original = super::references::operational_read(capture, dataset)?;
+        let original = crate::collected_resources::references::operational_read(capture, dataset)?;
         let report = culprit_checks::instance_resources::explain_captured(&original)?;
         return Ok(CollectedInstanceResourceAnalysis {
             context: crate::collected_context::from_capture(capture),
@@ -82,7 +82,13 @@ pub fn process_cpu_interval(
     first: &EvidenceCapture,
     second: &EvidenceCapture,
 ) -> Result<culprit_core::ProcessCpuIntervalReport> {
-    let first = super::references::operational_read(first, SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))?;
-    let second = super::references::operational_read(second, SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))?;
+    let first = crate::collected_resources::references::operational_read(
+        first,
+        SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
+    )?;
+    let second = crate::collected_resources::references::operational_read(
+        second,
+        SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
+    )?;
     culprit_checks::instance_resources::compare_cpu_originals(&first, &second)
 }

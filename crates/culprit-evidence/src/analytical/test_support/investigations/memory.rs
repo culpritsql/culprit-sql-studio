@@ -79,7 +79,9 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
         unreachable!()
     };
     fixture.recipe.id = "fixture.request-memory-focus".into();
-    fixture.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
+    fixture.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+    ));
     let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { unreachable!() };
     receipt.recipe_id = fixture.recipe.id.clone();
     receipt.selector = fixture.recipe.selector.clone();

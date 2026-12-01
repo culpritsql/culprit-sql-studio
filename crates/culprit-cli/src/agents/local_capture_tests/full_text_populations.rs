@@ -24,9 +24,14 @@ async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_can
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::FullTextPopulations)
-                .await;
+        let (error, value) = analyze(
+            &server,
+            &fixture.manifest.capture.observation_id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
+            ),
+        )
+        .await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["historical_context"], true);
         let report = value.get("full_text_populations").expect("named original full-text population analysis");
@@ -86,8 +91,26 @@ async fn wrong_family_or_missing_original_population_body_never_falls_back_to_a_
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
     let id = &fixture.manifest.capture.observation_id;
-    assert!(analyze(&server, id, LocalCaptureAnalysisKind::TableFullText).await.0);
+    assert!(
+        analyze(
+            &server,
+            id,
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableFullText)
+        )
+        .await
+        .0
+    );
     std::fs::remove_file(fixture.capture_directory.join(file)).unwrap();
-    assert!(analyze(&server, id, LocalCaptureAnalysisKind::FullTextPopulations).await.0);
+    assert!(
+        analyze(
+            &server,
+            id,
+            LocalCaptureAnalysisKind::Mssql(
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations
+            )
+        )
+        .await
+        .0
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }

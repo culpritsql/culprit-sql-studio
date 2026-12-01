@@ -159,7 +159,10 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     else {
         panic!()
     };
-    let DiagnosticFocus::PageTaskHolders { focus } = *question else { panic!() };
+    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question
+    else {
+        panic!()
+    };
     let mut forged = focus.clone();
     forged.page.payload_sha256 = digest(b"substituted-page");
     let before = files.journal.ids().unwrap();
