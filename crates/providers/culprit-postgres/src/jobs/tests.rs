@@ -13,6 +13,26 @@ fn frozen(io: crate::progress::test_support::Reader) -> FrozenSource<Reader<crat
     .unwrap()
 }
 #[tokio::test]
+async fn opt_in_spec_matches_native_failure_job_scan_coverage() {
+    use culprit_core::{Engine, SnapshotOptIn};
+    let mut io = test_support::reader();
+    let (capture, coverage) = collect_from(
+        &mut io,
+        "fixture.invalid",
+        5432,
+        &bounded_budget(&CollectionBudget::default()),
+        &Default::default(),
+    )
+    .await;
+    assert!(capture.is_some());
+    let outcomes = coverage.outcomes();
+    assert_eq!(
+        outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
+        Engine::Postgres.spec().snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
+    );
+}
+
+#[tokio::test]
 async fn frozen_pages_and_verification_reuse_the_original_job_read_and_close_once() {
     let mut source = frozen(test_support::reader());
     let description = source.describe().await.unwrap();

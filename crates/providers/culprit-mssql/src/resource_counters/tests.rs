@@ -27,9 +27,11 @@ async fn the_default_policy_adds_no_queries_and_records_sources_as_not_requested
 }
 
 #[tokio::test]
-async fn explicitly_requested_facts_are_staged_through_confirmed_close_without_creating_pressure_verdicts() {
+async fn opt_in_spec_explicitly_requested_facts_are_staged_through_confirmed_close_without_creating_pressure_verdicts()
+{
     let mut reader = successful();
     let SharedResourceRead { counters, coverage, .. } = collect_from(&mut reader, true, true, false, None).await;
+    crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::SharedResources, &coverage);
     let counters = counters.unwrap();
     assert_eq!(counters.len(), 2);
     assert!(counters.iter().all(|sample| sample.scope == MeasurementScope::Server && sample.is_valid()));

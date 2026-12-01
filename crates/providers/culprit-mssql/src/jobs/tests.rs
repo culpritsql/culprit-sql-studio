@@ -9,6 +9,19 @@ mod fixtures;
 mod permissions;
 use fixtures::*;
 #[tokio::test]
+async fn opt_in_spec_native_failures_matches_agent_and_retained_buffer_outcomes() {
+    let mut agent = FakeRead::new(replies());
+    let budget = bounded_budget(&CollectionBudget::upper_limits());
+    let (capture, mut coverage) = collect_from(&mut agent, &budget, "fixture.invalid", 1433).await;
+    assert!(capture.is_some());
+    let mut buffer = FakeRead::new(vec![Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut))]);
+    let (capture, buffer_coverage) = crate::native_failures::collect_from(&mut buffer, "fixture.invalid", 1433).await;
+    assert!(capture.is_none());
+    coverage.merge(buffer_coverage);
+    crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::NativeFailures, &coverage);
+}
+
+#[tokio::test]
 async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_instance_and_agent_context() {
     let mut io = FakeRead::new(replies());
     let budget = bounded_budget(&CollectionBudget::upper_limits());

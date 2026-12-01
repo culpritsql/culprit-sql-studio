@@ -90,6 +90,32 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
 };
 
 impl EngineSpec for Mysql {
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
+        use crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;
+        use crate::{SnapshotOptIn::*, source_id};
+
+        match opt_in {
+            SharedResources => &[source_id::SHARED_RESOURCE_DETAILS],
+            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
+            SessionMemory => &[source_id::SESSION_MEMORY],
+            PageWaitTargets => &[],
+            TaskSpace => &[],
+            MemoryFailures => &[],
+            NativeFailures => &[source_id::NATIVE_FAILURES, MYSQL_SCHEDULED_EVENTS_SOURCE],
+        }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
+        use crate::{SnapshotOptIn::*, facts::mysql};
+        match opt_in {
+            SessionMemory => mysql::session_memory(snapshot).is_some(),
+            NativeFailures => mysql::error_log(snapshot).is_some() || mysql::scheduled_events(snapshot).is_some(),
+            RequestMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
+        }
+    }
+
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(EDITOR_CATALOG)
     }

@@ -1133,10 +1133,7 @@ impl Snapshot {
     /// Native job diagnostics and retained error buffers are independent source-owned assessments of the opt-in.
     /// An explicit unavailable/not-applicable source still counts as assessed; it never becomes successful evidence.
     pub fn native_failure_diagnostics_assessed(&self) -> bool {
-        let spec = self.server.engine.spec();
-        self.observations.iter().any(|obs| {
-            matches!(&obs.body, ObservationBody::Engine(fact) if fact.is_native_failures_fact() || fact.is_jobs_fact())
-        }) || self.sources.iter().any(|source| spec.is_native_failure_or_job_source(&source.source))
+        crate::SnapshotOptIn::NativeFailures.is_assessed(self)
     }
 
     /// Borrow whichever maintenance-progress snapshot this snapshot carries.

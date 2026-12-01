@@ -46,10 +46,22 @@ fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
 pub(crate) async fn collect(connector: Arc<Connector>, snapshot: &mut Snapshot) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
-    let result = events::capture(&mut reader, &connector, &budget).await;
-    let result = confirmed_result(&mut reader, result).await;
+    let (captured, coverage) = collect_from(&mut reader, &connector, &budget).await;
+    if let Some(events) = captured {
+        culprit_core::facts::mysql::set_scheduled_events(snapshot, Some((Box::new(events), true)));
+    }
+    coverage.append_to(snapshot);
+}
+
+pub(crate) async fn collect_from<R: OwnedRead>(
+    reader: &mut R,
+    connector: &Connector,
+    budget: &CollectionBudget,
+) -> (Option<MysqlEventsSnapshot>, Coverage) {
+    let result = events::capture(reader, connector, budget).await;
+    let result = confirmed_result(reader, result).await;
     let mut coverage = Coverage::default();
-    match result {
+    let captured = match result {
         Ok(captured) => {
             let state = &captured.snapshot.sources[0];
             if matches!(state.state, SourceState::Collected | SourceState::Empty) {
@@ -61,11 +73,14 @@ pub(crate) async fn collect(connector: Arc<Connector>, snapshot: &mut Snapshot) 
                     culprit_core::message!("provider.mysql.scheduled_events.coverage"),
                 );
             }
-            culprit_core::facts::mysql::set_scheduled_events(snapshot, Some((Box::new(captured.snapshot), true)));
+            Some(captured.snapshot)
         }
-        Err(error) => coverage.source_failed(&sources::SCHEDULED_EVENTS, &error),
-    }
-    coverage.append_to(snapshot);
+        Err(error) => {
+            coverage.source_failed(&sources::SCHEDULED_EVENTS, &error);
+            None
+        }
+    };
+    (captured, coverage)
 }
 struct Reader<R = ReadSession> {
     io: R,

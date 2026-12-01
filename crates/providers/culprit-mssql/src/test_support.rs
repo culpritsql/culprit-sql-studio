@@ -26,6 +26,16 @@ pub(crate) use cost_receipts::{receipt_directory, save_cost_receipt};
 pub(crate) use owned_source::OwnedSourceFixture;
 pub(crate) use owned_source::verify_owned_source;
 
+#[cfg(test)]
+pub(crate) fn assert_opt_in_sources(opt_in: culprit_core::SnapshotOptIn, coverage: &culprit_core::Coverage) {
+    let outcomes = coverage.outcomes();
+    let mut actual = outcomes.iter().map(|outcome| outcome.source.as_str()).collect::<Vec<_>>();
+    let mut declared = culprit_core::Engine::Mssql.spec().snapshot_opt_in_sources(opt_in).to_vec();
+    actual.sort_unstable();
+    declared.sort_unstable();
+    assert_eq!(actual, declared, "{opt_in:?}");
+}
+
 pub(crate) fn config(port: u16, database: &str, password: &str, application: &str) -> Config {
     let mut config = Config::new();
     config.host("127.0.0.1");

@@ -14,6 +14,21 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
 };
 
 impl EngineSpec for ClickHouse {
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
+        use crate::SnapshotOptIn::*;
+
+        match opt_in {
+            SharedResources => &[],
+            RequestMemory => &[],
+            SessionMemory => &[],
+            PageWaitTargets => &[],
+            TaskSpace => &[],
+            MemoryFailures => &[],
+            NativeFailures => &[],
+        }
+    }
+
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(EDITOR_CATALOG)
     }

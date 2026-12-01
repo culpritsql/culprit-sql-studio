@@ -554,9 +554,10 @@ async fn distinct_page_and_participant_limits_are_partial_without_querying_overf
 }
 
 #[tokio::test]
-async fn an_empty_coordinator_capture_is_partial_and_does_not_read_pages_or_sql() {
+async fn opt_in_spec_an_empty_coordinator_capture_is_partial_and_does_not_read_pages_or_sql() {
     let mut reader = reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]);
     let (snapshot, coverage) = crate::page_waits::collect_from(&mut reader, false).await;
+    crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::PageWaitTargets, &coverage);
     assert!(snapshot.unwrap().observations.is_empty());
     assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::Partial);
     assert_eq!(reader.query_count(), 3);

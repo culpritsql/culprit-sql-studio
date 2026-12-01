@@ -94,6 +94,37 @@ pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
 };
 
 impl EngineSpec for Postgres {
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
+        use crate::telemetry::{
+            TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+        };
+        use crate::{SnapshotOptIn::*, source_id};
+
+        match opt_in {
+            SharedResources => &[source_id::SHARED_MEMORY_ALLOCATIONS],
+            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
+            SessionMemory => &[],
+            PageWaitTargets => &[],
+            TaskSpace => &[],
+            MemoryFailures => &[],
+            NativeFailures => {
+                &[TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE]
+            }
+        }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
+        use crate::{SnapshotOptIn::*, facts::postgres};
+        match opt_in {
+            NativeFailures => {
+                postgres::log_failures(snapshot).is_some() || postgres::timescale_jobs(snapshot).is_some()
+            }
+            RequestMemory | SessionMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
+        }
+    }
+
     fn connection_option(&self, normalized: &str) -> Option<&'static str> {
         (normalized == "culpritaggregatefreshness").then_some(crate::telemetry::TIMESCALE_FRESHNESS_OPTION)
     }
@@ -158,16 +189,6 @@ impl EngineSpec for Postgres {
             empty_message: key!("view.dashboard.replication.none_postgres"),
         }
     }
-    #[cfg(feature = "telemetry")]
-    fn is_native_failure_or_job_source(&self, source_id: &str) -> bool {
-        matches!(
-            source_id,
-            crate::source_id::NATIVE_FAILURES
-                | crate::telemetry::TIMESCALE_JOBS_SOURCE
-                | crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE
-        )
-    }
-
     #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::SampledSessions

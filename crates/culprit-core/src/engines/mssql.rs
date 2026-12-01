@@ -19,21 +19,65 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
+#[cfg(feature = "telemetry")]
+impl Mssql {
+    fn shared_resources_assessed(&self, snapshot: &crate::Snapshot) -> bool {
+        let answers =
+            |source: &str| self.snapshot_opt_in_sources(crate::SnapshotOptIn::SharedResources).contains(&source);
+        snapshot
+            .pressure
+            .as_ref()
+            .and_then(|pressure| pressure.instance_resources.as_deref())
+            .is_some_and(|read| answers(&read.source.source) && read.is_valid())
+            || crate::facts::mssql::memory_clerks(snapshot).is_some_and(|read| {
+                read.description.target.engine() == snapshot.server.engine
+                    && read.memory_clerk_source().is_ok_and(|coverage| answers(&coverage.source))
+            })
+    }
+}
+
 impl EngineSpec for Mssql {
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        Some(EDITOR_CATALOG)
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
+        use crate::telemetry::{
+            INSTANCE_RESOURCES_SOURCE, MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE,
+            MSSQL_AGENT_STEPS_SOURCE,
+        };
+        use crate::{SnapshotOptIn::*, source_id};
+
+        match opt_in {
+            SharedResources => &[source_id::MEMORY_CLERKS, source_id::SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
+            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
+            SessionMemory => &[],
+            PageWaitTargets => &[source_id::PAGE_WAIT_TARGETS],
+            TaskSpace => &[source_id::TASK_SPACE],
+            MemoryFailures => &[source_id::MEMORY_FAILURES],
+            NativeFailures => &[
+                source_id::NATIVE_FAILURES,
+                MSSQL_AGENT_JOBS_SOURCE,
+                MSSQL_AGENT_STEPS_SOURCE,
+                MSSQL_AGENT_HISTORY_SOURCE,
+                MSSQL_AGENT_CONTEXT_SOURCE,
+            ],
+        }
     }
 
     #[cfg(feature = "telemetry")]
-    fn is_native_failure_or_job_source(&self, source_id: &str) -> bool {
-        matches!(
-            source_id,
-            crate::source_id::NATIVE_FAILURES
-                | crate::telemetry::MSSQL_AGENT_JOBS_SOURCE
-                | crate::telemetry::MSSQL_AGENT_STEPS_SOURCE
-                | crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE
-                | crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE
-        )
+    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
+        use crate::{SnapshotOptIn::*, facts::mssql};
+        match opt_in {
+            RequestMemory => snapshot.pressure.as_ref().is_some_and(|pressure| pressure.request_memory.is_some()),
+            PageWaitTargets => mssql::page_waits(snapshot).is_some(),
+            TaskSpace => mssql::task_space(snapshot).is_some(),
+            MemoryFailures => mssql::memory_failures(snapshot).is_some(),
+            NativeFailures => mssql::extended_events(snapshot).is_some() || mssql::agent_jobs(snapshot).is_some(),
+            SharedResources => self.shared_resources_assessed(snapshot),
+            SessionMemory => false,
+        }
+    }
+
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        Some(EDITOR_CATALOG)
     }
 
     #[cfg(feature = "telemetry")]

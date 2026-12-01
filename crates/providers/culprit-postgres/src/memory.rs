@@ -16,8 +16,8 @@ pub(crate) async fn collect(
     version: u32,
     scope: crate::read::ApplicationReadScope,
 ) -> (Option<Vec<NativeCounterSet>>, Coverage) {
-    let mut coverage = Coverage::default();
     if !native::memory::supported(version) {
+        let mut coverage = Coverage::default();
         coverage.not_applicable(
             &sources::SHARED_MEMORY_ALLOCATIONS,
             culprit_core::message!("provider.postgres.shared_memory_allocations.unavailable_version"),
@@ -30,12 +30,21 @@ pub(crate) async fn collect(
         ..Default::default()
     };
     let mut reader = ReadSession::new(connector.clone(), budget).under_scope(scope);
-    let result = read_snapshot(&mut reader, &connector.host, connector.port).await;
+    collect_from(&mut reader, &connector.host, connector.port).await
+}
+
+async fn collect_from<R: NativeRead>(
+    reader: &mut R,
+    host: &str,
+    port: u16,
+) -> (Option<Vec<NativeCounterSet>>, Coverage) {
+    let result = read_snapshot(reader, host, port).await;
     let result = if reader.close().await == SourceShutdown::Unconfirmed {
         Err(CollectionStop::CancellationUnconfirmed.error())
     } else {
         result
     };
+    let mut coverage = Coverage::default();
     let counters = coverage.read_rows(&sources::SHARED_MEMORY_ALLOCATIONS, result);
     (counters, coverage)
 }
@@ -54,4 +63,38 @@ async fn read_snapshot<R: NativeRead>(reader: &mut R, host: &str, port: u16) -> 
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::progress::test_support::{Reader, metadata_with, row};
+    use culprit_core::{Engine, SnapshotOptIn, SourceState};
+
+    #[tokio::test]
+    async fn opt_in_spec_matches_shared_memory_scan_coverage() {
+        let metadata = metadata_with("f", "2026-11-14T00:00:00Z");
+        let mut reader = Reader {
+            replies: [
+                Ok(vec![metadata.clone()]),
+                Ok(vec![row(&[("can_read", Some("t"))])]),
+                Ok(vec![row(&[(
+                    "native_values",
+                    Some(r#"{"name":"Buffer Blocks","off":"8192","size":"42","allocated_size":"48"}"#),
+                )])]),
+                Ok(vec![metadata]),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let (samples, coverage) = collect_from(&mut reader, "fixture.invalid", 5432).await;
+        assert_eq!(samples.unwrap().len(), 1);
+        assert!(reader.closed);
+        let outcomes = coverage.outcomes();
+        assert_eq!(
+            outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
+            Engine::Postgres.spec().snapshot_opt_in_sources(SnapshotOptIn::SharedResources)
+        );
+        assert_eq!(outcomes[0].state, SourceState::Collected);
+    }
 }

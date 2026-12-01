@@ -228,7 +228,7 @@ mod telemetry_reexports {
     };
     pub use crate::posture::{POSTURE_SOURCE, PostureSnapshot};
     pub use crate::provider::{
-        ExplainMode, Provider, RecordedStatement, ServerStatement, SnapshotOptions, TelemetryProvider,
+        ExplainMode, Provider, RecordedStatement, ServerStatement, SnapshotOptIn, SnapshotOptions, TelemetryProvider,
     };
     pub use crate::provider_observation::*;
     pub use crate::published_resources::*;

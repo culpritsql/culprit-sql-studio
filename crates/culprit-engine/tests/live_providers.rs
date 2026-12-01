@@ -1,5 +1,8 @@
 //! Real collection against a disposable database owned by dev/smoke-providers.py.
-use culprit_core::{ConnectionSpec, Engine, Environment, Snapshot, SnapshotOptions, SourceState};
+use culprit_core::{
+    AuthKind, ConnectionSpec, Engine, Environment, LocalizedText, Snapshot, SnapshotOptIn, SnapshotOptions, SourceState,
+};
+use culprit_engine::{NewConnection, Workspace};
 use std::time::Duration;
 
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
@@ -36,6 +39,205 @@ fn connection() -> ConnectionSpec {
         Engine::Sqlite => panic!("SQLite's real-file tests do not need a container"),
     }
     spec
+}
+
+fn expected_opt_in_sources(engine: Engine, opt_in: SnapshotOptIn) -> &'static [&'static str] {
+    use culprit_core::{source_id::*, telemetry::*};
+    match (engine, opt_in) {
+        (Engine::Mssql, SnapshotOptIn::SharedResources) => &[MEMORY_CLERKS, SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
+        (Engine::Postgres, SnapshotOptIn::SharedResources) => &[SHARED_MEMORY_ALLOCATIONS],
+        (Engine::Mysql | Engine::Yugabyte | Engine::Sqlite, SnapshotOptIn::SharedResources) => {
+            &[SHARED_RESOURCE_DETAILS]
+        }
+        (
+            Engine::Mssql | Engine::Postgres | Engine::Mysql | Engine::Yugabyte | Engine::Sqlite,
+            SnapshotOptIn::RequestMemory,
+        ) => &[CURRENT_REQUEST_MEMORY],
+        (Engine::Mysql, SnapshotOptIn::SessionMemory) => &[SESSION_MEMORY],
+        (Engine::Mssql, SnapshotOptIn::PageWaitTargets) => &[PAGE_WAIT_TARGETS],
+        (Engine::Mssql, SnapshotOptIn::TaskSpace) => &[TASK_SPACE],
+        (Engine::Mssql, SnapshotOptIn::MemoryFailures) => &[MEMORY_FAILURES],
+        (Engine::Mssql, SnapshotOptIn::NativeFailures) => &[
+            NATIVE_FAILURES,
+            MSSQL_AGENT_JOBS_SOURCE,
+            MSSQL_AGENT_STEPS_SOURCE,
+            MSSQL_AGENT_HISTORY_SOURCE,
+            MSSQL_AGENT_CONTEXT_SOURCE,
+        ],
+        (Engine::Postgres, SnapshotOptIn::NativeFailures) => {
+            &[TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE]
+        }
+        (Engine::Mysql, SnapshotOptIn::NativeFailures) => &[NATIVE_FAILURES, MYSQL_SCHEDULED_EVENTS_SOURCE],
+        _ => &[],
+    }
+}
+
+fn opt_in_request_cases() -> [(SnapshotOptIn, SnapshotOptions); 7] {
+    [
+        (SnapshotOptIn::RequestMemory, SnapshotOptions { collect_request_memory: true, ..Default::default() }),
+        (SnapshotOptIn::SessionMemory, SnapshotOptions { collect_session_memory: true, ..Default::default() }),
+        (SnapshotOptIn::PageWaitTargets, SnapshotOptions { collect_page_wait_targets: true, ..Default::default() }),
+        (SnapshotOptIn::TaskSpace, SnapshotOptions { collect_task_space: true, ..Default::default() }),
+        (SnapshotOptIn::MemoryFailures, SnapshotOptions { collect_memory_failures: true, ..Default::default() }),
+        (SnapshotOptIn::NativeFailures, SnapshotOptions { collect_native_failures: true, ..Default::default() }),
+        (SnapshotOptIn::SharedResources, SnapshotOptions { collect_shared_resources: true, ..Default::default() }),
+    ]
+}
+
+fn assert_requested_outcomes(
+    baseline: &Snapshot,
+    snapshot: &Snapshot,
+    requested: &[SnapshotOptIn],
+    collector_sources: &std::collections::BTreeSet<&str>,
+) {
+    let engine = baseline.server.engine;
+    assert_eq!(snapshot.server.engine, engine);
+    let generic_reason = LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
+    let mut collector_outcomes = Vec::new();
+    let mut fallbacks = Vec::new();
+    for outcome in &snapshot.sources {
+        let source = outcome.source.as_str();
+        if outcome.reason.as_ref() == Some(&generic_reason) {
+            assert_eq!(outcome.state, SourceState::Unavailable);
+            assert_eq!(
+                snapshot.notes.iter().filter(|note| note.collector == source && note.message == generic_reason).count(),
+                1
+            );
+            fallbacks.push(source);
+        } else if baseline
+            .source_outcome(source)
+            .is_none_or(|original| collector_sources.contains(source) && original != outcome)
+        {
+            collector_outcomes.push(source);
+        }
+    }
+    let mut expected_outcomes = Vec::new();
+    let mut expected_fallbacks = Vec::new();
+    for &opt_in in requested {
+        let sources = expected_opt_in_sources(engine, opt_in);
+        assert_eq!(engine.spec().snapshot_opt_in_sources(opt_in), sources, "{engine:?} {opt_in:?}");
+        if sources.is_empty() {
+            expected_fallbacks.push(opt_in.fallback_source());
+        } else {
+            expected_outcomes.extend_from_slice(sources);
+        }
+    }
+    collector_outcomes.sort_unstable();
+    fallbacks.sort_unstable();
+    expected_outcomes.sort_unstable();
+    expected_fallbacks.sort_unstable();
+    assert_eq!(collector_outcomes, expected_outcomes, "{engine:?} {requested:?} collector");
+    assert_eq!(fallbacks, expected_fallbacks, "{engine:?} {requested:?} backstop");
+}
+
+#[test]
+fn clickhouse_live_comparison_rejects_an_unlisted_opt_in_outcome_beside_the_fallback() {
+    let baseline: Snapshot = serde_json::from_str(include_str!("../../../fixtures/clickhouse-demo.json")).unwrap();
+    let mut snapshot = baseline.clone();
+    // An ordinary source's visibility can vary between otherwise equivalent scans.
+    snapshot.sources[0].state = SourceState::Unavailable;
+    let opt_in = SnapshotOptIn::SharedResources;
+    let source = opt_in.fallback_source();
+    let reason = culprit_core::message!("provider.optional_source.unreported");
+    snapshot.sources.push(culprit_core::SourceOutcome {
+        source: source.into(),
+        state: SourceState::Unavailable,
+        reason: Some(LocalizedText::new(reason.clone())),
+    });
+    snapshot.notes.push(culprit_core::CollectorNote::recorded(source, reason));
+    let known = Default::default();
+    assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &known);
+
+    snapshot.sources.push(culprit_core::SourceOutcome {
+        source: "fixture-new-shared-detail".into(),
+        state: SourceState::Empty,
+        reason: None,
+    });
+    assert!(std::panic::catch_unwind(|| assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &known)).is_err());
+}
+
+async fn scan_opt_ins(workspace: &Workspace, mut options: SnapshotOptions) -> Box<Snapshot> {
+    options.plans = 0;
+    let requested = SnapshotOptIn::requested(&options).collect::<Vec<_>>();
+    let report = tokio::time::timeout(
+        COLLECTION_BUDGET,
+        crate::observed::run(workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+            workspace.scan("opt-ins", &options, operation).await
+        }),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("disposable scan for {requested:?} exceeded its budget"))
+    .unwrap_or_else(|error| panic!("disposable scan for {requested:?} failed: {error:?}"));
+    Box::new(report.snapshot)
+}
+
+async fn assert_collector_opt_ins(workspace: &Workspace, engine: Engine) {
+    let baseline = scan_opt_ins(workspace, SnapshotOptions::default()).await;
+    assert_eq!(baseline.server.engine, engine);
+    let cases = opt_in_request_cases();
+    assert_eq!(cases.each_ref().map(|(opt_in, _)| *opt_in).as_slice(), SnapshotOptIn::ALL);
+    let collector_sources =
+        SnapshotOptIn::ALL.iter().flat_map(|&opt_in| expected_opt_in_sources(engine, opt_in).iter().copied()).collect();
+    for (opt_in, options) in cases {
+        let snapshot = scan_opt_ins(workspace, options).await;
+        assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &collector_sources);
+    }
+    let all = SnapshotOptions {
+        collect_request_memory: true,
+        collect_session_memory: true,
+        collect_page_wait_targets: true,
+        collect_task_space: true,
+        collect_memory_failures: true,
+        collect_native_failures: true,
+        collect_shared_resources: true,
+        ..Default::default()
+    };
+    let snapshot = scan_opt_ins(workspace, all).await;
+    assert_requested_outcomes(&baseline, &snapshot, SnapshotOptIn::ALL, &collector_sources);
+}
+
+#[tokio::test]
+#[ignore = "requires an owned loopback server and CULPRIT_SMOKE_* fixture settings"]
+async fn live_registered_provider_accounts_for_each_opt_in_from_collector_outcomes() {
+    let spec = connection();
+    let engine = spec.engine.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let workspace =
+        Workspace::open_in(root.path()).with_secrets(std::sync::Arc::new(culprit_engine::secrets::Memory::default()));
+    let query = spec.options.iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("&");
+    workspace
+        .add_connection(NewConnection {
+            name: "opt-ins".into(),
+            input: format!("{}://127.0.0.1:{}?{query}", culprit_core::wire_name(&engine), spec.port.unwrap()),
+            database: spec.database,
+            user: spec.user,
+            password: spec.password,
+            auth: Some(AuthKind::Password),
+            environment: Environment::Local,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_collector_opt_ins(&workspace, engine).await;
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("shop.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY)").unwrap();
+    drop(db);
+    let workspace = Workspace::open_in(root.path());
+    workspace
+        .add_connection(NewConnection {
+            name: "opt-ins".into(),
+            input: format!("sqlite://{}", path.display()),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_collector_opt_ins(&workspace, Engine::Sqlite).await;
 }
 
 fn degraded_from(baseline: &Snapshot, restricted: &Snapshot) -> bool {

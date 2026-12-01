@@ -360,6 +360,178 @@ fn recorded() -> Snapshot {
     serde_json::from_slice(&std::fs::read(fixture()).expect("fixture")).expect("snapshot")
 }
 
+#[derive(Clone, Copy)]
+enum SharedResourceEvidence {
+    Instance,
+    MemoryClerks,
+    None,
+}
+
+struct SharedResourceReplay {
+    engine: Engine,
+    evidence: SharedResourceEvidence,
+}
+
+#[async_trait]
+impl Provider for SharedResourceReplay {
+    fn engine(&self) -> Engine {
+        self.engine
+    }
+
+    async fn probe(&self) -> Result<ServerInfo> {
+        unreachable!("the scan does not require a separate probe")
+    }
+
+    async fn snapshot(&self, _: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+        assert!(options.collect_shared_resources);
+        let file = fixture().with_file_name(format!("{}-demo.json", culprit_core::wire_name(&self.engine)));
+        let mut snapshot: Snapshot = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        snapshot.options = Some(options.clone());
+        match self.evidence {
+            SharedResourceEvidence::Instance => {
+                snapshot.pressure.get_or_insert_with(Default::default).instance_resources =
+                    Some(Box::new(instance_resources_read()));
+            }
+            SharedResourceEvidence::MemoryClerks => {
+                culprit_core::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(memory_clerk_read())));
+            }
+            SharedResourceEvidence::None => {}
+        }
+        Ok(snapshot)
+    }
+
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        unreachable!("the scan does not explain queries through the workspace")
+    }
+
+    async fn live(&self) -> Result<LiveState> {
+        unreachable!("the scan does not poll Live")
+    }
+
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        unreachable!("the scan does not execute editor SQL")
+    }
+}
+
+fn instance_resources_read() -> culprit_core::telemetry::InstanceResourceRead {
+    use culprit_core::telemetry::*;
+    let observation = serde_json::from_str(include_str!("../../../fixtures/instance-resources.native.json")).unwrap();
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_880_000);
+    let read = InstanceResourceRead {
+        context: ObservationReadContext::collector(time, time).unwrap(),
+        source: StateSourceCoverage::collected(INSTANCE_RESOURCES_SOURCE.into(), 1),
+        observation: Some(Box::new(observation)),
+        read_complete: true,
+    };
+    assert!(read.is_valid());
+    read
+}
+
+fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
+    use culprit_core::telemetry::*;
+    let resource = SharedResourceIdentity {
+        engine: Engine::Mssql,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-clerk-namespace"),
+        native: NativeIdentity::new("fixture-clerk-instance"),
+    };
+    let description = CollectionDescription {
+        target: CollectionTarget::Shared(resource.clone()),
+        partition: SourcePartition::InstanceLocal { member: Some(resource), epoch: Some("fixture-process".into()) },
+        source: "fixture-operational-reader".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: 0,
+            sources: vec![StateSourceCoverage::collected(culprit_core::source_id::MEMORY_CLERKS.into(), 0)],
+        }),
+    };
+    let capture = DiagnosticCaptureRef {
+        capture: CaptureIdentity {
+            observation_id: "c".repeat(32),
+            revision: Some(CaptureRevision {
+                outbox_id: "d".repeat(32),
+                owner_epoch: "1".into(),
+                sequence: "1".into(),
+            }),
+        },
+        manifest_sha256: digest(b"fixture-clerk-manifest"),
+        source_scope_id: description.captured_range().unwrap().scope_id,
+    };
+    CapturedOperationalRead::captured(description, capture, vec![], vec![], true).unwrap()
+}
+
+async fn scan_shared_resource_replay(engine: Engine, evidence: SharedResourceEvidence) -> Box<culprit_core::Report> {
+    let root = tempfile::tempdir().unwrap();
+    let registration = culprit_engine::ProviderRegistration::new(
+        Arc::new(move |_, _| Ok(Box::new(SharedResourceReplay { engine, evidence }))),
+        culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+        vec![],
+    )
+    .unwrap();
+    let workspace = Workspace::open_in(root.path()).with_provider(engine, registration);
+    workspace
+        .add_connection(NewConnection {
+            name: "shop".into(),
+            input: format!("{}://reader@fixture.invalid/shop", culprit_core::wire_name(&engine)),
+            auth: Some(AuthKind::None),
+            environment: Environment::Local,
+            ..Default::default()
+        })
+        .unwrap();
+    let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
+    crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        workspace.scan("shop", &options, operation).await
+    })
+    .await
+    .unwrap()
+}
+
+fn assert_shared_resource_fallbacks(snapshot: &Snapshot, expected: usize) {
+    use culprit_core::{LocalizedText, source_id};
+    let reason = LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
+    assert_eq!(
+        snapshot
+            .sources
+            .iter()
+            .filter(|item| item.source == source_id::SHARED_RESOURCE_DETAILS && item.reason.as_ref() == Some(&reason))
+            .count(),
+        expected
+    );
+    assert_eq!(
+        snapshot
+            .notes
+            .iter()
+            .filter(|note| note.collector == source_id::SHARED_RESOURCE_DETAILS && note.message == reason)
+            .count(),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_coverage() {
+    for (engine, count) in [(Engine::Mssql, 0), (Engine::Postgres, 1)] {
+        let report = scan_shared_resource_replay(engine, SharedResourceEvidence::Instance).await;
+        let snapshot = &report.snapshot;
+        assert_shared_resource_fallbacks(snapshot, count);
+        assert!(snapshot.pressure.as_ref().unwrap().instance_resources.as_ref().unwrap().is_valid());
+        assert!(snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_clerk_coverage() {
+    let report = scan_shared_resource_replay(Engine::Mssql, SharedResourceEvidence::MemoryClerks).await;
+    let snapshot = &report.snapshot;
+    assert!(culprit_checks::memory_clerks::explain_snapshot(snapshot).unwrap().is_some());
+    assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
+    assert_shared_resource_fallbacks(snapshot, 0);
+    let no_read = scan_shared_resource_replay(Engine::Mssql, SharedResourceEvidence::None).await;
+    assert_shared_resource_fallbacks(&no_read.snapshot, 1);
+}
+
 #[test]
 fn plugged_in_checks_reach_listing_and_offline_analysis() {
     let home = temp_home("checks");

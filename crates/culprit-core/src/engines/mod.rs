@@ -205,11 +205,21 @@ pub trait EngineSpec: Send + Sync {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         None
     }
-    /// Whether a recorded source outcome represents a native failure buffer or background job assessment for opt-in
-    /// `collect_native_failures` accounting.
+    /// Source IDs the built-in collector reports in response to this request.
+    /// An empty slice means the collector leaves accounting to the scan backstop.
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str];
+
+    /// Whether the engine's typed snapshot evidence accounts for this request without a top-level source outcome.
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_has_evidence(&self, _opt_in: crate::SnapshotOptIn, _snapshot: &crate::Snapshot) -> bool {
+        false
+    }
+
+    /// Whether this outcome accounts for the native failure diagnostics request.
     #[cfg(feature = "telemetry")]
     fn is_native_failure_or_job_source(&self, source_id: &str) -> bool {
-        source_id == crate::source_id::NATIVE_FAILURES
+        crate::SnapshotOptIn::NativeFailures.matches_source(self, source_id)
     }
 
     #[cfg(feature = "telemetry")]

@@ -404,7 +404,7 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
 
 #[test]
 fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
-    use culprit_core::{same_source, source_id};
+    use culprit_core::{SnapshotOptIn, Source, same_source, source_id};
     for (key, id) in source_id::exported_catalog() {
         assert!(source_id::ALL.contains(&id), "UI source {key} has no canonical ID {id}");
     }
@@ -427,6 +427,18 @@ fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
                 "provider source {:?} is missing from culprit_core::source_id::ALL",
                 source.name
             );
+        }
+        for &opt_in in SnapshotOptIn::ALL {
+            assert!(source_id::ALL.contains(&opt_in.fallback_source()), "{opt_in:?}");
+            for id in engine.spec().snapshot_opt_in_sources(opt_in) {
+                assert!(source_id::ALL.contains(id), "{engine:?} {opt_in:?}: {id}");
+                assert!(
+                    sources.is_empty()
+                        || sources.iter().any(|source| source.name == *id)
+                        || [Source::SHARED_RESOURCE_DETAILS.name, Source::CURRENT_REQUEST_MEMORY.name].contains(id),
+                    "{engine:?} lists an opt-in source it does not declare: {id}"
+                );
+            }
         }
     }
 }

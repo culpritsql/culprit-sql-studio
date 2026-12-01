@@ -77,6 +77,26 @@ async fn default_and_unsupported_profiles_execute_no_source_queries() {
 }
 
 #[tokio::test]
+async fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
+    use crate::native::scheduled_events::test_support as events;
+    use culprit_core::{Engine, SnapshotOptIn};
+
+    let mut log = Read::with(frame(rows(2)));
+    let (capture, mut coverage) = collect_from(&mut log, true, error_log::Availability::Available).await;
+    assert!(capture.is_some());
+    let mut events = events::reader(vec![events::event("fixture_event")]);
+    let budget = crate::jobs::bounded_budget(&CollectionBudget::default());
+    let (capture, event_coverage) = crate::jobs::collect_from(&mut events, &events::connector(), &budget).await;
+    assert!(capture.is_some());
+    coverage.merge(event_coverage);
+    let outcomes = coverage.outcomes();
+    assert_eq!(
+        outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
+        Engine::Mysql.spec().snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
+    );
+}
+
+#[tokio::test]
 async fn completed_scan_requires_confirmed_close_and_preserves_duplicate_rows_and_native_metadata() {
     let mut reader = Read::with(frame(rows(2)));
     let (snapshot, coverage) = collect_from(&mut reader, true, error_log::Availability::Available).await;

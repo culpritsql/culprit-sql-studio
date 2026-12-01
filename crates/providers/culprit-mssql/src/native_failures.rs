@@ -605,7 +605,7 @@ pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16, snapshot: &m
     coverage.append_to(snapshot);
 }
 
-async fn collect_from<R: NativeRead>(
+pub(crate) async fn collect_from<R: NativeRead>(
     io: &mut R,
     host: &str,
     port: u16,

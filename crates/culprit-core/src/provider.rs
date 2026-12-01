@@ -1,5 +1,7 @@
 mod recorded_statement;
+mod snapshot_opt_in;
 pub use recorded_statement::RecordedStatement;
+pub use snapshot_opt_in::SnapshotOptIn;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

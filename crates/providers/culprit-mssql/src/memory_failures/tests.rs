@@ -70,9 +70,10 @@ async fn opt_out_and_boxed_products_add_no_reads_or_false_empty_measurements() {
 }
 
 #[tokio::test]
-async fn a_verified_pool_snapshot_retains_duplicates_scope_and_no_invented_query_owner() {
+async fn opt_in_spec_a_verified_pool_snapshot_retains_duplicates_scope_and_no_invented_query_owner() {
     let mut reader = pool_reader(identity_row());
     let (snapshot, coverage) = collect_from(&mut reader, true, 5).await;
+    crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::MemoryFailures, &coverage);
     let snapshot = snapshot.unwrap();
     assert!(snapshot.is_valid());
     assert_eq!(snapshot.scope, MeasurementScope::Pool);

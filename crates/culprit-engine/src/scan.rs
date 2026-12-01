@@ -9,7 +9,7 @@ use std::{
 
 use culprit_core::{
     Check, CollectorNote, ErrorCode, PopulationSnapshots, Provider, Report, Result, RuntimePopulationCatalog, Snapshot,
-    SnapshotOptions,
+    SnapshotOptIn, SnapshotOptions,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -256,35 +256,12 @@ impl CollectedPopulationScan {
 /// A provider may omit an optional reader. An explicit request must still explain the missing qualification,
 /// without guessing support or replacing native evidence and coverage supplied by an embedding provider.
 fn record_unreported_optional_sources(snapshot: &mut Snapshot, options: &SnapshotOptions) {
-    use culprit_core::{SourceOutcome, SourceState, source_id};
-    let requested_sources = [
-        (
-            options.collect_request_memory,
-            snapshot.pressure.as_ref().is_some_and(|pressure| pressure.request_memory.is_some()),
-            source_id::CURRENT_REQUEST_MEMORY,
-        ),
-        (
-            options.collect_session_memory,
-            culprit_core::facts::mysql::session_memory(snapshot).is_some(),
-            source_id::SESSION_MEMORY,
-        ),
-        (
-            options.collect_page_wait_targets,
-            culprit_core::facts::mssql::page_waits(snapshot).is_some(),
-            source_id::PAGE_WAIT_TARGETS,
-        ),
-        (options.collect_task_space, culprit_core::facts::mssql::task_space(snapshot).is_some(), source_id::TASK_SPACE),
-        (
-            options.collect_memory_failures,
-            culprit_core::facts::mssql::memory_failures(snapshot).is_some(),
-            source_id::MEMORY_FAILURES,
-        ),
-        (options.collect_native_failures, snapshot.native_failure_diagnostics_assessed(), source_id::NATIVE_FAILURES),
-    ];
-    for (requested, has_evidence, source) in requested_sources {
-        if !requested || has_evidence || snapshot.sources.iter().any(|outcome| outcome.source == source) {
+    use culprit_core::{SourceOutcome, SourceState};
+    for opt_in in SnapshotOptIn::requested(options) {
+        if opt_in.is_assessed(snapshot) {
             continue;
         }
+        let source = opt_in.fallback_source();
         let reason = culprit_core::message!("provider.optional_source.unreported");
         snapshot.notes.push(CollectorNote::recorded(source, reason.clone()));
         snapshot.sources.push(SourceOutcome {
@@ -413,6 +390,87 @@ mod tests {
     }
 
     #[test]
+    fn clickhouse_backstop_accounts_for_all_opt_ins_with_empty_result_and_no_collector_exercised() {
+        let engine = culprit_core::Engine::Clickhouse;
+        for &opt_in in SnapshotOptIn::ALL {
+            assert!(engine.spec().snapshot_opt_in_sources(opt_in).is_empty());
+        }
+        assert_empty_collector_backstop(engine);
+    }
+
+    #[test]
+    fn yugabyte_backstop_accounts_for_all_opt_ins_with_empty_result_and_no_collector_exercised() {
+        use culprit_core::source_id::{CURRENT_REQUEST_MEMORY, SHARED_RESOURCE_DETAILS};
+        let engine = culprit_core::Engine::Yugabyte;
+        for &opt_in in SnapshotOptIn::ALL {
+            let expected: &[&str] = match opt_in {
+                SnapshotOptIn::SharedResources => &[SHARED_RESOURCE_DETAILS],
+                SnapshotOptIn::RequestMemory => &[CURRENT_REQUEST_MEMORY],
+                _ => &[],
+            };
+            assert_eq!(engine.spec().snapshot_opt_in_sources(opt_in), expected);
+        }
+        assert_empty_collector_backstop(engine);
+    }
+
+    fn assert_empty_collector_backstop(engine: culprit_core::Engine) {
+        let mut snapshot = recorded();
+        snapshot.server.engine = engine;
+        snapshot.sources.clear();
+        snapshot.notes.clear();
+        snapshot.pressure = None;
+        snapshot.observations.clear();
+        let options = SnapshotOptions {
+            collect_shared_resources: true,
+            collect_request_memory: true,
+            collect_session_memory: true,
+            collect_page_wait_targets: true,
+            collect_task_space: true,
+            collect_memory_failures: true,
+            collect_native_failures: true,
+            ..Default::default()
+        };
+        record_unreported_optional_sources(&mut snapshot, &options);
+
+        let reason = culprit_core::LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
+        assert_eq!(snapshot.sources.len(), SnapshotOptIn::ALL.len());
+        assert_eq!(snapshot.notes.len(), SnapshotOptIn::ALL.len());
+        for &opt_in in SnapshotOptIn::ALL {
+            let source = opt_in.fallback_source();
+            let outcomes = snapshot.sources.iter().filter(|outcome| outcome.source == source).collect::<Vec<_>>();
+            assert_eq!(outcomes.len(), 1);
+            assert_eq!(outcomes[0].state, culprit_core::SourceState::Unavailable);
+            assert_eq!(outcomes[0].reason.as_ref(), Some(&reason));
+            assert_eq!(
+                snapshot.notes.iter().filter(|note| note.collector == source && note.message == reason).count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn clickhouse_records_unreported_shared_resources_once() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../fixtures/clickhouse-demo.json")).unwrap();
+        let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
+        let original_sources = snapshot.sources.len();
+        let original_notes = snapshot.notes.len();
+        for _ in 0..2 {
+            record_unreported_optional_sources(&mut snapshot, &options);
+            assert_eq!(snapshot.sources.len(), original_sources + 1);
+            assert_eq!(snapshot.notes.len(), original_notes + 1);
+            let source = &snapshot.sources[original_sources];
+            assert_eq!(source.source, culprit_core::source_id::SHARED_RESOURCE_DETAILS);
+            assert_eq!(source.state, culprit_core::SourceState::Unavailable);
+            let reason = culprit_core::message!("provider.optional_source.unreported");
+            assert_eq!(source.reason, Some(culprit_core::LocalizedText::new(reason.clone())));
+            let note = &snapshot.notes[original_notes];
+            assert_eq!(note.collector, source.source);
+            assert_eq!(note.message, culprit_core::LocalizedText::new(reason));
+        }
+    }
+
+    #[test]
     fn an_ignored_diagnostic_opt_in_reports_unknown_coverage_without_inventing_an_empty_read() {
         let mut snapshot = recorded();
         let original = snapshot.sources.clone();
@@ -491,6 +549,44 @@ mod tests {
     }
 
     #[test]
+    fn a_single_native_outcome_accounts_for_the_opt_in_without_its_sibling_sources() {
+        use culprit_core::{
+            Engine, SnapshotOptIn, SourceOutcome, SourceState,
+            source_id::{MEMORY_CLERKS, SCHEDULERS, SHARED_MEMORY_ALLOCATIONS},
+            telemetry::{
+                INSTANCE_RESOURCES_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+            },
+        };
+        let cases = [
+            (Engine::Postgres, SnapshotOptIn::SharedResources, SHARED_MEMORY_ALLOCATIONS),
+            (Engine::Mssql, SnapshotOptIn::SharedResources, MEMORY_CLERKS),
+            (Engine::Mssql, SnapshotOptIn::SharedResources, SCHEDULERS),
+            (Engine::Mssql, SnapshotOptIn::SharedResources, INSTANCE_RESOURCES_SOURCE),
+            (Engine::Postgres, SnapshotOptIn::NativeFailures, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE),
+            (Engine::Mysql, SnapshotOptIn::NativeFailures, MYSQL_SCHEDULED_EVENTS_SOURCE),
+        ];
+        for (engine, opt_in, source) in cases {
+            let mut snapshot = recorded();
+            snapshot.server.engine = engine;
+            snapshot.sources = vec![SourceOutcome {
+                source: source.into(),
+                state: SourceState::Unavailable,
+                reason: Some(culprit_core::LocalizedText::raw("provider-owned qualification")),
+            }];
+            let original_sources = snapshot.sources.clone();
+            let original_notes = snapshot.notes.len();
+            let options = SnapshotOptions {
+                collect_shared_resources: opt_in == SnapshotOptIn::SharedResources,
+                collect_native_failures: opt_in == SnapshotOptIn::NativeFailures,
+                ..Default::default()
+            };
+            record_unreported_optional_sources(&mut snapshot, &options);
+            assert_eq!(snapshot.sources, original_sources, "{engine:?} {source}");
+            assert_eq!(snapshot.notes.len(), original_notes);
+        }
+    }
+
+    #[test]
     fn optional_diagnostic_qualification_preserves_provider_outcomes_and_custom_native_sources() {
         use culprit_core::{SourceOutcome, SourceState, telemetry::MysqlErrorLogSnapshot};
         let options = SnapshotOptions { collect_native_failures: true, ..Default::default() };
@@ -506,6 +602,7 @@ mod tests {
             assert_eq!(snapshot.sources, original);
         }
         let mut snapshot = recorded();
+        snapshot.server.engine = culprit_core::Engine::Mysql;
         culprit_core::facts::mysql::set_error_log(
             &mut snapshot,
             Some(MysqlErrorLogSnapshot {

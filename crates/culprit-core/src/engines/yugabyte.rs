@@ -43,6 +43,21 @@ pub fn session_target(session: &str) -> crate::Result<(String, i32, String)> {
 }
 
 impl EngineSpec for Yugabyte {
+    #[cfg(feature = "telemetry")]
+    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
+        use crate::{SnapshotOptIn::*, source_id};
+
+        match opt_in {
+            SharedResources => &[source_id::SHARED_RESOURCE_DETAILS],
+            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
+            SessionMemory => &[],
+            PageWaitTargets => &[],
+            TaskSpace => &[],
+            MemoryFailures => &[],
+            NativeFailures => &[],
+        }
+    }
+
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(super::postgres::EDITOR_CATALOG)
     }

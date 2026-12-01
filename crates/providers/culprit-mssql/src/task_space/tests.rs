@@ -13,11 +13,12 @@ async fn unrequested_task_space_never_connects_or_runs_native_sql() {
 }
 
 #[tokio::test]
-async fn successful_native_task_rows_remain_provisional_until_confirmed_close() {
+async fn opt_in_spec_successful_native_task_rows_remain_provisional_until_confirmed_close() {
     for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
         let mut reader = reader(replies(vec![task(0)]));
         set_shutdown(&mut reader, shutdown);
         let (snapshot, coverage) = collect_from(&mut reader).await;
+        crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::TaskSpace, &coverage);
         assert_eq!(closed(&reader), 1);
         assert_eq!(snapshot.is_some(), shutdown == SourceShutdown::Quiescent);
         assert_eq!(
