@@ -87,6 +87,39 @@ The view keeps affected queries, evidenced culprits, candidates, database-report
 separate. Coverage details start folded. Missing or incomplete evidence remains explicit. Reads use the same
 bounded evidence service as CLI and MCP and never fall back to a production connection.
 
+### Browser archive viewer
+
+Run `culprit-archive-web --config evidence.json --ui-dist app/dist` to serve the read-only viewer at
+`http://127.0.0.1:8080`. Use `--bind` to choose another listening address. On a loopback connection the viewer
+accepts `localhost`, `127.0.0.1` and `[::1]`, with or without the listening port. On other connections, direct
+HTTP access uses the socket's destination IP and port. These rules also apply to `GET /healthz`, which returns
+health information without requiring sign-in.
+
+For a DNS name, mapped port or reverse proxy, pass the browser's exact public origin, including its scheme and
+any non-default port. Repeat `--public-origin` for additional origins. For example, a TLS-terminating proxy
+can forward requests to this loopback listener.
+
+```sh
+culprit-archive-web --config evidence.json --ui-dist app/dist \
+  --public-origin https://archive.example --require-auth-header X-Forwarded-User
+```
+
+Configure the trusted proxy to authenticate the user, strip any client-supplied identity header, and set that
+header itself.
+Restrict access to the backend listener to that proxy. The viewer checks only that the configured identity
+header has a nonempty value. A non-loopback bind requires `--require-auth-header` or the explicit
+`--allow-unauthenticated-network` override.
+
+If the proxy preserves `Host`, the viewer checks the public hostname itself. A proxy that rewrites `Host` to
+the viewer's direct address and port must accept only its intended public hostnames before rewriting.
+The viewer sees only the rewritten `Host`, so when a navigation or same-origin read omits `Origin`, a request
+through an attacker-controlled name pointing to the proxy looks the same as one through an intended name.
+
+Every request needs an accepted `Host`. When a request uses an absolute URL, its authority must agree with
+that header. A browser's `Origin`, when present, must match a configured public origin or the direct HTTP
+origin for the received `Host`, including the effective port. The viewer ignores forwarded host and protocol
+headers. API clients should send `Content-Type: application/json` on every POST.
+
 ### Sustained replication pressure
 
 Culprit compares three consecutive scheduled replication captures from the same native owner. It opens one incident for the affected PostgreSQL slot or sender, MySQL or MariaDB channel, Group Replication member queue, or Galera member queue when both later measurements exceed the baseline by at least 64 MiB of WAL, 30 seconds of unconfigured channel lag, or 100 queued transactions, respectively. A plateau above that threshold keeps the incident active. Each comparison requires complete coverage, consistent roles and nonoverlapping capture windows at most an hour apart.

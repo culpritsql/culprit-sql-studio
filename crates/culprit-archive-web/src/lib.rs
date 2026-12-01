@@ -1,5 +1,8 @@
 //! Source-free HTTP handler for shared browser access to telemetry archives.
 //! Contains zero database drivers, zero collector schedulers and zero write-store features.
+mod request_policy;
+pub use request_policy::{PublicOrigin, RequestRefusal};
+
 use culprit_core::{
     Error, ErrorCode, Plan, PublishedResourceRequest, PublishedResourceSelector, Result, WarehouseArtifactQuery,
     WarehouseAwsProfile, WarehouseAzureProfile, WarehouseConnectionInfo, WarehouseConnectionRef,
@@ -31,6 +34,7 @@ pub struct ArchiveWebOptions {
     pub bind: SocketAddr,
     pub ui_dist: Option<PathBuf>,
     pub require_auth_header: Option<String>,
+    pub public_origins: Vec<PublicOrigin>,
     pub allow_unauthenticated_network: bool,
 }
 
@@ -65,6 +69,7 @@ pub struct ArchiveWebApp {
     fleet: Arc<dyn WarehouseFleetReader>,
     ui_dist: Option<PathBuf>,
     require_auth_header: Option<String>,
+    public_origins: Vec<PublicOrigin>,
 }
 
 impl ArchiveWebApp {
@@ -72,15 +77,15 @@ impl ArchiveWebApp {
         connection: WarehouseConnectionInfo,
         incidents: Arc<dyn WarehouseIncidentReader>,
         fleet: Arc<dyn WarehouseFleetReader>,
-        ui_dist: Option<PathBuf>,
-        require_auth_header: Option<String>,
+        options: ArchiveWebOptions,
     ) -> Self {
         Self {
             connection,
             incidents,
             fleet,
-            ui_dist,
-            require_auth_header: require_auth_header.map(|h| h.to_ascii_lowercase()),
+            ui_dist: options.ui_dist,
+            require_auth_header: options.require_auth_header.map(|h| h.to_ascii_lowercase()),
+            public_origins: options.public_origins,
         }
     }
 
@@ -194,13 +199,17 @@ impl ArchiveWebApp {
 
     pub async fn dispatch(
         &self,
+        local: SocketAddr,
         method: &str,
-        raw_path: &str,
+        target: &str,
         headers: &BTreeMap<String, String>,
         body: &[u8],
         cancellation: &CollectionCancellation,
     ) -> HttpResponse {
-        let path = raw_path.split('?').next().unwrap_or(raw_path);
+        let path = match request_policy::checked_request_path(local, &self.public_origins, method, target, headers) {
+            Ok(path) => path,
+            Err(refusal) => return refusal.response(),
+        };
         if path == "/healthz" && method == "GET" {
             return json_ok(&serde_json::json!({ "ok": true, "mode": "archive-web" }));
         }
@@ -697,47 +706,227 @@ mod tests {
         }
     }
 
-    #[test]
-    fn non_loopback_bind_requires_explicit_proxy_auth_or_override() {
-        let mut opts = ArchiveWebOptions {
+    fn test_options() -> ArchiveWebOptions {
+        ArchiveWebOptions {
             connection_name: "prod-adx".into(),
             bind: "0.0.0.0:8080".parse().unwrap(),
             ui_dist: None,
             require_auth_header: None,
-            allow_unauthenticated_network: false,
-        };
+            public_origins: Vec::new(),
+            allow_unauthenticated_network: true,
+        }
+    }
+
+    fn test_app(options: ArchiveWebOptions) -> ArchiveWebApp {
+        options.validate().unwrap();
+        let reader = Arc::new(StubReader);
+        ArchiveWebApp::new(test_connection(), reader.clone(), reader, options)
+    }
+
+    #[test]
+    fn non_loopback_bind_requires_explicit_proxy_auth_or_override() {
+        let mut opts = ArchiveWebOptions { allow_unauthenticated_network: false, ..test_options() };
         assert!(opts.validate().is_err());
         opts.require_auth_header = Some("X-MS-CLIENT-PRINCIPAL-ID".into());
         assert!(opts.validate().is_ok());
     }
 
+    async fn get(
+        app: &ArchiveWebApp,
+        local: &str,
+        path: &str,
+        host: Option<&str>,
+        origin: Option<&str>,
+    ) -> HttpResponse {
+        let headers = [("host", host), ("origin", origin)]
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|value| (name.into(), value.into())))
+            .collect();
+        app.dispatch(local.parse().unwrap(), "GET", path, &headers, b"", &CollectionCancellation::default()).await
+    }
+
+    const LOOPBACK: &str = "127.0.0.1:8080";
+    const NETWORK: &str = "192.0.2.10:8080";
+    const CONNECTIONS: &str = "/api/archive/connections";
+
+    #[tokio::test]
+    async fn wildcard_listener_accepts_direct_hosts_for_the_actual_destination() {
+        let app = test_app(test_options());
+        for host in ["localhost", "localhost:8080", "127.0.0.1", "127.0.0.1:8080", "[::1]", "[::1]:8080"] {
+            assert_eq!(get(&app, LOOPBACK, CONNECTIONS, Some(host), None).await.status, 200, "{host}");
+        }
+        assert_eq!(get(&app, NETWORK, CONNECTIONS, Some(NETWORK), None).await.status, 200);
+        for (local, host) in [
+            (LOOPBACK, None),
+            (LOOPBACK, Some("archive.example")),
+            (LOOPBACK, Some("localhost.example")),
+            (LOOPBACK, Some("user@localhost")),
+            (LOOPBACK, Some("localhost:")),
+            (LOOPBACK, Some("localhost:65536")),
+            (LOOPBACK, Some("localhost:8081")),
+            (LOOPBACK, Some("::1")),
+            (LOOPBACK, Some("127.0.0.2")),
+            (NETWORK, Some("archive.example")),
+            (NETWORK, Some("localhost")),
+            (NETWORK, Some("192.0.2.11:8080")),
+        ] {
+            let refused = get(&app, local, CONNECTIONS, host, None).await;
+            assert_eq!(refused.status, 403, "{local} {host:?}");
+            assert!(refused.body.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn origin_must_match_the_direct_host_scheme_and_port_even_on_health_checks() {
+        let app = test_app(ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() });
+        for origin in [None, Some("http://LOCALHOST:8080")] {
+            assert_eq!(get(&app, LOOPBACK, "/healthz", Some("localhost:8080"), origin).await.status, 200);
+        }
+        for origin in [
+            "http://elsewhere.example:8080",
+            "http://127.0.0.1:8080",
+            "https://localhost:8080",
+            "http://localhost",
+            "http://localhost:8080/path",
+            "http://localhost:8080/",
+            "null",
+            "",
+        ] {
+            let refused = get(&app, LOOPBACK, "/healthz", Some("localhost:8080"), Some(origin)).await;
+            assert_eq!(refused.status, 403, "{origin}");
+            assert!(refused.body.is_empty());
+        }
+        assert_eq!(get(&app, LOOPBACK, "/healthz", Some("archive.example"), None).await.status, 403);
+    }
+
+    #[tokio::test]
+    async fn configured_public_origins_are_accepted_with_any_accepted_host() {
+        let app = test_app(ArchiveWebOptions {
+            public_origins: ["https://archive.example", "https://other.example:8443"]
+                .map(|o| o.parse().unwrap())
+                .into(),
+            ..test_options()
+        });
+        for local in [LOOPBACK, NETWORK] {
+            for (host, origin) in [
+                ("archive.example", None),
+                ("archive.example:443", Some("https://ARCHIVE.example")),
+                ("archive.example", Some("https://archive.example:443")),
+                ("archive.example", Some("https://other.example:8443")),
+                ("other.example:8443", Some("https://other.example:8443")),
+            ] {
+                assert_eq!(get(&app, local, CONNECTIONS, Some(host), origin).await.status, 200);
+            }
+        }
+        for (host, origin) in [
+            ("archive.example", Some("http://archive.example")),
+            ("archive.example", Some("https://archive.example:8443")),
+            ("foreign.example", Some("https://archive.example")),
+            ("archive.example:8443", None),
+            ("archive.example.test", None),
+            ("other.example", None),
+        ] {
+            assert_eq!(get(&app, NETWORK, CONNECTIONS, Some(host), origin).await.status, 403);
+        }
+        assert_eq!(get(&app, LOOPBACK, CONNECTIONS, Some("localhost"), None).await.status, 200);
+    }
+
+    fn fleet_request_body() -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "connection": test_connection().reference,
+            "request": WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() }
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn authenticated_proxy_can_preserve_or_rewrite_host_on_a_browser_post() {
+        let app = test_app(ArchiveWebOptions {
+            public_origins: vec!["https://archive.example".parse().unwrap()],
+            require_auth_header: Some("X-User".into()),
+            ..test_options()
+        });
+        let body = fleet_request_body();
+        let cancellation = CollectionCancellation::default();
+        for (local, host) in [(LOOPBACK, "archive.example"), (LOOPBACK, LOOPBACK), (NETWORK, NETWORK)] {
+            let headers = BTreeMap::from([
+                ("Host".into(), host.into()),
+                ("Origin".into(), "https://archive.example".into()),
+                ("Content-Type".into(), "application/json".into()),
+                ("x-user".into(), "viewer".into()),
+            ]);
+            let fleet = app
+                .dispatch(local.parse().unwrap(), "POST", "/api/archive/fleet", &headers, &body, &cancellation)
+                .await;
+            assert_eq!(fleet.status, 200, "{local} {host}");
+        }
+    }
+
+    #[tokio::test]
+    async fn public_dispatch_refuses_foreign_origins_and_duplicate_policy_headers_regardless_of_case() {
+        let app = test_app(test_options());
+        let local = LOOPBACK.parse().unwrap();
+        let cancellation = CollectionCancellation::default();
+        for name in ["origin", "Origin", "ORIGIN"] {
+            let mut headers =
+                BTreeMap::from([("host".into(), LOOPBACK.into()), (name.into(), "http://127.0.0.1:8080".into())]);
+            assert_eq!(app.dispatch(local, "GET", CONNECTIONS, &headers, b"", &cancellation).await.status, 200);
+            headers.insert(name.into(), "https://foreign.example".into());
+            assert_eq!(app.dispatch(local, "GET", CONNECTIONS, &headers, b"", &cancellation).await.status, 403);
+        }
+        for (name, value, status) in [
+            ("host", LOOPBACK, 403),
+            ("origin", "http://127.0.0.1:8080", 403),
+            ("content-type", "application/json", 415),
+        ] {
+            let mut headers = BTreeMap::from([("host".into(), LOOPBACK.into())]);
+            headers.insert(name.into(), value.into());
+            assert_eq!(app.dispatch(local, "GET", CONNECTIONS, &headers, b"", &cancellation).await.status, 200);
+            headers.insert(name.to_ascii_uppercase(), value.into());
+            let refused = app.dispatch(local, "GET", CONNECTIONS, &headers, b"", &cancellation).await;
+            assert_eq!(refused.status, status);
+            assert!(refused.body.is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn auth_header_gate_and_fleet_dispatch_work_without_live_sources() {
-        let reader = Arc::new(StubReader);
-        let conn = test_connection();
-        let app =
-            ArchiveWebApp::new(conn.clone(), reader.clone(), reader, None, Some("X-MS-CLIENT-PRINCIPAL-ID".into()));
+        let app = test_app(ArchiveWebOptions {
+            require_auth_header: Some("X-MS-CLIENT-PRINCIPAL-ID".into()),
+            ..test_options()
+        });
+        let local = "127.0.0.1:8080".parse().unwrap();
+        let mut headers = BTreeMap::from([("host".into(), "localhost:8080".into())]);
         let cancellation = CollectionCancellation::default();
 
-        let unauth = app.dispatch("GET", "/api/archive/connections", &BTreeMap::new(), b"", &cancellation).await;
+        let unauth = app.dispatch(local, "GET", "/api/archive/connections", &headers, b"", &cancellation).await;
         assert_eq!(unauth.status, 401);
 
-        let mut headers = BTreeMap::new();
         headers.insert("x-ms-client-principal-id".into(), "alice@contoso.com".into());
-        let ok = app.dispatch("GET", "/api/archive/connections", &headers, b"", &cancellation).await;
+        let ok = app.dispatch(local, "GET", "/api/archive/connections", &headers, b"", &cancellation).await;
         assert_eq!(ok.status, 200);
 
-        let body = serde_json::to_vec(&serde_json::json!({
-            "connection": conn.reference,
-            "request": WarehouseFleetRequest {
-                as_of: "2026-04-01T12:00:00Z".into(),
-                ..Default::default()
-            }
-        }))
-        .unwrap();
-        let fleet = app.dispatch("POST", "/api/archive/fleet", &headers, &body, &cancellation).await;
+        let body = fleet_request_body();
+        headers.insert("origin".into(), "http://localhost:8080".into());
+        headers.insert("content-type".into(), "Application/JSON; charset=utf-8".into());
+        let fleet = app.dispatch(local, "POST", "/api/archive/fleet", &headers, &body, &cancellation).await;
         assert_eq!(fleet.status, 200);
 
+        headers.remove("content-type");
+        for content_type in
+            [None, Some("text/plain"), Some("application/x-www-form-urlencoded"), Some("application/jsonp")]
+        {
+            if let Some(value) = content_type {
+                headers.insert("content-type".into(), value.into());
+            }
+            let refused = app.dispatch(local, "POST", "/api/archive/fleet", &headers, &body, &cancellation).await;
+            assert_eq!(refused.status, 415);
+            assert!(refused.body.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn static_and_api_routes_require_absolute_targets_to_match_host() {
         assert!(safe_join(Path::new("/srv/ui"), "../etc/passwd").is_none());
 
         let dist = std::env::temp_dir().join(format!("culprit-archive-web-static-{}", std::process::id()));
@@ -745,12 +934,28 @@ mod tests {
         std::fs::create_dir_all(&dist).unwrap();
         std::fs::write(dist.join("index.html"), "<!doctype html><html lang=\"en\"><head></head><body></body></html>")
             .unwrap();
-        let reader2 = Arc::new(StubReader);
-        let ui_app = ArchiveWebApp::new(conn, reader2.clone(), reader2, Some(dist.clone()), None);
-        let index = ui_app.dispatch("GET", "/", &BTreeMap::new(), b"", &cancellation).await;
+        std::fs::write(dist.join("app.js"), "export {};").unwrap();
+        let ui_app = test_app(ArchiveWebOptions { ui_dist: Some(dist.clone()), ..test_options() });
+        let index = get(&ui_app, LOOPBACK, "/", Some("localhost:8080"), None).await;
+        assert_eq!(index.status, 200);
         let html = String::from_utf8(index.body).unwrap();
         assert!(html.contains("data-culprit-archive-web=\"true\""), "{html}");
         assert!(!html.contains("<script>"), "{html}");
+        for path in ["/app.js", CONNECTIONS] {
+            let relative = get(&ui_app, LOOPBACK, path, Some("localhost:8080"), None).await;
+            assert_eq!(relative.status, 200);
+            let matching = format!("http://LOCALHOST:8080{path}?v=1");
+            let ok = get(&ui_app, LOOPBACK, &matching, Some("localhost:8080"), None).await;
+            assert_eq!(ok.status, 200);
+            assert_eq!(ok.content_type, relative.content_type);
+            assert_eq!(ok.body, relative.body);
+            for authority in ["foreign.example:8080", LOOPBACK, "localhost:8081"] {
+                let conflicting = format!("http://{authority}{path}");
+                let refused = get(&ui_app, LOOPBACK, &conflicting, Some("localhost:8080"), None).await;
+                assert_eq!(refused.status, 400, "{conflicting}");
+                assert!(refused.body.is_empty());
+            }
+        }
         let _ = std::fs::remove_dir_all(&dist);
     }
 }

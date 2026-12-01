@@ -1,6 +1,7 @@
 use clap::Parser;
 use culprit_archive_web::{
-    ArchiveWebApp, ArchiveWebOptions, HttpResponse, MAX_CONCURRENT_REQUESTS, MAX_HTTP_BODY_BYTES, MAX_HTTP_HEADER_BYTES,
+    ArchiveWebApp, ArchiveWebOptions, HttpResponse, MAX_CONCURRENT_REQUESTS, MAX_HTTP_BODY_BYTES,
+    MAX_HTTP_HEADER_BYTES, RequestRefusal,
 };
 use culprit_core::{Error, Result, t};
 use culprit_read::cancellation::CollectionCancellation;
@@ -30,6 +31,8 @@ struct Cli {
     /// Required reverse-proxy identity header (e.g. X-MS-CLIENT-PRINCIPAL-ID or X-Forwarded-User).
     #[arg(long, value_name = "HEADER")]
     require_auth_header: Option<String>,
+    #[arg(long, value_name = "ORIGIN", help = t!("archive_web.cli.public_origin"))]
+    public_origin: Vec<String>,
     /// Explicitly allow non-loopback binding without a reverse-proxy auth header.
     #[arg(long)]
     allow_unauthenticated_network: bool,
@@ -53,6 +56,7 @@ async fn run() -> Result<()> {
         bind: cli.bind,
         ui_dist: cli.ui_dist,
         require_auth_header: cli.require_auth_header,
+        public_origins: cli.public_origin.iter().map(|value| value.parse()).collect::<Result<_>>()?,
         allow_unauthenticated_network: cli.allow_unauthenticated_network,
     };
     options.validate()?;
@@ -60,15 +64,8 @@ async fn run() -> Result<()> {
     let connection = ArchiveWebApp::connection_info_from_config(&options.connection_name, &config)?;
     let runtime = configure_runtime(EvidenceRuntime::default());
     let service = Arc::new(runtime.evidence(&config)?);
-    let app = Arc::new(ArchiveWebApp::new(
-        connection,
-        service.clone(),
-        service,
-        options.ui_dist,
-        options.require_auth_header,
-    ));
-
     let listener = TcpListener::bind(options.bind).await.map_err(|err| Error::internal(err.to_string()))?;
+    let app = Arc::new(ArchiveWebApp::new(connection, service.clone(), service, options));
     let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS));
     let shutdown = CollectionCancellation::default();
 
@@ -120,9 +117,12 @@ enum ReadRequestError {
     BadRequest(&'static str),
     PayloadTooLarge,
     HeadersTooLarge,
+    AmbiguousHeader(RequestRefusal),
 }
 
-async fn read_http_request(stream: &mut TcpStream) -> std::result::Result<ParsedHttpRequest, ReadRequestError> {
+async fn read_http_request(
+    stream: &mut (impl tokio::io::AsyncRead + Unpin),
+) -> std::result::Result<ParsedHttpRequest, ReadRequestError> {
     let mut buffer = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -142,6 +142,9 @@ async fn read_http_request(stream: &mut TcpStream) -> std::result::Result<Parsed
         std::str::from_utf8(&buffer[..header_end]).map_err(|_| ReadRequestError::BadRequest("Bad UTF-8"))?;
     let mut lines = header_str.split("\r\n");
     let request_line = lines.next().ok_or(ReadRequestError::BadRequest("Empty request line"))?;
+    if request_line.contains(['\r', '\n']) {
+        return Err(ReadRequestError::BadRequest("Malformed request line"));
+    }
     let mut parts = request_line.split_whitespace();
     let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
         return Err(ReadRequestError::BadRequest("Malformed request line"));
@@ -159,8 +162,19 @@ async fn read_http_request(stream: &mut TcpStream) -> std::result::Result<Parsed
         let Some((name, value)) = line.split_once(':') else {
             return Err(ReadRequestError::BadRequest("Malformed header"));
         };
-        let key = name.trim().to_ascii_lowercase();
-        let val = value.trim().to_owned();
+        if name.trim() != name || line.contains(['\r', '\n']) {
+            return Err(ReadRequestError::BadRequest("Malformed header"));
+        }
+        let key = name.to_ascii_lowercase();
+        let val = value.trim_matches([' ', '\t']).to_owned();
+        if headers.contains_key(&key) {
+            match key.as_str() {
+                "host" => return Err(ReadRequestError::AmbiguousHeader(RequestRefusal::Host)),
+                "origin" => return Err(ReadRequestError::AmbiguousHeader(RequestRefusal::Origin)),
+                "content-type" => return Err(ReadRequestError::AmbiguousHeader(RequestRefusal::ContentType)),
+                _ => {}
+            }
+        }
         if key == "transfer-encoding" {
             return Err(ReadRequestError::BadRequest("Transfer-Encoding is not supported"));
         }
@@ -212,6 +226,10 @@ async fn handle_connection(mut stream: TcpStream, app: Arc<ArchiveWebApp>, cance
             cancellation.cancel();
             return;
         }
+        Ok(Err(ReadRequestError::AmbiguousHeader(refusal))) => {
+            let _ = write_response(&mut stream, "GET", refusal.response()).await;
+            return;
+        }
         Ok(Err(ReadRequestError::BadRequest(msg))) => {
             let _ = write_response(
                 &mut stream,
@@ -249,7 +267,9 @@ async fn handle_connection(mut stream: TcpStream, app: Arc<ArchiveWebApp>, cance
         }
     };
 
-    let response = app.dispatch(&parsed.method, &parsed.path, &parsed.headers, &parsed.body, &cancellation).await;
+    let Ok(local) = stream.local_addr() else { return };
+    let response =
+        app.dispatch(local, &parsed.method, &parsed.path, &parsed.headers, &parsed.body, &cancellation).await;
     let _ = write_response(&mut stream, &parsed.method, response).await;
 }
 
@@ -264,6 +284,7 @@ async fn write_response(stream: &mut TcpStream, method: &str, response: HttpResp
         408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         422 => "Unprocessable Content",
         431 => "Request Header Fields Too Large",
         504 => "Gateway Timeout",
@@ -400,6 +421,77 @@ mod aws_cli {
                 Error::new(ErrorCode::Timeout, t!("engine.cloud_cli.timeout"))
                     .with_hint(t!("engine.cloud_cli.timeout_hint"))
             })?
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn malformed_header_boundaries_are_refused() {
+        for request in [
+            "GET / HTTP/1.1\nOrigin: null\r\nHost: localhost\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: localhost\r\nX-Test: value\nOrigin: null\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: localhost\r\n Origin: null\r\n\r\n",
+        ] {
+            assert!(matches!(read_http_request(&mut request.as_bytes()).await, Err(ReadRequestError::BadRequest(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn repeated_policy_headers_are_rejected_before_map_insertion_can_hide_them() {
+        for (fields, status) in [
+            ("Host: archive.example\r\nhOsT: localhost", 403),
+            ("Origin: null\r\noRigin: http://localhost", 403),
+            ("Content-Type: text/plain\r\ncontent-TYPE: application/json", 415),
+        ] {
+            let request = format!("POST / HTTP/1.1\r\n{fields}\r\n\r\n");
+            let Err(ReadRequestError::AmbiguousHeader(refusal)) = read_http_request(&mut request.as_bytes()).await
+            else {
+                panic!("repeated header accepted");
+            };
+            let response = refusal.response();
+            assert_eq!(response.status, status);
+            assert!(response.body.is_empty());
+        }
+    }
+
+    #[test]
+    fn public_origins_are_repeatable_and_require_an_exact_http_origin() {
+        let cli = Cli::try_parse_from([
+            "culprit-archive-web",
+            "--config",
+            "example.json",
+            "--public-origin",
+            "https://archive.example",
+            "--public-origin",
+            "http://[2001:db8::1]:8080",
+        ])
+        .unwrap();
+        assert_eq!(cli.public_origin.len(), 2);
+        for value in cli.public_origin {
+            assert!(value.parse::<culprit_archive_web::PublicOrigin>().is_ok());
+        }
+        for value in [
+            "archive.example",
+            "ftp://archive.example",
+            "https://*.example",
+            "https://user@archive.example",
+            "https://archive.example/path",
+            "https://archive.example?q",
+            "https://archive.example#x",
+            "https://archive.example:65536",
+            "https://[::1",
+            "https://[]",
+        ] {
+            let Err(error) = value.parse::<culprit_archive_web::PublicOrigin>() else {
+                panic!("invalid public origin accepted");
+            };
+            assert!(error.message.contains("--public-origin"));
+            assert!(error.message.contains("scheme://host[:port]"));
+            assert!(!error.message.contains(value));
         }
     }
 }
