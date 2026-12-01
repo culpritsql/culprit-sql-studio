@@ -3,6 +3,9 @@ use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredentia
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
+mod incident_history;
+mod lifecycle_validation;
+mod limits;
 mod resource_history;
 
 #[tokio::test]
@@ -246,6 +249,23 @@ fn sample_availability(stamp: &str) -> AvailabilityAlertInput {
     }
 }
 
+fn stage_routed_batch(batch: AlertBatchInput) -> DeduplicationState {
+    let evaluator =
+        AlertEvaluator::new(AlertEvaluationPolicy { min_consecutive_windows: 1, ..Default::default() }).unwrap();
+    let route = NotificationRoute {
+        name: "ops".into(),
+        sink: "custom-test".into(),
+        categories: [AlertCategory::Incident, AlertCategory::HighFinding, AlertCategory::EvidenceAvailability].into(),
+        min_severity: AlertSeverity::Warning,
+        send_resolutions: true,
+        settings: serde_json::Value::Null,
+    };
+    evaluator
+        .evaluate_for_routes(batch.validate_history_keys().unwrap(), Default::default(), &Notifier::new(), &[route])
+        .unwrap()
+        .1
+}
+
 #[test]
 fn an_invalid_history_identity_rejects_the_whole_batch_before_recording_an_observation() {
     let stamp = "2026-11-25T12:00:00Z";
@@ -324,7 +344,7 @@ fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
     drop(store);
     let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
     let mut loaded = store.load().unwrap();
-    assert!(!loaded.discarded);
+    assert!(!loaded.requires_replacement);
     assert_eq!(loaded.state.findings["res-1"]["missing-index:dbo.Orders(CustomerId)"].headline, title);
     let cleared = AlertBatchInput {
         evaluated_at: "2026-11-25T12:10:00Z".into(),
@@ -433,7 +453,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     let path = dir.path().join("notify-dedup.json");
     let empty = DeduplicationState::default();
     store.save(&empty).unwrap();
-    let empty_v3 = std::fs::read(&path).unwrap();
+    let empty_v4 = std::fs::read(&path).unwrap();
     let stamp = "2026-11-25T12:00:00Z";
     let mut state = store.load().unwrap().state;
     let mut finding = sample_finding("Slow orders", stamp);
@@ -453,16 +473,25 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         .into_iter()
         .find(|event| event.category == AlertCategory::Incident)
         .unwrap();
-    state.pending_deliveries.push(PendingRouteDelivery { route: "ops".into(), queued_at: stamp.into(), event });
+    state.pending_deliveries.push(PendingRouteDelivery {
+        opening_ended: false,
+        route: "ops".into(),
+        queued_at: stamp.into(),
+        event,
+    });
     store.save(&state).unwrap();
     let reloaded = store.load().unwrap();
-    assert!(!reloaded.discarded);
+    assert!(!reloaded.requires_replacement);
     assert_eq!(reloaded.state, state);
     assert!(reloaded.state.findings["res-1"].contains_key("slow-query:shop|orders"));
     let current: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(current["format"], "culprit.notify.v3");
+    assert_eq!(current["format"], "culprit.notify.v4");
+    assert!(current["state"]["pending_deliveries"][0].get("opening_ended").is_none());
     let mut invalid_writer_state = state.clone();
     invalid_writer_state.episodes.values_mut().next().unwrap().updated_at = "bad\nstamp".into();
+    assert!(store.save(&invalid_writer_state).is_err());
+    let mut invalid_writer_state = state.clone();
+    invalid_writer_state.availability.get_mut("res-2").unwrap().updated_at = "bad\nstamp".into();
     assert!(store.save(&invalid_writer_state).is_err());
     let mut invalid_writer_state = state.clone();
     invalid_writer_state.availability.insert("bad\tresource".into(), state.availability["res-2"].clone());
@@ -479,6 +508,24 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         }]
     });
     let mut invalid = vec![serde_json::to_vec(&old).unwrap(), b"{".to_vec()];
+    // Ended-opening provenance is meaningful only on a trigger for history that can resolve.
+    for (category, transition) in [
+        ("regression", "triggered"),
+        ("incident", "resolved"),
+        ("evidence-availability", "availability-recovered"),
+        ("evidence-availability", "triggered"),
+    ] {
+        let mut bad = state.clone();
+        let item = &mut bad.pending_deliveries[0];
+        let mut raw = serde_json::to_value(&item.event).unwrap();
+        raw["category"] = json!(category);
+        raw["transition"] = json!(transition);
+        item.event = serde_json::from_value::<RedactedAlertEvent>(raw).unwrap().sanitized();
+        item.opening_ended = true;
+        assert!(store.save(&bad).is_err());
+        assert_eq!(store.load().unwrap().state, state);
+        invalid.push(serde_json::to_vec(&json!({"format":current["format"],"state":bad})).unwrap());
+    }
     let mut mixed = current.clone();
     mixed["state"]["pending_deliveries"]
         .as_array_mut()
@@ -487,7 +534,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     mixed["state"]["pending_deliveries"][1]["route"] = json!("fallback-ops");
     std::fs::write(&path, serde_json::to_vec(&mixed).unwrap()).unwrap();
     let valid_pair = store.load().unwrap();
-    assert!(!valid_pair.discarded);
+    assert!(!valid_pair.requires_replacement);
     assert_eq!(valid_pair.state.pending_deliveries.len(), 2);
     for (pointer, value) in [
         ("/state/pending_deliveries/1/route", json!("bad route")),
@@ -496,7 +543,13 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         ("/state/pending_deliveries/1/queued_at", json!("yesterday")),
         ("/state/pending_deliveries/1/queued_at", json!("2026-11-25T12:00:00−01:00")),
         ("/state/pending_deliveries/1/queued_at", json!(format!("2026-11-25T12:00:00.{}Z", "0".repeat(45)))),
-        ("/format", json!("culprit.notify.v4")),
+        ("/format", json!("culprit.notify.v5")),
+        ("/format", json!("culprit.notify.v3")),
+        ("/state/episodes/0/0/target_id", json!("bad\nresource")),
+        ("/state/episodes/0/0/episode_id", json!("bad\tscope")),
+        ("/state/episodes/0/1/first_observed_at", json!("yesterday")),
+        ("/state/episodes/0/1/updated_at", json!("bad\tstamp")),
+        ("/state/availability/res-2/updated_at", json!("bad\tstamp")),
         ("/state/pending_deliveries/0/event/headline", json!("line\nbreak")),
         ("/state/pending_deliveries/0/event/summary", json!("x".repeat(1025))),
         ("/state/pending_deliveries/0/event/engine", Value::Null),
@@ -512,13 +565,10 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         bad.pointer_mut(pointer).unwrap()["unknown"] = json!(true);
         invalid.push(serde_json::to_vec(&bad).unwrap());
     }
-    for (map, keys) in [("episodes", &["", "bad\nepisode"][..]), ("availability", &["", "bad\tresource"][..])] {
-        let valid_record = current["state"][map].as_object().unwrap().values().next().unwrap();
-        for key in keys {
-            let mut bad = current.clone();
-            bad["state"][map][*key] = valid_record.clone();
-            invalid.push(serde_json::to_vec(&bad).unwrap());
-        }
+    for key in ["", "bad\tresource"] {
+        let mut bad = current.clone();
+        bad["state"]["availability"][key] = current["state"]["availability"]["res-2"].clone();
+        invalid.push(serde_json::to_vec(&bad).unwrap());
     }
     for (resource, id) in resource_history::INVALID_PAIRS {
         let mut bad_findings = state.clone();
@@ -532,28 +582,31 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
             invalid.push(serde_json::to_vec(&json!({"format": current["format"], "state": bad})).unwrap());
         }
     }
-    let mut bad_time = current.clone();
-    bad_time["state"]["episodes"].as_object_mut().unwrap().values_mut().next().unwrap()["first_observed_at"] =
-        json!("yesterday");
-    invalid.push(serde_json::to_vec(&bad_time).unwrap());
+    let mut duplicate = current.clone();
+    duplicate["state"]["episodes"].as_array_mut().unwrap().push(current["state"]["episodes"][0].clone());
+    invalid.push(serde_json::to_vec(&duplicate).unwrap());
+    for record in ["/state/episodes/0/1", "/state/availability/res-2"] {
+        let mut forged = current.clone();
+        forged.pointer_mut(record).unwrap()["dedup_key"] = json!("another-key");
+        invalid.push(serde_json::to_vec(&forged).unwrap());
+    }
     let mut too_many = current.clone();
     too_many["state"]["regressions"]["shop"] = (0..store::MAX_TRACKED_KEYS)
         .map(|index| (format!("q{index}"), json!(stamp)))
         .collect::<serde_json::Map<_, _>>()
         .into();
     invalid.push(serde_json::to_vec(&too_many).unwrap());
-    too_many = current.clone();
-    too_many["state"]["pending_deliveries"] = json!(vec![current["state"]["pending_deliveries"][0].clone(); 4_097]);
-    invalid.push(serde_json::to_vec(&too_many).unwrap());
     let mut incomplete = current.clone();
     incomplete["state"].as_object_mut().unwrap().remove("regressions");
     invalid.push(serde_json::to_vec(&incomplete).unwrap());
     for bytes in invalid {
-        std::fs::write(&path, bytes).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
         let loaded = store.load().unwrap();
-        assert!(loaded.discarded);
+        assert!(loaded.requires_replacement);
         assert_eq!(loaded.state, empty);
-        assert_eq!(std::fs::read(&path).unwrap(), empty_v3);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        store.commit_update(&loaded.state, true, |_| Ok(true)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), empty_v4);
     }
 }
 
@@ -594,7 +647,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
     drop(store);
     let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
     let mut loaded = store.load().unwrap();
-    assert!(!loaded.discarded);
+    assert!(!loaded.requires_replacement);
     assert_eq!(loaded.state, before);
     let delivery = notifier
         .dispatch_pending(
@@ -618,10 +671,35 @@ fn failed_replacement_preserves_the_journal_without_a_discard_notice() {
     let old = b"{}";
     std::fs::write(&path, old).unwrap();
     std::fs::create_dir(dir.path().join(".notify-dedup.json.new")).unwrap();
-    let error = store.load().err().expect("replacement should fail before rename");
+    let candidate = store.load().unwrap();
+    assert!(candidate.requires_replacement);
+    let error = store.commit_update(&candidate.state, true, |_| Ok(true)).unwrap_err();
     assert_eq!(error.message, t!("notify.store.failed"));
-    assert_eq!(error.hint, None);
+    assert_eq!(error.hint, Some(t!("notify.store.preserved")));
     assert_eq!(std::fs::read(path).unwrap(), old);
+}
+
+#[test]
+fn the_operator_can_observe_the_old_bytes_at_the_discard_decision() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let path = dir.path().join("notify-dedup.json");
+    std::fs::write(&path, b"{}").unwrap();
+    let candidate = store.load().unwrap();
+    assert!(candidate.requires_replacement);
+    let error =
+        store.commit_update(&candidate.state, true, |_| Err(std::io::ErrorKind::BrokenPipe.into())).unwrap_err();
+    assert_eq!(error.hint, Some(t!("notify.store.preserved")));
+    assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    let notice = store
+        .commit_update(&candidate.state, true, |message| {
+            assert_eq!(message, t!("notify.store.discarded"));
+            assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+            Ok(true)
+        })
+        .unwrap();
+    assert_eq!(notice, Some(t!("notify.store.discarded")));
+    assert!(!store.load().unwrap().requires_replacement);
 }
 
 #[cfg(unix)]
@@ -637,18 +715,20 @@ fn directory_sync_failure_after_replacement_reports_the_discard_once() {
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o300)).unwrap();
     // A privileged process can still read this directory and complete the sync.
     let can_read_directory = fs::File::open(dir.path()).is_ok();
-    let result = store.load();
+    let candidate = store.load().unwrap();
+    assert!(candidate.requires_replacement);
+    let result = store.commit_update(&candidate.state, true, |_| Ok(true));
     fs::set_permissions(dir.path(), permissions).unwrap();
     if can_read_directory {
-        assert!(result.unwrap().discarded);
+        result.unwrap();
     } else {
-        let error = result.err().expect("directory sync should fail after rename");
+        let error = result.expect_err("directory sync should fail after rename");
         assert_eq!(error.message, t!("notify.store.failed"));
         assert_eq!(error.hint, Some(t!("notify.store.discarded")));
     }
     assert_ne!(fs::read(path).unwrap(), b"{}");
     let loaded = store.load().unwrap();
-    assert!(!loaded.discarded);
+    assert!(!loaded.requires_replacement);
     assert_eq!(loaded.state, DeduplicationState::default());
 }
 

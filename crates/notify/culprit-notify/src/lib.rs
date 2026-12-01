@@ -347,22 +347,17 @@ impl Notifier {
         let active_routes: BTreeSet<&str> = routes.iter().map(|r| r.name.as_str()).collect();
         state.pending_deliveries.retain(|p| active_routes.contains(p.route.as_str()));
 
-        for event in events {
+        let last_recovery = state.mark_closed_openings(events);
+        for (index, event) in events.iter().enumerate() {
+            let opening_ended = event.opens_tracked_lifecycle()
+                && last_recovery.get(event.dedup_key.as_str()).is_some_and(|last| index < *last);
             for route in routes.iter().filter(|route| route.matches(event)) {
-                if let Some(existing) = state.pending_deliveries.iter_mut().find(|p| {
-                    p.route == route.name
-                        && p.event.dedup_key == event.dedup_key
-                        && p.event.transition == event.transition
-                }) {
-                    queued_at.clone_into(&mut existing.queued_at);
-                    existing.event = event.clone();
-                } else {
-                    state.pending_deliveries.push(PendingRouteDelivery {
-                        route: route.name.clone(),
-                        queued_at: queued_at.to_owned(),
-                        event: event.clone(),
-                    });
-                }
+                state.pending_deliveries.push(PendingRouteDelivery {
+                    opening_ended,
+                    route: route.name.clone(),
+                    queued_at: queued_at.to_owned(),
+                    event: event.clone(),
+                });
             }
         }
         Ok(())
@@ -385,6 +380,7 @@ impl Notifier {
         let mut deliveries = Vec::new();
         let mut failures = Vec::new();
         let mut failed_routes = BTreeSet::new();
+        let mut delivered_openings = BTreeMap::<_, BTreeSet<_>>::new();
 
         for item in queued {
             let Some(route) = route_by_name.get(item.route.as_str()).copied() else {
@@ -408,6 +404,9 @@ impl Notifier {
             };
             match result {
                 Ok(receipt) => {
+                    if item.is_current_opening() {
+                        delivered_openings.entry(item.event.category).or_default().insert(item.event.dedup_key.clone());
+                    }
                     deliveries.push(RouteDeliveryOutcome {
                         route: route.name.clone(),
                         sink: receipt.sink_kind,
@@ -425,6 +424,7 @@ impl Notifier {
                 }
             }
         }
+        state.record_delivered(&delivered_openings);
         state.pending_deliveries = remaining;
         DispatchBatchResult { deliveries, failures }
     }

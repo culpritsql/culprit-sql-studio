@@ -2,6 +2,7 @@
 //! binary) for all of them. A new file in `tests/` is listed here, or `every_test_file_is_listed` fails.
 
 mod native_logs;
+mod notify_output;
 mod said;
 mod workspace;
 

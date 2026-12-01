@@ -1,7 +1,8 @@
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, RedactedAlertEvent, SanitizedAlertEvent, deterministic_dedup_key,
     store::{
-        DeduplicationState, EpisodeAlertStatus, TrackedAvailability, TrackedEpisode, TrackedFinding, valid_history_key,
+        DeduplicationState, EpisodeAlertStatus, IncidentIdentity, TrackedAvailability, TrackedEpisode, TrackedFinding,
+        valid_history_key,
     },
 };
 use chrono::{DateTime, Duration, Utc};
@@ -95,19 +96,18 @@ pub struct IncidentAlertInput {
 }
 
 impl IncidentAlertInput {
-    pub fn canonical_storage_key(&self) -> String {
-        format!(
-            "{}|{}|{}|{}|{}",
-            self.target_id, self.original_scope_id, self.original_source, self.episode_id, self.controller_version
-        )
+    pub fn canonical_storage_key(&self) -> IncidentIdentity {
+        IncidentIdentity {
+            target_id: self.target_id.clone(),
+            original_scope_id: self.original_scope_id.clone(),
+            original_source: self.original_source.clone(),
+            episode_id: self.episode_id.clone(),
+            controller_version: self.controller_version,
+        }
     }
 
     pub fn dedup_key(&self) -> String {
-        let cv = self.controller_version.to_string();
-        deterministic_dedup_key(
-            AlertCategory::Incident,
-            &[&self.target_id, &self.original_scope_id, &self.original_source, &self.episode_id, &cv],
-        )
+        self.canonical_storage_key().dedup_key()
     }
 }
 
@@ -197,7 +197,7 @@ pub struct ValidatedAlertBatch<'a>(&'a AlertBatchInput);
 
 impl AlertBatchInput {
     pub fn validate_history_keys(&self) -> Result<ValidatedAlertBatch<'_>> {
-        if self.incidents.iter().all(|incident| valid_history_key(&incident.canonical_storage_key()))
+        if self.incidents.iter().all(|incident| incident.canonical_storage_key().valid())
             && self
                 .findings
                 .iter()
@@ -234,6 +234,34 @@ impl AlertEvaluator {
         batch: ValidatedAlertBatch<'_>,
         state: &mut DeduplicationState,
     ) -> Result<Vec<SanitizedAlertEvent>> {
+        let mut next = state.clone();
+        let events = self.apply(batch, &mut next)?;
+        next.mark_closed_openings(&events);
+        next.retain_delivery_history(&events)?;
+        *state = next;
+        Ok(events)
+    }
+
+    /// Route every event before deciding which history those deliveries need.
+    pub fn evaluate_for_routes(
+        &self,
+        batch: ValidatedAlertBatch<'_>,
+        mut state: DeduplicationState,
+        notifier: &crate::Notifier,
+        routes: &[crate::NotificationRoute],
+    ) -> Result<(Vec<SanitizedAlertEvent>, DeduplicationState)> {
+        let queued_at = &batch.0.evaluated_at;
+        let events = self.apply(batch, &mut state)?;
+        notifier.enqueue_events(&events, routes, queued_at, &mut state)?;
+        state.enforce_bounds()?;
+        Ok((events, state))
+    }
+
+    fn apply(
+        &self,
+        batch: ValidatedAlertBatch<'_>,
+        state: &mut DeduplicationState,
+    ) -> Result<Vec<SanitizedAlertEvent>> {
         let batch = batch.0;
         let now = parse_utc(&batch.evaluated_at)?;
         let horizon_cutoff = now - Duration::seconds(self.policy.novelty_horizon_seconds as i64);
@@ -251,7 +279,6 @@ impl AlertEvaluator {
         self.evaluate_regressions(&batch.regressions, horizon_cutoff, state, &mut emitted)?;
         self.evaluate_availability(&batch.availability, state, &mut emitted);
 
-        state.enforce_bounds();
         Ok(emitted)
     }
 
@@ -265,7 +292,7 @@ impl AlertEvaluator {
     ) -> Result<()> {
         for incident in incidents {
             let storage_key = incident.canonical_storage_key();
-            let dedup_key = incident.dedup_key();
+            let dedup_key = storage_key.dedup_key();
             let first_obs = parse_utc(&incident.first_recorded_observation)?;
 
             match incident.lifecycle.as_str() {
@@ -282,7 +309,7 @@ impl AlertEvaluator {
                             state.episodes.insert(
                                 storage_key,
                                 TrackedEpisode {
-                                    dedup_key,
+                                    delivered: false,
                                     status: EpisodeAlertStatus::SuppressedBackfill,
                                     first_observed_at: incident.first_recorded_observation.clone(),
                                     updated_at: incident.observed_until.clone(),
@@ -297,7 +324,7 @@ impl AlertEvaluator {
                         state.episodes.insert(
                             storage_key,
                             TrackedEpisode {
-                                dedup_key: dedup_key.clone(),
+                                delivered: false,
                                 status: EpisodeAlertStatus::Triggered,
                                 first_observed_at: incident.first_recorded_observation.clone(),
                                 updated_at: incident.observed_until.clone(),
@@ -336,10 +363,11 @@ impl AlertEvaluator {
                         && tracked.status == EpisodeAlertStatus::Triggered
                     {
                         tracked.status = EpisodeAlertStatus::Resolved;
+                        tracked.delivered = false;
                         tracked.updated_at = incident.observed_until.clone();
                         emitted.push(
                             RedactedAlertEvent {
-                                dedup_key: tracked.dedup_key.clone(),
+                                dedup_key,
                                 category: AlertCategory::Incident,
                                 transition: AlertTransition::Resolved,
                                 severity: AlertSeverity::Info,
@@ -394,6 +422,7 @@ impl AlertEvaluator {
 
             let resource_findings = state.findings.entry(finding.resource_id.clone()).or_default();
             let entry = resource_findings.entry(finding.finding_id.clone()).or_insert_with(|| TrackedFinding {
+                delivered: false,
                 consecutive_windows: 0,
                 last_window_until: String::new(),
                 alerted: false,
@@ -468,10 +497,7 @@ impl AlertEvaluator {
             if obs_until < horizon_cutoff {
                 continue;
             }
-            let dedup_key = deterministic_dedup_key(
-                AlertCategory::Regression,
-                &[&regression.resource_id, &regression.regression_id],
-            );
+            let dedup_key = regression_dedup_key(&regression.resource_id, &regression.regression_id);
             emitted.push(
                 RedactedAlertEvent {
                     dedup_key,
@@ -506,7 +532,7 @@ impl AlertEvaluator {
     ) {
         for item in availability {
             let healthy = item.state == "observed" && item.input_read_complete && item.context_issues.is_empty();
-            let dedup_key = deterministic_dedup_key(AlertCategory::EvidenceAvailability, &[&item.resource_id]);
+            let dedup_key = availability_dedup_key(&item.resource_id);
 
             match state.availability.get_mut(&item.resource_id) {
                 Some(tracked) => {
@@ -517,6 +543,7 @@ impl AlertEvaluator {
                         emitted.push(availability_event(&self.policy, item, dedup_key, true));
                     } else if healthy && tracked.degraded {
                         tracked.degraded = false;
+                        tracked.delivered = false;
                         tracked.last_state = item.state.clone();
                         tracked.updated_at = item.observed_at.clone();
                         emitted.push(availability_event(&self.policy, item, dedup_key, false));
@@ -529,7 +556,7 @@ impl AlertEvaluator {
                     state.availability.insert(
                         item.resource_id.clone(),
                         TrackedAvailability {
-                            dedup_key: dedup_key.clone(),
+                            delivered: false,
                             degraded: !healthy,
                             last_state: item.state.clone(),
                             updated_at: item.observed_at.clone(),
@@ -547,7 +574,15 @@ impl AlertEvaluator {
     }
 }
 
-fn finding_dedup_key(resource_id: &str, finding_id: &str) -> String {
+pub(crate) fn availability_dedup_key(resource_id: &str) -> String {
+    deterministic_dedup_key(AlertCategory::EvidenceAvailability, &[resource_id])
+}
+
+pub(crate) fn regression_dedup_key(resource_id: &str, regression_id: &str) -> String {
+    deterministic_dedup_key(AlertCategory::Regression, &[resource_id, regression_id])
+}
+
+pub(crate) fn finding_dedup_key(resource_id: &str, finding_id: &str) -> String {
     deterministic_dedup_key(AlertCategory::HighFinding, &[resource_id, finding_id])
 }
 

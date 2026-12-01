@@ -61,7 +61,7 @@ fn a_damaged_finding_record_cannot_resolve_another_resources_alert() {
     assert_eq!(opened.len(), 2);
     store.save(&state).unwrap();
     let clean = store.load().unwrap();
-    assert!(!clean.discarded);
+    assert!(!clean.requires_replacement);
     assert_eq!(clean.state, state);
 
     let path = dir.path().join("notify-dedup.json");
@@ -83,7 +83,7 @@ fn a_damaged_finding_record_cannot_resolve_another_resources_alert() {
         .map(|event| event.dedup_key.as_str())
         .collect();
     assert!(resolutions.is_empty(), "damaged history resolved {resolutions:?}");
-    assert!(damaged.discarded);
+    assert!(damaged.requires_replacement);
 }
 
 const PAIRS: [(&str, &str); 2] = [("a|b", "c"), ("a", "b|c")];
@@ -98,7 +98,7 @@ fn assert_independent_triggers(expected_keys: [&str; 2], batch: AlertBatchInput)
     let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
     store.save(&state).unwrap();
     let loaded = store.load().unwrap();
-    assert!(!loaded.discarded);
+    assert!(!loaded.requires_replacement);
     let mut replayed = loaded.state.clone();
     assert!(evaluate(&mut replayed, batch).is_empty());
     assert_eq!(replayed, loaded.state);
@@ -176,7 +176,7 @@ fn eviction_counts_records_across_resources_and_removes_the_oldest() {
     state.regressions.insert("org".into(), recent);
     state.regressions.insert("org|shop".into(), [("q0".into(), STAMP.into())].into());
     state.regressions.insert("warehouse".into(), [("q1".into(), "2026-11-25T11:00:00Z".into())].into());
-    state.enforce_bounds();
+    state.enforce_bounds().unwrap();
     assert!(!state.regressions.contains_key("warehouse"));
     assert_eq!(state.regressions["org"].len(), store::MAX_TRACKED_KEYS - 1);
     assert!(!state.regressions["org"].contains_key("q0"));

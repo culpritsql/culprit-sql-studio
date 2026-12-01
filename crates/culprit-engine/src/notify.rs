@@ -13,7 +13,7 @@ use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::Read,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::Duration,
@@ -157,6 +157,18 @@ pub struct NotifyRunReport {
     pub warning: Option<String>,
 }
 
+pub struct NotifyRunOptions<'a> {
+    pub dry_run: bool,
+    /// Write the pre-replacement notice and return whether to include a copy in the report or error.
+    pub announce_discard: &'a (dyn Fn(&str) -> io::Result<bool> + Sync),
+}
+
+impl From<bool> for NotifyRunOptions<'_> {
+    fn from(dry_run: bool) -> Self {
+        Self { dry_run, announce_discard: &|notice| writeln!(io::stderr().lock(), "{notice}").map(|()| true) }
+    }
+}
+
 impl NotifierConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
         let mut bytes = Vec::new();
@@ -188,32 +200,32 @@ impl NotifierConfig {
         notifier.validate_routes(&self.routes, &resolver)
     }
 
-    pub async fn evaluate_and_deliver(
+    pub async fn evaluate_and_deliver<'a>(
         &self,
         batch: &AlertBatchInput,
-        dry_run: bool,
+        options: impl Into<NotifyRunOptions<'a>>,
         cancellation: &CollectionCancellation,
     ) -> Result<NotifyRunReport> {
-        self.evaluate_with(batch, dry_run, &builtin_notifier(), &EngineNotificationTransport, cancellation).await
+        self.evaluate_with(batch, options, &builtin_notifier(), &EngineNotificationTransport, cancellation).await
     }
 
-    pub async fn evaluate_with(
+    pub async fn evaluate_with<'a>(
         &self,
         batch: &AlertBatchInput,
-        dry_run: bool,
+        options: impl Into<NotifyRunOptions<'a>>,
         notifier: &Notifier,
         transport: &dyn NotificationTransport,
         cancellation: &CollectionCancellation,
     ) -> Result<NotifyRunReport> {
         self.validate_with(notifier)?;
         let resolver = ConfiguredCredentials::new(&self.credentials)?;
-        self.evaluate_with_credentials(batch, dry_run, notifier, &resolver, transport, cancellation).await
+        self.evaluate_with_credentials(batch, options, notifier, &resolver, transport, cancellation).await
     }
 
-    pub async fn evaluate_with_credentials(
+    pub async fn evaluate_with_credentials<'a>(
         &self,
         batch: &AlertBatchInput,
-        dry_run: bool,
+        options: impl Into<NotifyRunOptions<'a>>,
         notifier: &Notifier,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
@@ -222,31 +234,36 @@ impl NotifierConfig {
         notifier.validate_routes(&self.routes, credentials)?;
         let evaluator = AlertEvaluator::new(self.policy.clone())?;
         let validated = batch.validate_history_keys()?;
-        if dry_run {
-            let mut state = DurableFileDeduplicationStore::preview(&self.state);
-            let events = evaluator.evaluate_validated(validated, &mut state)?;
-            return Ok(NotifyRunReport { events_emitted: events.len(), deliveries: Vec::new(), events, warning: None });
+        let options = options.into();
+        let store = (!options.dry_run).then(|| DurableFileDeduplicationStore::open(&self.state)).transpose()?;
+        let loaded = match &store {
+            Some(store) => store.load()?,
+            None => DurableFileDeduplicationStore::read_snapshot(&self.state)?,
+        };
+        let preserve = |error: Error| {
+            if loaded.requires_replacement { error.with_hint(t!("notify.store.preserved")) } else { error }
+        };
+        let (events, mut state) =
+            evaluator.evaluate_for_routes(validated, loaded.state, notifier, &self.routes).map_err(preserve)?;
+        let mut report =
+            NotifyRunReport { events_emitted: events.len(), deliveries: Vec::new(), events, warning: None };
+        let Some(store) = store else {
+            state.validate_for_save().map_err(preserve)?;
+            return Ok(report);
+        };
+
+        let notice = store.commit_update(&state, loaded.requires_replacement, options.announce_discard)?;
+        if state.pending_deliveries.is_empty() {
+            report.warning = notice;
+            return Ok(report);
         }
-        let store = DurableFileDeduplicationStore::open(&self.state)?;
-        let loaded = store.load()?;
-        let mut state = loaded.state;
-        let mut warnings = DeliveryWarnings::with_notice(loaded.discarded.then(|| t!("notify.store.discarded")));
-        let result = async {
-            let events = evaluator.evaluate_validated(validated, &mut state)?;
-            notifier.enqueue_events(&events, &self.routes, &batch.evaluated_at, &mut state)?;
-            if !state.pending_deliveries.is_empty() {
-                store.save(&state)?;
-            }
-            let dispatched =
-                notifier.dispatch_pending(&mut state, &self.routes, credentials, transport, cancellation).await;
-            let deliveries = dispatched.into_deliveries(&mut warnings);
-            // Publish the remaining outbox before surfacing a route failure.
-            store.save(&state)?;
-            Ok((events, deliveries?))
-        }
-        .await;
-        let ((events, deliveries), warning) = warnings.finish(result)?;
-        Ok(NotifyRunReport { events_emitted: events.len(), deliveries, events, warning })
+        let mut warnings = DeliveryWarnings::with_notice(notice);
+        let dispatched =
+            notifier.dispatch_pending(&mut state, &self.routes, credentials, transport, cancellation).await;
+        let deliveries = dispatched.into_deliveries(&mut warnings);
+        // Publish the remaining outbox before surfacing a route failure.
+        (report.deliveries, report.warning) = warnings.finish(store.save(&state).and(deliveries))?;
+        Ok(report)
     }
 }
 

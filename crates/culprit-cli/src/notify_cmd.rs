@@ -3,11 +3,11 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_core::{Error, Result, format, t};
-use culprit_engine::notify::NotifierConfig;
+use culprit_engine::notify::{NotifierConfig, NotifyRunOptions};
 use culprit_notify::AlertBatchInput;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -42,9 +42,18 @@ pub(crate) async fn run(command: NotifyCommand, out: &Out) -> Result<u8> {
             let cfg = NotifierConfig::from_file(&config)?;
             let batch = read_batch(&input)?;
             let cancellation = CollectionCancellation::default();
+            let announce_discard = |notice: &str| {
+                // JSON reports the discard only at completion, so a crash after replacement can lose the notice.
+                if out.format() == Format::Json {
+                    return Ok(true);
+                }
+                writeln!(std::io::stderr().lock(), "{}", out.yellow(notice))?;
+                Ok(false)
+            };
+            let options = NotifyRunOptions { dry_run, announce_discard: &announce_discard };
             let report = crate::collection_shutdown::run(
                 &cancellation,
-                cfg.evaluate_and_deliver(&batch, dry_run, &cancellation),
+                cfg.evaluate_and_deliver(&batch, options, &cancellation),
             )
             .await?;
             if out.format() == Format::Json {
@@ -245,28 +254,76 @@ mod tests {
         assert_eq!(retry.deliveries.len(), 1);
         assert!(retry.warning.is_none());
 
-        // An episode-only v2 journal has the same state shape, including this already-triggered episode.
-        let mut v2: serde_json::Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
-        v2["format"] = "culprit.notify.v2".into();
-        let v2 = serde_json::to_vec(&v2).unwrap();
-        std::fs::write(&journal, &v2).unwrap();
-        let calls = transport.calls().len();
-        let preview = evaluate(true).await.unwrap();
-        assert_eq!(preview.events_emitted, 1);
-        assert!(preview.warning.is_none());
-        assert_eq!(transport.calls().len(), calls);
-        assert_eq!(std::fs::read(&journal).unwrap(), v2);
-        let replaced = evaluate(false).await.unwrap();
-        assert_eq!(replaced.events_emitted, 1);
-        assert_eq!(replaced.warning, Some(warning));
-        assert_eq!(transport.calls().len(), calls + 1);
-        let next = evaluate(false).await.unwrap();
-        assert!(next.warning.is_none());
-        assert_eq!(next.events_emitted, 0);
-        assert_eq!(transport.calls().len(), calls + 1);
+        // Both prior formats stored an episode under its pipe-joined key with a cached destination key.
+        let mut old_journal: serde_json::Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
+        let mut episode = old_journal["state"]["episodes"][0][1].clone();
+        episode["dedup_key"] = batch.incidents[0].dedup_key().into();
+        old_journal["state"]["episodes"] = serde_json::json!({"db:postgres:shop|s1|postgres.activity|ep1|1": episode});
+        for format in ["culprit.notify.v2", "culprit.notify.v3"] {
+            old_journal["format"] = format.into();
+            let previous = serde_json::to_vec(&old_journal).unwrap();
+            std::fs::write(&journal, &previous).unwrap();
+            let calls = transport.calls().len();
+            let preview = evaluate(true).await.unwrap();
+            assert_eq!(preview.events_emitted, 1);
+            assert!(preview.warning.is_none());
+            assert_eq!(transport.calls().len(), calls);
+            assert_eq!(std::fs::read(&journal).unwrap(), previous);
+            let replaced = evaluate(false).await.unwrap();
+            assert_eq!(replaced.events_emitted, 1);
+            assert_eq!(replaced.warning, Some(warning.clone()));
+            assert_eq!(transport.calls().len(), calls + 1);
+            let next = evaluate(false).await.unwrap();
+            assert!(next.warning.is_none());
+            assert_eq!(next.events_emitted, 0);
+            assert_eq!(transport.calls().len(), calls + 1);
+        }
 
+        check_empty_incident_components(&cfg, &batch, &FixedCred, &temp.join("input.json")).await;
         check_github_label_warning(cfg, &batch, &FixedCred, &journal, old).await;
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    async fn check_empty_incident_components(
+        cfg: &NotifierConfig,
+        batch: &AlertBatchInput,
+        credentials: &dyn culprit_auth::CredentialResolver,
+        input: &Path,
+    ) {
+        // Both identities used to join to the same string. All four string fields arrive via CLI JSON.
+        let mut batch = batch.clone();
+        let template = batch.incidents.pop().unwrap();
+        batch.incidents = [("", "|"), ("|", "")]
+            .map(|(target, scope)| IncidentAlertInput {
+                target_id: target.into(),
+                original_scope_id: scope.into(),
+                original_source: String::new(),
+                episode_id: String::new(),
+                ..template.clone()
+            })
+            .into();
+        let keys: Vec<_> = batch.incidents.iter().map(IncidentAlertInput::dedup_key).collect();
+        assert_ne!(keys[0], keys[1]);
+        let notifier = culprit_engine::notify::builtin_notifier();
+        let transport = RecordedTransport::default();
+        let cancel = CollectionCancellation::default();
+        for transition in [culprit_notify::AlertTransition::Triggered, culprit_notify::AlertTransition::Resolved] {
+            std::fs::write(input, serde_json::to_vec(&batch).unwrap()).unwrap();
+            let from_file = read_batch(input).unwrap();
+            let run = cfg
+                .evaluate_with_credentials(&from_file, false, &notifier, credentials, &transport, &cancel)
+                .await
+                .unwrap();
+            assert!(run.warning.is_none());
+            assert_eq!(run.deliveries.len(), 2);
+            for (delivery, key) in run.deliveries.iter().zip(&keys) {
+                assert_eq!(delivery.transition, transition);
+                assert_eq!(&delivery.dedup_key, key);
+            }
+            for incident in &mut batch.incidents {
+                incident.lifecycle = "resolved".into();
+            }
+        }
     }
 
     async fn check_github_label_warning(

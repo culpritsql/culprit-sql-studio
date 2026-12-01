@@ -37,6 +37,14 @@ pub struct RedactedAlertEvent {
 }
 
 impl RedactedAlertEvent {
+    pub(crate) fn opens_tracked_lifecycle(&self) -> bool {
+        matches!(
+            (self.category, self.transition),
+            (AlertCategory::Incident | AlertCategory::HighFinding, AlertTransition::Triggered)
+                | (AlertCategory::EvidenceAvailability, AlertTransition::AvailabilityDegraded)
+        )
+    }
+
     /// Enforce redaction and bounded control-character-free text on every outbound field.
     /// Never guesses a SQL dialect when `engine` is absent: SQL without a known `Engine` is withheld.
     pub fn sanitized(mut self) -> SanitizedAlertEvent {
