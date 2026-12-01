@@ -421,6 +421,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sql_server_wait_deltas_keep_the_scan_categories() {
+        use culprit_core::telemetry::{SourceObservation, StateSourceCoverage};
+
+        let expected = BTreeMap::from([
+            ("ASYNC_NETWORK_IO", "Network"),
+            ("BMPBUILD", "Parallelism"),
+            ("CMEMTHREAD_FUTURE", "Other"),
+            ("CXSYNC_CONSUMER", "Parallelism"),
+            ("EXCHANGE", "Parallelism"),
+            ("HADR_SYNC_COMMIT", "Log"),
+            ("HTREPARTITION", "Parallelism"),
+            ("LOG_RATE_GOVERNOR", "Log"),
+            ("NET_WAITFOR_PACKET", "Network"),
+            ("POOL_LOG_RATE_GOVERNOR", "Log"),
+            ("RBIO_RG_STORAGE", "Log Governance"),
+            ("RESOURCE_GOVERNOR_IDLE", "CPU"), // Inherited scan grouping of an internal wait.
+            ("RESOURCE_SEMAPHORE_QUERY_COMPILE", "Compilation"),
+            ("RESOURCE_SEMAPHORE_QUERY_COMPILE_FUTURE", "Memory"),
+            ("UNKNOWN_WAIT", "Other"),
+            ("WAIT_ON_SYNC_STATISTICS_REFRESH", "Compilation"),
+        ]);
+        let mut captures = Vec::new();
+        for (sequence, observed_at, total_ms) in
+            [(970_007, "2020-01-01T12:00:00.1Z", "10"), (970_008, "2020-01-01T12:00:00.2Z", "15")]
+        {
+            let (mut source, _) = test_support::rbio_wait_evidence();
+            let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+            snapshot.observed_from = observed_at.into();
+            snapshot.observed_until = observed_at.into();
+            snapshot.records = expected.len() as u32;
+            snapshot.sources =
+                vec![StateSourceCoverage::collected(culprit_core::source_id::WAITS.into(), snapshot.records)];
+            let rows = expected
+                .keys()
+                .map(|&name| {
+                    TelemetryRecord::WaitCounter(WaitCounterObservation {
+                        source: culprit_core::source_id::WAITS.into(),
+                        scope: MeasurementScope::Database,
+                        wait_type: name.into(),
+                        mechanism: Engine::Mssql.spec().native_wait_mechanism(name),
+                        reset: ResetMarker::Generation("shared-generation".into()),
+                        wait_time_ms: total_ms.into(),
+                        waiting_tasks_count: "2".into(),
+                        signal_wait_time_ms: "1".into(),
+                        max_wait_time_ms: "8".into(),
+                    })
+                })
+                .collect();
+            captures.push(read_capture(source, rows, sequence, &[EvidenceFamily::WaitCounterSamples]).await);
+        }
+        let telemetry = project(&captures.iter().collect::<Vec<_>>(), &|| Ok(())).unwrap().unwrap();
+        let [interval] = telemetry.wait_intervals.as_slice() else { panic!("expected one wait interval") };
+        assert_eq!(interval.waits.len(), expected.len());
+        let actual: BTreeMap<_, _> = interval
+            .waits
+            .iter()
+            .map(|wait| {
+                assert_eq!(wait.wait_ms, 5.0);
+                (wait.wait_type.as_deref().unwrap(), wait.category.as_str())
+            })
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
     async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_jobs() {
         let (storage_src, storage_rows) = test_support::storage_evidence(test_support::StorageCase::FileCensus);
         let storage_cap = read_capture(storage_src, storage_rows, 970_001, &[EvidenceFamily::OperationalSamples]).await;

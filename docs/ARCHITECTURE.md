@@ -680,8 +680,9 @@ rows cannot hide misattributed source coverage. Complete empty sources can estab
 declared scope; unavailable or restricted sources preserve earlier evidence. Azure primary selection is an export
 policy over native updateability facts; the shared activity reader still exposes those facts to interactive consumers.
 
-`culprit-mssql::waits` owns native cumulative wait reads, classification and application projections. A scan's category
-mix and pressure totals use one native snapshot. Export preserves nonzero idle and unknown types, exact integer
+`culprit-mssql::waits` owns native cumulative wait reads and scan projections. The SQL Server `EngineSpec` classifies
+native wait types for scans, live sessions, retained snapshots and warehouse incidents. A scan's category mix and
+pressure totals use one native snapshot. Export preserves nonzero idle and unknown types, exact integer
 counts/times, native scope and unknown reset evidence. Short samples subtract integers before converting for display
 and reject visible resets. Maximum wait duration is a maximum, not an additive counter or a derived interval cost.
 

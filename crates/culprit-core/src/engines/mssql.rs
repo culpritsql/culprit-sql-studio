@@ -254,36 +254,40 @@ impl EngineSpec for Mssql {
 
     #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        use crate::telemetry::WaitClass;
+        use crate::telemetry::{WaitClass, mssql_lock_wait_type};
         if let Some(mechanism) = self.native_wait_mechanism(native_type) {
             return Some(mechanism.class());
         }
         let upper = native_type.to_ascii_uppercase();
-        if upper.starts_with("LCK_") {
-            Some(WaitClass::Lock)
-        } else if upper.starts_with("PAGEIOLATCH_")
-            || upper == "ASYNC_IO_COMPLETION"
-            || upper == "IO_COMPLETION"
-            || upper == "BACKUPIO"
-        {
-            Some(WaitClass::Io)
-        } else if upper == "WRITELOG" || upper == "LOGBUFFER" {
-            Some(WaitClass::Log)
-        } else if upper.starts_with("PAGELATCH_") || upper.starts_with("LATCH_") {
-            Some(WaitClass::Latch)
-        } else if upper == "SOS_SCHEDULER_YIELD" {
-            Some(WaitClass::Cpu)
-        } else if upper == "THREADPOOL" {
-            Some(WaitClass::Workers)
-        } else if upper.starts_with("RESOURCE_SEMAPHORE_QUERY_COMPILE") {
-            Some(WaitClass::Compilation)
-        } else if upper.starts_with("RESOURCE_SEMAPHORE") || upper.starts_with("CMEMTHREAD") {
-            Some(WaitClass::Memory)
-        } else if upper == "CXPACKET" || upper == "CXCONSUMER" || upper == "CXSYNC_PORT" {
-            Some(WaitClass::Parallelism)
-        } else {
-            None
-        }
+        Some(match upper.as_str() {
+            "ASYNC_IO_COMPLETION" | "IO_COMPLETION" => WaitClass::Io,
+            "WRITELOG" => WaitClass::Log,
+            "THREADPOOL" => WaitClass::Workers,
+            "SOS_SCHEDULER_YIELD" => WaitClass::Cpu,
+            // Only the exact compiler wait takes precedence over the memory semaphore family.
+            "RESOURCE_SEMAPHORE_QUERY_COMPILE" | "WAIT_ON_SYNC_STATISTICS_REFRESH" => WaitClass::Compilation,
+            "CMEMTHREAD" => WaitClass::Memory,
+            "ASYNC_NETWORK_IO" => WaitClass::Network,
+            wait if mssql_lock_wait_type(wait) => WaitClass::Lock,
+            wait if wait.starts_with("PAGEIOLATCH") || wait.starts_with("BACKUPIO") => WaitClass::Io,
+            wait if wait.starts_with("PAGELATCH") || wait.starts_with("LATCH_") => WaitClass::Latch,
+            wait if wait.contains("LOG_RATE_GOVERNOR")
+                || wait.starts_with("LOGBUFFER")
+                || wait.starts_with("HADR_SYNC_COMMIT") =>
+            {
+                WaitClass::Log
+            }
+            wait if wait.starts_with("RESOURCE_GOVERNOR") => WaitClass::Cpu,
+            wait if ["CXPACKET", "CXCONSUMER", "CXSYNC", "EXCHANGE", "HT", "BMP"]
+                .iter()
+                .any(|prefix| wait.starts_with(prefix)) =>
+            {
+                WaitClass::Parallelism
+            }
+            wait if wait.starts_with("RESOURCE_SEMAPHORE") => WaitClass::Memory,
+            wait if wait.starts_with("NET_") => WaitClass::Network,
+            _ => return None,
+        })
     }
 
     fn wait_sampling(&self) -> Option<WaitSampling> {

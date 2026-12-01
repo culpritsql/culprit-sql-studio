@@ -874,6 +874,80 @@ fn every_engine_declares_the_same_source_free_default_port_for_native_clients_an
 }
 
 #[test]
+fn sql_server_native_wait_classes_preserve_scan_categories() {
+    use crate::telemetry::WaitClass::*;
+    let spec = Engine::Mssql.spec();
+    for (name, expected) in [
+        ("RBIO_RG_STORAGE", Some(LogGovernance)),
+        ("RBIO_RG_REPLICA", Some(LogGovernance)),
+        ("RBIO_RG_LOCALDESTAGE", Some(LogGovernance)),
+        ("RBIO_RG_DESTAGE", Some(LogGovernance)),
+        ("RBIO_RG_GEOREPLICA", Some(LogGovernance)),
+        ("RBIO_RG_STORAGE_CHECKPOINT", Some(LogGovernance)),
+        ("RBIO_RG_MIGRATION_TARGET", Some(LogGovernance)),
+        ("rbio_rg_storage", None),
+        ("RBIO_RG_FUTURE_COMPONENT", None),
+        ("ASYNC_NETWORK_IO", Some(Network)),
+        ("async_network_io", Some(Network)),
+        ("NET_WAITFOR_PACKET", Some(Network)),
+        ("LCK_M_X", Some(Lock)),
+        ("lck_m_s", Some(Lock)),
+        ("PAGEIOLATCH_SH", Some(Io)),
+        ("PAGEIOLATCH", Some(Io)),
+        ("IO_COMPLETION", Some(Io)),
+        ("ASYNC_IO_COMPLETION", Some(Io)),
+        ("BACKUPIO", Some(Io)),
+        ("BACKUPIO_FUTURE", Some(Io)),
+        ("PAGELATCH_EX", Some(Latch)),
+        ("PAGELATCH", Some(Latch)),
+        ("LATCH_SH", Some(Latch)),
+        ("WRITELOG", Some(Log)),
+        ("LOGBUFFER", Some(Log)),
+        ("LOGBUFFER_FUTURE", Some(Log)),
+        ("LOG_RATE_GOVERNOR", Some(Log)),
+        ("LOG_RATE_GOVERNOR_FUTURE", Some(Log)),
+        ("POOL_LOG_RATE_GOVERNOR", Some(Log)),
+        ("INSTANCE_LOG_RATE_GOVERNOR", Some(Log)),
+        ("HADR_THROTTLE_LOG_RATE_GOVERNOR", Some(Log)),
+        ("POOL_LOG_RATE_GOVERNOR_FUTURE", Some(Log)),
+        ("HADR_SYNC_COMMIT", Some(Log)),
+        ("HADR_SYNC_COMMIT_FUTURE", Some(Log)),
+        ("THREADPOOL", Some(Workers)),
+        ("SOS_SCHEDULER_YIELD", Some(Cpu)),
+        ("RESOURCE_GOVERNOR", Some(Cpu)),
+        // Known RESOURCE_GOVERNOR overmatch retained for scan compatibility: an internal idle wait.
+        ("RESOURCE_GOVERNOR_IDLE", Some(Cpu)),
+        ("CXPACKET", Some(Parallelism)),
+        ("CXPACKET_FUTURE", Some(Parallelism)),
+        ("CXCONSUMER", Some(Parallelism)),
+        ("CXCONSUMER_FUTURE", Some(Parallelism)),
+        ("CXSYNC_PORT", Some(Parallelism)),
+        ("CXSYNC_CONSUMER", Some(Parallelism)),
+        ("EXCHANGE", Some(Parallelism)),
+        ("EXCHANGE_FUTURE", Some(Parallelism)),
+        ("HTREPARTITION", Some(Parallelism)),
+        ("BMPBUILD", Some(Parallelism)),
+        // Known HT overmatches retained for scan compatibility: HTTP startup and internal waits.
+        ("HTTP_ENUMERATION", Some(Parallelism)),
+        ("HTTP_START", Some(Parallelism)),
+        ("HTTP_STORAGE_CONNECTION", Some(Parallelism)),
+        ("RESOURCE_SEMAPHORE", Some(Memory)),
+        ("RESOURCE_SEMAPHORE_QUERY_COMPILE", Some(Compilation)),
+        ("RESOURCE_SEMAPHORE_QUERY_COMPILE_FUTURE", Some(Memory)),
+        ("WAIT_ON_SYNC_STATISTICS_REFRESH", Some(Compilation)),
+        ("CMEMTHREAD", Some(Memory)),
+        ("CMEMTHREAD_FUTURE", None),
+        // Preserve priority where a family name also contains the log-rate token.
+        ("LCK_M_LOG_RATE_GOVERNOR", Some(Lock)),
+        ("RESOURCE_SEMAPHORE_LOG_RATE_GOVERNOR", Some(Log)),
+        ("SOS_SCHEDULER_YIELD_IDLE", None),
+        ("UNKNOWN_WAIT", None),
+    ] {
+        assert_eq!(spec.native_wait_class(name), expected, "{name}");
+    }
+}
+
+#[test]
 fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
     use crate::telemetry::WaitClass;
     let mysql = crate::Engine::Mysql.spec();

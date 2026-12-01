@@ -7,6 +7,33 @@ use culprit_evidence::analytical::test_support;
 use culprit_evidence::analytical::test_support::WaitCounterCase;
 
 #[tokio::test]
+async fn replayed_database_waits_keep_their_native_categories_and_mechanisms() {
+    let (source, records) = test_support::wait_counter_evidence(WaitCounterCase::Exact);
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
+    let analysis = culprit_engine::collected_evidence::analyze_operational_original(
+        &capture.verified_original().unwrap(),
+        &Default::default(),
+        &culprit_checks::Pipeline::builtin(),
+    )
+    .unwrap();
+    let waits = &analysis.report.snapshot.waits;
+    for (name, category, mechanism) in [
+        ("WRITELOG", "Log", None),
+        (
+            "RBIO_RG_STORAGE",
+            "Log Governance",
+            Some(WaitMechanism::LogRateGovernance(LogRateGovernanceReason::PageServerLogApply)),
+        ),
+        ("FUTURE_NATIVE_WAIT", "Other", None),
+    ] {
+        let wait = waits.iter().find(|row| row.wait_type.as_deref() == Some(name)).expect(name);
+        assert_eq!((wait.category.as_str(), wait.mechanism), (category, mechanism), "{name}");
+    }
+    assert!(!waits.iter().any(|row| row.wait_type.as_deref() == Some("SLEEP_TASK")));
+}
+
+#[tokio::test]
 async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_and_qualification() {
     for case in WaitCounterCase::ALL {
         let (source, records) = test_support::wait_counter_evidence(case);

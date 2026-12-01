@@ -2,7 +2,7 @@
 use crate::read::{NativeRead, ReadResult, integer, invalid_data, text};
 use culprit_core::{
     MeasurementScope, ResetMarker, WaitStat, source_id,
-    telemetry::{WaitCounterObservation, WaitMechanism},
+    telemetry::{WaitClass, WaitCounterObservation, WaitMechanism},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -262,53 +262,7 @@ pub(crate) fn is_lock_wait_type(wait_type: &str) -> bool {
     culprit_core::telemetry::mssql_lock_wait_type(wait_type)
 }
 pub(crate) fn wait_type_category(wait_type: &str) -> &'static str {
-    if let Some(mechanism) = mechanism(wait_type) {
-        return mechanism.class().category();
-    }
-    let w = wait_type.to_ascii_uppercase();
-    if is_lock_wait_type(&w) {
-        return "Lock";
-    }
-    if w.starts_with("PAGEIOLATCH") || w == "IO_COMPLETION" || w == "ASYNC_IO_COMPLETION" || w.starts_with("BACKUPIO") {
-        return "IO";
-    }
-    if w.starts_with("PAGELATCH") || w.starts_with("LATCH_") {
-        return "Latch";
-    }
-    if w == "WRITELOG"
-        || w.starts_with("LOG_RATE_GOVERNOR")
-        || w.contains("LOG_RATE_GOVERNOR")
-        || w.starts_with("LOGBUFFER")
-        || w.starts_with("HADR_SYNC_COMMIT")
-    {
-        return "Log";
-    }
-    if w == "THREADPOOL" {
-        return "Workers";
-    }
-    if w == "SOS_SCHEDULER_YIELD" || w.starts_with("RESOURCE_GOVERNOR") {
-        return "CPU";
-    }
-    // HT* and BMP* are batch-mode hash and bitmap work shared across a parallel query's threads.
-    if w.starts_with("CXPACKET")
-        || w.starts_with("CXCONSUMER")
-        || w.starts_with("CXSYNC")
-        || w.starts_with("EXCHANGE")
-        || w.starts_with("HT")
-        || w.starts_with("BMP")
-    {
-        return "Parallelism";
-    }
-    if w == "RESOURCE_SEMAPHORE_QUERY_COMPILE" || w == "WAIT_ON_SYNC_STATISTICS_REFRESH" {
-        return "Compilation";
-    }
-    if w.starts_with("RESOURCE_SEMAPHORE") || w == "CMEMTHREAD" {
-        return "Memory";
-    }
-    if w == "ASYNC_NETWORK_IO" || w.starts_with("NET_") {
-        return "Network";
-    }
-    "Other"
+    culprit_core::Engine::Mssql.spec().native_wait_class(wait_type).unwrap_or(WaitClass::Other).category()
 }
 
 /// Native execution-grant admission only; compiler gateways and allocator waits have different owners.
