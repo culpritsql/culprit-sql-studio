@@ -85,3 +85,17 @@ impl EvidenceStoreProvider for ClickHouse {
         Ok(Arc::new(culprit_store_clickhouse::evidence::ClickHouseReadStore::new(client)?))
     }
 }
+
+#[cfg(test)]
+#[test]
+fn built_in_kinds_match_catalog() {
+    let expected: &[&str] = &[
+        #[cfg(feature = "warehouse-adx")]
+        "adx",
+        #[cfg(feature = "warehouse-clickhouse")]
+        "clickhouse",
+    ];
+    let stores = StoreRegistry::builtins();
+    let kinds: Vec<_> = stores.0.keys().map(String::as_str).collect();
+    assert_eq!(kinds, expected);
+}

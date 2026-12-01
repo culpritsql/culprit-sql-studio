@@ -119,29 +119,23 @@ impl NotificationTransport for EngineNotificationTransport {
 /// Construct a `Notifier` pre-populated with all compiled built-in sink adapters.
 /// Embedders can register additional custom sinks via `.with_sink(Arc::new(MySink))`.
 pub fn builtin_notifier() -> Notifier {
-    #[allow(unused_mut)]
-    let mut notifier = Notifier::new();
-    #[cfg(feature = "notify-slack")]
-    {
-        notifier = notifier.with_sink(Arc::new(culprit_notify_slack::SlackSink::new()));
-    }
-    #[cfg(feature = "notify-teams")]
-    {
-        notifier = notifier.with_sink(Arc::new(culprit_notify_teams::TeamsSink::new()));
-    }
-    #[cfg(feature = "notify-pagerduty")]
-    {
-        notifier = notifier.with_sink(Arc::new(culprit_notify_pagerduty::PagerDutySink::new()));
-    }
-    #[cfg(feature = "notify-webhook")]
-    {
-        notifier = notifier.with_sink(Arc::new(culprit_notify_webhook::WebhookSink::new()));
-    }
-    #[cfg(feature = "notify-github")]
-    {
-        notifier = notifier.with_sink(Arc::new(culprit_notify_github::GitHubIssueSink::new()));
-    }
-    notifier
+    builtin_sinks().into_iter().fold(Notifier::new(), Notifier::with_sink)
+}
+
+fn builtin_sinks() -> impl IntoIterator<Item = Arc<dyn NotificationSink>> {
+    let sinks: [Arc<dyn NotificationSink>; _] = [
+        #[cfg(feature = "notify-slack")]
+        Arc::new(culprit_notify_slack::SlackSink::new()),
+        #[cfg(feature = "notify-teams")]
+        Arc::new(culprit_notify_teams::TeamsSink::new()),
+        #[cfg(feature = "notify-pagerduty")]
+        Arc::new(culprit_notify_pagerduty::PagerDutySink::new()),
+        #[cfg(feature = "notify-webhook")]
+        Arc::new(culprit_notify_webhook::WebhookSink::new()),
+        #[cfg(feature = "notify-github")]
+        Arc::new(culprit_notify_github::GitHubIssueSink::new()),
+    ];
+    sinks
 }
 
 #[derive(Serialize, Deserialize)]
@@ -258,6 +252,26 @@ impl NotifierConfig {
 
 pub fn register_sink(notifier: Notifier, sink: Arc<dyn NotificationSink>) -> Notifier {
     notifier.with_sink(sink)
+}
+
+#[cfg(test)]
+#[test]
+fn built_in_kinds_match_catalog() {
+    let expected: &[&str] = &[
+        #[cfg(feature = "notify-github")]
+        "github-issues",
+        #[cfg(feature = "notify-pagerduty")]
+        "pagerduty",
+        #[cfg(feature = "notify-slack")]
+        "slack",
+        #[cfg(feature = "notify-teams")]
+        "teams",
+        #[cfg(feature = "notify-webhook")]
+        "webhook",
+    ];
+    let mut kinds: Vec<_> = builtin_sinks().into_iter().map(|sink| sink.kind()).collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, expected);
 }
 
 #[cfg(all(test, feature = "notify-webhook"))]

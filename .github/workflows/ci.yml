@@ -69,6 +69,11 @@ jobs:
       - name: Adapter build dependency boundaries
         if: runner.os == 'Linux'
         run: python3 -B dev/check-boundaries.py
+      - name: Provider source catalogs
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B -m unittest discover -s dev -p test_check_source_catalog.py
+          python3 -B dev/check-source-catalog.py
       - name: Engine without bundled providers
         run: cargo clippy --locked -p culprit-engine --no-default-features -- -D warnings
       - name: Test plugins without bundled providers
