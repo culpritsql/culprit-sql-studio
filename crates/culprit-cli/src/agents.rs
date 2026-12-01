@@ -217,6 +217,9 @@ pub fn audit(ws: &Workspace, args: AuditArgs, out: &Out) -> Result<u8> {
             culprit_core::format::duration(e.duration_ms),
             detail.chars().take(100).collect::<String>()
         );
+        for index in e.with_indexes.iter().flatten() {
+            let _ = writeln!(stdout, "    {}", index.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
     }
     Ok(0)
 }

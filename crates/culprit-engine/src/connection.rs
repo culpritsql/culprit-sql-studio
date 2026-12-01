@@ -30,6 +30,12 @@ pub(crate) struct CachedProvider {
     provider: std::sync::Arc<dyn Provider>,
 }
 
+fn unique_owner<'a>(records: &'a [(String, StoredConnection)], id: &str) -> Option<&'a (String, StoredConnection)> {
+    let mut owners = records.iter().filter(|(_, stored)| stored.id == id);
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
+}
+
 pub(crate) struct Connections<'a> {
     pub paths: &'a Paths,
     pub store: &'a Store,
@@ -181,6 +187,10 @@ impl Connections<'_> {
     pub(crate) fn connection(&self, name: &str) -> Result<ConnectionInfo> {
         let stored = self.store.get(name)?;
         Ok(self.info(name, &stored))
+    }
+
+    pub(crate) fn connection_by_id(&self, id: &str) -> Result<Option<ConnectionInfo>> {
+        Ok(unique_owner(&self.store.list()?, id).map(|(name, stored)| self.info(name, stored)))
     }
 
     fn info(&self, name: &str, stored: &StoredConnection) -> ConnectionInfo {
@@ -598,20 +608,42 @@ impl Connections<'_> {
     }
 
     pub(crate) fn route_revision(&self, name: &str) -> Result<String> {
-        let route = route::revision(&self.store.get(name)?)?;
+        self.revision_for(name, &self.store.get(name)?)
+    }
+
+    fn revision_for(&self, _name: &str, stored: &StoredConnection) -> Result<String> {
+        let route = route::revision(stored)?;
         #[cfg(feature = "collector")]
-        let route = self.qualification_bindings.route_revision(name, &route)?;
+        let route = self.qualification_bindings.route_revision(_name, &route)?;
         Ok(route)
+    }
+
+    pub(crate) fn agent_route(&self, alias: &str) -> Result<SavedRoute> {
+        let records = self.store.list()?;
+        let owner =
+            records.iter().find(|(name, _)| name == alias).and_then(|(_, stored)| unique_owner(&records, &stored.id));
+        let (_, stored) = owner.ok_or_else(|| store::connection_not_found(alias))?;
+        Ok(SavedRoute {
+            name: alias.into(),
+            revision: self.revision_for(alias, stored)?,
+            stored: stored.clone(),
+            changed: store::connection_not_found,
+        })
     }
 
     pub(crate) fn saved_route(&self, name: &str) -> Result<SavedRoute> {
         let stored = self.store.get(name)?;
-        Ok(SavedRoute { name: name.to_owned(), revision: self.route_revision(name)?, stored })
+        Ok(SavedRoute {
+            name: name.into(),
+            revision: self.route_revision(name)?,
+            stored,
+            changed: |_| culprit_core::SessionActionTarget::changed(),
+        })
     }
 
     pub(crate) fn require_current_route(&self, route: &SavedRoute) -> Result<()> {
         if self.route_revision(&route.name)? != route.revision {
-            return Err(culprit_core::SessionActionTarget::changed());
+            return Err((route.changed)(&route.name));
         }
         Ok(())
     }

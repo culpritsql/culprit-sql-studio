@@ -4,4 +4,4 @@ import type { AuditOutcome } from "./AuditOutcome";
 /**
  * One tool call by a coding agent. SQL text is recorded for tools that send SQL to the database.
  */
-export type AuditEntry = { ts: string, client: string, tool: string, connection?: string | null, outcome: AuditOutcome, duration_ms: number, sql?: string | null, message?: string | null, };
+export type AuditEntry = { ts: string, client: string, tool: string, connection?: string | null, outcome: AuditOutcome, duration_ms: number, sql?: string | null, with_indexes?: Array<string> | null, message?: string | null, };

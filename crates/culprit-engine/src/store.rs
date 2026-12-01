@@ -175,6 +175,11 @@ pub struct Store {
     file: PathBuf,
 }
 
+pub(crate) fn connection_not_found(name: &str) -> Error {
+    Error::not_found(culprit_core::t!("engine.store.not_found", name = name))
+        .with_hint(culprit_core::t!("engine.store.not_found_hint"))
+}
+
 impl Store {
     pub fn new(paths: &Paths) -> Store {
         Store { file: paths.connections_file() }
@@ -215,10 +220,7 @@ impl Store {
     }
 
     pub fn get(&self, name: &str) -> Result<StoredConnection> {
-        self.load()?.connections.remove(name).ok_or_else(|| {
-            Error::not_found(culprit_core::t!("engine.store.not_found", name = name))
-                .with_hint(culprit_core::t!("engine.store.not_found_hint"))
-        })
+        self.load()?.connections.remove(name).ok_or_else(|| connection_not_found(name))
     }
 
     pub fn get_optional(&self, name: &str) -> Result<Option<StoredConnection>> {

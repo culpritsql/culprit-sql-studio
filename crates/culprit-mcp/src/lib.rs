@@ -122,6 +122,17 @@ impl CulpritMcp {
             let sql = (native_tool && tools::SQL_TOOLS.contains(&tool))
                 .then(|| args.get("sql").and_then(Value::as_str).map(str::to_string))
                 .flatten();
+            let with_indexes = if native_tool && tool == "explain" {
+                args.get("with_indexes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let observation = if let Err(error) = self.admit_tool(tool) {
                 Err(error)
             } else if tool == "scan" {
@@ -176,7 +187,7 @@ impl CulpritMcp {
                     complete_tool(observation, result)
                 }
             };
-            self.finish_tool(client, tool, connection, sql, started, completed)
+            self.finish_tool(client, tool, connection, AuditedSql { sql, with_indexes }, started, completed)
         })
         .await
     }
@@ -248,7 +259,7 @@ impl CulpritMcp {
         client: &str,
         tool: &str,
         connection: Option<String>,
-        sql: Option<String>,
+        statements: AuditedSql,
         started: Instant,
         completed: CompletedTool,
     ) -> CallToolResult {
@@ -274,7 +285,8 @@ impl CulpritMcp {
             connection,
             outcome,
             duration_ms: (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0,
-            sql,
+            sql: statements.sql,
+            with_indexes: (!statements.with_indexes.is_empty()).then_some(statements.with_indexes),
             message,
         };
         if let Err(error) = self.ws.audit(&entry) {
@@ -301,6 +313,11 @@ impl CulpritMcp {
             }
         }
     }
+}
+
+struct AuditedSql {
+    sql: Option<String>,
+    with_indexes: Vec<String>,
 }
 
 struct CompletedTool {

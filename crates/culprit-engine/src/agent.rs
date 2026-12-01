@@ -10,7 +10,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use culprit_core::{Environment, Error, ErrorCode, Result, t};
+use culprit_core::{Engine, Environment, Error, ErrorCode, LiveState, Report, Result, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -134,6 +134,9 @@ pub struct AuditEntry {
     pub duration_ms: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<String>,
+    // Original hypothetical CREATE INDEX statements accompanying an explain request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_indexes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -238,7 +241,52 @@ impl Queue {
     }
 }
 
+/// The saved source shared by an agent read and its publication check, even if its alias is reassigned.
+pub struct AgentRead<'a> {
+    workspace: &'a Workspace,
+    route: crate::connection::SavedRoute,
+}
+
+impl AgentRead<'_> {
+    pub fn engine(&self) -> Engine {
+        self.route.stored.engine
+    }
+
+    pub fn access(&self) -> AgentAccess {
+        self.route.stored.agent.unwrap_or_default()
+    }
+
+    /// The current owner metadata and grant come from the same store snapshot, even after a rename.
+    pub fn current_connection(&self) -> Result<Option<crate::ConnectionInfo>> {
+        self.workspace.connection_service().connection_by_id(&self.route.stored.id)
+    }
+
+    pub fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Option<Report>> {
+        let directory = self.workspace.paths.reports_dir(&self.route.stored.id);
+        let reports = self.workspace.report_service();
+        match report_id {
+            Some(id) => reports.report_at_in(&directory, &self.route.name, id).map(Some),
+            None => reports.latest_in(&directory, window_minutes, None),
+        }
+    }
+
+    pub async fn live(&self) -> Result<LiveState> {
+        let execution = self.workspace.execution_service();
+        execution.connections.require_current_route(&self.route)?;
+        let result = execution.live_at_route(&self.route).await;
+        // An admission or provider error can arrive before the native read's final route check.
+        if result.is_err() {
+            execution.connections.require_current_route(&self.route)?;
+        }
+        result
+    }
+}
+
 impl Workspace {
+    pub fn agent_read(&self, alias: &str) -> Result<AgentRead<'_>> {
+        Ok(AgentRead { workspace: self, route: self.connection_service().agent_route(alias)? })
+    }
+
     fn queue(&self) -> Queue {
         Queue { dir: self.paths.data.join("approvals") }
     }
@@ -421,6 +469,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_moved_agent_route_has_one_refusal_before_native_work() {
+        let (ws, dir) = workspace("moved-route");
+        let read = ws.agent_read("pg-demo").unwrap();
+        let connections = ws.connection_service();
+        let native = connections.saved_route("pg-demo").unwrap();
+        ws.rename_connection("pg-demo", "original").unwrap();
+
+        let vacant = read.live().await.unwrap_err();
+        assert_eq!(vacant.code, ErrorCode::NotFound);
+        assert!(vacant.detail.is_none());
+        assert_eq!(connections.require_current_route(&native).unwrap_err().code, ErrorCode::NotFound);
+
+        ws.add_connection(NewConnection {
+            name: "pg-demo".into(),
+            input: "postgres://app@localhost:55432/other".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        ws.set_agent_access("pg-demo", AgentAccess::Off).unwrap();
+        assert_eq!(read.current_connection().unwrap().unwrap().name, "original");
+        let occupied = read.live().await.unwrap_err();
+        assert_eq!(serde_json::to_value(vacant).unwrap(), serde_json::to_value(occupied).unwrap());
+        assert_eq!(
+            connections.require_current_route(&native).unwrap_err().detail,
+            Some(culprit_core::ErrorDetail::SessionActionChanged)
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn approval_needs_the_app_and_binds_to_the_text() {
         let (ws, dir) = workspace("approval");
         let ws = std::sync::Arc::new(ws);
@@ -507,6 +585,7 @@ mod tests {
                 outcome: AuditOutcome::Ok,
                 duration_ms: i as f64,
                 sql: (tool == "run_query").then(|| "SELECT 1".into()),
+                with_indexes: None,
                 message: None,
             })
             .unwrap();

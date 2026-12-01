@@ -6,6 +6,7 @@ pub(crate) struct SavedRoute {
     pub name: String,
     pub stored: StoredConnection,
     pub revision: String,
+    pub(super) changed: fn(&str) -> Error,
 }
 
 impl SavedRoute {

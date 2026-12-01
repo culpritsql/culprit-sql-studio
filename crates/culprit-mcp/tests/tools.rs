@@ -67,6 +67,10 @@ impl Provider for Replay {
         })
     }
 
+    async fn explain_hypothetical(&self, sql: &str, _: &[String]) -> Result<Plan> {
+        self.explain(sql, ExplainMode::Estimated).await
+    }
+
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
         Ok(None)
     }
@@ -369,3 +373,6 @@ async fn finding_ids_take_either_spelling() {
 
 #[path = "tools/acquisition.rs"]
 mod acquisition;
+
+#[path = "tools/disclosure.rs"]
+mod disclosure;

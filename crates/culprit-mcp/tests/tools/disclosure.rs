@@ -1,0 +1,490 @@
+use super::*;
+use std::sync::{Mutex, mpsc};
+
+const CONNECTION: &str = "replay-demo";
+const QUERY_ID: &str = "263";
+const SQL: &str = "SELECT total FROM shop.orders WHERE label = N'private-order' AND id = 84621";
+const MASKED: &str = "SELECT total FROM shop.orders WHERE label = N'?' AND id = ?";
+const PARAMETERS: &str = "@p int = 84621";
+const COMPILED: &str = "@p = N'private-compiled'";
+
+#[derive(Clone, Copy, PartialEq)]
+enum LivePause {
+    Provider,
+    Shutdown,
+}
+
+struct ReadGate {
+    live_pause: LivePause,
+    started: mpsc::Sender<()>,
+    resume: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ReadGate {
+    fn pause(&self) {
+        self.started.send(()).unwrap();
+        self.resume.lock().unwrap().recv_timeout(Duration::from_secs(10)).expect("resume read");
+    }
+}
+
+struct LiveReplay {
+    inner: Replay,
+    gate: Option<Arc<ReadGate>>,
+}
+
+#[async_trait]
+impl Provider for LiveReplay {
+    fn engine(&self) -> Engine {
+        self.inner.engine()
+    }
+    async fn probe(&self) -> Result<ServerInfo> {
+        self.inner.probe().await
+    }
+    async fn snapshot(&self, name: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+        self.inner.snapshot(name, options).await
+    }
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.inner.run(sql, limit).await
+    }
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        Ok(self.inner.report.snapshot.workload.as_ref().unwrap().query(QUERY_ID).unwrap().plan.clone().unwrap())
+    }
+    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
+        Ok(None)
+    }
+    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+        // Live has already validated the native route. Finalization still precedes MCP publication.
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Shutdown) {
+            gate.pause();
+        }
+        self.inner.source_shutdown()
+    }
+    async fn live(&self) -> Result<LiveState> {
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Provider) {
+            gate.pause();
+        }
+        let mut live = self.inner.live().await?;
+        live.sessions = [
+            json!({"id":"41","state":"running","sql":SQL}),
+            json!({"id":"42","state":"waiting","blocked_by":"41","sql":SQL}),
+            json!({"id":"43","state":"waiting","blocked_by":"42","sql":SQL}),
+        ]
+        .map(|row| serde_json::from_value(row).unwrap())
+        .into();
+        live.blocking = culprit_core::blocking::analyze(self.engine(), &live.sessions, &[], &[]);
+        // The native tree can have its own session context, independent of the current session rows.
+        let chain = &mut live.blocking.as_mut().unwrap().chains[0];
+        chain.tree.children[0].context.as_mut().unwrap().sql = Some("SELECT N'private-tree'".into());
+        Ok(live)
+    }
+}
+
+fn disclosure_fixture(tag: &str, gate: Option<Arc<ReadGate>>) -> Fixture {
+    let mut saved = report();
+    let query = saved.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == QUERY_ID).unwrap();
+    query.text = SQL.into();
+    query.parameters = Some(PARAMETERS.into());
+    query.plans[0].compiled = Some(COMPILED.into());
+    let saved = Arc::new(saved);
+    let replay = saved.clone();
+    let factory: culprit_engine::ProviderFactory =
+        Arc::new(move |_, _| Ok(Box::new(LiveReplay { inner: Replay { report: replay.clone() }, gate: gate.clone() })));
+    let f = fixture_with_factory(tag, Some(factory));
+    reports::save(&f.ws.connection_reports_dir(CONNECTION), &saved).unwrap();
+    f
+}
+
+async fn success(server: &CulpritMcp, tool: &str, args: Value) -> Value {
+    let (error, value) = call(server, tool, args).await;
+    assert!(!error, "{tool}: {value}");
+    value
+}
+
+// SHA-256 of the entire canonical JSON response for this replay at base commit 06000207.
+fn assert_base_response(response: &Value, expected: &str) {
+    assert_eq!(culprit_core::telemetry::digest(response.to_string().as_bytes()), expected, "{response}");
+}
+
+fn assert_no_literals(response: &Value) {
+    for value in ["private-order", "84621", "private-tree", "private-compiled"] {
+        assert!(!response.to_string().contains(value), "Stats disclosed {value}");
+    }
+}
+
+#[tokio::test]
+async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
+    let f = disclosure_fixture("query-disclosure", None);
+    let s = server(&f, Options::default());
+    let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let mut original = success(&s, "query", args.clone()).await;
+    assert_base_response(&original, "e7c9687de1db0ae7fe438854c80fd6f2588af6f71506d800c8a7cc94ae22e2b6");
+    let mut exact = args.clone();
+    exact["report_id"] = json!(f.ws.report_history(CONNECTION).unwrap()[0].id);
+    assert_eq!(success(&s, "query", exact).await, original);
+    let row = &mut original["query"];
+    assert_eq!(row["text"], SQL);
+    assert_eq!(row["parameters"], PARAMETERS);
+    assert_eq!(row["plan_variants"][0]["compiled_for"], COMPILED);
+    assert!(row["captured_plan"]["hottest"].is_string());
+    row["text"] = json!(MASKED);
+    row["parameters"] = json!("@p int = ?");
+    for variant in row["plan_variants"].as_array_mut().unwrap() {
+        variant["compiled_for"] = Value::Null;
+    }
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let stats = success(&s, "query", args).await;
+    assert_no_literals(&stats);
+    assert_eq!(stats, original, "all other fields, including the captured plan summary, must match");
+}
+
+#[tokio::test]
+async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recommendations() {
+    let f = disclosure_fixture("plan-parity", None);
+    let s = server(&f, Options::default());
+    let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
+    for (tool, digest) in [
+        ("query_plan", "8f0d8268147746d99d029d38527cc3569046b78deec503e24cfdd591ac9d2b1d"),
+        ("plan_insights", "4c1d36d4451b9ec69a6f0e6e68310877dbaa9870eb22ad89c72e08b2b49d3a2e"),
+    ] {
+        f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+        let original = success(&s, tool, args.clone()).await;
+        assert_base_response(&original, digest);
+        let insights = original["insights"].as_array().unwrap();
+        let rules_and_nodes: Vec<_> =
+            insights.iter().map(|insight| (&insight["rule"], &insight["operators"])).collect();
+        assert_eq!(json!(rules_and_nodes), json!([["nested-loops", [1, 4]], ["parallelism-blocked", [0]]]));
+        assert!(original["tree"].as_str().is_some_and(|tree| !tree.is_empty()));
+        if tool == "plan_insights" {
+            assert!(insights.iter().any(|i| i["fix"].is_string()));
+        }
+        f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+        assert_eq!(success(&s, tool, args.clone()).await, original, "{tool}");
+    }
+}
+
+fn masked_live_response(tool: &str, mut original: Value) -> Value {
+    if tool == "live" {
+        let sessions = original["sessions"].as_array_mut().unwrap();
+        assert_eq!(sessions.len(), 3);
+        for session in sessions {
+            assert_eq!(session["sql"], SQL);
+            session["sql"] = json!(MASKED);
+        }
+    } else {
+        let root = &mut original["chains"][0]["tree"];
+        assert_eq!(root["sql"], SQL);
+        root["sql"] = json!(MASKED);
+        let child = &mut root["blocks"][0];
+        assert_eq!(child["sql"], "SELECT N'private-tree'");
+        child["sql"] = json!("SELECT N'?'");
+        let leaf = &mut child["blocks"][0];
+        assert_eq!(leaf["sql"], SQL);
+        leaf["sql"] = json!(MASKED);
+    }
+    original
+}
+
+#[tokio::test]
+async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
+    let f = disclosure_fixture("live-disclosure", None);
+    let s = server(&f, Options::default());
+    let args = json!({"connection":CONNECTION});
+    for (tool, digest) in [
+        ("live", "1bf882dfd18c06390262d53902d46a8030ea09bc632ff2e4a8981a16182ce82f"),
+        ("blocking", "a3b702429aefac9228bf2e42802ddf2f0df64652ef6955da606b0cffed4ecc06"),
+    ] {
+        f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+        let original = success(&s, tool, args.clone()).await;
+        assert_base_response(&original, digest);
+        let expected = masked_live_response(tool, original);
+        f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+        let stats = success(&s, tool, args.clone()).await;
+        assert_no_literals(&stats);
+        assert_eq!(stats, expected, "{tool} changed something other than statement text");
+    }
+}
+
+// A saved query has no provider await. Pause inside its normal report recheck instead.
+impl culprit_core::Check for ReadGate {
+    fn info(&self) -> culprit_core::CheckInfo {
+        culprit_core::CheckInfo {
+            id: "paused-report-read".into(),
+            title: "Paused report read".into(),
+            category: culprit_core::Category::Configuration,
+            engines: vec![Engine::Mssql],
+            requires: vec![],
+            description: String::new(),
+        }
+    }
+
+    fn run(&self, _: &Snapshot) -> Vec<culprit_core::Finding> {
+        self.pause();
+        vec![]
+    }
+}
+
+async fn paused_read(
+    tool: &str,
+    tag: &str,
+    initial: AgentAccess,
+    options: Options,
+    edit: impl FnOnce(&Workspace) + Send + 'static,
+) -> (bool, Value) {
+    let (response, reached) = gated_read(
+        tool,
+        tag,
+        options,
+        LivePause::Shutdown,
+        |ws| {
+            ws.set_agent_access(CONNECTION, initial).unwrap();
+        },
+        edit,
+    )
+    .await;
+    assert!(reached, "{tool} did not reach its read gate");
+    response
+}
+
+async fn gated_read(
+    tool: &str,
+    tag: &str,
+    options: Options,
+    live_pause: LivePause,
+    setup: impl FnOnce(&Workspace),
+    edit: impl FnOnce(&Workspace) + Send + 'static,
+) -> ((bool, Value), bool) {
+    let (started, reached) = mpsc::channel();
+    let (resume, receiver) = mpsc::channel();
+    let gate = Arc::new(ReadGate { live_pause, started, resume: Mutex::new(receiver) });
+    let f = disclosure_fixture(&format!("{tag}-{tool}"), Some(gate.clone()));
+    let (s, args) = if tool == "query" {
+        let workspace = Workspace::open_in(&f.dir).with_check(gate.clone());
+        (CulpritMcp::new(Arc::new(workspace), options), json!({"connection":CONNECTION,"query_id":QUERY_ID}))
+    } else {
+        (server(&f, options), json!({"connection":CONNECTION}))
+    };
+    setup(&f.ws);
+    let writer = Workspace::open_in(&f.dir);
+    let change = std::thread::spawn(move || match reached.recv_timeout(Duration::from_secs(10)) {
+        Ok(()) => {
+            edit(&writer);
+            resume.send(()).unwrap();
+            true
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => false,
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!("read did not settle"),
+    });
+    let response = call(&s, tool, args).await;
+    drop((s, f, gate));
+    (response, change.join().unwrap())
+}
+
+fn assert_statement(tool: &str, value: &Value, expected: &str) {
+    let sql = match tool {
+        "query" => &value["query"]["text"],
+        "live" => &value["sessions"][0]["sql"],
+        "blocking" => &value["chains"][0]["tree"]["sql"],
+        _ => unreachable!(),
+    };
+    assert_eq!(sql, expected, "{tool}");
+    if tool == "query" {
+        let compiled = &value["query"]["plan_variants"][0]["compiled_for"];
+        if expected == SQL {
+            assert_eq!(compiled, COMPILED);
+        } else {
+            assert_eq!(compiled, &Value::Null);
+        }
+    }
+}
+
+#[tokio::test]
+async fn in_flight_reads_use_the_current_grant_of_the_same_connection() {
+    for tool in ["query", "live", "blocking"] {
+        for (initial, current) in [
+            (AgentAccess::Query, AgentAccess::Stats),
+            (AgentAccess::Query, AgentAccess::Off),
+            (AgentAccess::Stats, AgentAccess::Query),
+        ] {
+            let (error, value) = paused_read(tool, "grant-change", initial, Options::default(), move |ws| {
+                ws.set_agent_access(CONNECTION, current).unwrap();
+            })
+            .await;
+            if current != AgentAccess::Query {
+                assert_no_literals(&value);
+            }
+            if current == AgentAccess::Off {
+                assert!(error);
+                assert_eq!(value["error"]["code"], "not_found");
+            } else {
+                assert!(!error, "{tool}: {value}");
+                assert_statement(tool, &value, if current == AgentAccess::Query { SQL } else { MASKED });
+            }
+        }
+    }
+}
+
+async fn assert_alias_reassignment(tool: &str) {
+    let (error, value) = paused_read(tool, "reassigned", AgentAccess::Stats, Options::default(), |ws| {
+        let original_id = ws.connection_id(CONNECTION).unwrap();
+        ws.rename_connection(CONNECTION, "original-source").unwrap();
+        ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+        ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+        assert_ne!(ws.connection_id(CONNECTION).unwrap(), original_id);
+        assert_eq!(ws.connection_id("original-source").unwrap(), original_id);
+    })
+    .await;
+    assert_no_literals(&value);
+    assert!(!error, "{tool}: {value}");
+    assert_statement(tool, &value, MASKED);
+}
+
+#[tokio::test]
+async fn query_alias_reassignment_keeps_the_original_grant() {
+    assert_alias_reassignment("query").await;
+}
+
+#[tokio::test]
+async fn live_alias_reassignment_keeps_the_original_grant() {
+    assert_alias_reassignment("live").await;
+}
+
+#[tokio::test]
+async fn blocking_alias_reassignment_keeps_the_original_grant() {
+    assert_alias_reassignment("blocking").await;
+}
+
+#[tokio::test]
+async fn removing_the_original_connection_hides_all_three_in_flight_responses() {
+    for tool in ["query", "live", "blocking"] {
+        let (error, value) = paused_read(tool, "removed", AgentAccess::Query, Options::default(), |ws| {
+            ws.remove_connection(CONNECTION).unwrap();
+            ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+            ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+        })
+        .await;
+        assert!(error, "{tool}");
+        assert_eq!(value["error"]["code"], "not_found");
+        assert_no_literals(&value);
+    }
+}
+
+#[tokio::test]
+async fn renaming_the_original_outside_the_allowlist_hides_its_in_flight_response() {
+    for tool in ["query", "live", "blocking"] {
+        let options = Options { connections: vec![CONNECTION.into()], ..Default::default() };
+        let (error, value) = paused_read(tool, "allowlisted", AgentAccess::Query, options, |ws| {
+            ws.rename_connection(CONNECTION, "outside").unwrap();
+            ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+            ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+        })
+        .await;
+        assert!(error, "{tool}");
+        assert_eq!(value["error"]["code"], "not_found");
+        assert_no_literals(&value);
+    }
+}
+
+#[tokio::test]
+async fn identity_ambiguity_refuses_before_reading_any_source() {
+    for tool in ["query", "live", "blocking"] {
+        let ((error, value), reached) = gated_read(
+            tool,
+            "duplicate-id",
+            Options::default(),
+            LivePause::Shutdown,
+            |ws| {
+                let store = culprit_engine::store::Store::new(ws.paths());
+                let mut other = store.get("replay-hidden").unwrap();
+                other.id = ws.connection_id(CONNECTION).unwrap();
+                other.agent = Some(AgentAccess::Query);
+                store.put("replay-hidden", other).unwrap();
+            },
+            |ws| {
+                // If admission lets this read start, only the Query-granted duplicate will survive to publication.
+                ws.remove_connection(CONNECTION).unwrap();
+            },
+        )
+        .await;
+        assert!(!reached, "{tool} read from a source with two owners for its ID");
+        assert!(error, "{tool}");
+        assert_eq!(value["error"]["code"], "not_found");
+        assert_no_literals(&value);
+    }
+}
+
+#[tokio::test]
+async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live_collection() {
+    for tool in ["live", "blocking"] {
+        let mut refusals = Vec::new();
+        for occupied in [false, true] {
+            let (response, reached) = gated_read(
+                tool,
+                "moved-during-read",
+                Options::default(),
+                LivePause::Provider,
+                |_| {},
+                move |ws| {
+                    ws.rename_connection(CONNECTION, "original-source").unwrap();
+                    if occupied {
+                        ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+                    }
+                },
+            )
+            .await;
+            assert!(reached && response.0);
+            refusals.push(response);
+        }
+        assert_eq!(refusals[0], refusals[1], "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_denied_calls() {
+    let indexes =
+        ["CREATE INDEX by_total\n  ON shop.orders (total)", "CREATE INDEX  by_status ON shop.orders (status)"];
+    let denied: culprit_engine::ProviderFactory =
+        Arc::new(|_, _| Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "replay denied")));
+    for (tag, factory, outcome) in
+        [("index-allowed", None, AuditOutcome::Ok), ("index-denied", Some(denied), AuditOutcome::Denied)]
+    {
+        let f = fixture_with_factory(tag, factory);
+        let (error, value) = call(
+            &server(&f, Options::default()),
+            "explain",
+            json!({"connection":"replay-demo","sql":SQL,"with_indexes":indexes,"unused_secret":"unrelated-canary"}),
+        )
+        .await;
+        assert_eq!(error, outcome == AuditOutcome::Denied, "{value}");
+        let rows = f.ws.audit_log(10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome, outcome);
+        assert_eq!(rows[0].sql.as_deref(), Some(SQL));
+        assert_eq!(rows[0].with_indexes.as_ref().unwrap(), &indexes);
+        assert!(!serde_json::to_string(&rows).unwrap().contains("unrelated-canary"));
+    }
+}
+
+#[tokio::test]
+async fn audit_omits_indexes_for_ordinary_explains_and_empty_lists() {
+    let f = fixture("audit-empty-indexes");
+    let s = server(&f, Options::default());
+    for args in
+        [json!({"connection":CONNECTION,"sql":SQL}), json!({"connection":CONNECTION,"sql":SQL,"with_indexes":[]})]
+    {
+        success(&s, "explain", args).await;
+    }
+    let entries = f.ws.audit_log(10).unwrap();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(entry.sql.as_deref(), Some(SQL));
+        assert!(serde_json::to_value(entry).unwrap().get("with_indexes").is_none());
+    }
+}
+
+#[test]
+fn audit_row_without_hypothetical_indexes_keeps_its_original_bytes() {
+    let encoded = r#"{"ts":"2026-10-11T12:00:00Z","client":"client","tool":"explain","connection":"shop","outcome":"ok","duration_ms":1.0,"sql":"SELECT 1"}"#;
+    let row: culprit_engine::AuditEntry = serde_json::from_str(encoded).unwrap();
+    assert_eq!(serde_json::to_string(&row).unwrap(), encoded);
+}

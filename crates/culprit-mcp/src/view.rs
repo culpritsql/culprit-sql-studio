@@ -1,12 +1,14 @@
 //! Compact, agent-shaped JSON for reports, plans, sessions and result sets. Long database text is clipped so a single
 //! tool result never floods the agent's context.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use culprit_core::{
-    Category, Changes, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result, ResultSet, Severity,
-    Workload, format,
+    BlockNode, Category, Changes, Engine, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result,
+    ResultSet, Session, Severity, Workload, format, redact::redact_sql,
 };
+use culprit_engine::AgentAccess;
 use serde_json::{Value, json};
 
 use crate::tools::TopBy;
@@ -226,7 +228,14 @@ pub fn top_queries(report: &Report, by: TopBy, limit: usize) -> Value {
     })
 }
 
-pub fn query(report: &Report, id: &str) -> Result<Value> {
+fn query_sql(text: &str, engine: Engine, access: AgentAccess) -> Cow<'_, str> {
+    match access {
+        AgentAccess::Query => Cow::Borrowed(text),
+        AgentAccess::Stats | AgentAccess::Off => Cow::Owned(redact_sql(text, engine)),
+    }
+}
+
+pub fn query(report: &Report, id: &str, access: AgentAccess) -> Result<Value> {
     let w = report
         .snapshot
         .workload
@@ -237,8 +246,9 @@ pub fn query(report: &Report, id: &str) -> Result<Value> {
             .with_hint(culprit_core::t!("mcp.error.no_query_hint"))
     })?;
     let mut row = query_row(w, q);
-    row["text"] = json!(clip(&q.text, TEXT_FULL));
-    row["parameters"] = json!(q.parameters);
+    let engine = report.snapshot.server.engine;
+    row["text"] = json!(clip(&query_sql(&q.text, engine, access), TEXT_FULL));
+    row["parameters"] = json!(q.parameters.as_deref().map(|sql| query_sql(sql, engine, access)));
     row["executions"] = json!(q.executions);
     row["total_ms"] = json!(round(q.total_time_ms, 1));
     row["stddev_ms"] = json!(q.stddev_time_ms.map(|v| round(v, 3)));
@@ -259,7 +269,7 @@ pub fn query(report: &Report, id: &str) -> Result<Value> {
                 "min_ms": ms(p.min_time_ms),
                 "max_ms": ms(p.max_time_ms),
                 "stddev_ms": ms(p.stddev_time_ms),
-                "compiled_for": p.compiled,
+                "compiled_for": p.compiled.as_deref().filter(|_| access == AgentAccess::Query),
                 "last_seen": p.last_seen,
                 "forced": p.is_forced,
             }))
@@ -473,6 +483,32 @@ fn plan_value(plan: &Plan) -> Value {
         })).collect::<Vec<_>>(),
         "tree": plan_tree(plan),
     })
+}
+
+pub(super) fn redact_live_statements(live: &mut LiveState, engine: Engine) {
+    fn redact_session(session: &mut Session, engine: Engine) {
+        if let Some(sql) = &mut session.sql {
+            *sql = redact_sql(sql, engine);
+        }
+    }
+
+    fn redact_node(node: &mut BlockNode, engine: Engine) {
+        if let Some(session) = &mut node.context {
+            redact_session(session, engine);
+        }
+        for child in &mut node.children {
+            redact_node(child, engine);
+        }
+    }
+
+    for session in &mut live.sessions {
+        redact_session(session, engine);
+    }
+    if let Some(blocking) = &mut live.blocking {
+        for chain in &mut blocking.chains {
+            redact_node(&mut chain.tree, engine);
+        }
+    }
 }
 
 pub fn live(live: &LiveState) -> Value {
@@ -903,7 +939,7 @@ mod tests {
             for plan in &mut selected.plans {
                 plan.is_forced = state;
             }
-            let value = query(&report, &id).unwrap();
+            let value = query(&report, &id, AgentAccess::Query).unwrap();
             let variants = value["query"]["plan_variants"].as_array().unwrap();
             assert!(!variants.is_empty());
             assert!(variants.iter().all(|plan| plan["forced"] == json!(state)));

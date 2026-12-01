@@ -59,13 +59,19 @@ impl Reports<'_> {
         window_minutes: Option<u32>,
         population: Option<&culprit_core::telemetry::NativeIdentity>,
     ) -> Result<Option<Report>> {
-        let dir = self.reports_dir(name);
-        let Some(summary) = reports::latest_selected_summary(&dir, window_minutes, population)? else {
+        self.latest_in(&self.reports_dir(name), window_minutes, population)
+    }
+
+    pub(crate) fn latest_in(
+        &self,
+        directory: &std::path::Path,
+        window_minutes: Option<u32>,
+        population: Option<&culprit_core::telemetry::NativeIdentity>,
+    ) -> Result<Option<Report>> {
+        let Some(summary) = reports::latest_selected_summary(directory, window_minutes, population)? else {
             return Ok(None);
         };
-        let mut input = reports::load_analysis_input(&dir.join(format!("{}.json", summary.id)))?;
-        reports::rebase_on_scans(&dir, &mut input.snapshot);
-        Ok(Some(self.reread(input)))
+        self.analyze_file(&directory.join(format!("{}.json", summary.id))).map(Some)
     }
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
@@ -190,11 +196,14 @@ impl Reports<'_> {
     }
 
     pub(crate) fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        let dir = self.reports_dir(name);
-        if !reports::report_ids(&dir).iter().any(|id| id == report_id) {
+        self.report_at_in(&self.reports_dir(name), name, report_id)
+    }
+
+    pub(crate) fn report_at_in(&self, directory: &std::path::Path, name: &str, report_id: &str) -> Result<Report> {
+        if !reports::report_ids(directory).iter().any(|id| id == report_id) {
             return Err(Error::not_found(t!("engine.reporting.no_report_id", id = report_id, name = name)));
         }
-        self.analyze_file(&dir.join(format!("{report_id}.json")))
+        self.analyze_file(&directory.join(format!("{report_id}.json")))
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.

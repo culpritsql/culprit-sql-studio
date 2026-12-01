@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use culprit_core::{Category, Error, ErrorCode, ExplainMode, Report, Result, Severity, SnapshotOptions, sql};
-use culprit_engine::{AgentAccess, ApprovalOutcome, ConnectionInfo};
+use culprit_engine::{AgentAccess, ApprovalOutcome, ConnectionInfo, agent::AgentRead};
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_type};
 use rmcp::model::{Tool, ToolAnnotations};
 use schemars::JsonSchema;
@@ -783,13 +783,11 @@ impl CulpritMcp {
             }),
             "live" => tool_task(move || async move {
                 let a: ConnectionArgs = args(value)?;
-                self.allowed(&a.connection)?;
-                Ok(view::live(&self.ws.live(&a.connection).await?))
+                Ok(view::live(&self.agent_live(&a.connection).await?))
             }),
             "blocking" => tool_task(move || async move {
                 let a: ConnectionArgs = args(value)?;
-                self.allowed(&a.connection)?;
-                Ok(crate::locks::blocking(&self.ws.live(&a.connection).await?))
+                Ok(crate::locks::blocking(&self.agent_live(&a.connection).await?))
             }),
             "deadlocks" => tool_task(move || async move {
                 let a: DeadlocksArgs = args(value)?;
@@ -873,10 +871,13 @@ impl CulpritMcp {
             }
             "query" => {
                 let a: QueryArgs = args(value)?;
-                self.allowed(&a.connection)?;
+                let source = self.start_agent_read(&a.connection)?;
                 let window = window_minutes(a.window.as_deref(), a.window_days)?;
-                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
-                view::query(&report, &a.query_id)
+                let result = source.report(window, a.report_id.as_deref());
+                let current = self.publication_connection(&source, &a.connection)?;
+                let mut report = result?.ok_or_else(|| not_scanned(&a.connection))?;
+                report.snapshot.environment = current.environment;
+                view::query(&report, &a.query_id, current.agent_access)
             }
             "mark" => {
                 let a: MarkArgs = args(value)?;
@@ -959,23 +960,45 @@ impl CulpritMcp {
     }
 
     fn visible(&self, c: &ConnectionInfo) -> bool {
-        c.agent_access != AgentAccess::Off
-            && (self.options.connections.is_empty() || self.options.connections.iter().any(|n| n == &c.name))
+        self.grant_visible(&c.name, c.agent_access)
     }
 
-    /// The connection, when agents may see it. A hidden one (agent access off, or outside `--connection`) answers
-    /// exactly like one that doesn't exist, so its name isn't confirmed to an agent guessing names.
+    fn grant_visible(&self, name: &str, access: AgentAccess) -> bool {
+        access != AgentAccess::Off
+            && (self.options.connections.is_empty() || self.options.connections.iter().any(|n| n == name))
+    }
+
+    /// The connection, when agents may see it. Hidden connections answer like unknown names.
     fn allowed(&self, name: &str) -> Result<ConnectionInfo> {
-        let unknown = || {
-            Error::not_found(culprit_core::t!("mcp.error.no_connection", name = name))
-                .with_hint(culprit_core::t!("mcp.error.no_connection_hint"))
-        };
-        let info = self.ws.connection(name).map_err(|_| unknown())?;
-        let outside = !self.options.connections.is_empty() && !self.options.connections.iter().any(|n| n == name);
-        if outside || info.agent_access == AgentAccess::Off {
-            return Err(unknown());
+        self.ws.connection(name).ok().filter(|c| self.visible(c)).ok_or_else(|| hidden_connection(name))
+    }
+
+    fn start_agent_read<'a>(&'a self, name: &'a str) -> Result<AgentRead<'a>> {
+        self.ws
+            .agent_read(name)
+            .ok()
+            .filter(|source| self.grant_visible(name, source.access()))
+            .ok_or_else(|| hidden_connection(name))
+    }
+
+    fn publication_connection(&self, source: &AgentRead<'_>, requested_name: &str) -> Result<ConnectionInfo> {
+        source
+            .current_connection()
+            .ok()
+            .flatten()
+            .filter(|c| self.visible(c))
+            .ok_or_else(|| hidden_connection(requested_name))
+    }
+
+    async fn agent_live(&self, name: &str) -> Result<culprit_core::LiveState> {
+        let source = self.start_agent_read(name)?;
+        let result = source.live().await;
+        let current = self.publication_connection(&source, name)?;
+        let mut live = result?;
+        if current.agent_access != AgentAccess::Query {
+            view::redact_live_statements(&mut live, source.engine());
         }
-        Ok(info)
+        Ok(live)
     }
 
     fn report(&self, name: &str) -> Result<Report> {
@@ -985,10 +1008,7 @@ impl CulpritMcp {
     fn report_for(&self, name: &str, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Report> {
         let mut report = match report_id {
             Some(id) => self.ws.report_at(name, id)?,
-            None => self.ws.latest_report(name, window_minutes)?.ok_or_else(|| {
-                Error::not_found(culprit_core::t!("mcp.error.not_scanned", name = name))
-                    .with_hint(culprit_core::t!("mcp.error.not_scanned_hint"))
-            })?,
+            None => self.ws.latest_report(name, window_minutes)?.ok_or_else(|| not_scanned(name))?,
         };
         // The environment is the connection's now, not when it was scanned: it decides what agents may do.
         if let Ok(info) = self.ws.connection(name) {
@@ -1027,6 +1047,16 @@ impl CulpritMcp {
             })??;
         Ok(view::result_set(&result))
     }
+}
+
+fn hidden_connection(name: &str) -> Error {
+    Error::not_found(culprit_core::t!("mcp.error.no_connection", name = name))
+        .with_hint(culprit_core::t!("mcp.error.no_connection_hint"))
+}
+
+fn not_scanned(name: &str) -> Error {
+    Error::not_found(culprit_core::t!("mcp.error.not_scanned", name = name))
+        .with_hint(culprit_core::t!("mcp.error.not_scanned_hint"))
 }
 
 fn unknown_tool(name: &str) -> Error {

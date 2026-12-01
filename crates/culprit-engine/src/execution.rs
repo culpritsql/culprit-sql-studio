@@ -461,7 +461,12 @@ impl Execution<'_> {
     /// Sessions, blocking and waits, plus what Live may do to other sessions here (nothing on production).
     pub(crate) async fn live(&self, name: &str) -> Result<LiveState> {
         let route = self.connections.saved_route(name)?;
-        let observed = self.connections.observed_provider_at_route(&route).await?;
+        self.live_at_route(&route).await
+    }
+
+    pub(crate) async fn live_at_route(&self, route: &crate::connection::SavedRoute) -> Result<LiveState> {
+        let name = &route.name;
+        let observed = self.connections.observed_provider_at_route(route).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
             let mut live = self.connections.forget_rejected(name, provider.live().await)?;
@@ -493,7 +498,7 @@ impl Execution<'_> {
                 live.blocking =
                     culprit_core::blocking::analyze(route.stored.engine, &live.sessions, &locks, &unqualified_owners);
             }
-            self.connections.require_current_route(&route)?;
+            self.connections.require_current_route(route)?;
             if route.stored.environment.is_production() {
                 live.session_actions = Vec::new();
                 live.session_actions_note = Some(t!("engine.execution.production_sessions"));

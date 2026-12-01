@@ -167,6 +167,20 @@ fn connections_and_saved_queries_say_what_they_said() {
 }
 
 #[test]
+fn audit_displays_hypothetical_statements_in_request_order() {
+    let h = home("audit-indexes");
+    let row = serde_json::json!({
+        "ts": "2026-10-11T12:00:00Z", "client": "client", "tool": "explain", "outcome": "ok",
+        "duration_ms": 1.0, "sql": "SELECT total FROM shop.orders",
+        "with_indexes": ["CREATE INDEX by_total ON shop.orders (total)", "CREATE INDEX by_status ON shop.orders (status)"],
+    });
+    let entry = serde_json::from_value(row).unwrap();
+    culprit_engine::Workspace::open_in(&h.0).audit(&entry).unwrap();
+    let output = run(&h.0, &["--format", "text", "audit"], None);
+    assert!(output.contains("SELECT total FROM shop.orders\n    CREATE INDEX by_total ON shop.orders (total)\n    CREATE INDEX by_status ON shop.orders (status)"));
+}
+
+#[test]
 fn reports_read_from_files_say_what_they_said() {
     let h = home("reports");
     let mut commands: Vec<Vec<String>> = Vec::new();
