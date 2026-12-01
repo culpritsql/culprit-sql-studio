@@ -1,14 +1,14 @@
 use super::*;
 use std::collections::BTreeMap;
 
-fn classify(
+fn capture(
     engine: Engine,
     schema: &str,
     name: &str,
     value: &str,
     step: &str,
     cycle: Option<&str>,
-) -> Option<DiagnosticOriginalCondition> {
+) -> (CollectionDescription, TelemetryRecord) {
     let (source, physical, object, identity) = match engine {
         Engine::Postgres => (
             "postgres-sequences",
@@ -86,26 +86,86 @@ fn classify(
         point.catalog.key().unwrap(),
         crate::ObservationBody::CatalogCounters(Box::new(point)),
     ));
-    DiagnosticOriginalCondition::from_record(&source, &row)
+    (source, row)
+}
+
+fn assert_capacity(source: &CollectionDescription, row: &TelemetryRecord, expected: Option<u16>) {
+    let found = DiagnosticOriginalCondition::from_record(source, row);
+    let Some(steps) = expected else {
+        assert_eq!(found, None);
+        return;
+    };
+    let Some(DiagnosticOriginalCondition::Provider { incident }) = found else { panic!("missing capacity incident") };
+    let wire = serde_json::to_value(&incident).unwrap();
+    let mut expected_wire = match source.target.engine() {
+        Engine::Postgres => serde_json::json!({"kind": "sequence-boundary", "sequence": "public.invoice_id"}),
+        Engine::Mysql => serde_json::json!({"kind": "auto-increment-boundary", "column": "app.invoice.id"}),
+        _ => unreachable!(),
+    };
+    if steps > 0 {
+        expected_wire["remaining_steps"] = steps.into();
+    }
+    assert_eq!(wire, expected_wire);
+    let reopened: ProviderIncident = serde_json::from_value(wire).unwrap();
+    assert!(reopened.matches_point(source, row));
 }
 
 #[test]
-fn sequence_allocation_boundaries_preserve_direction_cycle_scope_and_exact_integer_precision() {
+fn postgres_capacity_uses_the_effective_bound_and_direction_of_a_noncycling_sequence() {
     for (value, step, cycle, expected) in [
-        ("99", "1", Some("false"), false),
-        ("100", "1", Some("false"), true),
-        ("-99", "-1", Some("false"), false),
-        ("-100", "-1", Some("f"), true),
-        ("100", "1", Some("true"), false),
-        ("100", "1", None, false),
+        ("79", "1", Some("false"), None),
+        ("80", "1", Some("false"), Some(20)),
+        ("99", "1", Some("false"), Some(1)),
+        ("100", "1", Some("false"), Some(0)),
+        ("-97", "-2", Some("false"), Some(1)),
+        ("-99", "-2", Some("f"), Some(0)),
+        ("-100", "-1", Some("f"), Some(0)),
+        ("100", "1", Some("true"), None),
+        ("100", "1", None, None),
+        ("99", "0", Some("false"), None),
     ] {
-        assert_eq!(classify(Engine::Postgres, "app", "public.invoice_id", value, step, cycle).is_some(), expected);
+        let (source, row) = capture(Engine::Postgres, "app", "public.invoice_id", value, step, cycle);
+        assert_capacity(&source, &row, expected);
     }
-    for (schema, value, expected) in [("app", u64::MAX, true), ("app", u64::MAX - 1, false), ("other", u64::MAX, false)]
-    {
-        assert_eq!(
-            classify(Engine::Mysql, schema, "app.invoice.id", &value.to_string(), "1", None).is_some(),
-            expected
-        );
+}
+
+#[test]
+fn allocator_incidents_require_few_remaining_native_steps_and_the_selected_schema() {
+    for (schema, value, step, expected) in [
+        ("app", u64::MAX, "1", Some(0)),
+        ("app", u64::MAX - 1, "1", Some(1)),
+        ("app", u64::MAX - 30_001, "3", Some(10_000)),
+        ("app", u64::MAX - 30_003, "3", None),
+        ("app", u64::MAX, "0", None),
+        ("other", u64::MAX, "1", None),
+    ] {
+        let (source, row) = capture(Engine::Mysql, schema, "app.invoice.id", &value.to_string(), step, None);
+        assert_capacity(&source, &row, expected);
     }
+}
+
+#[test]
+fn a_reopened_warning_must_match_the_step_count_in_its_original_evidence() {
+    let (source, row) = capture(Engine::Postgres, "app", "public.invoice_id", "99", "1", Some("f"));
+    let Some(DiagnosticOriginalCondition::Provider { incident }) =
+        DiagnosticOriginalCondition::from_record(&source, &row)
+    else {
+        panic!("missing early warning")
+    };
+    assert_eq!(
+        incident.title(),
+        "From the allocation high-water mark for public.invoice_id, only 1 step remains before the effective sequence limit."
+    );
+    let (_, other_row) = capture(Engine::Postgres, "app", "public.invoice_id", "98", "1", Some("f"));
+    assert!(!incident.matches_point(&source, &other_row));
+    let (source, row) = capture(Engine::Mysql, "app", "app.invoice.id", &(u64::MAX - 27).to_string(), "3", None);
+    let Some(DiagnosticOriginalCondition::Provider { incident }) =
+        DiagnosticOriginalCondition::from_record(&source, &row)
+    else {
+        panic!("missing early warning")
+    };
+    assert_eq!(
+        incident.title(),
+        "At the captured increment, only 9 steps remain from the next AUTO_INCREMENT value for app.invoice.id to the column limit."
+    );
 }

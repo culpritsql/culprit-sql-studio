@@ -902,6 +902,12 @@ and catalog horizons, comparable transaction distances and ties. Missing coverag
 positive holder observations; it withholds a qualified complete boundary. A previous statement or session label
 does not identify the code that opened the retaining transaction.
 
+Scheduled `sequences` captures open a capacity incident when at most 10,000 native increments remain and the
+allocator is in the final tenth of its effective range. PostgreSQL measures from a noncycling sequence’s allocation
+high-water mark, which can include cached values. MySQL and MariaDB measure from the column’s reported next
+`AUTO_INCREMENT` value using the captured global increment. The incident retains the original row and step count.
+An allocation failure requires a separate native error.
+
 SQL Server `operational` captures retain independent oldest-transaction and ADR/PVS observations. Native skipped-page
 counters distinguish readable-secondary retention, the oldest active transaction, long snapshot scans, online
 index rebuilds and the oldest aborted transaction where those columns are available. The separate

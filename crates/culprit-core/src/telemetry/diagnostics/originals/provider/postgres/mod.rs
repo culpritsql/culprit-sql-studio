@@ -13,6 +13,11 @@ pub(super) fn from_operational_record(
     row: &crate::Observation,
 ) -> Option<ProviderIncident> {
     match (family, &row.body) {
+        (ProviderIncidentSource::PostgresSequences, crate::ObservationBody::CatalogCounters(point))
+            if row.source == "pg_sequences" && point.catalog.object_type == "sequence" =>
+        {
+            allocation_capacity(row, point)
+        }
         (
             ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
             crate::ObservationBody::CounterSet(point),
@@ -64,6 +69,33 @@ pub(super) fn from_operational_record(
             })
         }
         _ => None,
+    }
+}
+
+fn allocation_capacity(row: &crate::Observation, point: &NativeCatalogCounters) -> Option<ProviderIncident> {
+    let identity = &point.catalog.identity;
+    positive(&identity.id)?;
+    positive(identity.qualifiers.get("database_oid")?)?;
+    if !matches!(point.catalog.properties.get("cycle")?.as_str(), "f" | "false") {
+        return None;
+    }
+    let sequence = crate::catalog_projection::pg_sequence_capacity(point)?;
+    let steps = super::sequences::capacity_steps(row, point, &sequence)?;
+    Some(ProviderIncident::SequenceBoundary {
+        sequence: sequence.name,
+        remaining_steps: std::num::NonZeroU16::new(steps),
+    })
+}
+
+pub(super) fn sequence_capacity_title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> String {
+    match remaining_steps {
+        None => crate::t!("incident.native.sequence.boundary", name = name),
+        Some(steps) => crate::t!(
+            "incident.native.sequence.near_boundary",
+            name = name,
+            n = steps.get(),
+            count = crate::format::digits(steps.to_string())
+        ),
     }
 }
 

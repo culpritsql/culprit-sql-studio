@@ -1,6 +1,6 @@
 use super::*;
 use crate::evidence::{Observation, Requirement as Evidence};
-use culprit_core::operations::SequenceCapacity;
+use culprit_core::operations::{LowSequenceHeadroom, SequenceCapacity};
 
 pub fn sequence_capacity_info() -> CheckInfo {
     CheckInfo {
@@ -34,15 +34,10 @@ fn near_limits(s: &Snapshot) -> Vec<NearLimit<'_>> {
     let mut out: Vec<NearLimit<'_>> = s
         .sequences()
         .filter_map(|seq| {
-            let (remaining, total) = seq.remaining()?;
-            if total == 0 {
-                return None;
-            }
-            let fraction = remaining as f64 / total as f64;
-            if fraction > 0.01 && (remaining > 10_000 || fraction > 0.1) {
-                return None;
-            }
-            let severity = if remaining <= 10_000 { Severity::Medium } else { Severity::Low };
+            let (remaining, severity) = match seq.low_headroom()? {
+                LowSequenceHeadroom::FewSteps(steps) => (u128::from(steps), Severity::Medium),
+                LowSequenceHeadroom::SmallFraction(steps) => (steps, Severity::Low),
+            };
             Some(NearLimit::Sequence { sequence: seq, remaining, severity })
         })
         .collect();

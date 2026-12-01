@@ -231,7 +231,32 @@ pub struct SequenceCapacity {
     pub allocated: bool,
 }
 
+/// Step counts from a native allocation point to its effective bound. They do not predict a failure time.
+pub enum LowSequenceHeadroom {
+    FewSteps(u16),
+    SmallFraction(u128),
+}
+
+impl LowSequenceHeadroom {
+    pub(crate) const FEW_STEPS_LIMIT: u16 = 10_000;
+}
+
 impl SequenceCapacity {
+    pub fn low_headroom(&self) -> Option<LowSequenceHeadroom> {
+        let (remaining, span) = self.remaining()?;
+        if span == 0 {
+            return None;
+        }
+        // A small absolute count is actionable only in the final tenth of the range.
+        if remaining <= u128::from(LowSequenceHeadroom::FEW_STEPS_LIMIT) && remaining <= span / 10 {
+            Some(LowSequenceHeadroom::FewSteps(remaining as u16))
+        } else if remaining <= span / 100 {
+            Some(LowSequenceHeadroom::SmallFraction(remaining))
+        } else {
+            None
+        }
+    }
+
     pub fn remaining(&self) -> Option<(u128, u128)> {
         let (now, step, min, max) = (
             self.current.parse::<i128>().ok()?,

@@ -52,8 +52,12 @@ impl ProviderIncident {
             Self::ThreadPoolGroupStalled { group } => {
                 crate::t!("incident.mariadb.thread_pool.stalled", group = group.to_string())
             }
-            Self::SequenceBoundary { sequence } => crate::t!("incident.native.sequence.boundary", name = sequence),
-            Self::AutoIncrementBoundary { column } => crate::t!("incident.native.auto.boundary", name = column),
+            Self::SequenceBoundary { sequence, remaining_steps } => {
+                postgres::sequence_capacity_title(sequence, *remaining_steps)
+            }
+            Self::AutoIncrementBoundary { column, remaining_steps } => {
+                mysql::auto_increment_capacity_title(column, *remaining_steps)
+            }
             Self::ChecksumFailure { at } => crate::t!("incident.native.checksum", at = at),
             Self::ArchiveFailure { at, wal } => crate::t!("incident.native.archive", at = at, wal = wal),
             Self::Replication { problem } => problem.title(),

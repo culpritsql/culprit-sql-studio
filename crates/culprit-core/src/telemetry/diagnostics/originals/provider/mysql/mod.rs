@@ -9,6 +9,11 @@ pub(super) fn from_operational_record(
     row: &crate::Observation,
 ) -> Option<ProviderIncident> {
     match (family, &row.body) {
+        (ProviderIncidentSource::MysqlAllocators, crate::ObservationBody::CatalogCounters(point))
+            if row.source == "information_schema.tables" && point.catalog.object_type == "auto-increment" =>
+        {
+            allocation_capacity(header, row, point)
+        }
         (
             ProviderIncidentSource::GaleraComponent,
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
@@ -38,6 +43,53 @@ pub(super) fn from_operational_record(
             }
         }
         _ => None,
+    }
+}
+
+fn allocation_capacity(
+    header: &CollectionDescription,
+    row: &crate::Observation,
+    point: &NativeCatalogCounters,
+) -> Option<ProviderIncident> {
+    let identity = &point.catalog.identity;
+    let properties = &point.catalog.properties;
+    let name = properties.get("name")?;
+    if identity.qualifiers.get("schema")? != &header.target.database()?.database
+        || identity.id != serde_json::to_string(&[name]).ok()?
+    {
+        return None;
+    }
+    let counter = point.counters.counters.iter().find(|value| {
+        value.key == "next_value"
+            && value.native_name == "next_value"
+            && value.native_object == row.source
+            && value.scope == point.counters.scope
+            && value.nature == CounterNature::Gauge
+            && value.unit == CounterUnit::Count
+    })?;
+    let sequence = crate::catalog_projection::mysql_sequence_capacity(
+        name.clone(),
+        properties.get("table_name").cloned(),
+        properties.get("column_type")?,
+        counter.value.integer()?.to_string(),
+        positive(properties.get("step")?)?.to_string(),
+    )?;
+    let steps = super::sequences::capacity_steps(row, point, &sequence)?;
+    Some(ProviderIncident::AutoIncrementBoundary {
+        column: sequence.name,
+        remaining_steps: std::num::NonZeroU16::new(steps),
+    })
+}
+
+pub(super) fn auto_increment_capacity_title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> String {
+    match remaining_steps {
+        None => crate::t!("incident.native.auto.boundary", name = name),
+        Some(steps) => crate::t!(
+            "incident.native.auto.near_boundary",
+            name = name,
+            n = steps.get(),
+            count = crate::format::digits(steps.to_string())
+        ),
     }
 }
 

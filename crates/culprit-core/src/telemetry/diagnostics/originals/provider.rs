@@ -46,9 +46,16 @@ pub enum ProviderIncident {
     },
     SequenceBoundary {
         sequence: String,
+        /// Older boundary records carry zero remaining steps in their discriminator alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        remaining_steps: Option<std::num::NonZeroU16>,
     },
     AutoIncrementBoundary {
         column: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        remaining_steps: Option<std::num::NonZeroU16>,
     },
     ChecksumFailure {
         at: String,
@@ -161,8 +168,12 @@ impl ProviderIncident {
     pub(super) fn valid(&self) -> bool {
         match self {
             Self::MysqlDigestRegression { regression } => regression.is_valid(),
-            Self::SequenceBoundary { sequence } => valid_key(sequence),
-            Self::AutoIncrementBoundary { column } => valid_key(column),
+            Self::SequenceBoundary { sequence: name, remaining_steps }
+            | Self::AutoIncrementBoundary { column: name, remaining_steps } => {
+                valid_key(name)
+                    && remaining_steps
+                        .is_none_or(|steps| steps.get() <= crate::operations::LowSequenceHeadroom::FEW_STEPS_LIMIT)
+            }
             Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
             Self::PostgresCleanupHorizon { pin } => pin.is_valid(),
             Self::InnodbWaits { interval } => interval.increase().is_some(),
@@ -250,10 +261,6 @@ impl ProviderIncident {
                 }
                 Self::ThreadPoolGroupStalled { group: point.group }
             }
-            (
-                ProviderIncidentSource::PostgresSequences | ProviderIncidentSource::MysqlAllocators,
-                crate::ObservationBody::CatalogCounters(point),
-            ) => sequences::boundary(family, header, row, point)?,
             _ => postgres::from_operational_record(family, header, row)
                 .or_else(|| mssql::from_operational_record(family, header, row))
                 .or_else(|| yugabyte::from_operational_record(family, header, row))
