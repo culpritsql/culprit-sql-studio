@@ -118,7 +118,7 @@ fn header(data: &mut Report) -> &mut StateSnapshotDescription {
 fn compact_native_read_keeps_exact_counts_clocks_and_opaque_positions_with_five_entries() {
     let data = data(ENTRY_LIMIT + 3);
     let original = serde_json::to_vec(&culprit_core::facts::mssql::cached_runtime(&data.snapshot)).unwrap();
-    let response = super::super::report(&data);
+    let response = super::super::report(&data).unwrap();
     let view = &response["completed_spills"];
     assert_eq!(view["entries_retained"], ENTRY_LIMIT + 3);
     assert_eq!(view["entries_presented"], ENTRY_LIMIT);

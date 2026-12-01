@@ -67,7 +67,7 @@ fn native_replication_is_bounded_after_all_states_are_examined_and_keeps_exact_r
     stale.title = "stale-derived-report-canary".into();
     data.replication = Some(Box::new(stale));
     let before = serde_json::to_value(&data.snapshot.pressure.as_ref().unwrap().replication).unwrap();
-    let value = report(&data);
+    let value = report(&data).unwrap();
     let evidence = &value["replication_evidence"];
     assert_eq!(evidence["native_rows"], REPLICATION_ENTRIES + 6);
     assert_eq!(evidence["observed_rows"], REPLICATION_ENTRIES + 6);
@@ -101,7 +101,7 @@ fn empty_partial_denied_and_unsupported_replication_reads_preserve_source_flags_
         let expected_state = coverage.state;
         let mut data = data(vec![]);
         native(&mut data).sources = vec![coverage];
-        let value = report(&data);
+        let value = report(&data).unwrap();
         let evidence = &value["replication_evidence"];
         assert_eq!(evidence["sources"][0]["state"], serde_json::to_value(expected_state).unwrap());
         assert_eq!(evidence["native_rows"], 0);
@@ -136,7 +136,7 @@ fn native_read_bounds_do_not_serialize_private_database_routes_or_invent_qualifi
             database_writable: None,
         }),
     };
-    let value = report(&data);
+    let value = report(&data).unwrap();
     let evidence = &value["replication_evidence"];
     assert_eq!(evidence["read_context"]["native"], true);
     assert_eq!(evidence["read_context"]["observed_from"], "2026-11-16T10:00:00Z");
@@ -155,11 +155,11 @@ fn native_read_bounds_do_not_serialize_private_database_routes_or_invent_qualifi
 fn contradictory_replication_membership_is_unavailable_instead_of_a_clean_empty_report() {
     let mut data = data(vec![channel(0, false)]);
     native(&mut data).sources[0].records = 0;
-    let value = report(&data);
+    let value = report(&data).unwrap();
     assert!(value.get("replication_evidence").is_none());
     assert_eq!(value["replication_evidence_unavailable"], culprit_core::t!("mcp.waits.replication_unavailable"));
     assert!(!serde_json::to_string(&value).unwrap().contains("private-error-sql-password-canary"));
     data.snapshot.pressure.as_mut().unwrap().replication = None;
-    let absent = report(&data);
+    let absent = report(&data).unwrap();
     assert!(absent.get("replication_evidence").is_none() && absent.get("replication_evidence_unavailable").is_none());
 }

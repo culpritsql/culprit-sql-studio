@@ -672,11 +672,13 @@ impl Execution<'_> {
                         None => false,
                     };
                 // Every built-in Provider::run / preview enforces its own read-only session or rolled-back transaction.
+                crate::RequestOperation::begin_commit()?;
                 let read = if preview {
                     provider.preview(statement, limit).await
                 } else {
                     provider.run(statement, limit).await
                 };
+                let read = crate::RequestOperation::record_result(read, crate::EffectReceipt::ApprovedReadCompleted);
                 let mut result = self.connections.forget_rejected(name, read)?;
                 // Say so when the second opinion couldn't be asked for: the person (or the agent's approver) should know.
                 if !server_checked && spec.validates_statements_on_server() {

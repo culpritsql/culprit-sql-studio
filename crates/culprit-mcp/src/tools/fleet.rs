@@ -12,15 +12,8 @@ use culprit_read::cancellation::CollectionCancellation;
 
 pub(crate) const FLEET_ATTENTION_TOOL: &str = "fleet_attention";
 
-fn optional_fleet_cursor_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
-        "required":["selection_key","resource_id"],"properties":{
-            "selection_key":{"type":"string","pattern":"^[a-f0-9]{64}$"},
-            "resource_id":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}]})
-}
-
 fn optional_engine_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"anyOf":[{"type":"null"},{"type":"string","enum":["mssql","postgres","yugabyte","mysql","sqlite"]}]})
+    schemars::json_schema!({"anyOf":[{"type":"null"},{"type":"string","enum":Engine::ALL}]})
 }
 
 fn optional_sort_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -29,26 +22,33 @@ fn optional_sort_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = cursor_cutoff)]
 struct FleetAttentionArgs {
     /// UTC cutoff timestamp (RFC 3339). Omit on the first page; reuse the returned `as_of` when paging with `after`.
     as_of: Option<String>,
+    #[serde(default)]
     #[schemars(schema_with = "super::warehouse::optional_window_schema")]
     window: Option<PublishedResourceWindow>,
     /// Maximum staleness age in seconds before a resource is flagged stale (default 1800).
+    #[schemars(range(min = 1, max = culprit_core::MAX_WAREHOUSE_FLEET_AGE_SECONDS))]
     max_age_seconds: Option<u32>,
     /// Filter to a specific environment label (e.g. `production`, `staging`).
     environment: Option<String>,
+    #[serde(default)]
     #[schemars(schema_with = "optional_engine_schema")]
     engine: Option<Engine>,
     /// Return only databases with active/uncertain incidents, high findings, regressions, or collector staleness (default true).
     attention_only: Option<bool>,
     /// Filter to a shared-capacity group (Elastic Pool, Managed Instance, or RDS cluster label).
     shared_group: Option<String>,
+    #[serde(default)]
     #[schemars(schema_with = "optional_sort_schema")]
     sort: Option<WarehouseFleetSort>,
     /// Resources per page (1 to 24, default 24).
+    #[schemars(range(min = 1, max = MAX_WAREHOUSE_FLEET_PAGE_ROWS))]
     page_rows: Option<u32>,
-    #[schemars(schema_with = "optional_fleet_cursor_schema")]
+    /// Return the opaque next-page token unchanged, with the original as_of cutoff.
+    #[schemars(with = "Option<rmcp::model::JsonObject>")]
     after: Option<WarehouseFleetCursor>,
 }
 
@@ -75,12 +75,13 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CollectionCancellation>,
-    ) -> Result<Value> {
-        let delegation = self.warehouse_delegation(FLEET_ATTENTION_TOOL)?;
+    ) -> ToolResult<Value> {
         let args: FleetAttentionArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(MAX_WAREHOUSE_FLEET_PAGE_ROWS);
         if !(1..=MAX_WAREHOUSE_FLEET_PAGE_ROWS).contains(&page_rows) || (args.after.is_some() && args.as_of.is_none()) {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse.invalid_arguments")));
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+                "mcp.warehouse.invalid_arguments"
+            ))));
         }
         let request = WarehouseFleetRequest {
             as_of: args.as_of.unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
@@ -98,16 +99,19 @@ impl CulpritMcp {
         };
         if request.as_of.len() > 64 || request.window.as_ref().is_some_and(|w| w.from.len() > 64 || w.until.len() > 64)
         {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse.invalid_arguments")));
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+                "mcp.warehouse.invalid_arguments"
+            ))));
         }
-        request.validate()?;
+        request.validate().map_err(ToolFailure::InvalidArguments)?;
+        let delegation = self.warehouse_delegation(FLEET_ATTENTION_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check(&cancellation)?;
         let report = delegation.fleet()?.fleet(&request, &cancellation).await?;
         check(&cancellation)?;
         delegation.check()?;
         if report.request != request || report.rows.len() > page_rows as usize {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(DeliveryProblem::Integrity.error().into());
         }
         let rows: Vec<Value> = report
             .rows

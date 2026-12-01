@@ -1248,6 +1248,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-checks",
+ "culprit-cloud",
  "culprit-collector",
  "culprit-core",
  "culprit-engine",

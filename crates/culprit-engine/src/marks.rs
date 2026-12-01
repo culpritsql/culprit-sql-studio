@@ -49,11 +49,20 @@ pub fn list(dir: &Path) -> Vec<Mark> {
 fn save(dir: &Path, marks: &[Mark]) -> Result<()> {
     private_fs::create_dir(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
     let json = serde_json::to_vec_pretty(marks).map_err(|e| Error::internal(e.to_string()))?;
+    crate::RequestOperation::begin_commit()?;
     private_fs::write_atomic(&path(dir), &json).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))
 }
 
-/// Put `text` on the timeline at `at` (default: now). One line, at most 200 characters, not in the future.
-pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
+/// Check a timeline mark without touching the store.
+pub fn validate(text: &str, at: Option<&str>) -> Result<()> {
+    normalized(text, at, chrono::Utc::now()).map(|_| ())
+}
+
+fn normalized(
+    text: &str,
+    at: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(String, chrono::DateTime<chrono::Utc>)> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
         return Err(Error::invalid(t!("engine.marks.empty")));
@@ -61,7 +70,6 @@ pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
     if text.chars().count() > MAX_TEXT {
         return Err(Error::invalid(t!("engine.marks.too_long", max = format::digits(MAX_TEXT.to_string()))));
     }
-    let now = chrono::Utc::now();
     let at = match at {
         Some(at) => {
             let t = epoch(at).ok_or_else(|| {
@@ -74,6 +82,13 @@ pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
         }
         None => now,
     };
+    Ok((text, at))
+}
+
+/// Put `text` on the timeline at `at` (default: now). One line, at most 200 characters, not in the future.
+pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
+    let now = chrono::Utc::now();
+    let (text, at) = normalized(text, at, now)?;
     let _lock = private_fs::lock(&path(dir)).map_err(|e| Error::internal(e.to_string()))?;
     let mut marks = list(dir);
     let mut stamp = now.timestamp_millis();
@@ -92,7 +107,7 @@ pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
     if marks.len() > MAX_MARKS {
         marks.drain(..marks.len() - MAX_MARKS);
     }
-    save(dir, &marks)?;
+    crate::RequestOperation::record_result(save(dir, &marks), crate::EffectReceipt::MarkWritten)?;
     Ok(mark)
 }
 

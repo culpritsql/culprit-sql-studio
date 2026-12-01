@@ -93,7 +93,7 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
             })
             .collect(),
     });
-    let value = crate::waits_view::report(&report)["task_space"].clone();
+    let value = crate::waits_view::report(&report).unwrap()["task_space"].clone();
     assert_eq!(value["entries_retained"], super::super::PARTICIPANT_ENTRIES + 1);
     assert_eq!(value["entries"].as_array().unwrap().len(), super::super::PARTICIPANT_ENTRIES);
     assert_eq!(value["entries"][0], entry(&report.task_space.as_ref().unwrap().entries[0]));

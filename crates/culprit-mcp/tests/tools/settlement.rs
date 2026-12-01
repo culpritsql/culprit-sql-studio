@@ -1,0 +1,528 @@
+//! Exercise cancellation on both sides of durable report writes and approved reads through the public MCP entry point.
+use super::*;
+use tokio::sync::Notify;
+
+struct PausedAnalysis {
+    original: String,
+    entered: Arc<Notify>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl culprit_core::Check for PausedAnalysis {
+    fn info(&self) -> culprit_core::CheckInfo {
+        culprit_core::CheckInfo {
+            id: "test.report-settlement".into(),
+            title: "test".into(),
+            category: culprit_core::Category::Queries,
+            engines: vec![Engine::Mssql],
+            requires: vec![],
+            description: String::new(),
+        }
+    }
+
+    fn run(&self, snapshot: &Snapshot) -> Vec<culprit_core::Finding> {
+        if snapshot.id != self.original {
+            self.entered.notify_one();
+            let _ = self.release.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        }
+        vec![]
+    }
+}
+
+async fn audit_row(ws: &Workspace) -> culprit_engine::AuditEntry {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let rows = ws.audit_log(2).unwrap();
+            if !rows.is_empty() {
+                assert_eq!(rows.len(), 1);
+                return rows.into_iter().next().unwrap();
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+// Both bounded slots entering after the request guarantees its detached blocking code has also retired.
+async fn drain_workers() {
+    let mut workers = Vec::new();
+    for _ in 0..2 {
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let task = tokio::spawn(culprit_engine::run_blocking(move || {
+            let _ = entered.send(());
+            let _ = wait.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        }));
+        ready.await.unwrap();
+        workers.push((release, task));
+    }
+    for (release, task) in workers {
+        drop(release);
+        task.await.unwrap().unwrap();
+    }
+}
+
+fn wait_for_saved_report(visible: impl Fn() -> bool) {
+    let start = std::time::Instant::now();
+    while !visible() {
+        assert!(start.elapsed() < Duration::from_secs(5), "report writer did not publish");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[tokio::test]
+async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
+    for name in ["scan", "verify"] {
+        for committed in [false, true] {
+            let entered = Arc::new(Notify::new());
+            let (release, wait) = std::sync::mpsc::channel();
+            let check =
+                PausedAnalysis { original: report().snapshot.id, entered: entered.clone(), release: wait.into() };
+            let f =
+                fixture_configured(&format!("settle-{name}-{committed}"), None, |ws| ws.with_check(Arc::new(check)));
+            let server = server(&f, Options::default());
+            let dir = f.ws.connection_reports_dir("replay-demo");
+            let count = || reports::list(&dir).unwrap().len();
+            let before = count();
+            let mut request = Box::pin(call(&server, name, json!({"connection":"replay-demo"})));
+            tokio::select! {
+                reply = &mut request => panic!("request finished before persistence: {reply:?}"),
+                ready = tokio::time::timeout(Duration::from_secs(10),entered.notified()) => { ready.unwrap(); assert_eq!(count(), before); },
+            }
+            if committed {
+                drop(release);
+                // Keep this single-thread executor between polls while its blocking writer commits the report.
+                wait_for_saved_report(|| count() > before);
+                drop(request);
+            } else {
+                drop(request);
+                drop(release);
+            }
+            let row = audit_row(&f.ws).await;
+            drain_workers().await;
+            assert_eq!(count(), before + usize::from(committed), "{name}");
+            assert_eq!(row.tool, name);
+            if committed {
+                assert_eq!(row.outcome, AuditOutcome::Ok, "{name}: {:?}", row.message);
+                assert_eq!(row.message.as_deref(), Some("The report was saved. The response was not delivered."));
+            } else {
+                assert_eq!(row.message, Some(culprit_core::telemetry::CollectionStop::Cancelled.error().message));
+            }
+        }
+    }
+}
+
+async fn pending(ws: &Workspace) -> culprit_engine::agent::ApprovalRequest {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            if let Some(request) = ws.pending_approvals().unwrap().pop() {
+                return request;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn dropped_query_withdraws_approval_and_records_cleanup_failure() {
+    for obstruct in [false, true] {
+        let f = fixture(&format!("withdraw-{obstruct}"));
+        f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+        f.ws.pending_approvals().unwrap();
+        let server = server(&f, Options::default());
+        let mut call = Box::pin(call(&server, "run_query", json!({"connection":"replay-demo","sql":"SELECT 1"})));
+        let request = tokio::select! { reply = &mut call => panic!("{reply:?}"), request = pending(&f.ws) => request };
+        if obstruct {
+            std::fs::create_dir(f.ws.paths().data.join("approvals").join(format!("{}.decision.json", request.id)))
+                .unwrap();
+        }
+        drop(call);
+        let row = audit_row(&f.ws).await;
+        assert!(f.ws.pending_approvals().unwrap().is_empty());
+        assert_eq!(row.outcome, AuditOutcome::Error);
+        assert_eq!(row.sql.as_deref(), Some("SELECT 1"));
+        let cancelled = culprit_core::telemetry::CollectionStop::Cancelled.error().message;
+        if obstruct {
+            assert_eq!(row.message.as_deref(), Some("The operation was interrupted. A pending approval may remain."));
+        } else {
+            assert_eq!(row.message, Some(cancelled));
+        }
+    }
+}
+
+struct PausedRead {
+    replay: Replay,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+#[async_trait]
+impl Provider for PausedRead {
+    fn engine(&self) -> Engine {
+        Engine::Mssql
+    }
+    async fn probe(&self) -> Result<ServerInfo> {
+        self.replay.probe().await
+    }
+    async fn snapshot(&self, name: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+        self.replay.snapshot(name, options).await
+    }
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        self.replay.explain(sql, mode).await
+    }
+    async fn live(&self) -> Result<LiveState> {
+        self.replay.live().await
+    }
+    async fn run(&self, sql: &str, rows: usize) -> Result<ResultSet> {
+        self.entered.notify_one();
+        self.release.notified().await;
+        let mut result = self.replay.run(sql, rows).await?;
+        result.messages.push("private-result".repeat(8192));
+        Ok(result)
+    }
+}
+
+fn paused_read_factory(entered: &Arc<Notify>, release: &Arc<Notify>) -> culprit_engine::ProviderFactory {
+    let entered = entered.clone();
+    let release = release.clone();
+    let source = Arc::new(report());
+    Arc::new(move |_: &_, _: _| {
+        Ok(Box::new(PausedRead {
+            replay: Replay { report: source.clone() },
+            entered: entered.clone(),
+            release: release.clone(),
+        }) as Box<dyn Provider>)
+    }) as culprit_engine::ProviderFactory
+}
+
+#[tokio::test]
+async fn round_four_dropped_and_oversized_approved_reads_keep_their_receipt() {
+    for dropped in [false, true] {
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let factory = paused_read_factory(&entered, &release);
+        let f = fixture_with_factory("settle-approved-read", Some(factory));
+        f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+        f.ws.pending_approvals().unwrap();
+        let server = server(&f, Options::default());
+        let mut call = Box::pin(call(&server, "run_query", json!({"connection":"replay-demo","sql":"SELECT 1"})));
+        let request = tokio::select! { reply = &mut call => panic!("{reply:?}"), request = pending(&f.ws) => request };
+        f.ws.decide_approval(&request.id, &request.hash, true).unwrap();
+        tokio::select! { reply = &mut call => panic!("{reply:?}"), ready = tokio::time::timeout(Duration::from_secs(5),entered.notified()) => ready.unwrap() };
+        assert!(f.ws.audit_log(1).unwrap().is_empty());
+        if dropped {
+            drop(call);
+            release.notify_one();
+        } else {
+            release.notify_one();
+            let (failed, body) = call.await;
+            assert!(failed);
+            assert_eq!(body["error"]["detail"]["delivery"], "capacity");
+        }
+        let row = audit_row(&f.ws).await;
+        assert_eq!(row.outcome, AuditOutcome::Ok);
+        assert_eq!(row.message.as_deref(), Some("The approved read completed. The response was not delivered."));
+    }
+}
+
+#[test]
+fn round_four_once_polled_request_is_owned_before_spawn() {
+    let f = fixture("shutdown-before-spawn");
+    let server = server(&f, Options::default());
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let request = call(&server, "mark", json!({"connection":"replay-demo","text":"deploy"}));
+        tokio::pin!(request);
+        tokio::select! { biased; _ = &mut request => panic!("worker has not run"), _ = std::future::ready(()) => () }
+    });
+    drop(runtime);
+    let rows = f.ws.audit_log(2).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].message, Some(culprit_core::telemetry::CollectionStop::Cancelled.error().message));
+    assert!(rows[0].connection.is_none());
+    assert!(f.ws.marks("replay-demo").unwrap().is_empty());
+}
+
+#[test]
+fn round_four_shutdown_settles_the_published_approval() {
+    for obstruct in [false, true] {
+        let f = fixture(&format!("shutdown-approval-{obstruct}"));
+        f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+        f.ws.pending_approvals().unwrap();
+        let server = server(&f, Options::default());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let queue = f.ws.paths().data.join("approvals");
+        let parked = queue.with_file_name("parked-approvals");
+        let approval = runtime.block_on(async {
+            let request = call(&server, "run_query", json!({"connection":"replay-demo","sql":"SELECT 1"}));
+            tokio::pin!(request);
+            let approval =
+                tokio::select! { _=&mut request => panic!("approval expected"), approval=pending(&f.ws)=>approval };
+            if obstruct {
+                std::fs::rename(&queue, &parked).unwrap();
+                std::fs::write(&queue, b"blocked").unwrap();
+            }
+            approval
+        });
+        drop(runtime);
+        let rows = f.ws.audit_log(2).unwrap();
+        assert_eq!(rows.len(), 1);
+        if obstruct {
+            std::fs::remove_file(&queue).unwrap();
+            std::fs::rename(&parked, &queue).unwrap();
+            assert_eq!(f.ws.pending_approvals().unwrap()[0].id, approval.id);
+        } else {
+            assert!(f.ws.pending_approvals().unwrap().is_empty());
+        }
+        assert_eq!(
+            rows[0].message,
+            Some(if obstruct {
+                "The operation was interrupted. A pending approval may remain.".into()
+            } else {
+                culprit_core::telemetry::CollectionStop::Cancelled.error().message
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn round_four_saved_report_survives_latest_pointer_failure() {
+    for dropped in [false, true] {
+        let entered = Arc::new(Notify::new());
+        let (release, wait) = std::sync::mpsc::channel();
+        let check = PausedAnalysis { original: report().snapshot.id, entered: entered.clone(), release: wait.into() };
+        let f = fixture_configured("partial-scan", None, |ws| ws.with_check(Arc::new(check)));
+        let dir = f.ws.connection_reports_dir("replay-demo");
+        let before = reports::list(&dir).unwrap().len();
+        let server = server(&f, Options::default());
+        let mut request = Box::pin(call(&server, "scan", json!({"connection":"replay-demo"})));
+        tokio::select! {reply=&mut request=>panic!("before persistence: {reply:?}"), _=entered.notified()=>()}
+        let bad = dir.join("latest.json");
+        std::fs::remove_file(&bad).unwrap();
+        std::fs::create_dir(&bad).unwrap();
+        release.send(()).unwrap();
+        if dropped {
+            wait_for_saved_report(|| reports::list(&dir).unwrap().len() > before);
+            drop(request);
+        } else {
+            let (failed, body) = request.await;
+            assert!(failed, "{body}");
+        }
+        assert_eq!(reports::list(&dir).unwrap().len(), before + 1);
+        let row = audit_row(&f.ws).await;
+        assert_eq!(row.outcome, AuditOutcome::Error);
+        let fixed = "The report was saved. Report publication did not finish.";
+        let suffix = if dropped { " The response was not delivered." } else { "" };
+        assert_eq!(row.message, Some(format!("{fixed}{suffix}")));
+    }
+}
+
+struct Metrics {
+    calls: std::sync::atomic::AtomicUsize,
+    summary: String,
+}
+#[async_trait]
+impl culprit_cloud::MetricsProvider for Metrics {
+    fn name(&self) -> &str {
+        "test-metrics"
+    }
+    fn recognizes(&self, _: &culprit_cloud::CloudConnection) -> bool {
+        true
+    }
+    async fn resolve(&self, _: &culprit_cloud::CloudConnection) -> Result<Value> {
+        Ok(Value::Null)
+    }
+    async fn read(&self, _: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let iso = |t: f64| chrono::DateTime::from_timestamp(t as i64, 0).unwrap().to_rfc3339();
+        Ok(culprit_core::CloudSignals {
+            provider: culprit_core::cloud::CloudProvider::Azure,
+            service: "fixture".into(),
+            resource: "fixture".into(),
+            tier: None,
+            start: iso(start),
+            end: iso(end),
+            period_seconds: 60,
+            summary: self.summary.clone(),
+            series: vec![],
+            episodes: vec![],
+            notes: vec![],
+            fetched_at: iso(end),
+        })
+    }
+}
+
+#[tokio::test]
+async fn round_four_cloud_cache_writes_hits_and_write_failures_are_distinct() {
+    for (large, obstruct) in [(true, false), (false, false), (false, true)] {
+        let metrics =
+            Arc::new(Metrics { calls: 0.into(), summary: if large { "X".repeat(70000) } else { "sample".into() } });
+        let f = fixture_configured(&format!("cloud-{large}-{obstruct}"), None, |ws| {
+            ws.with_cloud_metrics_provider(metrics.clone())
+        });
+        let server = server(&f, Options::default());
+        let cache = f.ws.connection_reports_dir("replay-demo").join("cloud.json");
+        if obstruct {
+            std::fs::create_dir(&cache).unwrap();
+        }
+        for read in 1..=2 {
+            let (err, body) = call(&server, "cloud_metrics", json!({"connection":"replay-demo","hours":1})).await;
+            assert_eq!(err, large, "{body}");
+            if err {
+                assert_eq!(body["error"]["detail"]["delivery"], "capacity");
+            }
+            assert_eq!(cache.is_file(), !obstruct);
+            assert_eq!(metrics.calls.load(std::sync::atomic::Ordering::SeqCst), if obstruct { read } else { 1 });
+            let row = f.ws.audit_log(1).unwrap().pop().unwrap();
+            assert_eq!(row.outcome, AuditOutcome::Ok);
+            let note = if obstruct {
+                "The measurements were not cached."
+            } else if read == 1 {
+                "The measurements were cached."
+            } else {
+                "The measurements came from the cache."
+            };
+            let suffix = if large { " The response was not delivered." } else { "" };
+            assert_eq!(row.message, Some(format!("{note}{suffix}")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn round_four_oversized_saved_reports_record_success() {
+    let mut replay = report();
+    replay.snapshot.server.product = "oversized-product".repeat(8192);
+    let source = Arc::new(replay);
+    let factory: culprit_engine::ProviderFactory =
+        Arc::new(move |_, _| Ok(Box::new(Replay { report: source.clone() })));
+    let f = fixture_with_factory("oversized-effects", Some(factory));
+    let server = server(&f, Options::default());
+    let dir = f.ws.connection_reports_dir("replay-demo");
+    let mut wrong = Vec::new();
+    for (name, args) in [
+        ("scan", json!({"connection":"replay-demo"})),
+        ("verify", json!({"connection":"replay-demo","ids":["private-output".repeat(8192)]})),
+    ] {
+        let before = reports::list(&dir).unwrap().len();
+        let (_, body) = call(&server, name, args).await;
+        assert_eq!(body["error"]["detail"]["delivery"], "capacity", "{name}: {body}");
+        assert_eq!(reports::list(&dir).unwrap().len(), before + 1);
+        let row = f.ws.audit_log(1).unwrap().pop().unwrap();
+        if row.outcome != AuditOutcome::Ok
+            || row.message.as_deref() != Some("The report was saved. The response was not delivered.")
+        {
+            wrong.push((name, row.outcome, row.message));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[tokio::test]
+async fn round_four_timeline_and_comparison_record_the_cloud_cache_owner() {
+    for name in ["events", "what_changed"] {
+        let metrics = Arc::new(Metrics { calls: 0.into(), summary: "sample".into() });
+        let f =
+            fixture_configured(&format!("cloud-{name}"), None, |ws| ws.with_cloud_metrics_provider(metrics.clone()));
+        let server = server(&f, Options::default());
+        let cache = f.ws.connection_reports_dir("replay-demo").join("cloud.json");
+        for note in ["The measurements were cached.", "The measurements came from the cache."] {
+            let (err, body) = call(&server, name, json!({"connection":"replay-demo"})).await;
+            assert!(!err, "{name}: {body}");
+            assert!(cache.is_file(), "{name}");
+            assert_eq!(metrics.calls.load(std::sync::atomic::Ordering::SeqCst), 1, "{name}");
+            let row = f.ws.audit_log(1).unwrap().pop().unwrap();
+            assert_eq!(row.outcome, AuditOutcome::Ok);
+            assert_eq!(row.message.as_deref(), Some(note), "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn round_four_failed_history_backfill_does_not_change_the_timeline_or_its_audit() {
+    let f = fixture("history-backfill-effect");
+    let server = server(&f, Options::default());
+    let snapshot = report().snapshot;
+    let at = chrono::DateTime::parse_from_rfc3339(&snapshot.taken_at).unwrap();
+    let args = json!({"connection":"replay-demo","since": (at-chrono::Duration::minutes(1)).to_rfc3339(),"until": (at+chrono::Duration::minutes(1)).to_rfc3339()});
+    let path = f.ws.connection_reports_dir("replay-demo").join(format!("{}.events.json", snapshot.id));
+    assert!(!path.exists());
+    let first = call(&server, "events", args.clone()).await;
+    assert!(!first.0, "{}", first.1);
+    assert!(path.is_file());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(call(&server, "events", args).await, first);
+    assert!(path.is_dir());
+    let rows = f.ws.audit_log(2).unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row.outcome, AuditOutcome::Ok);
+        assert_eq!(row.message, None);
+    }
+}
+
+#[test]
+fn round_four_shutdown_during_an_unsettled_approved_read_records_interruption() {
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let f = fixture_with_factory("shutdown-approved-read", Some(paused_read_factory(&entered, &release)));
+    f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+    f.ws.pending_approvals().unwrap();
+    let server = server(&f, Options::default());
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let request = call(&server, "run_query", json!({"connection":"replay-demo","sql":"SELECT 1"}));
+        tokio::pin!(request);
+        let approval =
+            tokio::select! { _=&mut request=>panic!("expected approval"), approval=pending(&f.ws)=>approval };
+        f.ws.decide_approval(&approval.id, &approval.hash, true).unwrap();
+        tokio::select! { _=&mut request=>panic!("read cannot complete"), _=entered.notified()=>() };
+    });
+    drop(runtime);
+    let rows = f.ws.audit_log(2).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, AuditOutcome::Error);
+    assert_eq!(rows[0].message.as_deref(), Some("The operation was interrupted. A pending approval may remain."));
+}
+
+#[tokio::test]
+async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection_fails() {
+    for (name, broken) in [("scan", false), ("scan", true), ("verify", true)] {
+        let f = fixture(&format!("new-query-log-{name}"));
+        let database = f.dir.join("production.sqlite3");
+        let bytes: &[u8] = if broken { b"invalid sqlite file" } else { b"" };
+        std::fs::write(&database, bytes).unwrap();
+        let connection = "file-demo";
+        f.ws.add_connection(NewConnection {
+            name: connection.into(),
+            engine: Some(Engine::Sqlite),
+            input: database.display().to_string(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(f.ws.connection(connection).unwrap().query_log.is_none());
+        let log = f.dir.join("production.jsonl");
+        std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
+        let dir = f.ws.connection_reports_dir(connection);
+        reports::save(&dir, &report()).unwrap();
+        let count = reports::list(&dir).unwrap().len();
+        let (failed, body) = call(&server(&f, Options::default()), name, json!({"connection":connection})).await;
+        assert_eq!(failed, broken, "{name}: {body}");
+        assert_eq!(f.ws.connection(connection).unwrap().query_log.as_deref(), log.to_str());
+        assert_eq!(reports::list(&dir).unwrap().len(), count + usize::from(!broken));
+        let row = audit_row(&f.ws).await;
+        assert_eq!(row.outcome, if broken { AuditOutcome::Error } else { AuditOutcome::Ok });
+        assert_eq!(
+            row.message.as_deref(),
+            Some(if broken {
+                "The query log was linked to the connection. Report publication did not finish."
+            } else {
+                "The query log was linked to the connection. The report was saved."
+            })
+        );
+    }
+}

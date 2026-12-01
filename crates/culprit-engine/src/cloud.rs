@@ -1,7 +1,7 @@
 //! Cloud adapter composition and private filesystem cache. Native discovery, metrics and assessment live outside the engine.
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use crate::credentials;
-use crate::{ConnectionInfo, private_fs};
+use crate::{ConnectionInfo, EffectReceipt, RequestOperation, private_fs};
 use culprit_cloud::{CloudConnection, CloudServices, MetricsCache};
 #[cfg(feature = "auth-azure")]
 use culprit_cloud::{CloudHttp, JsonReply};
@@ -55,9 +55,23 @@ impl MetricsCache for Cache<'_> {
         std::fs::read(self.0.join("cloud.json")).ok()
     }
     fn write(&self, bytes: &[u8]) {
-        if private_fs::create_dir(self.0).is_ok() {
-            let _ = private_fs::write_atomic(&self.0.join("cloud.json"), bytes);
+        if RequestOperation::begin_commit().is_err() {
+            RequestOperation::record(EffectReceipt::MeasurementsNotCached);
+            return;
         }
+        let saved =
+            private_fs::create_dir(self.0).and_then(|_| private_fs::write_atomic(&self.0.join("cloud.json"), bytes));
+        RequestOperation::record(if saved.is_ok() {
+            EffectReceipt::MeasurementsCached
+        } else {
+            EffectReceipt::MeasurementsNotCached
+        });
+    }
+    fn hit(&self) {
+        RequestOperation::record(EffectReceipt::CachedMeasurements);
+    }
+    fn encoding_failed(&self) {
+        RequestOperation::record(EffectReceipt::MeasurementsNotCached);
     }
 }
 pub(crate) async fn signals(

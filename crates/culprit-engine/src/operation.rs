@@ -11,6 +11,10 @@ static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_ne
 
 /// Run disk/CPU work in the shared bounded pool. Cancellation retires queued work before it can touch state.
 pub async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let request = crate::RequestOperation::current();
+    if let Some(request) = &request {
+        request.require_worker();
+    }
     let guard = culprit_core::limits::OperationGuard::new(QUERY_TIMEOUT)?;
     let handle = guard.handle();
     let permit = tokio::time::timeout(handle.remaining(), BLOCKING_TASKS.acquire())
@@ -22,7 +26,11 @@ pub async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + 
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         handle.check()?;
-        work()
+        // The first worker that actually starts releases staged fields to this request’s audit. Later workers share that receipt.
+        match request {
+            Some(request) => request.in_worker(work),
+            None => work(),
+        }
     })
     .await
     .map_err(|_| culprit_core::Error::internal(culprit_core::t!("engine.operation.stopped")))?

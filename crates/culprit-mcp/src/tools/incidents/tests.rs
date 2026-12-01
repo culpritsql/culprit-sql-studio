@@ -74,6 +74,11 @@ impl Host {
             secrets,
         }
     }
+    pub(in crate::tools) fn standard_server_with_warehouse(&self) -> CulpritMcp {
+        CulpritMcp::new(self.server.ws.clone(), crate::Options::default())
+            .with_warehouse(Arc::new(WarehouseDelegation::read_only(reader(self))))
+    }
+
     pub(in crate::tools) fn database(&self) -> culprit_core::DatabaseIdentity {
         culprit_core::DatabaseIdentity::server(Engine::Mssql, "ExactDB", "fixture.invalid", 14333, None)
     }
@@ -735,6 +740,11 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
     tokio::select! {biased;result=&mut work=>panic!("request unexpectedly finished: {result:?}"),_=reader.started.notified()=>()};
     assert!(!reader.token.lock().unwrap().as_ref().unwrap().is_cancelled());
     drop(work);
+    let rows = server.ws.audit_log(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tool, INCIDENT_TOOL);
+    assert!(rows[0].connection.is_none());
+    assert_eq!(rows[0].message, Some(CollectionStop::Cancelled.error().message));
     assert!(reader.token.lock().unwrap().as_ref().unwrap().is_cancelled());
     host.assert_source_free();
 }

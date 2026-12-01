@@ -193,6 +193,42 @@ struct Queue {
     dir: PathBuf,
 }
 
+/// Once published, the desktop request belongs to this guard until both queue files are removed.
+/// Its synchronous destructor can withdraw the request during orderly async runtime shutdown.
+struct PublishedApproval<'a> {
+    queue: &'a Queue,
+    id: &'a str,
+    operation: Option<crate::RequestOperation>,
+    active: bool,
+}
+
+impl<'a> PublishedApproval<'a> {
+    fn new(queue: &'a Queue, id: &'a str) -> Self {
+        let operation = crate::RequestOperation::current();
+        if let Some(operation) = &operation {
+            operation.approval_pending(true);
+        }
+        Self { queue, id, operation, active: true }
+    }
+
+    fn remove(&mut self) -> Result<()> {
+        self.active = false;
+        self.queue.remove(self.id)?;
+        if let Some(operation) = &self.operation {
+            operation.approval_pending(false);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for PublishedApproval<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = self.remove();
+        }
+    }
+}
+
 impl Queue {
     fn request(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.request.json"))
@@ -223,9 +259,22 @@ impl Queue {
         serde_json::from_slice(&fs::read(path).ok()?).ok()
     }
 
-    fn remove(&self, id: &str) {
-        let _ = fs::remove_file(self.request(id));
-        let _ = fs::remove_file(self.decision(id));
+    // A desktop decision that read the request must publish before withdrawal removes both files.
+    fn lock_decisions(&self) -> Result<fs::File> {
+        let path = self.dir.join("decisions");
+        private_fs::lock(&path).map_err(|error| io_error(&path, error))
+    }
+
+    fn remove(&self, id: &str) -> Result<()> {
+        let _lock = self.lock_decisions()?;
+        for file in [self.request(id), self.decision(id)] {
+            match fs::remove_file(&file) {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(io_error(&file, error)),
+            }
+        }
+        Ok(())
     }
 
     /// Drop requests and decisions nobody will read any more.
@@ -337,10 +386,11 @@ impl Workspace {
             expires_at: rfc3339(expires),
         };
         queue.write(&queue.request(&id), &request)?;
+        let mut published = PublishedApproval::new(&queue, &id);
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(decision) = queue.read::<Decision>(&queue.decision(&id)) {
-                queue.remove(&id);
+                published.remove()?;
                 return Ok(match (decision.approved, decision.id == id && decision.hash == hash) {
                     (true, true) => ApprovalOutcome::Approved,
                     (true, false) => ApprovalOutcome::Changed,
@@ -348,10 +398,16 @@ impl Workspace {
                 });
             }
             if Instant::now() >= deadline {
-                queue.remove(&id);
+                published.remove()?;
                 return Ok(ApprovalOutcome::TimedOut);
             }
-            tokio::time::sleep(POLL).await;
+            tokio::select! { biased;
+                _ = crate::RequestOperation::current_cancelled() => {
+                    published.remove()?;
+                    return Err(culprit_core::telemetry::CollectionStop::Cancelled.error());
+                }
+                _ = tokio::time::sleep(POLL) => (),
+            }
         }
     }
 
@@ -386,6 +442,7 @@ impl Workspace {
             return Err(Error::invalid(t!("engine.agent.not_a_request")));
         }
         let queue = self.queue();
+        let _lock = queue.lock_decisions()?;
         let request: ApprovalRequest = queue
             .read(&queue.request(id))
             .filter(|r: &ApprovalRequest| !expired(&r.expires_at))

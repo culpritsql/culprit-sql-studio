@@ -1,0 +1,204 @@
+use super::*;
+
+use rmcp::model::JsonObject;
+use tokio::sync::mpsc;
+
+/// Distinguish an argument refusal from an operational error, including an operation that returns InvalidInput.
+#[derive(Debug)]
+pub(crate) enum ToolFailure {
+    InvalidArguments(Error),
+    Operation(Error),
+}
+
+impl ToolFailure {
+    pub(crate) fn into_error(self) -> Error {
+        match self {
+            Self::Operation(error) | Self::InvalidArguments(error) => error,
+        }
+    }
+}
+
+impl From<Error> for ToolFailure {
+    fn from(error: Error) -> Self {
+        Self::Operation(error)
+    }
+}
+
+pub(super) type ToolResult<T> = Result<T, ToolFailure>;
+
+fn invalid_arguments() -> ToolFailure {
+    ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.invalid_arguments")))
+}
+
+pub(super) fn validate_argument<T, E>(result: Result<T, E>) -> ToolResult<T> {
+    result.map_err(|_| invalid_arguments())
+}
+
+pub(super) fn validate_timestamp(timestamp: Option<&str>) -> ToolResult<()> {
+    if timestamp.is_some_and(|text| culprit_core::changes::epoch(text).is_none()) {
+        Err(invalid_arguments())
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn args<T: serde::de::DeserializeOwned + JsonSchema + 'static>(value: Value) -> ToolResult<T> {
+    decode(&value, invalid_arguments)
+}
+
+/// Serde also accepts positional structs and externally tagged unit variants. Enforce the JSON representation
+/// advertised by the same argument type first. Core still validates the contents of opaque object tokens.
+pub(super) fn decode<T: serde::de::DeserializeOwned + JsonSchema + 'static, E>(
+    value: &Value,
+    invalid: impl FnOnce() -> E,
+) -> Result<T, E> {
+    let schema = schema_for_type::<T>();
+    let fields = schema.get("properties").and_then(Value::as_object);
+    if value.as_object().is_none_or(|args| {
+        args.iter().any(|(key, value)| {
+            fields.and_then(|fields| fields.get(key)).is_some_and(|field| !matches_shape(value, field, &schema))
+        })
+    }) {
+        return Err(invalid());
+    }
+    T::deserialize(value).map_err(|_| invalid())
+}
+
+fn matches_shape(value: &Value, schema: &Value, root: &JsonObject) -> bool {
+    if let Some(name) = schema["$ref"].as_str().and_then(|path| path.strip_prefix("#/$defs/")) {
+        return root
+            .get("$defs")
+            .and_then(|defs| defs.get(name))
+            .is_some_and(|schema| matches_shape(value, schema, root));
+    }
+    if let Some(choices) = schema["anyOf"].as_array() {
+        return choices.iter().any(|choice| matches_shape(value, choice, root));
+    }
+    let is_type = |name: &str| match name {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" | "number" => value.is_number(),
+        "null" => value.is_null(),
+        _ => false,
+    };
+    if schema["enum"].as_array().is_some_and(|values| !values.contains(value)) {
+        return false;
+    }
+    let allowed = &schema["type"];
+    if allowed.as_str().is_some_and(|name| !is_type(name))
+        || allowed.as_array().is_some_and(|types| !types.iter().filter_map(Value::as_str).any(is_type))
+    {
+        return false;
+    }
+    if let (Some(items), Some(values)) = (schema.get("items"), value.as_array()) {
+        return values.iter().all(|value| matches_shape(value, items, root));
+    }
+    if let (Some(fields), Some(values)) = (schema["properties"].as_object(), value.as_object()) {
+        return values.iter().all(|(key, value)| {
+            fields
+                .get(key)
+                .map_or_else(|| schema["additionalProperties"] != false, |field| matches_shape(value, field, root))
+        });
+    }
+    true
+}
+
+pub(crate) enum AuditFields {
+    Connection(String),
+    Statement { sql: String, indexes: Option<Vec<String>> },
+}
+
+pub(crate) struct CallArguments {
+    pub(super) value: Value,
+    audit: Option<mpsc::UnboundedSender<AuditFields>>,
+}
+
+pub(super) struct PendingReceipt {
+    connection: Option<String>,
+    audit: Option<mpsc::UnboundedSender<AuditFields>>,
+}
+
+pub(super) struct EngineAdmission(Option<mpsc::UnboundedSender<AuditFields>>);
+
+impl CallArguments {
+    pub(crate) fn new(object: JsonObject, native: bool) -> (Self, mpsc::UnboundedReceiver<AuditFields>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        (Self { value: Value::Object(object), audit: native.then_some(sender) }, receiver)
+    }
+
+    /// Stage one has no access to the workspace or its engines. Checked fields are staged privately. The pool releases them to the audit owner on admission.
+    pub(super) fn prepare<T: serde::de::DeserializeOwned + JsonSchema + 'static, V>(
+        self,
+        check: impl FnOnce(T) -> ToolResult<V>,
+    ) -> ToolResult<(V, PendingReceipt)> {
+        let decoded = decode(&self.value, invalid_arguments)?;
+        let name = self.value.get("connection").and_then(Value::as_str);
+        if let Some(name) = name {
+            validate_argument(culprit_engine::store::validate_name(name))?;
+        }
+        let value = check(decoded)?;
+        let receipt = PendingReceipt { connection: name.map(str::to_owned), audit: self.audit };
+        Ok((value, receipt))
+    }
+
+    pub(super) fn checked<T: serde::de::DeserializeOwned + JsonSchema + 'static, V>(
+        self,
+        check: impl FnOnce(T) -> ToolResult<V>,
+    ) -> ToolResult<V> {
+        let (value, receipt) = self.prepare(check)?;
+        receipt.admit()?;
+        Ok(value)
+    }
+
+    pub(super) fn decode<T: serde::de::DeserializeOwned + JsonSchema + 'static>(self) -> ToolResult<T> {
+        self.checked(Ok)
+    }
+}
+
+impl PendingReceipt {
+    pub(super) fn admit(self) -> ToolResult<EngineAdmission> {
+        if let (Some(audit), Some(name)) = (&self.audit, self.connection) {
+            audit
+                .send(AuditFields::Connection(name))
+                .map_err(|_| culprit_core::telemetry::CollectionStop::Cancelled.error())?;
+        }
+        Ok(EngineAdmission(self.audit))
+    }
+}
+
+impl EngineAdmission {
+    /// Stage two uses only the actual visible connection's dialect. Publish SQL and indexes together after checking both.
+    pub(super) fn statement<'a, T>(
+        self,
+        info: &ConnectionInfo,
+        text: &'a str,
+        indexes: &[String],
+        classify: impl FnOnce(&str, culprit_core::Engine) -> T,
+    ) -> ToolResult<(&'a str, T)> {
+        let statement = validate_argument(sql::single_statement(text, info.engine))?;
+        for index in indexes {
+            validate_argument(sql::single_statement(index, info.engine))?;
+            if !sql::creates_index(index, info.engine) {
+                return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+                    "engine.execution.not_an_index"
+                ))));
+            }
+        }
+        let classification = classify(statement, info.engine);
+        if let Some(audit) = self.0 {
+            audit
+                .send(AuditFields::Statement {
+                    sql: text.to_owned(),
+                    indexes: (!indexes.is_empty()).then(|| indexes.to_vec()),
+                })
+                .map_err(|_| culprit_core::telemetry::CollectionStop::Cancelled.error())?;
+        }
+        Ok((statement, classification))
+    }
+
+    pub(super) fn session(self, info: &ConnectionInfo, session: &str) -> ToolResult<()> {
+        validate_argument(info.engine.spec().validate_session_id(session))
+    }
+}

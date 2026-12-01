@@ -12,15 +12,18 @@ pub(crate) const RESOURCES_TOOL: &str = "resources";
 const PAGE_ROWS: u32 = 8;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = cursor_cutoff)]
 struct ResourcesArgs {
     // UTC acquisition cutoff. Omit on the first page to fix it once; reuse the returned as_of on later pages.
     as_of: Option<String>,
+    #[serde(default)]
     #[schemars(schema_with = "super::warehouse::optional_window_schema")]
     window: Option<PublishedResourceWindow>,
-    // Copy the opaque next cursor unchanged. It is a continuation hint, never read authority.
-    #[schemars(schema_with = "super::warehouse::optional_cursor_schema")]
+    /// Return the opaque next-page token unchanged, with the original as_of cutoff.
+    #[schemars(with = "Option<rmcp::model::JsonObject>")]
     after: Option<PublishedResourceCursor>,
     // At most 8 observed resources per presentation page.
+    #[schemars(range(min = 1, max = PAGE_ROWS))]
     page_rows: Option<u32>,
 }
 pub(super) fn definition() -> Tool {
@@ -41,12 +44,17 @@ pub(super) fn definition() -> Tool {
     })
 }
 impl CulpritMcp {
-    pub(super) async fn resources(&self, value: Value, cancellation: Option<CollectionCancellation>) -> Result<Value> {
-        let delegation = self.warehouse_delegation(RESOURCES_TOOL)?;
+    pub(super) async fn resources(
+        &self,
+        value: Value,
+        cancellation: Option<CollectionCancellation>,
+    ) -> ToolResult<Value> {
         let args: ResourcesArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(PAGE_ROWS);
         if !(1..=PAGE_ROWS).contains(&page_rows) || args.after.is_some() && args.as_of.is_none() {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse.invalid_arguments")));
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+                "mcp.warehouse.invalid_arguments"
+            ))));
         }
         let request = PublishedResourceRequest {
             as_of: args.as_of.unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
@@ -57,9 +65,12 @@ impl CulpritMcp {
         if request.as_of.len() > 64
             || request.window.as_ref().is_some_and(|window| window.from.len() > 64 || window.until.len() > 64)
         {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse.invalid_arguments")));
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+                "mcp.warehouse.invalid_arguments"
+            ))));
         }
-        request.validate()?;
+        request.validate().map_err(ToolFailure::InvalidArguments)?;
+        let delegation = self.warehouse_delegation(RESOURCES_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check(&cancellation)?;
         let report = delegation.reader()?.resources(&request, &cancellation).await?;
@@ -69,7 +80,7 @@ impl CulpritMcp {
             || report.window != request.window
             || report.resources.len() > page_rows as usize
         {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(DeliveryProblem::Integrity.error().into());
         }
         let value = presentation::value(&report)?;
         check(&cancellation)?;

@@ -2,8 +2,9 @@
 //!
 //! Every tool except `run_query` reads statistics, saved reports or estimated plans and never executes application SQL.
 //! `run_query` needs the connection's agent access set to `query`, a single read-only statement, and a person approving
-//! that exact statement in the desktop app. Every call is written to the audit log.
+//! that exact statement in the desktop app. Started calls attempt to append their disposition to the audit log.
 
+mod audit;
 mod init;
 mod locks;
 mod statement_context;
@@ -13,11 +14,12 @@ mod tools;
 mod view;
 mod waits_view;
 
+use audit::RequestAudit;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use culprit_core::limits::{OperationGuard, OperationHandle};
-use culprit_engine::{AuditEntry, AuditOutcome, LocalCaptureReader, Workspace};
+use culprit_engine::{LocalCaptureReader, RequestOperation, Workspace};
 use culprit_read::cancellation::CollectionCancellation;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ListToolsResult,
@@ -74,17 +76,38 @@ impl Drop for WarehouseCallCancellation {
     }
 }
 
+/// The client can leave while a committed writer still owns the request and its audit.
+struct CancelOnDrop(RequestOperation);
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel_before_commit();
+    }
+}
+
 #[derive(Clone)]
 pub struct CulpritMcp {
     ws: Arc<Workspace>,
     options: Arc<Options>,
     local_captures: Option<Arc<dyn LocalCaptureReader>>,
     warehouse: Option<Arc<WarehouseDelegation>>,
+    #[cfg(test)]
+    mark_probe: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    #[cfg(test)]
+    completed_result: Option<fn() -> culprit_core::Result<Value>>,
 }
 
 impl CulpritMcp {
     pub fn new(ws: Arc<Workspace>, options: Options) -> CulpritMcp {
-        CulpritMcp { ws, options: Arc::new(options), local_captures: None, warehouse: None }
+        CulpritMcp {
+            ws,
+            options: Arc::new(options),
+            local_captures: None,
+            warehouse: None,
+            #[cfg(test)]
+            mark_probe: None,
+            #[cfg(test)]
+            completed_result: None,
+        }
     }
 
     /// Install one explicitly authorized local original-capture reader. No storage is discovered or opened here.
@@ -112,27 +135,68 @@ impl CulpritMcp {
         args: JsonObject,
         cancelled: impl std::future::Future<Output = ()>,
     ) -> CallToolResult {
+        let native_tool = self.options.tool_mode == ToolMode::Standard
+            && !tools::is_warehouse_tool(tool)
+            && !tools::is_native_events_tool(tool);
+        let (input, staged) = tools::CallArguments::new(args, native_tool);
+        // Establish ownership on the first poll, before scheduling anything the runtime could drop.
+        let (audit, operation) = RequestAudit::start(self.ws.clone(), client, tool, staged);
+        if !matches!(tool, "mark" | "scan" | "verify" | "run_query" | "cloud_metrics" | "events" | "what_changed") {
+            let (response, published) =
+                operation.scope(self.handle_request(client, tool, input, cancelled, &audit)).await;
+            if published {
+                audit.delivered();
+            }
+            return response;
+        }
+
+        let caller = CancelOnDrop(operation.clone());
+        let server = self.clone();
+        let client = client.to_owned();
+        let tool = tool.to_owned();
+        // Spawn only when polled. A ready cancellation closes the commit gate before the handler's first poll.
+        let worker_audit = audit.clone();
+        let settlement = async move {
+            tokio::spawn(async move {
+                operation
+                    .scope(server.handle_request(&client, &tool, input, operation.cancelled(), &worker_audit))
+                    .await
+            })
+            .await
+            .unwrap_or_else(|_| {
+                culprit_core::i18n::scope("en", || {
+                    (
+                        CompletedTool::plain(Err(culprit_core::telemetry::DeliveryProblem::Integrity.error()))
+                            .publish()
+                            .0,
+                        false,
+                    )
+                })
+            })
+        };
+        tokio::pin!(settlement);
+        let (response, published) = tokio::select! { biased;
+            _ = cancelled => {
+                caller.0.cancel_before_commit();
+                settlement.await
+            }
+            result = &mut settlement => result,
+        };
+        if published {
+            audit.delivered();
+        }
+        response
+    }
+
+    async fn handle_request(
+        &self,
+        client: &str,
+        tool: &str,
+        input: tools::CallArguments,
+        cancelled: impl std::future::Future<Output = ()>,
+        audit: &RequestAudit,
+    ) -> (CallToolResult, bool) {
         culprit_core::i18n::scope_async("en", async {
-            let started = Instant::now();
-            let native_tool = self.options.tool_mode == ToolMode::Standard
-                && !tools::is_warehouse_tool(tool)
-                && !tools::is_native_events_tool(tool);
-            let connection =
-                native_tool.then(|| args.get("connection").and_then(Value::as_str).map(str::to_string)).flatten();
-            let sql = (native_tool && tools::SQL_TOOLS.contains(&tool))
-                .then(|| args.get("sql").and_then(Value::as_str).map(str::to_string))
-                .flatten();
-            let with_indexes = if native_tool && tool == "explain" {
-                args.get("with_indexes")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            } else {
-                Vec::new()
-            };
             let observation = if let Err(error) = self.admit_tool(tool) {
                 Err(error)
             } else if tool == "scan" {
@@ -158,7 +222,7 @@ impl CulpritMcp {
                             self.handle_started(
                                 client,
                                 tool,
-                                args,
+                                input,
                                 operation,
                                 provider_operation,
                                 warehouse_cancellation.clone(),
@@ -166,28 +230,38 @@ impl CulpritMcp {
                             .await
                         };
                         tokio::pin!(work);
-                        if controlled {
-                            tokio::select! {biased;
-                                _=cancelled=>{
-                                    if let Some(cancellation)=&warehouse_cancellation {cancellation.cancel();}
-                                    if let Ok(guard)=&mut guard {drop(guard.take());}
+                        let mut polled = false;
+                        tokio::select! { biased;
+                            _ = cancelled => {
+                                if polled && (controlled || tool == "run_query") {
+                                    if let Some(cancellation) = &warehouse_cancellation { cancellation.cancel(); }
+                                    if let Ok(guard) = &mut guard { drop(guard.take()); }
                                     work.await
-                                },
-                                result=&mut work=>result,
-                            }
-                        } else if observation.is_some() {
-                            tokio::select! {biased;
-                                _=cancelled=>Err(culprit_core::telemetry::CollectionStop::Cancelled.error()),
-                                result=&mut work=>result,
-                            }
-                        } else {
-                            work.await
+                                } else {
+                                    Err(culprit_core::telemetry::CollectionStop::Cancelled.error().into())
+                                }
+                            },
+                            result=std::future::poll_fn(|cx| {
+                                polled = true;
+                                std::future::Future::poll(work.as_mut(),cx)
+                            })=>result,
                         }
                     };
-                    complete_tool(observation, result)
+                    #[cfg(test)]
+                    let override_result = self
+                        .completed_result
+                        .filter(|_| !matches!(result, Err(tools::ToolFailure::InvalidArguments(_))));
+                    let completed = complete_tool(observation, result.map_err(tools::ToolFailure::into_error));
+                    #[cfg(test)]
+                    let completed = match override_result {
+                        Some(output) => CompletedTool::plain(output()),
+                        None => completed,
+                    };
+                    completed
                 }
             };
-            self.finish_tool(client, tool, connection, AuditedSql { sql, with_indexes }, started, completed)
+            audit.completed(completed.result.as_ref().err());
+            completed.publish()
         })
         .await
     }
@@ -233,91 +307,19 @@ impl CulpritMcp {
         &self,
         client: &str,
         tool: &str,
-        args: JsonObject,
+        args: tools::CallArguments,
         operation: culprit_core::Result<Option<OperationHandle>>,
         provider_observation: Option<culprit_core::ProviderOperationObservation>,
         warehouse_cancellation: Option<CollectionCancellation>,
-    ) -> culprit_core::Result<tools::ToolOutput> {
+    ) -> Result<tools::ToolOutput, tools::ToolFailure> {
         let operation = operation?;
-        let result = self
-            .dispatch(
-                client,
-                tool,
-                Value::Object(args),
-                operation.clone(),
-                provider_observation,
-                warehouse_cancellation,
-            )
-            .await?;
+        let result =
+            self.dispatch(client, tool, args, operation.clone(), provider_observation, warehouse_cancellation).await?;
         if let Some(operation) = operation {
             tools::check_local_operation(&operation)?;
         }
         Ok(result)
     }
-    fn finish_tool(
-        &self,
-        client: &str,
-        tool: &str,
-        connection: Option<String>,
-        statements: AuditedSql,
-        started: Instant,
-        completed: CompletedTool,
-    ) -> CallToolResult {
-        let CompletedTool { mut result, acquisition, original_failure } = completed;
-        let acquisition = match acquisition.as_ref().map(serde_json::to_value).transpose() {
-            Ok(acquisition) => acquisition,
-            Err(_) => {
-                result = Err(culprit_core::telemetry::DeliveryProblem::Integrity.error());
-                None
-            }
-        };
-        let (outcome, message) = match &result {
-            Ok(_) => (AuditOutcome::Ok, None),
-            Err(error) if error.code == culprit_core::ErrorCode::PermissionDenied => {
-                (AuditOutcome::Denied, Some(error.message.clone()))
-            }
-            Err(error) => (AuditOutcome::Error, Some(error.message.clone())),
-        };
-        let entry = AuditEntry {
-            ts: chrono_now(),
-            client: client.to_string(),
-            tool: tool.to_string(),
-            connection,
-            outcome,
-            duration_ms: (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0,
-            sql: statements.sql,
-            with_indexes: (!statements.with_indexes.is_empty()).then_some(statements.with_indexes),
-            message,
-        };
-        if let Err(error) = self.ws.audit(&entry) {
-            eprintln!("culprit mcp: could not write the audit log: {}", error.message);
-        }
-        match result {
-            Ok(mut value) => {
-                if let (Some(report), Some(object)) = (acquisition, value.as_object_mut()) {
-                    object.insert("provider_acquisition".into(), report);
-                }
-                CallToolResult::success(vec![ContentBlock::text(value.to_string())])
-            }
-            Err(error) => {
-                let mut value = json!({"error":error});
-                if let Some(object) = value.as_object_mut() {
-                    if let Some(acquisition) = acquisition {
-                        object.insert("provider_acquisition".into(), acquisition);
-                    }
-                    if let Some(original) = original_failure {
-                        object.insert("original_error".into(), json!(original));
-                    }
-                }
-                CallToolResult::error(vec![ContentBlock::text(value.to_string())])
-            }
-        }
-    }
-}
-
-struct AuditedSql {
-    sql: Option<String>,
-    with_indexes: Vec<String>,
 }
 
 struct CompletedTool {
@@ -326,6 +328,35 @@ struct CompletedTool {
     original_failure: Option<culprit_core::Error>,
 }
 impl CompletedTool {
+    fn publish(self) -> (CallToolResult, bool) {
+        match self.response() {
+            Ok(response) => (response, true),
+            Err(error) => {
+                let body = json!({"error": &error});
+                (CallToolResult::error(vec![ContentBlock::text(body.to_string())]), false)
+            }
+        }
+    }
+
+    fn response(self) -> culprit_core::Result<CallToolResult> {
+        let acquisition = self.acquisition.map(tools::response::wire_value).transpose()?;
+        let failed = self.result.is_err();
+        let mut body = match self.result {
+            Ok(value) => value,
+            Err(error) => {
+                let mut value = json!({"error": &error});
+                if let Some(original) = self.original_failure {
+                    value["original_error"] = tools::response::wire_value(original)?;
+                }
+                value
+            }
+        };
+        if let (Some(report), Some(object)) = (acquisition, body.as_object_mut()) {
+            object.insert("provider_acquisition".into(), report);
+        }
+        tools::response::tool_result(&body, failed)
+    }
+
     fn plain(result: culprit_core::Result<Value>) -> Self {
         Self { result, acquisition: None, original_failure: None }
     }
@@ -350,10 +381,6 @@ fn complete_tool(
             CompletedTool { result: attempt.into_result(), acquisition, original_failure }
         }
     }
-}
-
-fn chrono_now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 impl ServerHandler for CulpritMcp {

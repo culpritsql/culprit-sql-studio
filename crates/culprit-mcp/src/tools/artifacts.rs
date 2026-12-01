@@ -13,13 +13,15 @@ pub(crate) const ARTIFACTS_TOOL: &str = "artifacts";
 struct ArtifactArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: culprit_core::PublishedResourceSelector,
-    /// Exact original references copied from the selected incident query, finding or change.
-    references: Vec<Value>,
+    /// Return the opaque evidence references from the selected incident query, finding or change unchanged.
+    #[schemars(with = "Vec<rmcp::model::JsonObject>", length(min = 1, max = culprit_core::MAX_WAREHOUSE_ARTIFACT_REFERENCES))]
+    references: Vec<culprit_core::telemetry::DiagnosticEvidenceRef>,
     /// Explicit authorization to read whole immutable native recovery bodies, even when returning one chunk.
     full_payloads: bool,
     expected_sql_sha256: Option<String>,
-    /// Copy an inventory/chunk continuation returned by this tool; do not construct a location or offset.
-    continuation: Option<Value>,
+    /// Return the opaque inventory or chunk continuation unchanged.
+    #[schemars(with = "Option<rmcp::model::JsonObject>")]
+    continuation: Option<culprit_core::WarehouseArtifactTextCursor>,
 }
 pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
@@ -37,28 +39,27 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CollectionCancellation>,
-    ) -> Result<Value> {
-        let delegation = self.warehouse_delegation(ARTIFACTS_TOOL)?;
+    ) -> ToolResult<Value> {
         let args: ArtifactArgs = arguments(value)?;
-        let references = args.references.into_iter().map(arguments).collect::<Result<Vec<_>>>()?;
         let request = WarehouseArtifactQuery {
             resource: args.resource,
-            references,
+            references: args.references,
             full_payloads: args.full_payloads,
             expected_sql_sha256: args.expected_sql_sha256,
             text: match args.continuation {
-                Some(cursor) => WarehouseArtifactTextRead::Chunk { cursor: arguments(cursor)? },
+                Some(cursor) => WarehouseArtifactTextRead::Chunk { cursor },
                 None => WarehouseArtifactTextRead::Inventory { chunk_chars: MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS },
             },
         };
-        request.validate()?;
+        request.validate().map_err(ToolFailure::InvalidArguments)?;
+        let delegation = self.warehouse_delegation(ARTIFACTS_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check(&cancellation)?;
         let report = delegation.reader()?.artifacts(&request, &cancellation).await?;
         check(&cancellation)?;
         delegation.check()?;
         if report.query != request {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         // Do not trim a chunk, lie about its end, parse it as a plan, or refill one action to fill a response.
         for record in &report.records {
@@ -80,14 +81,14 @@ impl CulpritMcp {
                         )
                     );
                 if !valid {
-                    return Err(DeliveryProblem::Integrity.error());
+                    return Err(DeliveryProblem::Integrity.error().into());
                 }
             }
         }
         if !super::response::admits(&report)? {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(super::response::presentation_error(DeliveryProblem::Capacity).into());
         }
-        let output = serde_json::to_value(report).map_err(|_| DeliveryProblem::Integrity.error())?;
+        let output = super::response::value(report)?;
         let output = super::response::bounded_tool_result(output)?;
         check(&cancellation)?;
         delegation.check()?;

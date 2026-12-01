@@ -439,10 +439,11 @@ async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live
     }
 }
 
+const HYPOTHETICAL_INDEXES: [&str; 2] =
+    ["CREATE INDEX by_total\n  ON shop.orders (total)", "CREATE INDEX  by_status ON shop.orders (status)"];
+
 #[tokio::test]
 async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_denied_calls() {
-    let indexes =
-        ["CREATE INDEX by_total\n  ON shop.orders (total)", "CREATE INDEX  by_status ON shop.orders (status)"];
     let denied: culprit_engine::ProviderFactory =
         Arc::new(|_, _| Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "replay denied")));
     for (tag, factory, outcome) in
@@ -452,7 +453,7 @@ async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_de
         let (error, value) = call(
             &server(&f, Options::default()),
             "explain",
-            json!({"connection":"replay-demo","sql":SQL,"with_indexes":indexes,"unused_secret":"unrelated-canary"}),
+            json!({"connection":"replay-demo","sql":SQL,"with_indexes":HYPOTHETICAL_INDEXES}),
         )
         .await;
         assert_eq!(error, outcome == AuditOutcome::Denied, "{value}");
@@ -460,9 +461,28 @@ async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_de
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].outcome, outcome);
         assert_eq!(rows[0].sql.as_deref(), Some(SQL));
-        assert_eq!(rows[0].with_indexes.as_ref().unwrap(), &indexes);
+        assert_eq!(rows[0].with_indexes.as_ref().unwrap(), &HYPOTHETICAL_INDEXES);
         assert!(!serde_json::to_string(&rows).unwrap().contains("unrelated-canary"));
     }
+}
+
+#[tokio::test]
+async fn an_unknown_explain_field_refuses_the_call_without_auditing_any_arguments() {
+    let f = fixture("index-undeclared-field");
+    let (failed, result) = call(
+        &server(&f, Options::default()), "explain",
+        json!({"connection":CONNECTION,"sql":SQL,"with_indexes":HYPOTHETICAL_INDEXES,"unused_secret":"unrelated-canary"}),
+    ).await;
+    assert!(failed);
+    assert_eq!(result["error"]["code"], "invalid_input");
+    assert!(!result.to_string().contains("unrelated-canary"));
+    let rows = f.ws.audit_log(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    let entry = &rows[0];
+    assert_eq!(entry.tool, "explain");
+    assert_eq!(entry.outcome, AuditOutcome::Error);
+    assert!(entry.connection.is_none() && entry.sql.is_none() && entry.with_indexes.is_none());
+    assert!(!serde_json::to_string(entry).unwrap().contains("unrelated-canary"));
 }
 
 #[tokio::test]

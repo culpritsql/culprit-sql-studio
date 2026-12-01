@@ -92,6 +92,14 @@ fn fixture(tag: &str) -> Fixture {
 }
 
 fn fixture_with_factory(tag: &str, factory: Option<culprit_engine::ProviderFactory>) -> Fixture {
+    fixture_configured(tag, factory, |ws| ws)
+}
+
+fn fixture_configured(
+    tag: &str,
+    factory: Option<culprit_engine::ProviderFactory>,
+    configure: impl FnOnce(Workspace) -> Workspace,
+) -> Fixture {
     let dir = std::env::temp_dir().join(format!("culprit-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let replay = Arc::new(report());
@@ -120,7 +128,7 @@ fn fixture_with_factory(tag: &str, factory: Option<culprit_engine::ProviderFacto
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
     reports::save(&ws.connection_reports_dir("replay-demo"), &ws.analyze_file(&path).unwrap()).unwrap();
     ws.set_agent_access("replay-hidden", AgentAccess::Off).unwrap();
-    Fixture { ws: Arc::new(ws), dir }
+    Fixture { ws: Arc::new(configure(ws)), dir }
 }
 
 fn server(f: &Fixture, options: Options) -> CulpritMcp {
@@ -279,11 +287,12 @@ async fn run_query_needs_a_read_only_statement_and_a_person() {
             }
         })
     };
+    let s = server(&f, Options { approval_timeout: Duration::from_secs(5), ..Options::default() });
     let (err, body) =
         call(&s, "run_query", json!({ "connection": "replay-demo", "sql": "SELECT TOP 5 email FROM shop.customers;" }))
             .await;
-    assert_eq!(app.await.unwrap(), "SELECT TOP 5 email FROM shop.customers");
     assert!(!err, "{body}");
+    assert_eq!(app.await.unwrap(), "SELECT TOP 5 email FROM shop.customers");
     assert_eq!(body["rows"][0][0], "SELECT TOP 5 email FROM shop.customers");
 
     let log = f.ws.audit_log(20).unwrap();
@@ -371,8 +380,104 @@ async fn finding_ids_take_either_spelling() {
     assert_eq!(a, b);
 }
 
+#[tokio::test]
+async fn malformed_values_are_not_returned_or_audited() {
+    const PRIVATE: &str = "private-argument-value-7419";
+    let f = fixture("invalid-values");
+    f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+    let s = server(&f, Options::default());
+    for (tool, mut args, audited_connection) in [
+        ("findings", json!({"category": PRIVATE}), None),
+        ("findings", json!({"connection":PRIVATE, "window":PRIVATE}), None),
+        ("plan_insights", json!({"connection":PRIVATE}), None),
+        ("scan", json!({"window": PRIVATE}), None),
+        ("dashboard", json!({"window": "91d"}), None),
+        ("waits", json!({"seconds": PRIVATE}), None),
+        ("query_progress", json!({"session":PRIVATE}), Some("replay-demo")),
+        ("mark", json!({"text":PRIVATE,"at":PRIVATE}), None),
+        ("events", json!({"since":PRIVATE}), None),
+        ("cloud_metrics", json!({"until":PRIVATE}), None),
+        ("what_changed", json!({"since":PRIVATE}), None),
+        ("verify", json!({"ids":PRIVATE}), None),
+        ("run_query", json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}), Some("replay-demo")),
+        ("explain", json!({"sql":"SELECT 1","with_indexes":[format!("SELECT '{PRIVATE}'")]}), Some("replay-demo")),
+        ("explain", json!({"sql":format!("SELECT '{PRIVATE}'"),"with_indexes":[17]}), None),
+        ("plan_insights", json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}), Some("replay-demo")),
+    ] {
+        args.as_object_mut().unwrap().entry("connection").or_insert(json!("replay-demo"));
+        let (failed, result) = call(&s, tool, args).await;
+        assert!(failed, "{tool}");
+        assert_eq!(result["error"]["code"], "invalid_input", "{tool}");
+        assert!(!result.to_string().contains(PRIVATE), "{tool}");
+        let entry = f.ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(entry.tool, tool);
+        assert_eq!(entry.connection.as_deref(), audited_connection, "{tool}");
+        assert!(entry.sql.is_none() && entry.with_indexes.is_none(), "{tool}");
+        assert!(!serde_json::to_string(&entry).unwrap().contains(PRIVATE), "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn provider_invalid_input_keeps_the_operational_diagnostic_and_statement_audit() {
+    let f = fixture_with_factory(
+        "operational-invalid-input",
+        Some(Arc::new(|_, _| Err(culprit_core::Error::invalid("replay provider diagnostic")))),
+    );
+    let s = server(&f, Options::default());
+    let args = json!({"connection":"replay-demo","sql":"SELECT 1"});
+    let (failed, result) = call(&s, "explain", args).await;
+    assert!(failed);
+    assert_eq!(result["error"], json!(culprit_core::Error::invalid("replay provider diagnostic")));
+    let entry = f.ws.audit_log(1).unwrap().pop().unwrap();
+    assert_eq!(entry.connection.as_deref(), Some("replay-demo"));
+    assert_eq!(entry.sql.as_deref(), Some("SELECT 1"));
+}
+
+#[tokio::test]
+async fn capped_denial_keeps_its_operational_audit_row() {
+    let f = fixture_with_factory(
+        "oversized-denial",
+        Some(Arc::new(|_, _| {
+            Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "access refused")
+                .with_hint("x".repeat(65536)))
+        })),
+    );
+    let (failed, reply) =
+        call(&server(&f, Options::default()), "explain", json!({"connection":"replay-demo","sql":"SELECT 1"})).await;
+    assert!(failed);
+    assert_eq!(reply, json!({"error":culprit_core::telemetry::DeliveryProblem::Capacity.error()}));
+    let rows = f.ws.audit_log(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.outcome, AuditOutcome::Denied);
+    assert_eq!(row.message.as_deref(), Some("access refused"));
+    assert_eq!(row.sql.as_deref(), Some("SELECT 1"));
+}
+
+#[tokio::test]
+async fn query_caps_the_disclosed_parameters_after_applying_the_current_grant() {
+    let f = fixture("published-query-cap");
+    let mut saved = report();
+    let q = saved.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "263").unwrap();
+    let private = "private-value".repeat(8192);
+    q.parameters = Some(format!("@p = N'{private}'"));
+    reports::save(&f.ws.connection_reports_dir("replay-demo"), &saved).unwrap();
+    let s = server(&f, Options::default());
+    let args = json!({"connection":"replay-demo","query_id":"263"});
+    let (failed, masked) = call(&s, "query", args.clone()).await;
+    assert!(!failed, "{masked}");
+    assert_eq!(masked["query"]["parameters"], "@p = N'?'");
+    f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+    let (failed, capped) = call(&s, "query", args).await;
+    assert!(failed);
+    assert_eq!(capped, json!({"error":culprit_core::telemetry::DeliveryProblem::Capacity.error()}));
+}
+
 #[path = "tools/acquisition.rs"]
 mod acquisition;
 
 #[path = "tools/disclosure.rs"]
 mod disclosure;
+
+#[path = "tools/settlement.rs"]
+mod settlement;

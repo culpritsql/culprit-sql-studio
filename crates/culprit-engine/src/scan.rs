@@ -243,6 +243,7 @@ impl CollectedPopulationScan {
     }
 
     pub async fn finish(self) -> Result<PopulationReports> {
+        crate::RequestOperation::expect_reports(1 + self.populations.len());
         let requested = self.requested.finish().await?;
         let mut populations = Vec::with_capacity(self.populations.len());
         for collected in self.populations {

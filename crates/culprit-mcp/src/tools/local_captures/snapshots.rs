@@ -39,7 +39,7 @@ pub(super) fn captured(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         "collected_from":original.collected_from(),"collected_until":original.collected_until(),
         "local_verification_bytes":original.bytes_read(),
     });
-    let name = serde_json::to_value(analysis.report().kind()).map_err(|_| DeliveryProblem::Integrity.error())?;
+    let name = super::super::response::value(analysis.report().kind())?;
     let name = name.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     value[name] = report_value(analysis)?;
     Ok(value)

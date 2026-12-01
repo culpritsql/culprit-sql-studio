@@ -81,7 +81,7 @@ fn health_drilldown_preserves_positive_retained_history_without_a_checksum_event
     history.active_rows = Some("2".into());
     history.retained_rows = Some("4".into());
     scan.suspect_pages = Some(Box::new(history.clone()));
-    let shown = crate::waits_view::report(&scan);
+    let shown = crate::waits_view::report(&scan).unwrap();
     assert_eq!(shown["suspect_pages"], value(&history));
     assert_eq!(shown["suspect_pages"]["active_rows"], "2");
     assert_eq!(shown["suspect_pages"]["retained_rows"], "4");

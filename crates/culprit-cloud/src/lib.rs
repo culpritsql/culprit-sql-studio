@@ -53,6 +53,10 @@ pub trait PostureProvider: Send + Sync {
 pub trait MetricsCache: Send + Sync {
     fn read(&self) -> Option<Vec<u8>>;
     fn write(&self, bytes: &[u8]);
+    /// A cached fetch satisfied the requested interval and resolution.
+    fn hit(&self) {}
+    /// The provider returned measurements but their cache representation could not be encoded.
+    fn encoding_failed(&self) {}
 }
 #[derive(Default)]
 pub struct CloudServices {

@@ -142,8 +142,9 @@ fn read_cache(cache: &dyn MetricsCache, host: &str, provider: &str) -> Cache {
         .unwrap_or_else(|| Cache { host: host.into(), provider: provider.into(), ..Default::default() })
 }
 fn write_cache(store: &dyn MetricsCache, cache: &Cache) {
-    if let Ok(bytes) = serde_json::to_vec(cache) {
-        store.write(&bytes);
+    match serde_json::to_vec(cache) {
+        Ok(bytes) => store.write(&bytes),
+        Err(_) => store.encoding_failed(),
     }
 }
 
@@ -201,6 +202,7 @@ pub(crate) async fn signals(
         // Reuse a fetch that covers the period at least as finely as a fresh one would.
         if let Some(f) = cache.fetches.iter().find(|f| reusable(f, start, end, now)) {
             // Keep its actual recorded range and assessment together; a different selected span needs a new fetch.
+            store.hit();
             return Ok(f.signals.clone());
         }
     }

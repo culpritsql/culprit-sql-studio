@@ -18,6 +18,7 @@ enum View {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = window_paging)]
 struct WindowArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: PublishedResourceSelector,
@@ -25,10 +26,20 @@ struct WindowArgs {
     until: String,
     as_of: Option<String>,
     view: Option<View>,
+    #[schemars(range(min = 1, max = culprit_core::MAX_WAREHOUSE_WINDOW_PAGE_ROWS))]
     page_rows: Option<u32>,
-    #[schemars(schema_with = "super::warehouse::optional_cursor_schema")]
+    /// Return the opaque next-page token unchanged, with the original as_of cutoff.
+    #[schemars(with = "Option<rmcp::model::JsonObject>")]
     after: Option<PublishedResourceCursor>,
 }
+fn window_paging(schema: &mut schemars::Schema) {
+    cursor_cutoff(schema);
+    schema.insert(
+        "then".into(),
+        json!({"allOf":[non_null("as_of"),{"properties":{"view":{"not":{"const":"compatible-workload"}}}}]}),
+    );
+}
+
 pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
@@ -45,11 +56,12 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CollectionCancellation>,
-    ) -> Result<Value> {
-        let delegation = self.warehouse_delegation(WINDOW_TOOL)?;
+    ) -> ToolResult<Value> {
         let args: WindowArgs = arguments(value)?;
         if args.after.is_some() && args.as_of.is_none() {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse.invalid_arguments")));
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+                "mcp.warehouse.invalid_arguments"
+            ))));
         }
         let request = WarehouseWindowQuery {
             resource: args.resource,
@@ -62,7 +74,8 @@ impl CulpritMcp {
             page_rows: args.page_rows.unwrap_or(culprit_core::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS),
             after: args.after,
         };
-        request.validate()?;
+        request.validate().map_err(ToolFailure::InvalidArguments)?;
+        let delegation = self.warehouse_delegation(WINDOW_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check(&cancellation)?;
         let report = delegation.reader()?.window(&request, &cancellation).await?;
@@ -73,7 +86,7 @@ impl CulpritMcp {
                 && request.view == WarehouseWindowView::PublishedAnswers
             || report.incidents.database != request.resource.database
         {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         let value = presentation::value(&report)?;
         check(&cancellation)?;

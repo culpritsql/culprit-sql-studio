@@ -1,5 +1,6 @@
 //! Compact JSON for the `waits` tool: categories with their meaning and top queries, and the pressure signals.
 
+use crate::tools::response::reference;
 use culprit_core::{FileIo, Report, Signal, WaitSample, format};
 use serde_json::{Value, json};
 
@@ -69,7 +70,24 @@ fn file(f: &FileIo) -> Value {
     })
 }
 
-pub fn report(report: &Report) -> Value {
+fn attach_fragments<T>(
+    response: &mut Value,
+    key: &str,
+    current: culprit_core::Result<Option<T>>,
+    previously_present: bool,
+    unavailable: impl FnOnce() -> T,
+    present: impl FnOnce(&T) -> culprit_core::Result<Value>,
+) -> culprit_core::Result<()> {
+    let report = match current {
+        Ok(Some(report)) => report,
+        Ok(None) if !previously_present => return Ok(()),
+        Ok(None) | Err(_) => unavailable(),
+    };
+    response[key] = present(&report)?;
+    Ok(())
+}
+
+pub fn report(report: &Report) -> culprit_core::Result<Value> {
     let snapshot = &report.snapshot;
     let waits = culprit_engine::explain_waits(snapshot);
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
@@ -126,20 +144,20 @@ pub fn report(report: &Report) -> Value {
             "session": t.session, "open_for": format::duration(t.seconds * 1000.0), "state": t.state_words(), "program": t.program,
         })),
     });
-    statement_work::attach(&mut response, report);
+    statement_work::attach(&mut response, report)?;
     jobs::attach(&mut response, report);
     completed_spills::attach(&mut response, report);
-    page_server_reads::attach(&mut response, report);
-    connection_outcomes::attach(&mut response, report);
+    page_server_reads::attach(&mut response, report)?;
+    connection_outcomes::attach(&mut response, report)?;
     counter_ratios::attach(&mut response, report);
     wait_counters::attach(&mut response, report);
     performance_counters::attach(&mut response, report);
     table_memory::attach(&mut response, report);
     index_configuration::attach(&mut response, report);
     indexed_views::attach(&mut response, report);
-    query_wait_fragments::attach(&mut response, report);
+    query_wait_fragments::attach(&mut response, report)?;
     change_capture::attach(&mut response, report);
-    runtime_fragments::attach(&mut response, report);
+    runtime_fragments::attach(&mut response, report)?;
     source_acquisitions::attach(&mut response, report);
     group_replication::attach(&mut response, report);
     galera::attach(&mut response, report);
@@ -270,7 +288,7 @@ pub fn report(report: &Report) -> Value {
     } else if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]) {
         response["terminations_unavailable"] = json!(reason);
     }
-    response
+    Ok(response)
 }
 
 pub fn sample(s: &WaitSample) -> Value {
@@ -379,7 +397,7 @@ mod tests {
                 observations: vec![],
             }),
         );
-        let response = report(&data);
+        let response = report(&data).unwrap();
         for (name, count) in [("page_waits", PARTICIPANT_ENTRIES + 2), ("task_space", PARTICIPANT_ENTRIES + 3)] {
             assert_eq!(response[name]["entries_retained"], count);
             assert_eq!(response[name]["entries"].as_array().unwrap().len(), PARTICIPANT_ENTRIES);
@@ -423,7 +441,7 @@ mod tests {
                 limitations: vec!["Unknown counters are not zero.".into()],
                 entries: vec![],
             });
-            let response = report(&data);
+            let response = report(&data).unwrap();
             for name in ["page_waits", "task_space"] {
                 assert_eq!(response[name]["source_state"], serde_json::to_value(state).unwrap());
                 assert_eq!(response[name]["entries_retained"], 0);
@@ -533,7 +551,7 @@ mod tests {
     fn compilation_output_bounds_entries_preserves_exact_metrics_and_omits_raw_native_and_sql_bodies() {
         let data = compilation_report_data(COMPILATION_ENTRIES + 3);
         let original = data.query_compilation.as_ref().unwrap();
-        let response = report(&data);
+        let response = report(&data).unwrap();
         let compilation = &response["query_compilation"];
         assert_eq!(compilation["entries_retained"], original.entries.len());
         assert_eq!(compilation["entries"].as_array().unwrap().len(), COMPILATION_ENTRIES);
@@ -572,7 +590,7 @@ mod tests {
             let mut data = compilation_report_data(0);
             let original = data.query_compilation.as_mut().unwrap();
             original.source_state = Some(state);
-            let response = report(&data);
+            let response = report(&data).unwrap();
             let compilation = &response["query_compilation"];
             assert_eq!(compilation["source_state"], serde_json::to_value(state).unwrap());
             assert_eq!(compilation["source_reason"], "native visibility was not qualified");
@@ -621,7 +639,7 @@ mod tests {
                 })
                 .collect(),
         });
-        let response = report(&data);
+        let response = report(&data).unwrap();
         let output = &response["query_compilation"]["comparison"];
         assert_eq!(output["entries_retained"], COMPILATION_ENTRIES + 3);
         assert_eq!(output["entries"].as_array().unwrap().len(), COMPILATION_ENTRIES);
@@ -732,7 +750,7 @@ mod tests {
         data.snapshot.workload.as_mut().unwrap().queries[0].text =
             "SELECT private_value FROM cleanup_sql_body_canary".into();
         let original = data.cleanup.as_ref().unwrap();
-        let response = report(&data);
+        let response = report(&data).unwrap();
         let cleanup = &response["cleanup"];
         assert_eq!(cleanup["entries_retained"], CLEANUP_ENTRIES + 3);
         assert_eq!(cleanup["entries"].as_array().unwrap().len(), CLEANUP_ENTRIES);
@@ -784,7 +802,7 @@ mod tests {
                 boundaries: vec![],
                 entries: vec![],
             });
-            let response = report(&data);
+            let response = report(&data).unwrap();
             let cleanup = &response["cleanup"];
             assert_eq!(cleanup["sources"], serde_json::to_value(&data.cleanup.as_ref().unwrap().sources).unwrap());
             assert_eq!(cleanup["sources"][0]["state"], serde_json::to_value(state).unwrap());
@@ -812,7 +830,7 @@ mod tests {
             wait_ms: 4000.0,
             tasks: None,
         }];
-        let rendered = report(&data);
+        let rendered = report(&data).unwrap();
         let category = rendered["categories"].as_array().unwrap().iter().find(|c| c["key"] == "lock").unwrap();
         let query = &category["queries"][0];
         assert_eq!(query["recorded_ms"], 4000.0);
@@ -876,7 +894,7 @@ mod tests {
         failed.cpu_user_fraction = None;
         failed.cpu_system_fraction = None;
         resources.nodes.push(failed);
-        let value = report(&data);
+        let value = report(&data).unwrap();
         let resources = &value["node_resources"];
         assert_eq!(resources["nodes"].as_array().unwrap().len(), 12);
         assert_eq!(resources["nodes_retained"], 10_001);
@@ -918,7 +936,7 @@ mod tests {
         let mut older = history.events[0].clone();
         older.reason = culprit_core::TerminationReason::Sigsegv;
         history.events.push(older);
-        let value = report(&data);
+        let value = report(&data).unwrap();
         let history = &value["terminations"];
         assert_eq!(history["events"].as_array().unwrap().len(), 12);
         assert_eq!(history["records_retained"], 10_001);
@@ -966,7 +984,7 @@ mod tests {
                     .collect(),
             }),
         );
-        let result = report(&data);
+        let result = report(&data).unwrap();
         assert!(result["activity"]["period"]["partial"].as_bool().unwrap());
         let category = &result["activity"]["categories"][0];
         assert_eq!(category["events"].as_array().unwrap().len(), 8);
@@ -1000,7 +1018,7 @@ mod tests {
                 active_sessions: None,
                 notes: vec![],
             };
-            for response in [report(&report_data), sample(&sampled)] {
+            for response in [report(&report_data).unwrap(), sample(&sampled)] {
                 assert_eq!(response["signals"][0]["value"].as_f64(), Some(value));
                 assert_eq!(response["signals"][0]["unit"], serde_json::to_value(unit).unwrap());
             }
@@ -1017,3 +1035,22 @@ pub(crate) mod pool_settings;
 pub(crate) mod managed_instance_resources;
 
 mod change_capture;
+
+#[cfg(test)]
+mod fragment_presentation_tests {
+    use super::*;
+    #[test]
+    fn missing_evidence_and_unserializable_fragment_reports_have_distinct_results() {
+        let mut output = json!({});
+        for key in ["runtime_fragments", "query_wait_fragments"] {
+            let fail = |_: &()| super::reference(std::collections::BTreeMap::from([((1, 2), 0)])).map(Value::String);
+            attach_fragments(&mut output, key, Ok(None), false, || (), fail).unwrap();
+            assert!(output.get(key).is_none());
+            for current in [Ok(Some(())), Ok(None)] {
+                let error = attach_fragments(&mut output, key, current, true, || (), fail).unwrap_err();
+                assert_eq!(json!(error), json!(culprit_core::telemetry::DeliveryProblem::Integrity.error()));
+                assert!(output.get(key).is_none());
+            }
+        }
+    }
+}

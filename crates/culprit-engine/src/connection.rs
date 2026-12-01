@@ -260,14 +260,19 @@ impl Connections<'_> {
         let found = query_log::discover(&culprit_core::expand_home(stored.database.as_deref()?))?;
         let mut saved = false;
         self.store
-            .update(name, |stored| {
+            .try_update(name, |stored| {
+                crate::RequestOperation::check_cancellation()?;
                 if stored.query_log.is_none() && !stored.no_query_log {
                     stored.query_log = Some(found.to_string_lossy().into_owned());
                     saved = true;
                 }
+                Ok(())
             })
             .ok()?;
-        saved.then_some(found)
+        saved.then(|| {
+            crate::RequestOperation::query_log_linked();
+            found
+        })
     }
 
     /// Where to look for a connection's query log: beside the log it reads, else beside its database file (the app's

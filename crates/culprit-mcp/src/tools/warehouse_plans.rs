@@ -18,8 +18,9 @@ pub(crate) const WAREHOUSE_PLAN_COMPARE_TOOL: &str = "warehouse_plan_compare";
 struct WarehousePlanInsightsArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: culprit_core::PublishedResourceSelector,
-    /// Exact `DiagnosticEvidenceRef` copied from an archived incident query, finding, or window entry.
-    reference: Value,
+    /// Return the opaque plan evidence reference unchanged.
+    #[schemars(with = "rmcp::model::JsonObject")]
+    reference: DiagnosticEvidenceRef,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -27,10 +28,12 @@ struct WarehousePlanInsightsArgs {
 struct WarehousePlanCompareArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: culprit_core::PublishedResourceSelector,
-    /// Baseline plan `DiagnosticEvidenceRef` (e.g. before regression).
-    plan_a: Value,
-    /// Comparison plan `DiagnosticEvidenceRef` (e.g. regressed plan).
-    plan_b: Value,
+    /// Return the opaque baseline plan evidence reference unchanged.
+    #[schemars(with = "rmcp::model::JsonObject")]
+    plan_a: DiagnosticEvidenceRef,
+    /// Return the opaque comparison plan evidence reference unchanged.
+    #[schemars(with = "rmcp::model::JsonObject")]
+    plan_b: DiagnosticEvidenceRef,
     /// Optional short display label for plan A (default `"Plan A"`).
     label_a: Option<String>,
     /// Optional short display label for plan B (default `"Plan B"`).
@@ -65,10 +68,17 @@ fn extract_verified_plan(
     report: &WarehouseArtifactReport,
     target_ref: &DiagnosticEvidenceRef,
 ) -> Result<(Plan, String, Vec<String>)> {
-    let target_key = target_ref.key()?;
+    let verified_key =
+        |reference: &DiagnosticEvidenceRef| reference.key().map_err(|_| DeliveryProblem::Integrity.error());
+    let target_key = verified_key(target_ref)?;
     for record in &report.records {
-        let matches_record = record.reference.key()? == target_key
-            || record.linked_from.iter().any(|from| from.key().ok().as_deref() == Some(target_key.as_str()));
+        let mut matches_record = false;
+        for reference in std::iter::once(&record.reference).chain(&record.linked_from) {
+            if verified_key(reference)? == target_key {
+                matches_record = true;
+                break;
+            }
+        }
         if !matches_record {
             continue;
         }
@@ -88,10 +98,9 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CollectionCancellation>,
-    ) -> Result<Value> {
-        let delegation = self.warehouse_delegation(WAREHOUSE_PLAN_INSIGHTS_TOOL)?;
+    ) -> ToolResult<Value> {
         let args: WarehousePlanInsightsArgs = arguments(value)?;
-        let reference: DiagnosticEvidenceRef = arguments(args.reference)?;
+        let reference = args.reference;
         let request = WarehouseArtifactQuery {
             resource: args.resource,
             references: vec![reference.clone()],
@@ -99,14 +108,15 @@ impl CulpritMcp {
             expected_sql_sha256: None,
             text: WarehouseArtifactTextRead::Complete,
         };
-        request.validate()?;
+        request.validate().map_err(ToolFailure::InvalidArguments)?;
+        let delegation = self.warehouse_delegation(WAREHOUSE_PLAN_INSIGHTS_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check(&cancellation)?;
         let report = delegation.reader()?.artifacts(&request, &cancellation).await?;
         check(&cancellation)?;
         delegation.check()?;
         if report.query != request {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         let (plan, collected_until, limitations) = extract_verified_plan(&report, &reference)?;
         let mut insights_view = crate::view::plan_insights(&plan);
@@ -124,11 +134,10 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CollectionCancellation>,
-    ) -> Result<Value> {
-        let delegation = self.warehouse_delegation(WAREHOUSE_PLAN_COMPARE_TOOL)?;
+    ) -> ToolResult<Value> {
         let args: WarehousePlanCompareArgs = arguments(value)?;
-        let ref_a: DiagnosticEvidenceRef = arguments(args.plan_a)?;
-        let ref_b: DiagnosticEvidenceRef = arguments(args.plan_b)?;
+        let ref_a = args.plan_a;
+        let ref_b = args.plan_b;
         let label_a = args.label_a.unwrap_or_else(|| "Plan A".into());
         let label_b = args.label_b.unwrap_or_else(|| "Plan B".into());
         if label_a.len() > 128
@@ -136,11 +145,10 @@ impl CulpritMcp {
             || label_a.chars().any(char::is_control)
             || label_b.chars().any(char::is_control)
         {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse.invalid_arguments")));
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+                "mcp.warehouse.invalid_arguments"
+            ))));
         }
-
-        let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
-        check(&cancellation)?;
 
         let req_a = WarehouseArtifactQuery {
             resource: args.resource.clone(),
@@ -156,27 +164,30 @@ impl CulpritMcp {
             expected_sql_sha256: None,
             text: WarehouseArtifactTextRead::Complete,
         };
-        req_a.validate()?;
-        req_b.validate()?;
+        req_a.validate().map_err(ToolFailure::InvalidArguments)?;
+        req_b.validate().map_err(ToolFailure::InvalidArguments)?;
 
+        let delegation = self.warehouse_delegation(WAREHOUSE_PLAN_COMPARE_TOOL)?;
+        let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+        check(&cancellation)?;
         let reader = delegation.reader()?;
         let rep_a = reader.artifacts(&req_a, &cancellation).await?;
         check(&cancellation)?;
         delegation.check()?;
         if rep_a.query != req_a {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         let rep_b = reader.artifacts(&req_b, &cancellation).await?;
         check(&cancellation)?;
         delegation.check()?;
         if rep_b.query != req_b {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(DeliveryProblem::DestinationChanged.error().into());
         }
 
         let (plan_a, collected_a, _) = extract_verified_plan(&rep_a, &ref_a)?;
         let (plan_b, collected_b, _) = extract_verified_plan(&rep_b, &ref_b)?;
         if plan_a.engine != plan_b.engine {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse_plan.engine_mismatch")));
+            return Err(Error::invalid(culprit_core::t!("mcp.warehouse_plan.engine_mismatch")).into());
         }
         let diff = plan_diff_named(&plan_a, &label_a, &plan_b, &label_b);
         let changes: Vec<Value> = diff
@@ -345,6 +356,20 @@ mod tests {
             qualifications: vec!["original scope".into()],
             archive_work: zero_work(),
         }
+    }
+
+    #[test]
+    fn unreadable_linked_reference_is_an_integrity_error() {
+        let host = Host::new();
+        let target = report(&host.database()).incidents[0].affected_queries[0].evidence[0].clone();
+        let mut other = target.clone();
+        other.manifest_sha256 = "b".repeat(64);
+        let mut artifact = artifact_report(&host, other, demo_plans().0);
+        let mut corrupt = target.clone();
+        corrupt.manifest_sha256.clear();
+        artifact.records[0].linked_from = vec![corrupt, target.clone()];
+        let error = extract_verified_plan(&artifact, &target).unwrap_err();
+        assert_eq!(json!(error), json!(DeliveryProblem::Integrity.error()));
     }
 
     #[tokio::test]

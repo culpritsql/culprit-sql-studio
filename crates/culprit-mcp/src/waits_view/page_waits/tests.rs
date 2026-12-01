@@ -54,7 +54,7 @@ fn report(incident: Option<PageWaitRecordedIncident>) -> Report {
 }
 
 fn compact(report: &Report) -> Value {
-    crate::waits_view::report(report)["page_waits"].clone()
+    crate::waits_view::report(report).unwrap()["page_waits"].clone()
 }
 
 fn task_report(sql: DefinitionPayload) -> Report {

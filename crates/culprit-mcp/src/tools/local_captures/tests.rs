@@ -48,6 +48,10 @@ fn body(result: &rmcp::model::CallToolResult) -> Value {
     serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap()
 }
 
+pub(in crate::tools) fn refused_reader() -> Arc<dyn LocalCaptureReader> {
+    Arc::new(RefusedReader(AtomicUsize::new(0)))
+}
+
 struct RefusedReader(AtomicUsize);
 impl LocalCaptureReader for RefusedReader {
     fn timeout(&self) -> Duration {
@@ -63,7 +67,7 @@ impl LocalCaptureReader for RefusedReader {
 fn the_offline_tool_is_absent_by_default_and_has_no_path_or_sql_arguments_when_explicitly_installed() {
     let mut host = Host::new();
     assert!(host.server.get_tool("analyze_capture").is_none());
-    host.server = host.server.clone().with_local_captures(Arc::new(RefusedReader(AtomicUsize::new(0))));
+    host.server = host.server.clone().with_local_captures(refused_reader());
     assert!(
         host.server.get_tool("captured_page_server_reads").is_none(),
         "there is no alias for the replaced operation"
@@ -175,6 +179,45 @@ async fn rpc_cancellation_waits_for_the_started_owner_and_preserves_typed_cancel
     assert_eq!(reader.settled.load(Ordering::SeqCst), 1);
     assert_eq!(result.is_error, Some(true));
     assert_eq!(body(&result)["error"]["detail"]["collection-stopped"], json!("cancelled"));
+    let entry = host.server.ws.audit_log(1).unwrap().pop().unwrap();
+    assert_eq!(entry.connection.as_deref(), Some("local-evidence"));
+}
+
+#[tokio::test]
+async fn dropping_a_started_capture_records_its_admitted_connection_once() {
+    let host = Host::new();
+    let reader =
+        Arc::new(AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) });
+    let server = host.server.clone().with_local_captures(reader.clone());
+    let mut work = Box::pin(server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments().as_object().unwrap().clone()));
+    tokio::select! { biased; _=&mut work=>panic!("reader finished before release"), _=reader.started.notified()=>{} }
+    drop(work);
+    let rows = server.ws.audit_log(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].connection.as_deref(), Some("local-evidence"));
+    assert_eq!(rows[0].message, Some(CollectionStop::Cancelled.error().message));
+}
+
+#[tokio::test]
+async fn expired_capture_admission_precedes_lookup_and_receipt() {
+    struct Expired;
+    impl LocalCaptureReader for Expired {
+        fn timeout(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            panic!("a reader whose deadline has expired cannot start")
+        }
+    }
+    let host = Host::new();
+    let server = host.server.clone().with_local_captures(Arc::new(Expired));
+    for connection in ["local-evidence", "not-saved"] {
+        let mut input = arguments();
+        input["connection"] = json!(connection);
+        let reply = server.handle("fixture", LOCAL_CAPTURE_TOOL, input.as_object().unwrap().clone()).await;
+        assert_eq!(body(&reply)["error"], json!(CollectionStop::TimedOut.error()));
+        assert!(server.ws.audit_log(1).unwrap()[0].connection.is_none());
+    }
 }
 
 #[test]

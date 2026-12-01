@@ -44,28 +44,39 @@ pub(super) fn xel_definition() -> Tool {
 }
 
 impl CulpritMcp {
-    pub(super) async fn analyze_event_xml(&self, value: Value, operation: Option<OperationHandle>) -> Result<Value> {
+    pub(super) async fn analyze_event_xml(
+        &self,
+        value: Value,
+        operation: Option<OperationHandle>,
+    ) -> ToolResult<Value> {
         let input: EventXmlArgs = args(value)?;
         let limits = NativeLogLimits::default();
         if input.xml.len() > limits.input_bytes {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
         }
         self.run_event_analysis(input.xml.into_bytes(), NativeLogFormat::MssqlExtendedEventsXml, limits, operation)
             .await
+            .map_err(Into::into)
     }
 
-    pub(super) async fn analyze_event_xel(&self, value: Value, operation: Option<OperationHandle>) -> Result<Value> {
+    pub(super) async fn analyze_event_xel(
+        &self,
+        value: Value,
+        operation: Option<OperationHandle>,
+    ) -> ToolResult<Value> {
         let input: EventXelArgs = args(value)?;
         let limits = NativeLogLimits::default();
         let max_encoded = (limits.input_bytes / 3 + 2) * 4;
         if input.xel_base64.len() > max_encoded {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
         }
-        let decoded = decode_base64(input.xel_base64.trim())?;
+        let decoded = decode_base64(input.xel_base64.trim()).map_err(ToolFailure::InvalidArguments)?;
         if decoded.len() > limits.input_bytes {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
         }
-        self.run_event_analysis(decoded, NativeLogFormat::MssqlExtendedEventsXel, limits, operation).await
+        self.run_event_analysis(decoded, NativeLogFormat::MssqlExtendedEventsXel, limits, operation)
+            .await
+            .map_err(Into::into)
     }
 
     async fn run_event_analysis(
@@ -87,9 +98,9 @@ impl CulpritMcp {
         .await?;
         check_local_operation(&after)?;
         if !super::response::admits(&analysis)? {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(super::response::presentation_error(DeliveryProblem::Capacity));
         }
-        let value = serde_json::to_value(analysis).map_err(|_| DeliveryProblem::Integrity.error())?;
+        let value = super::response::value(analysis)?;
         let value = super::response::bounded_tool_result(value)?;
         check_local_operation(&after)?;
         Ok(value)

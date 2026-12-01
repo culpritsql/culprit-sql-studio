@@ -58,14 +58,14 @@ fn data(count: usize) -> Box<Report> {
 
 fn compact(data: &Report) -> Value {
     let mut response = json!({});
-    attach(&mut response, data);
+    attach(&mut response, data).unwrap();
     response
 }
 
 #[test]
 fn compact_output_reanalyzes_raw_facts_bounds_entries_and_keeps_exact_text_without_numeric_placeholders() {
     let data = data(8);
-    let value = super::super::report(&data);
+    let value = super::super::report(&data).unwrap();
     let view = &value["page_server_reads"];
     assert_eq!(view["entries_retained"], 8);
     assert_eq!(view["observed_rows"], 8);

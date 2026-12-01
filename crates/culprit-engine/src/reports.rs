@@ -153,7 +153,8 @@ pub fn save(dir: &Path, report: &Report) -> Result<()> {
     let path = dir.join(format!("{}.json", report.snapshot.id));
     let json = storage::encode(report).map_err(|e| Error::internal(e.to_string()))?;
     let _lock = private_fs::lock(&dir.join("latest.json")).map_err(|e| Error::internal(e.to_string()))?;
-    write_atomic(&path, &json)?;
+    crate::RequestOperation::begin_commit()?;
+    crate::RequestOperation::record_result(write_atomic(&path, &json), crate::EffectReceipt::PartialReport)?;
     if let Some(counters) = Counters::of(report) {
         let json = serde_json::to_vec(&counters).map_err(|e| Error::internal(e.to_string()))?;
         write_atomic(&counters_path(dir, &report.snapshot.id), &json)?;
@@ -168,6 +169,7 @@ pub fn save(dir: &Path, report: &Report) -> Result<()> {
     {
         write_atomic(&path, &json)?;
     }
+    crate::RequestOperation::report_indexed();
     Ok(())
 }
 

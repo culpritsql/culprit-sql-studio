@@ -1,5 +1,5 @@
 //! Compact interpretation of the verified original; no native provider or raw proof is exposed.
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_core::Result;
 use culprit_engine::LocalHyperscaleLogComponents;
 use serde_json::{Value, json};
 
@@ -12,14 +12,11 @@ pub(super) fn captured(analysis: &LocalHyperscaleLogComponents) -> Result<Value>
         .iter()
         .take(ENTRY_LIMIT)
         .map(|entry| {
-            let reference = culprit_core::telemetry::digest(
-                &serde_json::to_vec(&(
-                    "local-hyperscale-log-component",
-                    &analysis.original().read().origin.capture,
-                    &entry.observation_key,
-                ))
-                .map_err(|_| DeliveryProblem::Integrity.error())?,
-            );
+            let reference = crate::tools::response::reference((
+                "local-hyperscale-log-component",
+                &analysis.original().read().origin.capture,
+                &entry.observation_key,
+            ))?;
             Ok(json!({
                 "reference":reference, "title":entry.title, "explanation":entry.explanation,
                 "component_id":entry.component_id, "replica_id":entry.replica_id, "file_id":entry.file_id,

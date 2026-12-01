@@ -72,6 +72,24 @@ async fn paths_extra_configuration_oversize_and_excess_result_envelopes_never_pu
 }
 
 #[tokio::test]
+async fn oversize_event_payloads_fail_argument_admission_with_capacity() {
+    let host = Host::new();
+    let mut server = host.server.clone();
+    server.completed_result = Some(|| Ok(json!({"admitted":true})));
+    let bytes = NativeLogLimits::default().input_bytes;
+    for (name, args) in [
+        (NATIVE_EVENTS_TOOL, json!({"xml":"x".repeat(bytes+1)})),
+        (NATIVE_EVENTS_XEL_TOOL, json!({"xel_base64":"A".repeat(bytes*2)})),
+        (NATIVE_EVENTS_XEL_TOOL, json!({"xel_base64":"A".repeat(bytes.div_ceil(3)*4)})),
+    ] {
+        let reply = server.handle("fixture", name, args.as_object().unwrap().clone()).await;
+        assert_eq!(body(&reply), json!({"error":DeliveryProblem::Capacity.error()}));
+        let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+        assert!(row.connection.is_none() && row.sql.is_none() && row.with_indexes.is_none());
+    }
+}
+
+#[tokio::test]
 async fn cancellation_before_dispatch_settles_the_owned_operation_and_malformed_input_stays_partial() {
     let host = Host::new();
     let result = host

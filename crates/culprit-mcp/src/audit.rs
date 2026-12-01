@@ -1,0 +1,132 @@
+//! One row joins the effect owner's receipt with the disposition of the response.
+use crate::tools::AuditFields;
+use culprit_core::{Error, t};
+use culprit_engine::{AuditEntry, AuditOutcome, EffectReceipt, RequestOperation, RequestSettlement, Workspace};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+struct Failure {
+    outcome: AuditOutcome,
+    message: String,
+}
+
+impl From<&Error> for Failure {
+    fn from(error: &Error) -> Self {
+        let outcome = if error.code == culprit_core::ErrorCode::PermissionDenied {
+            AuditOutcome::Denied
+        } else {
+            AuditOutcome::Error
+        };
+        Self { outcome, message: error.message.clone() }
+    }
+}
+
+#[derive(Default)]
+struct ResponseState {
+    operation: Option<Result<(), Failure>>,
+    delivered: bool,
+}
+
+impl ResponseState {
+    fn disposition(self, settlement: RequestSettlement) -> (AuditOutcome, Option<String>) {
+        if settlement.pending_approval {
+            return (AuditOutcome::Error, Some(t!("mcp.audit.interrupted")));
+        }
+        let completed = matches!(self.operation, Some(Ok(())));
+        let receipt = match settlement.receipt {
+            Some(EffectReceipt::MarkWritten) => Some(t!("mcp.audit.mark_written")),
+            Some(EffectReceipt::ReportSaved) => Some(t!("mcp.audit.report_saved")),
+            Some(EffectReceipt::AwaitingReport) => Some(t!("mcp.audit.publication_incomplete")),
+            Some(EffectReceipt::PartialReport) => Some(t!("mcp.audit.partial_report")),
+            Some(EffectReceipt::ApprovedReadCompleted) => Some(t!("mcp.audit.read_completed")),
+            Some(EffectReceipt::MeasurementsCached) => Some(t!("mcp.audit.measurements_cached")),
+            Some(EffectReceipt::MeasurementsNotCached) => Some(t!("mcp.audit.measurements_not_cached")),
+            Some(EffectReceipt::CachedMeasurements) => Some(t!("mcp.audit.cached_measurements")),
+            None => None,
+        };
+        let partial = matches!(settlement.receipt, Some(EffectReceipt::PartialReport | EffectReceipt::AwaitingReport));
+        if receipt.is_some() || completed || settlement.presentation_failed {
+            let mut notes = Vec::new();
+            if settlement.query_log_linked {
+                notes.push(t!("mcp.audit.query_log_linked"));
+            }
+            notes.extend(receipt);
+            if !self.delivered || (!partial && !completed) {
+                notes.push(t!("mcp.audit.undelivered"));
+            }
+            let outcome = if partial { AuditOutcome::Error } else { AuditOutcome::Ok };
+            return (outcome, (!notes.is_empty()).then(|| notes.join(" ")));
+        }
+        let failure = settlement.failure.as_ref().map(Failure::from).or_else(|| self.operation.and_then(Result::err));
+        if let Some(failure) = failure {
+            return (failure.outcome, Some(failure.message));
+        }
+        // Orderly teardown runs after the effect owners, including blocking writers and approval withdrawal.
+        // A killed process cannot run this fallback. An unresolved commit cannot attest cancellation.
+        let message = if settlement.commit_started {
+            t!("mcp.audit.interrupted")
+        } else {
+            culprit_core::telemetry::CollectionStop::Cancelled.error().message
+        };
+        (AuditOutcome::Error, Some(message))
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct RequestAudit(Arc<Mutex<ResponseState>>);
+
+impl RequestAudit {
+    pub(super) fn start(
+        ws: Arc<Workspace>,
+        client: &str,
+        tool: &str,
+        mut staged: UnboundedReceiver<AuditFields>,
+    ) -> (Self, RequestOperation) {
+        let started = Instant::now();
+        let client = client.to_owned();
+        let tool = tool.to_owned();
+        let audit = Self::default();
+        let state = audit.0.clone();
+        let request = RequestOperation::observed(move |settlement| {
+            staged.close();
+            let admitted = settlement.workers_admitted;
+            let response = std::mem::take(&mut *state.lock().unwrap());
+            let (outcome, message) = culprit_core::i18n::scope("en", || response.disposition(settlement));
+            let mut entry = AuditEntry {
+                ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                client,
+                tool,
+                outcome,
+                message,
+                duration_ms: (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0,
+                connection: None,
+                sql: None,
+                with_indexes: None,
+            };
+            if admitted {
+                while let Ok(update) = staged.try_recv() {
+                    match update {
+                        AuditFields::Connection(name) => entry.connection = Some(name),
+                        AuditFields::Statement { sql, indexes } => {
+                            entry.sql = Some(sql);
+                            entry.with_indexes = indexes;
+                        }
+                    }
+                }
+            }
+            if let Err(error) = ws.audit(&entry) {
+                eprintln!("culprit mcp: could not write the audit log: {}", error.message);
+            }
+        });
+        (audit, request)
+    }
+
+    pub(super) fn completed(&self, error: Option<&Error>) {
+        self.0.lock().unwrap().operation = Some(error.map_or(Ok(()), |error| Err(Failure::from(error))));
+    }
+
+    pub(super) fn delivered(&self) {
+        self.0.lock().unwrap().delivered = true;
+    }
+}

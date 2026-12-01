@@ -61,7 +61,7 @@ fn compact_output_rewords_current_raw_facts_and_keeps_exact_counts_coverage_and_
     stale.entries[0].metrics[0].display_value = Some("wrong-rounded-value".into());
     data.connection_outcomes = Some(Box::new(stale));
     let mut response = json!({});
-    attach(&mut response, &data);
+    attach(&mut response, &data).unwrap();
     let explained = &response["connection_outcomes"];
     assert_eq!(explained["native_rows"], ENTRY_LIMIT + 3);
     assert_eq!(explained["mapped_rows"], ENTRY_LIMIT + 3);
@@ -87,7 +87,7 @@ fn unknown_outer_identity_preserves_qualified_values_but_known_conflicts_and_mal
     let mut data = report_with_rows(1);
     data.snapshot.identity = None;
     let mut response = json!({});
-    attach(&mut response, &data);
+    attach(&mut response, &data).unwrap();
     assert_eq!(response["connection_outcomes"]["observed_rows"], 1);
     assert!(
         response["connection_outcomes"]["limitations"]
@@ -110,7 +110,7 @@ fn unknown_outer_identity_preserves_qualified_values_but_known_conflicts_and_mal
             _ => unreachable!(),
         }
         let mut response = json!({});
-        attach(&mut response, &data);
+        attach(&mut response, &data).unwrap();
         assert!(response.get("connection_outcomes").is_none());
         assert!(response.get("connection_outcomes_unavailable").is_some());
     }
@@ -122,12 +122,12 @@ fn unavailable_native_source_is_explicit_without_counterfeit_zero_or_stale_repor
     data.snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap().sources[0] =
         StateSourceCoverage::unavailable("pg_stat_database".into(), culprit_core::ErrorCode::PermissionDenied, None);
     let mut response = json!({});
-    attach(&mut response, &data);
+    attach(&mut response, &data).unwrap();
     assert_eq!(response["connection_outcomes"]["sources"][0]["state"], "unavailable");
     assert_eq!(response["connection_outcomes"]["entries"], json!([]));
     data.snapshot.pressure.as_mut().unwrap().connection_outcomes = None;
     let mut response = json!({});
-    attach(&mut response, &data);
+    attach(&mut response, &data).unwrap();
     assert!(response.get("connection_outcomes").is_none() && response.get("connection_outcomes_unavailable").is_none());
 }
 
@@ -164,11 +164,18 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     );
     // A stale prepared view cannot replace the explicit gap in the current shared input.
     reanalyzed.connection_outcomes = Some(Box::new(stale));
-    let response = crate::waits_view::report(&reanalyzed);
+    let response = crate::waits_view::report(&reanalyzed).unwrap();
     assert_eq!(response["connection_outcomes_unavailable"], culprit_core::t!("view.connection_outcomes.invalid"));
     assert!(response.get("connection_outcomes").is_none());
     assert!(response["connection_outcomes_unavailable"].is_string());
     for field in ["native_rows", "observed_rows", "mapped_rows", "entries"] {
         assert!(response["connection_outcomes_unavailable"].get(field).is_none());
     }
+}
+
+#[test]
+fn unserializable_reference_returns_integrity() {
+    let invalid_key = std::collections::BTreeMap::from([((1, 2), 0)]);
+    let result = reference(("test", &invalid_key));
+    assert_eq!(json!(result.unwrap_err()), json!(culprit_core::telemetry::DeliveryProblem::Integrity.error()));
 }

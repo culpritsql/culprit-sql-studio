@@ -48,12 +48,17 @@ pub(super) fn definition() -> Tool {
 }
 
 impl CulpritMcp {
-    pub(super) async fn analyze_capture(&self, value: Value, operation: Option<OperationHandle>) -> Result<Value> {
+    pub(super) async fn analyze_capture(
+        &self,
+        input: CallArguments,
+        operation: Option<OperationHandle>,
+    ) -> ToolResult<Value> {
         let reader = self.local_captures.as_ref().ok_or_else(|| unknown_tool(LOCAL_CAPTURE_TOOL))?;
-        let args: LocalCaptureArgs = args(value)?;
-        self.allowed(&args.connection)?;
+        let (args, receipt) = input.prepare::<LocalCaptureArgs, _>(Ok)?;
         let operation = operation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check_operation(&operation)?;
+        receipt.admit()?;
+        self.allowed(&args.connection)?;
         let analysis = self
             .ws
             .analyze_local_capture(
@@ -105,7 +110,7 @@ pub(crate) fn check_operation(operation: &OperationHandle) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 mod managed_instance_resources;
 

@@ -8,7 +8,7 @@ const ENTRY_LIMIT: usize = 5;
 pub(super) fn captured(analysis: &LocalSessionCensus) -> Result<Value> {
     let report = analysis.report();
     let original = analysis.original();
-    let reference = digest(&serde_json::to_vec(original.capture()).map_err(|_| DeliveryProblem::Integrity.error())?);
+    let reference = crate::tools::response::reference(original.capture())?;
     let entries = report
         .entries
         .iter()

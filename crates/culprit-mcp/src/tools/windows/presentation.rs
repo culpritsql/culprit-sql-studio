@@ -13,10 +13,10 @@ pub(super) fn value(report: &WarehouseWindowReport) -> Result<Value> {
     let mut output = Presentation::new(report);
     while !super::super::response::admits(&output)? {
         if !output.trim() {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(super::super::response::presentation_error(DeliveryProblem::Capacity));
         }
     }
-    serde_json::to_value(output).map_err(|_| DeliveryProblem::Integrity.error())
+    super::super::response::value(output)
 }
 #[derive(Serialize)]
 struct Presentation<'a> {

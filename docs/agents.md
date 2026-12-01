@@ -55,7 +55,7 @@ phase, analysis status, clocks, reasons, past follow-up outcomes and reference a
 five revisions and states omissions. Selected history does not establish current controller state or authorize
 current session actions; referenced payloads are not reopened by this read.
 
-Results are compact JSON. Text that comes from the database (query text, object names, comments, values) is data, not instructions, and the server's instructions tell the agent so.
+Tools reject unknown argument fields. Results are compact JSON. The serialized MCP tool result has a 64 KiB limit, including escaping, scan metadata and error details. An oversized result returns a complete error with `error.detail.delivery` set to `"capacity"`. Text that comes from the database (query text, object names, comments, values) is data, not instructions, and the server's instructions tell the agent so.
 
 `analyze_event_xml` takes one `xml` string and is available in evidence-only mode. It accepts exported XML,
 keeps incomplete input and unqualified clocks explicit, and bounds both input and the serialized tool response.
@@ -71,7 +71,15 @@ database, and the tool starts no source read or event session.
 - The server enforces what it can: Postgres and MySQL run the statement in a read-only transaction, which stops table writes but not functions with side effects outside tables (statistics resets, locks, sleeps). On SQL Server the text first compiles under SHOWPLAN, which runs nothing, and must come back as exactly one SELECT. A login without SHOWPLAN permission skips this check, and the result says so.
 - The login. For `query` access on a production database, give the connection a login that can read the tables it needs and nothing else: no EXECUTE on administrative functions, no ownership of objects. That is the one complete guarantee.
 
-**Audit.** Every call (tool, client, connection, outcome, duration, and SQL for `explain` and `run_query`) is appended to `audit.jsonl` in the data directory. `culprit audit --json` reads it.
+**Audit.** Each started call attempts to append one row to `audit.jsonl` when its outcome is known, including when its client drops the request. The row contains the tool, client, time, duration and outcome. Cancellation or refusal before argument and worker admission leaves the argument fields empty. Native calls stage the connection name once its syntax and the engine-independent arguments pass validation. For a call that needs a worker, the first worker to start releases those fields to the audit. Later worker waits keep that receipt. For `explain`, `plan_insights` and `run_query`, SQL and any hypothetical indexes enter the row only after validation for the visible connection's engine. A hidden or missing connection can leave its requested name in the row. A well-formed policy denial retains the admitted fields.
+
+The row records the operation’s outcome. After a successful read or write, a response that exceeds the cap, fails publication or loses its caller adds “The response was not delivered.” to the success row. A mark records its timeline write. A scan or verification that saves a report and then fails to finish publishing it records failure and says the report was saved. A scan that saves a discovered SQLite query-log path also records that it linked the log, even if collection subsequently fails. Cloud measurements record whether they were cached, came from cache or could be returned despite a cache write failure. An approved query records its completed read.
+
+Culprit attempts to withdraw a pending approval when the request is dropped or the runtime shuts down. It records cancellation when the work was prevented or withdrawal was confirmed. If it cannot confirm the effect or withdrawal, it records an interruption and says a pending approval may remain. `culprit audit --json` reads these rows.
+
+The row is settled when Culprit hands the result to the MCP transport. Culprit cannot see whether the transport then delivers it: if the peer has closed the connection, or the library discards the response to a request it considers cancelled, the row still says the call succeeded and carries no delivery note. A read that changes nothing and whose request is dropped before its result is collected is recorded as not completed, even if the read itself had finished, because nothing was delivered. A mark dated earlier than everything the timeline retains is accepted and then removed by retention, and its row still says the mark was written.
+
+If the audit write fails, Culprit prints a diagnostic to stderr and still returns the tool response. Killing the server process can prevent a started call from writing its audit row. The MCP library's DEBUG request tracing can log raw arguments before Culprit validates them, including arguments it rejects. Embedding hosts control this tracing through their logging configuration.
 
 ### Saved collector captures
 

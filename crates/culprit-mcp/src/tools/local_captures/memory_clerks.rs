@@ -17,10 +17,11 @@ pub(super) fn captured(analysis: &LocalMemoryClerks) -> Result<Value> {
         .iter()
         .take(ENTRY_LIMIT)
         .map(|entry| {
-            let reference = culprit_core::telemetry::digest(
-                &serde_json::to_vec(&("local-memory-clerk-entry", &read.origin.capture, &entry.observation_key))
-                    .map_err(|_| DeliveryProblem::Integrity.error())?,
-            );
+            let reference = crate::tools::response::reference((
+                "local-memory-clerk-entry",
+                &read.origin.capture,
+                &entry.observation_key,
+            ))?;
             Ok(json!({
                 "reference": reference,
                 "scope": entry.scope, "clerk_type": entry.clerk_type, "name": entry.name,

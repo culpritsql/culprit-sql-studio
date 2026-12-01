@@ -1,0 +1,852 @@
+//! Exercise the full advertised roster, including optional delegations, through the MCP admission and publication paths.
+use super::incidents::tests::{Host, body, report};
+use super::*;
+use crate::CompletedTool;
+use culprit_core::telemetry::DeliveryProblem;
+use culprit_engine::{AuditOutcome, NewConnection};
+use rmcp::model::{CallToolResult, JsonObject};
+
+pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
+fn broken_definition() -> Tool {
+    let mut broken = tool::<SqlArgs>(BROKEN_TOOL, "test", "test".into());
+    std::sync::Arc::make_mut(&mut broken.input_schema)["properties"]["label_b"] = json!({"type":"string"});
+    broken
+}
+
+const PRIVATE: &str = "private-argument-canary-7461";
+
+fn valid_arguments(tool: &Tool, host: &Host) -> JsonObject {
+    let reference = &report(&host.database()).incidents[0].affected_queries[0].evidence[0];
+    let examples = json!({
+        "connection": PRIVATE, "a": PRIVATE, "b": PRIVATE, "text": PRIVATE, "session": "41",
+        "sql": format!("SELECT '{PRIVATE}'"), "with_indexes": [format!("CREATE INDEX ix ON shop.orders({PRIVATE})")],
+        "id": PRIVATE, "finding_id": PRIVATE, "query_id": PRIVATE,
+        "xml": "<events/>", "xel_base64": "YQ==", "analysis": "page_server_reads", "observation_id": "a".repeat(32),
+        "resource": host.selector(), "around": "2020-01-01T12:00:00Z",
+        "from": "2020-01-01T12:00:00Z", "until": "2020-01-01T13:00:00Z",
+        "full_payloads": true, "references": [reference], "reference": reference, "plan_a": reference, "plan_b": reference,
+    });
+    // Supply exactly the required properties and the first advertised required alternative.
+    let schema = &tool.input_schema;
+    let required = schema.get("required").and_then(Value::as_array).into_iter().flatten();
+    let alternative = schema.get("oneOf").and_then(|branches| branches[0]["required"].as_array()).into_iter().flatten();
+    required
+        .chain(alternative)
+        .map(|key| {
+            let key = key.as_str().unwrap();
+            assert!(schema["properties"].get(key).is_some(), "{}: {key}", tool.name);
+            let value = examples.get(key).unwrap_or_else(|| panic!("{} requires a control value for {key}", tool.name));
+            (key.to_owned(), value.clone())
+        })
+        .collect()
+}
+
+fn assert_capacity(result: &CallToolResult) {
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(body(result), json!({"error": DeliveryProblem::Capacity.error()}));
+    assert!(serde_json::to_vec(result).unwrap().len() <= response::MAX_OUTPUT_BYTES);
+}
+
+#[tokio::test]
+async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_publication() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse().with_local_captures(local_captures::tests::refused_reader());
+    let tools = definitions(server.options.tool_mode, server.local_captures.is_some(), server.warehouse.is_some());
+    fn oversized() -> Result<Value> {
+        let value = json!({"value": "\\".repeat(response::MAX_OUTPUT_BYTES / 3)});
+        assert!(response::admits(&value).unwrap(), "only the wire envelope exceeds the limit");
+        Ok(value)
+    }
+
+    for tool in tools {
+        let name = tool.name.as_ref();
+        assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)), "{name}");
+        let mut input = valid_arguments(&tool, &host);
+        let control = server.handle("contract", name, input.clone()).await;
+        assert!(serde_json::to_vec(&control).unwrap().len() <= response::MAX_OUTPUT_BYTES, "{name}");
+        let control_row = server.ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(control_row.connection.as_deref(), input.get("connection").and_then(Value::as_str), "{name}");
+        assert!(control_row.sql.is_none() && control_row.with_indexes.is_none(), "unresolved engine for {name}");
+        assert!(tool.input_schema.get("properties").is_none_or(|fields| fields.get(PRIVATE).is_none()));
+        input.insert(PRIVATE.into(), json!(PRIVATE));
+        let rejected = server.handle("contract", name, input).await;
+        assert_eq!(rejected.is_error, Some(true), "{name}");
+        assert!(serde_json::to_vec(&rejected).unwrap().len() <= response::MAX_OUTPUT_BYTES, "{name}");
+        let error = &body(&rejected)["error"];
+        assert_eq!(error["code"], "invalid_input", "{name}");
+        assert_ne!(&body(&control)["error"], error, "{name}: control arguments must pass decoding");
+        assert!(!serde_json::to_string(&rejected).unwrap().contains(PRIVATE), "{name}");
+        let entry = server.ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(entry.tool, name);
+        assert_eq!(entry.outcome, AuditOutcome::Error, "{name}");
+        assert!(entry.connection.is_none() && entry.sql.is_none() && entry.with_indexes.is_none(), "{name}");
+        assert!(!serde_json::to_string(&entry).unwrap().contains(PRIVATE), "{name}");
+
+        let minimal = valid_arguments(&tool, &host);
+        for key in minimal.keys() {
+            let mut missing = minimal.clone();
+            missing.remove(key);
+            let result = server.handle("contract", name, missing).await;
+            assert_eq!(body(&result)["error"]["code"], "invalid_input", "{name}: missing {key}");
+            assert!(server.ws.audit_log(1).unwrap()[0].connection.is_none(), "{name}: missing {key}");
+        }
+        for field in ["connection", "a", "b"].into_iter().filter(|key| minimal.contains_key(*key)) {
+            let mut invalid_name = minimal.clone();
+            invalid_name.insert(field.into(), json!(format!("/{PRIVATE}")));
+            assert_private_refusal(&server, name, Value::Object(invalid_name)).await;
+        }
+        let mut injected =
+            host.standard_server_with_warehouse().with_local_captures(local_captures::tests::refused_reader());
+        injected.completed_result = Some(oversized);
+        let result = injected.handle("contract", name, valid_arguments(&tool, &host)).await;
+        assert_eq!(
+            body(&result)["error"]["detail"]["delivery"],
+            "capacity",
+            "{name}: schema control must pass argument admission"
+        );
+        assert_capacity(&result);
+        assert_eq!(server.ws.audit_log(1).unwrap()[0].outcome, AuditOutcome::Ok, "{name}");
+        assert_eq!(
+            server.ws.audit_log(1).unwrap()[0].message.as_deref(),
+            Some("The response was not delivered."),
+            "{name}"
+        );
+    }
+
+    add_shop(&server);
+    let sql = format!("SELECT '{PRIVATE}'");
+    let denied = server
+        .handle("contract", "run_query", json!({"connection":"shop", "sql":sql}).as_object().unwrap().clone())
+        .await;
+    assert_eq!(body(&denied)["error"]["code"], "permission_denied");
+    let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+    assert_eq!(
+        (row.outcome, row.connection.as_deref(), row.sql.as_deref()),
+        (AuditOutcome::Denied, Some("shop"), Some(sql.as_str()))
+    );
+}
+
+#[tokio::test]
+async fn cancellation_before_dispatch_and_refused_worker_admission_audit_only_the_call() {
+    struct UnavailableWorker;
+    impl culprit_engine::LocalCaptureReader for UnavailableWorker {
+        fn timeout(&self) -> Duration {
+            Duration::MAX // OperationGuard refuses an unrepresentable admission deadline.
+        }
+        fn analyze<'a>(&'a self, _: culprit_engine::LocalCaptureRequest<'a>) -> culprit_engine::LocalCaptureTask<'a> {
+            panic!("a refused worker cannot receive a request")
+        }
+    }
+
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse().with_local_captures(std::sync::Arc::new(UnavailableWorker));
+    let input = json!({"connection":PRIVATE, PRIVATE:PRIVATE}).as_object().unwrap().clone();
+    let cancelled = server.handle_cancellable("contract", "scan", input.clone(), async {}).await;
+    assert_eq!(body(&cancelled)["error"]["detail"]["collection-stopped"], "cancelled");
+    assert_eq!(body(&cancelled)["provider_acquisition"]["evidence"]["native_disposition"], "not-started");
+    let refused = server.handle("contract", LOCAL_CAPTURE_TOOL, input).await;
+    assert_eq!(body(&refused)["error"], json!(culprit_core::limits::OperationGuard::new(Duration::MAX).err().unwrap()));
+    let entries = server.ws.audit_log(2).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].tool, "scan");
+    assert_eq!(entries[1].tool, LOCAL_CAPTURE_TOOL);
+    for entry in entries {
+        assert_eq!(entry.outcome, AuditOutcome::Error);
+        assert!(entry.connection.is_none() && entry.sql.is_none() && entry.with_indexes.is_none());
+        assert!(!serde_json::to_string(&entry).unwrap().contains(PRIVATE));
+    }
+}
+
+#[test]
+fn the_final_cap_includes_failure_details_and_scan_metadata_and_preserves_inner_refusals() {
+    let large = PRIVATE.repeat(response::MAX_OUTPUT_BYTES / PRIVATE.len() + 1);
+    let render = |completed: CompletedTool| completed.publish().0;
+    for result in [Ok(json!({})), Err(Error::internal("replay error"))] {
+        assert_capacity(&render(CompletedTool {
+            result,
+            acquisition: Some(culprit_core::ProviderAcquisitionReport::Unavailable { reason: large.clone() }),
+            original_failure: None,
+        }));
+    }
+    assert_capacity(&render(CompletedTool::plain(Err(Error::internal(large.clone())))));
+    assert_capacity(&render(CompletedTool {
+        result: Err(Error::internal("replay error")),
+        acquisition: None,
+        original_failure: Some(Error::internal(large)),
+    }));
+    assert_capacity(&render(CompletedTool::plain(response::bounded_tool_result(json!(
+        "x".repeat(response::MAX_OUTPUT_BYTES)
+    )))));
+}
+
+#[test]
+fn serialization_failures_are_integrity_errors_without_serializer_text() {
+    struct Fails;
+    impl serde::Serialize for Fails {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> std::result::Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom(PRIVATE))
+        }
+    }
+    let error = response::value(Fails).unwrap_err();
+    assert_eq!(serde_json::to_value(error).unwrap(), json!(DeliveryProblem::Integrity.error()));
+}
+
+#[test]
+fn closed_schemas_and_decoders_agree_about_required_optional_and_duplicate_aliases() {
+    for (name, field, alternate, required) in [
+        ("finding", "id", "finding_id", true),
+        ("export_finding", "finding_id", "id", true),
+        ("verify", "finding_ids", "ids", false),
+    ] {
+        let schema = native_definitions().into_iter().find(|t| t.name == name).unwrap().input_schema;
+        let properties = &schema["properties"];
+        assert!(properties[field].is_object());
+        assert_eq!(properties[field], properties[alternate]);
+        assert_eq!(schema["required"], json!(["connection"]));
+        if required {
+            assert_eq!(schema["oneOf"], json!([{"required":[field]}, {"required":[alternate]}]));
+        } else {
+            assert_eq!(schema["not"], json!({"required":[field,alternate]}));
+        }
+    }
+    let both = json!({"connection":"shop","id":"issue","finding_id":"issue"});
+    assert!(args::<FindingArgs>(both.clone()).is_err());
+    assert!(args::<ExportFindingArgs>(both).is_err());
+    assert!(args::<VerifyArgs>(json!({"connection":"shop","finding_ids":[],"ids":[]})).is_err());
+}
+
+fn add_shop(server: &CulpritMcp) {
+    server
+        .ws
+        .add_connection(NewConnection {
+            name: "shop".into(),
+            input: "Server=localhost;Database=shop".into(),
+            engine: Some(culprit_core::Engine::Mssql),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn malformed_arguments_precede_connection_lookup_and_authorization() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    for access in [AgentAccess::Stats, AgentAccess::Off] {
+        server.ws.set_agent_access("shop", access).unwrap();
+        for connection in ["shop", "absent"] {
+            for (name, mut input) in [
+                ("plan_insights", json!({"query_id":"42", "sql":format!("SELECT '{PRIVATE}'")})),
+                ("plan_insights", json!({"plan_id":PRIVATE, "sql":"SELECT 1"})),
+                ("waits", json!({"now":true,"window":PRIVATE})),
+                ("events", json!({"since":PRIVATE})),
+                ("mark", json!({"at":"3000-01-01T00:00:00Z","text":PRIVATE})),
+                ("mark", json!({"text":PRIVATE.repeat(20)})),
+            ] {
+                input["connection"] = json!(connection);
+                assert_private_refusal(&server, name, input).await;
+            }
+        }
+    }
+    for bad in [format!("{PRIVATE}/bad"), PRIVATE.repeat(3200)] {
+        for (name, input) in [
+            ("live", json!({"connection":bad})),
+            ("drift", json!({"a":"missing","b":bad})),
+            ("drift", json!({"a":bad,"b":"shop"})),
+        ] {
+            assert_private_refusal(&server, name, input).await;
+        }
+    }
+}
+
+async fn assert_private_refusal(server: &CulpritMcp, name: &str, input: Value) {
+    let result = server.handle("contract", name, input.as_object().unwrap().clone()).await;
+    assert_eq!(body(&result)["error"]["code"], "invalid_input", "{name}");
+    assert!(!serde_json::to_string(&result).unwrap().contains(PRIVATE), "{name}");
+    let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+    assert!(row.connection.is_none() && row.sql.is_none() && row.with_indexes.is_none(), "{name}");
+    assert!(!serde_json::to_string(&row).unwrap().contains(PRIVATE), "{name}");
+}
+
+#[tokio::test]
+async fn ready_cancellation_precedes_mark_and_capture_work_and_receipt() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse().with_local_captures(local_captures::tests::refused_reader());
+    add_shop(&server);
+    for (name, input) in [
+        ("mark", json!({"connection":"shop","text":PRIVATE})),
+        (
+            LOCAL_CAPTURE_TOOL,
+            json!({"connection":"shop","observation_id":"a".repeat(32),"analysis":"page_server_reads"}),
+        ),
+    ] {
+        let reply = server.handle_cancellable("contract", name, input.as_object().unwrap().clone(), async {}).await;
+        assert!(server.ws.marks("shop").unwrap().is_empty());
+        assert_eq!(body(&reply)["error"]["detail"]["collection-stopped"], "cancelled", "{name}");
+        assert!(server.ws.audit_log(1).unwrap()[0].connection.is_none(), "{name}");
+    }
+}
+
+async fn with_saturated_pool(name: &str, future: impl std::future::Future<Output = CallToolResult>) -> CallToolResult {
+    tokio::pin!(future);
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(8) {
+        tokio::select! { biased; reply = &mut future => return reply, _ = tokio::task::yield_now() => () }
+        tokio::time::advance(culprit_core::limits::QUERY_TIMEOUT + Duration::from_secs(1)).await;
+    }
+    panic!("{name} did not settle with both workers occupied");
+}
+
+#[derive(Default)]
+struct TwoWorkerReads {
+    first_complete: tokio::sync::Notify,
+    next: tokio::sync::Notify,
+}
+
+impl culprit_engine::LocalCaptureReader for TwoWorkerReads {
+    fn timeout(&self) -> Duration {
+        Duration::from_secs(900)
+    }
+    fn analyze<'a>(&'a self, _: culprit_engine::LocalCaptureRequest<'a>) -> culprit_engine::LocalCaptureTask<'a> {
+        Box::pin(async move {
+            culprit_engine::run_blocking(|| Ok(())).await?;
+            self.first_complete.notify_one();
+            self.next.notified().await;
+            culprit_engine::run_blocking(|| Err(DeliveryProblem::Integrity.error())).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn round_three_worker_refusals_precede_receipts() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    let reader = std::sync::Arc::new(TwoWorkerReads::default());
+    let nested_server = server.clone().with_local_captures(reader.clone());
+    let args = json!({"connection":"shop","analysis":"page_server_reads","observation_id":"a".repeat(32)});
+    let mut nested = Box::pin(nested_server.handle("nested", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()));
+    tokio::select! { result = &mut nested => panic!("second read not released: {result:?}"), _ = reader.first_complete.notified() => () }
+    let mut workers = Vec::new();
+    for _ in 0..2 {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let task = tokio::spawn(culprit_engine::run_blocking(move || {
+            entered.send(()).unwrap();
+            let _ = wait.recv();
+            Ok(())
+        }));
+        started.await.unwrap();
+        workers.push((release, task));
+    }
+    tokio::time::pause();
+    reader.next.notify_one();
+    let reply = with_saturated_pool(LOCAL_CAPTURE_TOOL, nested).await;
+    assert_eq!(body(&reply)["error"]["message"], culprit_core::t!("engine.operation.busy"));
+    let rows = server.ws.audit_log(2).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].connection.as_deref(), Some("shop"), "the first real worker already released the receipt");
+    let mut refused = std::collections::BTreeSet::new();
+    for tool in definitions(crate::ToolMode::Standard, true, true) {
+        let server = host.standard_server_with_warehouse().with_local_captures(local_captures::tests::refused_reader());
+        let name = tool.name.as_ref();
+        let mut args = valid_arguments(&tool, &host);
+        for key in ["connection", "a", "b"] {
+            if let Some(name) = args.get_mut(key) {
+                *name = json!("shop");
+            }
+        }
+        let reply = with_saturated_pool(name, server.handle("pool", name, args)).await;
+        let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(row.tool, name);
+        assert_eq!(row.client, "pool");
+        if body(&reply).to_string().contains(&culprit_core::t!("engine.operation.busy")) {
+            refused.insert(name.to_owned());
+            assert!(row.connection.is_none() && row.sql.is_none() && row.with_indexes.is_none(), "{name}");
+        }
+    }
+    for name in ["dashboard", "query_plan", "last_actual_plan", "plan_insights", "verify", "waits"] {
+        assert!(refused.contains(name), "{name} must exercise actual worker refusal");
+    }
+    for connection in ["missing", "shop"] {
+        server.ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+        for name in ["dashboard", "query_plan", "last_actual_plan", "plan_insights", "verify"] {
+            let mut args = json!({"connection":connection});
+            if matches!(name, "query_plan" | "plan_insights" | "last_actual_plan") {
+                args["query_id"] = json!("q");
+            }
+            let reply =
+                with_saturated_pool(name, server.handle("hidden", name, args.as_object().unwrap().clone())).await;
+            assert_eq!(body(&reply)["error"]["code"], "not_found", "{name}");
+            let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+            assert_eq!(row.connection.as_deref(), Some(connection));
+            assert!(row.sql.is_none() && row.with_indexes.is_none());
+        }
+    }
+    for (release, task) in workers {
+        drop(release);
+        task.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn warehouse_optional_fields_and_supported_engines_are_advertised() {
+    for tool in [resources::definition(), fleet::definition(), windows::definition()] {
+        let required = tool.input_schema.get("required").and_then(Value::as_array).cloned().unwrap_or_default();
+        for optional in ["after", "window", "engine", "sort"] {
+            assert!(!required.contains(&json!(optional)), "{} {optional}", tool.name);
+        }
+    }
+    let fleet = fleet::definition();
+    assert_eq!(fleet.input_schema["properties"]["engine"]["anyOf"][1]["enum"], json!(culprit_core::Engine::ALL));
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    server.completed_result = Some(|| Ok(json!({"admitted":true})));
+    for engine in culprit_core::Engine::ALL {
+        let args = json!({"engine":engine}).as_object().unwrap().clone();
+        assert_eq!(body(&server.handle("contract", FLEET_ATTENTION_TOOL, args).await), json!({"admitted":true}));
+    }
+}
+
+#[tokio::test]
+async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    for access in [AgentAccess::Stats, AgentAccess::Off] {
+        server.ws.set_agent_access("shop", access).unwrap();
+        for connection in ["shop", "missing"] {
+            for (name, fields) in [
+                ("plan_insights", json!({"sql":format!("SELECT 1; SELECT '{PRIVATE}'")})),
+                ("explain", json!({"sql":"SELECT 1","with_indexes":[format!("SELECT '{PRIVATE}'")]})),
+                ("run_query", json!({"sql":format!("SELECT 1; SELECT '{PRIVATE}'")})),
+                ("query_progress", json!({"session":PRIVATE})),
+            ] {
+                let mut input = fields;
+                input["connection"] = json!(connection);
+                let reply = server.handle("contract", name, input.as_object().unwrap().clone()).await;
+                let visible = access != AgentAccess::Off && connection == "shop";
+                assert_eq!(body(&reply)["error"]["code"], if visible { "invalid_input" } else { "not_found" });
+                let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+                assert_eq!(row.connection.as_deref(), Some(connection));
+                assert!(row.sql.is_none() && row.with_indexes.is_none(), "{name}");
+                assert!(!serde_json::to_string(&row).unwrap().contains(PRIVATE));
+                assert!(!serde_json::to_string(&reply).unwrap().contains(PRIVATE));
+            }
+        }
+    }
+}
+
+#[test]
+fn embedding_hosts_can_trace_the_unvalidated_peer_request() {
+    let args = json!({"extra":PRIVATE}).as_object().unwrap().clone();
+    let request = rmcp::model::CallToolRequestParams::new("live").with_arguments(args);
+    assert!(format!("{request:?}").contains(PRIVATE));
+}
+
+#[tokio::test]
+async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    server
+        .ws
+        .add_connection(NewConnection {
+            name: "shop".into(),
+            input: format!("Server=localhost;Database={}", "x".repeat(response::MAX_OUTPUT_BYTES)),
+            engine: Some(culprit_core::Engine::Mssql),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(server.list_connections().unwrap().to_string().len() > response::MAX_OUTPUT_BYTES);
+    let result = server.handle("contract", "list_connections", JsonObject::new()).await;
+    assert_capacity(&result);
+    assert_eq!(server.ws.audit_log(1).unwrap()[0].message, Some("The response was not delivered.".into()));
+}
+
+#[tokio::test]
+async fn audit_io_failure_preserves_the_tool_response() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    std::fs::create_dir_all(server.ws.paths().data.join("audit.jsonl")).unwrap();
+    let reply = server.handle("contract", "list_connections", JsonObject::new()).await;
+    assert_eq!(body(&reply), json!({"connections":[]}));
+}
+
+#[tokio::test]
+async fn non_null_selectors_and_windows_match_the_advertised_alternatives() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    for tool in native_definitions() {
+        let Some(properties) = tool.input_schema.get("properties") else { continue };
+        if properties.get("window_days").is_some() {
+            assert_eq!(
+                tool.input_schema["allOf"],
+                json!([{"not":{"allOf":[non_null("window"),non_null("window_days")]}}]),
+                "{}",
+                tool.name
+            );
+            for (window, days, valid) in
+                [(json!("2d"), json!(2), false), (Value::Null, json!(2), true), (json!("2d"), Value::Null, true)]
+            {
+                let mut input = valid_arguments(&tool, &host);
+                input.insert("window".into(), window);
+                input.insert("window_days".into(), days);
+                let reply = server.handle("contract", &tool.name, input).await;
+                assert_eq!(
+                    body(&reply)["error"]["code"],
+                    if valid { "not_found" } else { "invalid_input" },
+                    "{}",
+                    tool.name
+                );
+            }
+        }
+        if tool.name == "plan_insights" {
+            assert_eq!(tool.input_schema["oneOf"], json!([non_null("query_id"), non_null("sql")]));
+            assert_eq!(tool.input_schema["if"], non_null("plan_id"));
+            assert_eq!(tool.input_schema["then"], non_null("query_id"));
+            for (query, sql, plan, valid) in [
+                (json!("q"), Value::Null, json!("p"), true),
+                (Value::Null, json!("SELECT 1"), Value::Null, true),
+                (Value::Null, Value::Null, Value::Null, false),
+                (json!("q"), json!("SELECT 1"), Value::Null, false),
+                (Value::Null, json!("SELECT 1"), json!("p"), false),
+            ] {
+                let input = json!({"connection":"missing","query_id":query,"sql":sql,"plan_id":plan});
+                let reply = server.handle("contract", &tool.name, input.as_object().unwrap().clone()).await;
+                assert_eq!(body(&reply)["error"]["code"], if valid { "not_found" } else { "invalid_input" });
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn opaque_tokens_are_described_and_tampered_arguments_never_reach_the_reader() {
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    server.completed_result = Some(|| Ok(json!({"admitted":true})));
+    for tool in definitions(crate::ToolMode::Standard, true, true) {
+        let Some(properties) = tool.input_schema.get("properties") else { continue };
+        for field in ["reference", "references", "plan_a", "plan_b", "continuation", "after"] {
+            let Some(schema) = properties.get(field) else {
+                continue;
+            };
+            assert!(
+                schema["description"].as_str().is_some_and(|text| text.contains("unchanged")),
+                "{} {field}",
+                tool.name
+            );
+            let mut input = valid_arguments(&tool, &host);
+            let mut token = input.get(field).cloned().unwrap_or(json!({}));
+            if field == "references" {
+                token[0]["manifest_sha256"] = json!(PRIVATE);
+            } else if field == "reference" {
+                // A valid digest with the wrong capture/stream binding passes type decoding.
+                token["batch_id"] = json!(culprit_core::telemetry::digest(PRIVATE.as_bytes()));
+            } else {
+                token["manifest_sha256"] = json!(PRIVATE);
+            }
+            input.insert(field.into(), token);
+            if field == "after" {
+                input.insert("as_of".into(), json!("2020-01-02T00:00:00Z"));
+            }
+            let rejected = server.handle("contract", &tool.name, input).await;
+            assert_eq!(rejected.is_error, Some(true), "{} {field}", tool.name);
+            let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+            assert!(row.connection.is_none() && row.sql.is_none() && row.with_indexes.is_none());
+            for marker in [PRIVATE.to_owned(), culprit_core::telemetry::digest(PRIVATE.as_bytes())] {
+                assert!(!serde_json::to_string(&rejected).unwrap().contains(&marker));
+                assert!(!serde_json::to_string(&row).unwrap().contains(&marker));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn paging_requires_an_explicit_cutoff_and_a_published_window_view() {
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    server.completed_result = Some(|| Ok(json!({"admitted":true})));
+    for tool in [resources::definition(), fleet::definition(), windows::definition()] {
+        let cursor = if tool.name == FLEET_ATTENTION_TOOL {
+            json!({"selection_key":"a".repeat(64),"resource_id":"b".repeat(64)})
+        } else {
+            json!({"selection_key":"a".repeat(64),"position":{"resource_id":"b".repeat(64),"source_id":"c".repeat(64),"range_id":"d".repeat(64)}})
+        };
+        let mut args = valid_arguments(&tool, &host);
+        args.insert("after".into(), cursor);
+        assert!(server.handle("contract", &tool.name, args.clone()).await.is_error == Some(true));
+        args.insert("as_of".into(), json!("2020-01-02T00:00:00Z"));
+        assert_eq!(body(&server.handle("contract", &tool.name, args.clone()).await), json!({"admitted":true}));
+        assert_eq!(tool.input_schema["if"], non_null("after"));
+        if tool.name == WINDOW_TOOL {
+            assert!(tool.input_schema["then"].get("allOf").is_some());
+            args.insert("view".into(), json!("compatible-workload"));
+            assert!(server.handle("contract", &tool.name, args).await.is_error == Some(true));
+        } else {
+            assert_eq!(tool.input_schema["then"], non_null("as_of"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn round_three_schema_shapes_precede_serde_coercions() {
+    let host = Host::new();
+    let selector = json!(host.selector());
+    let position = json!({"resource_id":"b".repeat(64),"source_id":"c".repeat(64),"range_id":"d".repeat(64)});
+    let mut accepted = Vec::new();
+    for (name, fields) in [
+        ("findings", json!({"connection":"shop","category":{"queries":null}})),
+        (
+            "incident",
+            json!({"resource":[selector["namespace_id"],selector["database"]],"around":"2020-01-01T12:00:00Z"}),
+        ),
+        ("resources", json!({"window":["2020-01-01T00:00:00Z","2020-01-02T00:00:00Z"]})),
+        ("resources", json!({"after":["a".repeat(64),position],"as_of":"2020-01-02T00:00:00Z"})),
+    ] {
+        let mut server = host.standard_server_with_warehouse();
+        server.completed_result = Some(|| Ok(json!("admitted")));
+        let reply = server.handle("contract", name, fields.as_object().unwrap().clone()).await;
+        if body(&reply)["error"]["code"] != "invalid_input" {
+            accepted.push(format!("{name}: {fields}"));
+        } else {
+            assert!(server.ws.audit_log(1).unwrap()[0].connection.is_none());
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[tokio::test]
+async fn round_three_mark_owner_settles_after_cancel_or_drop() {
+    for committed in [false, true] {
+        for drop_request in [false, true] {
+            let host = Host::new();
+            let mut server = host.standard_server_with_warehouse();
+            add_shop(&server);
+            let dir = server.ws.connection_reports_dir("shop");
+            std::fs::create_dir_all(&dir).unwrap();
+            let lock = std::fs::File::create(dir.join("marks.json.lock")).unwrap();
+            if !committed {
+                lock.lock().unwrap();
+            }
+            let started = std::sync::Arc::new(tokio::sync::Notify::new());
+            let finished = std::sync::Arc::new(tokio::sync::Notify::new());
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let wait = std::sync::Mutex::new(wait);
+            server.mark_probe = Some(std::sync::Arc::new({
+                let started = started.clone();
+                let finished = finished.clone();
+                move |after_write| {
+                    if committed == after_write {
+                        started.notify_one();
+                    }
+                    if after_write {
+                        if committed {
+                            wait.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+                        }
+                        finished.notify_one();
+                    }
+                }
+            }));
+            let client = server.clone();
+            let (cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
+            let request = tokio::spawn(async move {
+                client
+                    .handle_cancellable(
+                        "contract",
+                        "mark",
+                        json!({"connection":"shop","text":"deploy"}).as_object().unwrap().clone(),
+                        async {
+                            let _ = cancelled.await;
+                        },
+                    )
+                    .await
+            });
+            started.notified().await;
+            if drop_request {
+                request.abort();
+            } else {
+                cancel.send(()).unwrap();
+            }
+            tokio::task::yield_now().await;
+            if committed {
+                release.send(()).unwrap();
+            }
+            if drop_request {
+                assert!(request.await.unwrap_err().is_cancelled());
+            } else {
+                let reply = request.await.unwrap();
+                if committed {
+                    assert_eq!(body(&reply)["marked"]["text"], "deploy");
+                } else {
+                    assert_eq!(body(&reply)["error"]["detail"]["collection-stopped"], "cancelled");
+                }
+            }
+            drop(lock);
+            finished.notified().await;
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while server.ws.audit_log(2).unwrap().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let rows = server.ws.audit_log(2).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].outcome, if committed { AuditOutcome::Ok } else { AuditOutcome::Error });
+            assert_eq!(server.ws.marks("shop").unwrap().len(), usize::from(committed));
+        }
+    }
+}
+
+fn with_advertised_field(tool: &Tool, host: &Host, key: &str) -> JsonObject {
+    let mut args = valid_arguments(tool, host);
+    if args.contains_key(key) {
+        return args;
+    }
+    let time = "2020-01-02T00:00:00Z";
+    let digest = "a".repeat(64);
+    let value = match key {
+        "finding_id" | "id" => {
+            args.remove(if key == "id" { "finding_id" } else { "id" });
+            json!("finding")
+        }
+        "finding_ids" | "ids" => json!(["finding"]),
+        "sql" => {
+            args.remove("query_id");
+            json!("SELECT 1")
+        }
+        "with_indexes" => json!(["CREATE INDEX ix ON dbo.shop (id)"]),
+        "window" if tool.input_schema["properties"].get("window_days").is_none() => {
+            json!({"from":"2020-01-01T00:00:00Z","until":time})
+        }
+        "window" => json!("1h"),
+        "window_days" | "limit" | "seconds" | "hours" | "since_hours" | "recent_hours" | "min_runs" | "page_rows"
+        | "max_age_seconds" => json!(1),
+        "category" => json!("queries"),
+        "min_severity" => json!("high"),
+        "by" => json!("reads"),
+        "live" | "redact" | "attention_only" | "now" => json!(false),
+        "report_id"
+        | "plan_id"
+        | "table"
+        | "shared_group"
+        | "workload_population"
+        | "label_a"
+        | "label_b"
+        | "environment" => json!("test"),
+        "engine" => json!(culprit_core::Engine::Mssql),
+        "at" | "since" | "until" | "as_of" => json!(time),
+        "view" => json!("published-answers"),
+        "sort" => json!("resource"),
+        "expected_sql_sha256" => json!(digest),
+        "after" => {
+            args.insert("as_of".into(), json!(time));
+            if tool.name == FLEET_ATTENTION_TOOL {
+                json!({"selection_key":digest,"resource_id":digest})
+            } else {
+                json!({"selection_key":digest,"position":{"resource_id":digest,"source_id":digest,"range_id":digest}})
+            }
+        }
+        "continuation" => {
+            let reference = &report(&host.database()).incidents[0].affected_queries[0].evidence[0];
+            json!({"binding":digest,"reference_key":reference.key().unwrap(),"capture_key":reference.capture_ref().key().unwrap(),
+                "location":"/record/sql","payload_sha256":digest,"chunk_chars":1,"next_character":0})
+        }
+        _ => panic!("{} advertises {key}; supply a valid non-null control", tool.name),
+    };
+    args.insert(key.into(), value);
+    args
+}
+
+async fn contract_violations(host: &Host, tool: &Tool) -> Vec<String> {
+    let mut violations = Vec::new();
+    let Some(properties) = tool.input_schema.get("properties").and_then(Value::as_object) else {
+        return violations;
+    };
+    for key in properties.keys() {
+        let mut server =
+            host.standard_server_with_warehouse().with_local_captures(local_captures::tests::refused_reader());
+        server.completed_result = Some(|| Ok(json!("admitted")));
+        let mut args = with_advertised_field(tool, host, key);
+        let dialect_specific =
+            matches!(key.as_str(), "sql" | "with_indexes" | "session") && !(tool.name == "lint_sql" && key == "sql");
+        for name in ["connection", "a", "b"] {
+            if let Some(value) = args.get_mut(name) {
+                *value = json!("shop");
+            }
+        }
+        let reply = server.handle("contract", &tool.name, args.clone()).await;
+        if body(&reply) != "admitted" {
+            violations.push(format!("rejected {key}: {}", body(&reply)));
+        }
+        // lint_sql analyzes offline scripts. Every statement, index or session sent to a database needs its dialect.
+        if !dialect_specific {
+            continue;
+        }
+        let mut input = args;
+        let malformed = match key.as_str() {
+            "sql" => {
+                let text = format!("SELECT $$one;{PRIVATE}$$");
+                assert!(sql::single_statement(&text, culprit_core::Engine::Postgres).is_ok());
+                assert!(sql::single_statement(&text, culprit_core::Engine::Mssql).is_err());
+                json!(text)
+            }
+            "with_indexes" => json!([format!("SELECT '{PRIVATE}'")]),
+            _ => {
+                assert!(culprit_core::Engine::Clickhouse.spec().validate_session_id(PRIVATE).is_ok());
+                json!(PRIVATE)
+            }
+        };
+        input.insert(key.clone(), malformed);
+        let reply = server.handle("contract", &tool.name, input).await;
+        let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+        if body(&reply)["error"]["code"] != "invalid_input"
+            || row.connection.as_deref() != Some("shop")
+            || row.sql.is_some()
+            || row.with_indexes.is_some()
+            || serde_json::to_string(&row).unwrap().contains(PRIVATE)
+            || serde_json::to_string(&reply).unwrap().contains(PRIVATE)
+        {
+            violations.push(format!("unchecked {key}"));
+        }
+    }
+    violations
+}
+
+#[tokio::test]
+async fn every_advertised_field_and_engine_specific_argument_survives_registry_mutations() {
+    let host = Host::new();
+    add_shop(&host.server);
+    let mut roster = definitions(crate::ToolMode::Standard, true, true);
+    roster.push(broken_definition());
+    let mut failures = std::collections::BTreeMap::new();
+    for tool in roster {
+        let violations = contract_violations(&host, &tool).await;
+        if !violations.is_empty() {
+            failures.insert(tool.name, violations);
+        }
+    }
+    let violations = failures.remove(BROKEN_TOOL).expect("the registry check must catch the throwaway tool");
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(violations.len(), 2, "{violations:?}");
+    assert!(violations.iter().any(|issue| issue.starts_with("rejected label_b")));
+    assert!(violations.contains(&"unchecked sql".to_owned()));
+}
+
+#[tokio::test]
+async fn round_four_publication_panic_preserves_the_written_mark() {
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    server.completed_result = Some(|| panic!("publication interrupted"));
+    let args = json!({"connection":"shop","text":"deploy"});
+    let reply = server.handle("contract", "mark", args.as_object().unwrap().clone()).await;
+    assert_eq!(body(&reply)["error"], json!(DeliveryProblem::Integrity.error()));
+    assert_eq!(server.ws.marks("shop").unwrap().len(), 1);
+    let rows = server.ws.audit_log(2).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, AuditOutcome::Ok);
+    assert_eq!(rows[0].message.as_deref(), Some("The mark was written. The response was not delivered."));
+}
