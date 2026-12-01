@@ -1004,6 +1004,13 @@
       "confidence": "high",
       "facts": {
         "bloat": null,
+        "catalog_refs": [
+          {
+            "kind": "table",
+            "schema": "archive",
+            "table": "wide"
+          }
+        ],
         "cause": "dead-rows",
         "histogram_columns": [],
         "index_keys": [],

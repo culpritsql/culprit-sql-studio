@@ -1,6 +1,6 @@
 //! Resolve shared maintenance causes from typed source facts, then apply state and render their explanation.
 use super::*;
-use culprit_core::{CleanupHolder, RefinementDecision, RefinementOutcome};
+use culprit_core::{CatalogObjectRef, CleanupHolder, RefinementDecision, RefinementOutcome};
 
 #[derive(Clone, Copy)]
 pub(super) enum Policy {
@@ -33,7 +33,7 @@ const COMPILES: [&str; 2] =
 #[derive(Clone, Debug, PartialEq)]
 enum Evidence {
     Compiles,
-    Statistics { changes: Option<f64> },
+    Statistics { changes: Option<f64>, target: String },
     Slot { transactions: f64, catalog_only: bool },
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -55,19 +55,26 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
             }
         }
         Policy::Statistics => {
+            let mut cleanup_by_table = BTreeMap::new();
+            for (index, cleanup) in
+                findings.iter().enumerate().filter(|(_, f)| f.facts.cause == Some(FindingCause::DeadRows))
+            {
+                if let Some(table) = table_identity(s, cleanup) {
+                    cleanup_by_table.entry(table).or_insert(index);
+                }
+            }
             for (from, f) in
                 findings.iter().enumerate().filter(|(_, f)| f.facts.cause == Some(FindingCause::TableStatistics))
             {
-                if let Some(into) = findings.iter().position(|g| {
-                    g.facts.cause == Some(FindingCause::DeadRows)
-                        && g.subject.name.eq_ignore_ascii_case(&f.subject.name)
-                }) {
+                let Some(table) = table_identity(s, f) else { continue };
+                if let Some(&into) = cleanup_by_table.get(&table) {
                     let changes = f
                         .metrics
                         .iter()
                         .find(|m| m.is(crate::checks::maintenance::CHANGES_SINCE_UPDATE))
                         .map(|m| m.value);
-                    out.push(Decision { from, into, evidence: Evidence::Statistics { changes } });
+                    let target = support::qualified(s.server.engine, table.0, table.1);
+                    out.push(Decision { from, into, evidence: Evidence::Statistics { changes, target } });
                 }
             }
         }
@@ -117,6 +124,42 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     out
 }
 
+/// A table subject selects the one distinct typed owner whose qualified name agrees exactly.
+/// Only a finding without table-owning references can resolve its subject from the snapshot catalog.
+fn table_identity<'a>(snapshot: &'a Snapshot, finding: &'a Finding) -> Option<(&'a str, &'a str)> {
+    if finding.subject.kind != SubjectKind::Table {
+        return None;
+    }
+    let mut owners = finding
+        .facts
+        .catalog_refs
+        .iter()
+        .filter_map(|reference| match reference {
+            CatalogObjectRef::Table { schema, table }
+            | CatalogObjectRef::Index { schema, table, .. }
+            | CatalogObjectRef::Column { schema, table, .. }
+            | CatalogObjectRef::ForeignKey { schema, table, .. }
+            | CatalogObjectRef::Constraint { schema, table, .. }
+            | CatalogObjectRef::Statistics { schema, table, .. } => Some((schema.as_str(), table.as_str())),
+            CatalogObjectRef::Sequence { .. } => None,
+        })
+        .peekable();
+    if owners.peek().is_some() {
+        return unique_subject_table(&finding.subject.name, owners);
+    }
+    let tables = snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str()));
+    unique_subject_table(&finding.subject.name, tables)
+}
+
+fn unique_subject_table<'a>(
+    name: &str,
+    tables: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<(&'a str, &'a str)> {
+    let mut matches = tables.filter(|(schema, table)| format!("{schema}.{table}") == name);
+    let first = matches.next()?;
+    matches.all(|table| table == first).then_some(first)
+}
+
 impl Refine for Rule {
     fn name(&self) -> &str {
         self.0.label()
@@ -152,11 +195,13 @@ impl Refine for Rule {
                 Evidence::Slot { .. } => f
                     .metrics
                     .extend(source.metrics.iter().filter(|m| m.is(key!("check.held_cleanup.metric.behind"))).cloned()),
-                Evidence::Statistics { .. } => {
-                    if let Some(fix) = f.fix.as_mut()
-                        && !fix.sql.as_deref().is_some_and(|s| s.contains("ANALYZE"))
+                Evidence::Statistics { ref target, .. } => {
+                    if let Some(sql) = f.fix.as_mut().and_then(|fix| fix.sql.as_mut())
+                        && !sql.contains("ANALYZE")
+                        && let Some(refresh) = s.server.engine.dialect().refresh_statistics(target)
                     {
-                        fix.sql = fix.sql.take().map(|s| format!("{s}\nANALYZE {};", source.subject.name));
+                        sql.push('\n');
+                        sql.push_str(&refresh);
                     }
                 }
             }
@@ -170,7 +215,7 @@ impl Refine for Rule {
                     f.verify.extend(source.verify.iter().cloned());
                     f.facts.advice.running_totals_explained |= source.facts.advice.running_totals_explained;
                 }
-                Evidence::Statistics { changes } => f.summary.push_str(&match changes {
+                Evidence::Statistics { changes, .. } => f.summary.push_str(&match changes {
                     Some(c) => t!("refine.maintenance.statistics_changes", changes = format::count(c)),
                     None => t!("refine.maintenance.statistics"),
                 }),
@@ -322,8 +367,99 @@ mod tests {
             let mut dead = support::finding("dead-rows", "public.orders", Category::Maintenance, table);
             dead.facts.cause = Some(FindingCause::DeadRows);
             let decided = decide(Policy::Statistics, &s, &[stats, dead]);
-            assert_eq!(decided[0].evidence, Evidence::Statistics { changes: Some(1234.0) });
+            assert_eq!(
+                decided[0].evidence,
+                Evidence::Statistics { changes: Some(1234.0), target: "public.orders".into() }
+            );
         });
+    }
+
+    #[test]
+    fn fix_sql_appends_analyze_with_the_catalog_schema_and_table_as_identifiers() {
+        let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+        s.tables.truncate(1);
+        for (schema, name, target) in [
+            ("shop", "orders", "shop.orders"),
+            ("Sales", "Orders", r#""Sales"."Orders""#),
+            ("shop", "order\"items", r#"shop."order""items""#),
+            ("shop.eu", "orders.2025", r#""shop.eu"."orders.2025""#),
+            ("shop", "orders; DROP TABLE users", r#"shop."orders; DROP TABLE users""#),
+        ] {
+            let table = &mut s.tables[0];
+            table.schema = schema.into();
+            table.name = name.into();
+            table.rows = Some(100_000.0);
+            table.modifications_since_analyze = Some(80_000.0);
+            let mut findings = crate::checks::maintenance::stale_stats(&s);
+            let [stats] = findings.as_slice() else { panic!("expected one stale table") };
+            // A plugged-in cleanup check can recommend a vacuum without refreshing statistics.
+            let mut cleanup = support::finding("cleanup", name, Category::Maintenance, stats.subject.clone());
+            cleanup.facts.cause = Some(FindingCause::DeadRows);
+            cleanup.fix =
+                Some(culprit_core::Fix { summary: String::new(), sql: Some(format!("VACUUM {target};")), cost: None });
+            findings.push(cleanup);
+
+            Rule(Policy::Statistics).refine(&s, &mut findings);
+            let [cleanup] = findings.as_slice() else { panic!("expected statistics to be absorbed") };
+            assert_eq!(cleanup.fix.as_ref().unwrap().sql, Some(format!("VACUUM {target};\nANALYZE {target};")));
+        }
+    }
+
+    #[test]
+    fn statistics_and_cleanup_need_the_same_unambiguous_table() {
+        let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+        let mut t = s.tables[0].clone();
+        t.schema = "shop.eu".into();
+        t.name = "orders".into();
+        let mut other = t.clone();
+        other.schema = "shop".into();
+        other.name = "eu.orders".into();
+        s.tables = vec![t, other];
+        let subject = support::subject(SubjectKind::Table, "shop.eu.orders");
+        let mut stats = support::finding("custom-statistics", "orders", Category::Maintenance, subject.clone());
+        stats.facts.cause = Some(FindingCause::TableStatistics);
+        stats.facts.catalog_refs.push(CatalogObjectRef::Table { schema: "shop.eu".into(), table: "orders".into() });
+        let mut cleanup = support::finding("cleanup", "orders", Category::Maintenance, subject);
+        cleanup.facts.cause = Some(FindingCause::DeadRows);
+        cleanup.fix = Some(culprit_core::Fix { summary: String::new(), sql: Some("VACUUM;".into()), cost: None });
+        for references in [vec![], vec![CatalogObjectRef::Table { schema: "shop".into(), table: "eu.orders".into() }]] {
+            cleanup.facts.catalog_refs = references;
+            let mut findings = vec![stats.clone(), cleanup.clone()];
+            assert!(Rule(Policy::Statistics).refine_traced(&s, &mut findings).is_empty());
+            assert_eq!(findings.len(), 2);
+            assert_eq!(findings[1].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM;"));
+        }
+        cleanup.facts.catalog_refs.clone_from(&stats.facts.catalog_refs);
+        let mut findings = vec![stats, cleanup];
+        Rule(Policy::Statistics).refine(&s, &mut findings);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM;\nANALYZE \"shop.eu\".orders;"));
+    }
+
+    #[test]
+    fn absorbed_statistics_append_only_the_refresh_supported_by_the_dialect() {
+        use culprit_core::Engine;
+        let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+        let table = support::subject(SubjectKind::Table, "public.orders");
+        let mut stats = support::finding("custom-statistics", "orders", Category::Maintenance, table.clone());
+        stats.facts.cause = Some(FindingCause::TableStatistics);
+        let mut cleanup = support::finding("cleanup", "orders", Category::Maintenance, table);
+        cleanup.facts.cause = Some(FindingCause::DeadRows);
+        cleanup.fix = Some(culprit_core::Fix { summary: String::new(), sql: Some("SELECT 1;".into()), cost: None });
+        for engine in Engine::ALL {
+            s.server.engine = engine;
+            let mut findings = vec![stats.clone(), cleanup.clone()];
+            Rule(Policy::Statistics).refine(&s, &mut findings);
+            let [cleanup] = findings.as_slice() else { panic!("expected statistics to be absorbed") };
+            let expected = match engine {
+                Engine::Mssql => "SELECT 1;\nUPDATE STATISTICS [public].[orders];",
+                Engine::Mysql => "SELECT 1;\nANALYZE TABLE `public`.`orders`;",
+                Engine::Sqlite => "SELECT 1;\nANALYZE \"public\".\"orders\";",
+                Engine::Yugabyte | Engine::Postgres => "SELECT 1;\nANALYZE public.orders;",
+                Engine::Clickhouse => "SELECT 1;",
+            };
+            assert_eq!(cleanup.fix.as_ref().unwrap().sql.as_deref(), Some(expected), "{engine:?}");
+        }
     }
 
     #[test]

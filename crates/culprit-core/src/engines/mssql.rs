@@ -534,9 +534,10 @@ impl EngineSpec for Mssql {
     }
 
     fn change_setting(&self, _server: &ServerInfo, name: &str, value: &str) -> SettingChange {
+        let literal = self.sql_syntax().setting_literal(value);
         SettingChange {
             how: t!("core.engines.mssql.change_setting", name = name, value = value),
-            sql: Some(format!("EXEC sp_configure '{name}', {};\nRECONFIGURE;", literal(value))),
+            sql: literal.map(|literal| format!("EXEC sp_configure '{name}', {literal};\nRECONFIGURE;")),
         }
     }
     fn default_setting_value(&self, name: &str) -> Option<&'static str> {

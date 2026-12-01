@@ -1,10 +1,13 @@
 //! False flags in the pressure, configuration and maintenance checks, through the whole pipeline: what each check may
 //! claim from the data a scan has, and the refine rules that keep one finding per cause.
 
-use culprit_checks::analyze;
+use std::sync::Arc;
+
+use culprit_checks::{analyze, analyze_with};
 use culprit_core::{
-    Actionability, CleanupHolder, Finding, OpenTransaction, PlanCacheUse, Pressure, Report, Setting, Severity, Signal,
-    SignalScope, SignalUnit, Snapshot, StatementTemporaryWork, StatisticsInfo, TableStorage, Unit, WaitStat,
+    Actionability, CatalogObjectRef, Check, CheckInfo, CleanupHolder, Engine, Finding, OpenTransaction, PlanCacheUse,
+    Pressure, Report, Setting, Severity, Signal, SignalScope, SignalUnit, Snapshot, StatementTemporaryWork,
+    StatisticsInfo, TableStorage, Unit, WaitStat,
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -28,6 +31,148 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.push(Setting { name: name.into(), value: value.into(), default_value: None, scope: "server".into() });
 }
 
+struct MaintenanceExtension(Finding);
+
+impl Check for MaintenanceExtension {
+    fn info(&self) -> CheckInfo {
+        CheckInfo {
+            id: self.0.check.clone(),
+            title: self.0.title.clone(),
+            category: self.0.category,
+            engines: vec![Engine::Postgres],
+            requires: vec![],
+            description: String::new(),
+        }
+    }
+
+    fn run(&self, _: &Snapshot) -> Vec<Finding> {
+        vec![self.0.clone()]
+    }
+}
+
+fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, sql: &str) -> Arc<dyn Check> {
+    let builtin = culprit_checks::all().into_iter().find(|c| c.info().id == detector).unwrap();
+    let mut finding =
+        builtin.run(&report_snapshot("pg-demo")).into_iter().find(|f| f.subject.name == "archive.wide").unwrap();
+    finding.check = format!("extension.{detector}");
+    finding.id = format!("{}:{subject}", finding.check);
+    finding.subject.name = subject.into();
+    finding.facts.catalog_refs = references;
+    finding.fix.as_mut().unwrap().sql = Some(sql.into());
+    Arc::new(MaintenanceExtension(finding))
+}
+
+fn table_reference(schema: &str, table: &str) -> CatalogObjectRef {
+    CatalogObjectRef::Table { schema: schema.into(), table: table.into() }
+}
+
+#[test]
+fn maintenance_identity_keeps_a_statistics_owner_absent_from_the_catalog() {
+    let mut s = report_snapshot("pg-demo");
+    s.tables.retain(|t| t.name == "wide");
+    let t = &mut s.tables[0];
+    t.schema = "shop".into();
+    t.name = "eu.orders".into();
+    t.dead_rows = Some(0.0);
+    t.modifications_since_analyze = Some(0.0);
+    let name = t.qualified();
+    let statistics =
+        CatalogObjectRef::Statistics { schema: "shop.eu".into(), table: "orders".into(), name: "st".into() };
+    let refresh = r#"ANALYZE "shop.eu".orders;"#;
+    let vacuum = r#"VACUUM shop."eu.orders";"#;
+    let catalog_table = table_reference("shop", "eu.orders");
+    for references in [
+        vec![statistics.clone()],
+        vec![catalog_table.clone(), statistics.clone()],
+        vec![statistics.clone(), catalog_table.clone()],
+        vec![table_reference("public", "unrelated")],
+    ] {
+        let report = analyze_with(
+            s.clone(),
+            &[
+                extension("stale-stats", &name, references, refresh),
+                extension("dead-rows", &name, vec![catalog_table.clone()], vacuum),
+            ],
+        );
+        let cleanup = find(&report.findings, "extension.dead-rows:shop.eu.orders").unwrap();
+        assert_eq!(cleanup.fix.as_ref().unwrap().sql.as_deref(), Some(vacuum));
+        let stats = find(&report.findings, "extension.stale-stats:shop.eu.orders").unwrap();
+        assert_eq!(stats.fix.as_ref().unwrap().sql.as_deref(), Some(refresh));
+        assert!(!report.refinement.iter().any(|d| d.rule == "dead-rows-carry-statistics"));
+    }
+
+    // Both extensions can establish the same owner even when the catalog contains only its namesake.
+    let report = analyze_with(
+        s,
+        &[
+            extension("stale-stats", &name, vec![statistics], refresh),
+            extension("dead-rows", &name, vec![table_reference("shop.eu", "orders")], r#"VACUUM "shop.eu".orders;"#),
+        ],
+    );
+    let cleanup = find(&report.findings, "extension.dead-rows:shop.eu.orders").unwrap();
+    assert_eq!(
+        cleanup.fix.as_ref().unwrap().sql.as_deref(),
+        Some("VACUUM \"shop.eu\".orders;\nANALYZE \"shop.eu\".orders;")
+    );
+    assert!(find(&report.findings, "extension.stale-stats:shop.eu.orders").is_none());
+}
+
+fn assert_cleanup_absorbs_statistics(references: Vec<CatalogObjectRef>) {
+    let mut s = report_snapshot("pg-demo");
+    s.tables.iter_mut().find(|t| t.name == "wide").unwrap().dead_rows = Some(0.0);
+    let cleanup = extension("dead-rows", "archive.wide", references, "VACUUM archive.wide;");
+    let report = analyze_with(s, &[cleanup]);
+    let merged = find(&report.findings, "extension.dead-rows:archive.wide").unwrap();
+    assert_eq!(merged.fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM archive.wide;\nANALYZE archive.wide;"));
+    assert!(find(&report.findings, "stale-stats:archive.wide").is_none());
+}
+
+#[test]
+fn maintenance_identity_allows_a_duplicate_subject_reference() {
+    let wide = table_reference("archive", "wide");
+    assert_cleanup_absorbs_statistics(vec![wide.clone(), wide]);
+}
+
+#[test]
+fn maintenance_identity_allows_a_supporting_table_reference_in_either_position() {
+    let wide = table_reference("archive", "wide");
+    let other = table_reference("public", "orders");
+    assert_cleanup_absorbs_statistics(vec![other.clone(), wide.clone()]);
+    assert_cleanup_absorbs_statistics(vec![wide, other]);
+}
+
+#[test]
+fn stale_statistics_and_dead_rows_on_different_postgres_tables_stay_separate() {
+    let base = report_snapshot("pg-demo");
+    let wide = base.tables.iter().find(|t| t.name == "wide").unwrap();
+    for (stats_schema, stats_name, cleanup_schema, cleanup_name) in
+        [("shop", "Orders", "shop", "orders"), ("shop.eu", "orders", "shop", "eu.orders")]
+    {
+        let mut stats = wide.clone();
+        stats.schema = stats_schema.into();
+        stats.name = stats_name.into();
+        stats.dead_rows = Some(0.0);
+        let mut cleanup = wide.clone();
+        cleanup.schema = cleanup_schema.into();
+        cleanup.name = cleanup_name.into();
+        cleanup.modifications_since_analyze = Some(0.0);
+        let mut snapshot = base.clone();
+        snapshot.tables = vec![stats, cleanup];
+        let report = analyze(snapshot.clone());
+        assert!(find(&report.findings, &format!("stale-stats:{stats_schema}.{stats_name}")).is_some());
+        assert!(find(&report.findings, &format!("dead-rows:{cleanup_schema}.{cleanup_name}")).is_some());
+        assert!(!report.refinement.iter().any(|d| d.rule == "dead-rows-carry-statistics"));
+
+        // Moving the backlog onto the same table now permits absorption, even with its namesake still present.
+        snapshot.tables[0].dead_rows = wide.dead_rows;
+        snapshot.tables[1].dead_rows = Some(0.0);
+        let report = analyze(snapshot);
+        assert!(find(&report.findings, &format!("stale-stats:{stats_schema}.{stats_name}")).is_none());
+        assert!(find(&report.findings, &format!("dead-rows:{stats_schema}.{stats_name}")).is_some());
+        assert!(report.refinement.iter().any(|d| d.rule == "dead-rows-carry-statistics"));
+    }
+}
+
 // C12: a table at its autovacuum trigger is between two runs, not behind; the demo's archive.wide (2.8 times its live
 // rows dead) is, and its stale statistics are the same backlog: one finding, with ANALYZE in it.
 #[test]
@@ -38,7 +183,10 @@ fn dead_rows_wait_for_the_tables_own_trigger_and_absorb_stale_statistics() {
     assert!(wide.summary.contains("Autovacuum should visit it at about"), "{}", wide.summary);
     assert!(wide.summary.contains("Its statistics are behind too"), "{}", wide.summary);
     assert!(find(&report.findings, "stale-stats:archive.wide").is_none(), "absorbed by dead-rows");
-    assert!(wide.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("VACUUM (ANALYZE)"));
+    assert_eq!(
+        wide.fix.as_ref().unwrap().sql.as_deref(),
+        Some("VACUUM (ANALYZE) archive.wide;\nALTER TABLE archive.wide SET (autovacuum_vacuum_scale_factor = 0.02);")
+    );
     let verify = wide.verify.join(" ");
     assert!(verify.contains("dead-row count should fall below the table's autovacuum trigger"), "{verify}");
     assert!(
@@ -543,6 +691,20 @@ fn a_restart_is_named_only_where_the_setting_needs_one() {
     set(&mut off, "performance_schema", "OFF");
     let f = find(&analyze(off).findings, "config:performance_schema").cloned().expect("performance_schema off");
     assert!(f.verify[0].starts_with("Re-scan after the server has restarted with the change"), "{:?}", f.verify);
+}
+
+#[test]
+fn fix_sql_keeps_a_snapshot_log_output_value_in_one_mysql_literal() {
+    let mut s = snapshot("mysql-demo.json");
+    set(&mut s, "log_output", "file's");
+    let report = analyze(s);
+    let finding = find(&report.findings, "config:slow_query_log").unwrap();
+    assert_eq!(
+        finding.fix.as_ref().unwrap().sql.as_deref(),
+        Some(
+            "SET PERSIST slow_query_log = 'ON';\nSET PERSIST long_query_time = 1;\nSET PERSIST log_output = 'FILE''S,TABLE';"
+        )
+    );
 }
 
 #[test]

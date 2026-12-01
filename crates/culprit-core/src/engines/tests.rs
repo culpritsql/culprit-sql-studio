@@ -4,6 +4,66 @@
 use super::*;
 
 #[test]
+fn setting_literals_preserve_existing_advice_values() {
+    let pg = server(Engine::Postgres, "PostgreSQL", "17", vec![]);
+    for value in ["1", "0.1", "1.1", "50", "64", "200", "4096", "20000", "50000", "4194304", ".5", "1."] {
+        let sql = pg.engine.spec().change_setting(&pg, "example.cost", value).sql;
+        assert_eq!(sql, Some(format!("ALTER SYSTEM SET example.cost = {value};\nSELECT pg_reload_conf();")));
+    }
+    for value in
+        ["on", "ON", "top", "4MB", "64MB", "8GB", "2.5s", "800ms", "TABLE", "FILE,TABLE", "", ".", "1.2.3", "-1", "1e2"]
+    {
+        let sql = pg.engine.spec().change_setting(&pg, "application_name", value).sql;
+        assert_eq!(sql, Some(format!("ALTER SYSTEM SET application_name = '{value}';\nSELECT pg_reload_conf();")));
+    }
+}
+
+#[test]
+fn setting_advice_uses_each_engines_public_statement_formatter() {
+    for engine in Engine::ALL {
+        let info = server(engine, engine.spec().label(), "8.4", vec![]);
+        let (name, value, expected) = match engine {
+            Engine::Postgres => (
+                "application_name",
+                r"café\'s\",
+                Some("ALTER SYSTEM SET application_name = E'café\\\\''s\\\\';\nSELECT pg_reload_conf();"),
+            ),
+            Engine::Mysql => {
+                ("log_output", r"café\'s\", Some("SET PERSIST log_output = _utf8mb4 X'636166c3a95c27735c';"))
+            }
+            Engine::Mssql => ("option", r"月's\", Some("EXEC sp_configure 'option', N'月''s\\';\nRECONFIGURE;")),
+            Engine::Yugabyte => ("work_mem", "reader's", Some("ALTER DATABASE shop SET work_mem = 'reader''s';")),
+            Engine::Sqlite => ("foreign_keys", "ON", Some("PRAGMA foreign_keys = ON;")),
+            Engine::Clickhouse => ("setting", r"reader's\", None),
+        };
+        assert_eq!(engine.spec().change_setting(&info, name, value).sql.as_deref(), expected, "{engine:?}");
+    }
+    let maria = server(Engine::Mysql, "MariaDB", "11.4-MariaDB", vec![]);
+    let sql = maria.engine.spec().change_setting(&maria, "log_output", "a\0b\u{1a}").sql;
+    assert_eq!(sql.as_deref(), Some("SET GLOBAL log_output = _utf8mb4 X'6100621a';"));
+    let ms = server(Engine::Mssql, "SQL Server", "16", vec![]);
+    let sql = ms.engine.spec().change_setting(&ms, "option", r"reader's\").sql;
+    assert_eq!(sql.as_deref(), Some("EXEC sp_configure 'option', 'reader''s\\';\nRECONFIGURE;"));
+}
+
+#[test]
+fn postgres_setting_advice_withholds_sql_only_where_the_value_cannot_be_written() {
+    let pg = server(Engine::Postgres, "PostgreSQL", "17", vec![]);
+    let spec = pg.engine.spec();
+    for change in [
+        spec.change_setting(&pg, "application_name", "x\0y"),
+        spec.database_setting(&pg, "work_mem", "x\0y").unwrap(),
+        spec.change_setting(&pg, "application_name", "x\ny"),
+    ] {
+        assert!(!change.how.is_empty());
+        assert_eq!(change.sql, None);
+    }
+    let database_sql = |value| spec.database_setting(&pg, "work_mem", value).unwrap().sql;
+    assert_eq!(database_sql("4MB\n").as_deref(), Some("ALTER DATABASE shop SET work_mem = '4MB\n';"));
+    assert_eq!(database_sql(r"a\'b").as_deref(), Some(r"ALTER DATABASE shop SET work_mem = E'a\\''b';"));
+}
+
+#[test]
 fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fallback() {
     use crate::telemetry::NativeQueryIdentity;
     let identity = NativeQueryIdentity {

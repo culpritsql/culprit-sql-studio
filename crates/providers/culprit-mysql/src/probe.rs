@@ -30,6 +30,33 @@ pub struct Probe {
     pub read_only: bool,
 }
 
+enum TableLogging {
+    Enabled,
+    SetOutput(&'static str),
+}
+
+impl TableLogging {
+    fn from_destinations(value: &str) -> Option<Self> {
+        let (mut file, mut table, mut none) = (false, false, false);
+        for destination in value.to_ascii_uppercase().split(',') {
+            match destination.trim() {
+                "FILE" => file = true,
+                "TABLE" => table = true,
+                "NONE" => none = true,
+                _ => return None,
+            }
+        }
+        // NONE overrides the other destinations. Keep any selected file when enabling table logging.
+        Some(if table && !none {
+            Self::Enabled
+        } else if file {
+            Self::SetOutput("FILE,TABLE")
+        } else {
+            Self::SetOutput("TABLE")
+        })
+    }
+}
+
 impl Probe {
     pub fn product(&self) -> String {
         let short = self.version.split('-').next().unwrap_or(&self.version);
@@ -45,11 +72,11 @@ impl Probe {
 
     /// The slow query log is written to `mysql.slow_log`, where Culprit can read it.
     pub fn slow_log_table(&self) -> bool {
-        self.log_output.to_ascii_uppercase().split(',').any(|o| o.trim() == "TABLE")
+        matches!(TableLogging::from_destinations(&self.log_output), Some(TableLogging::Enabled))
     }
 
     /// The one statement that starts recording statements without a restart: the slow query log, into the table, at
-    /// 100 ms (and, on MariaDB, per-index counters). `None` when everything it would set is already set.
+    /// 100 ms (and, on MariaDB, per-index counters). Requires known destinations and at least one change.
     fn unlock_statement(&self) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
         if self.userstat == Some(false) {
@@ -58,10 +85,7 @@ impl Probe {
         if !self.slow_query_log {
             parts.push("GLOBAL slow_query_log = ON".into());
         }
-        if !self.slow_log_table() {
-            let current = self.log_output.trim().to_ascii_uppercase();
-            let output =
-                if current.is_empty() || current == "NONE" { "TABLE".to_string() } else { format!("{current},TABLE") };
+        if let TableLogging::SetOutput(output) = TableLogging::from_destinations(&self.log_output)? {
             parts.push(format!("GLOBAL log_output = '{output}'"));
         }
         if self.long_query_time.is_none_or(|t| t > 1.0) {
@@ -293,6 +317,24 @@ mod tests {
             long_query_time: Some(10.0),
             userstat: (flavor == Flavor::Mariadb).then_some(false),
             read_only: false,
+        }
+    }
+
+    #[test]
+    fn unlock_advice_requires_recognized_log_destinations() {
+        let mut p = probe(Flavor::Mysql, false);
+        for invalid in ["file's", "TABLE,file's", "", "FILE,"] {
+            p.log_output = invalid.into();
+            let missing =
+                p.server_info().missing.into_iter().find(|m| m.capability == Capability::PerformanceSchema).unwrap();
+            assert!(missing.action.is_none(), "{invalid}");
+            assert_eq!(missing.fix.unwrap().text(), p.performance_schema_restart().render());
+            assert!(!p.slow_log_table());
+        }
+        for (current, assignment) in [("none", "'TABLE'"), ("FILE,NONE", "'FILE,TABLE'"), ("TABLE,NONE", "'TABLE'")] {
+            p.log_output = current.into();
+            assert!(!p.slow_log_table());
+            assert!(p.unlock_statement().unwrap().contains(&format!("GLOBAL log_output = {assignment}")));
         }
     }
 

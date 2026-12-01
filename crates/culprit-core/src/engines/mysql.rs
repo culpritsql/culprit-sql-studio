@@ -353,15 +353,16 @@ impl EngineSpec for Mysql {
     }
 
     fn change_setting(&self, server: &ServerInfo, name: &str, value: &str) -> SettingChange {
+        let literal = self.sql_syntax().setting_literal(value);
         if !server.is_mariadb() && crate::version_at_least(&server.version, [8, 0, 0]) {
             return SettingChange {
                 how: t!("core.engines.mysql.change_setting.persist", name = name, value = value),
-                sql: Some(format!("SET PERSIST {name} = {};", literal(value))),
+                sql: literal.map(|literal| format!("SET PERSIST {name} = {literal};")),
             };
         }
         SettingChange {
             how: t!("core.engines.mysql.change_setting.global", name = name, value = value),
-            sql: Some(format!("SET GLOBAL {name} = {};", literal(value))),
+            sql: literal.map(|literal| format!("SET GLOBAL {name} = {literal};")),
         }
     }
 

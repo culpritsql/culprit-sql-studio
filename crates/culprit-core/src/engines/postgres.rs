@@ -374,9 +374,11 @@ impl EngineSpec for Postgres {
     }
 
     fn change_setting(&self, _server: &ServerInfo, name: &str, value: &str) -> SettingChange {
+        // ALTER SYSTEM writes postgresql.auto.conf, whose grammar rejects embedded line feeds.
+        let literal = self.sql_syntax().setting_literal(value).filter(|_| !value.contains('\n'));
         SettingChange {
             how: t!("core.engines.postgres.change_setting", name = name, value = value),
-            sql: Some(format!("ALTER SYSTEM SET {name} = {};\nSELECT pg_reload_conf();", literal(value))),
+            sql: literal.map(|literal| format!("ALTER SYSTEM SET {name} = {literal};\nSELECT pg_reload_conf();")),
         }
     }
 
@@ -386,11 +388,9 @@ impl EngineSpec for Postgres {
         }
         Some(SettingChange {
             how: t!("core.engines.postgres.database_setting", name = name, value = value),
-            sql: Some(format!(
-                "ALTER DATABASE {} SET {name} = {};",
-                Dialect::quote(self, &server.database),
-                literal(value)
-            )),
+            sql: self.sql_syntax().setting_literal(value).map(|literal| {
+                format!("ALTER DATABASE {} SET {name} = {literal};", Dialect::quote(self, &server.database))
+            }),
         })
     }
 
